@@ -464,9 +464,9 @@
 <h1>V4L2 cameras<a class="headerlink" href="#v4l2-cameras" title="Link to this heading">#</a></h1>
 <p><code class="docutils literal notranslate"><span class="pre">camera_v4l2</span></code> is the camera plugin for the cameras the Linux kernel has a video capture
 driver for: USB cameras, and any other device that shows up as <code class="docutils literal notranslate"><span class="pre">/dev/video*</span></code>. It reads them
-through V4L2, the kernel’s own interface, and needs no SDK. A grey camera publishes one image
-per capture. A stereo camera that delivers its left and right image in one frame publishes
-both as one frame set.</p>
+through V4L2, the kernel’s own interface, and needs no SDK. A colour or a grey camera
+publishes one image per capture. A stereo camera that delivers its left and right image in
+one frame publishes both as one frame set.</p>
 <div class="pst-scrollable-table-container"><table class="table">
 <colgroup>
 <col style="width: 28.0%" />
@@ -504,8 +504,8 @@ cmake<span class="w"> </span>--build<span class="w"> </span>build<span class="w"
 <span class="nt">cameras</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">head</span><span class="p">:</span>
 <span class="w">    </span><span class="nt">backend</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">v4l2</span>
-<span class="w">    </span><span class="nt">device</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/dev/video2</span>
-<span class="w">    </span><span class="nt">format</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">y8i</span>
+<span class="w">    </span><span class="nt">device</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/dev/video0</span>
+<span class="w">    </span><span class="nt">format</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">yuyv</span>
 <span class="w">    </span><span class="nt">width</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">1280</span>
 <span class="w">    </span><span class="nt">height</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">720</span>
 <span class="w">    </span><span class="nt">fps</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">30</span>
@@ -529,8 +529,8 @@ cmake<span class="w"> </span>--build<span class="w"> </span>build<span class="w"
 <td><p>The camera’s video node</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">format</span></code></p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">y8i</span></code> when the device has it, otherwise <code class="docutils literal notranslate"><span class="pre">grey</span></code></p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">grey</span></code> or <code class="docutils literal notranslate"><span class="pre">y8i</span></code>, the driver’s names for the formats</p></td>
+<td><p>the first of <code class="docutils literal notranslate"><span class="pre">y8i</span></code>, <code class="docutils literal notranslate"><span class="pre">yuyv</span></code> and <code class="docutils literal notranslate"><span class="pre">grey</span></code> that the device has</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">grey</span></code>, <code class="docutils literal notranslate"><span class="pre">yuyv</span></code> or <code class="docutils literal notranslate"><span class="pre">y8i</span></code>, the driver’s names for the formats</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">width</span></code>, <code class="docutils literal notranslate"><span class="pre">height</span></code></p></td>
 <td><p>the largest size the device has in the format</p></td>
@@ -592,7 +592,11 @@ gives it.</p>
 <td><p><code class="docutils literal notranslate"><span class="pre">head/0</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">gray8</span></code></p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">y8i</span></code></p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">yuyv</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">head/0</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">yuyv</span></code>, the camera’s uncompressed colour: luma for every pixel, chroma for every two</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">y8i</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">head/left</span></code> and <code class="docutils literal notranslate"><span class="pre">head/right</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">gray8</span></code>, both of the same size</p></td>
 </tr>
@@ -608,7 +612,11 @@ a frame the driver dropped leaves a gap.</p></li>
 when the frame began to arrive at the host, a little after the exposure, so
 <code class="docutils literal notranslate"><span class="pre">capture_moment</span></code> is unknown. <code class="docutils literal notranslate"><span class="pre">sdk_ready_ns</span></code> is when the driver handed the frame over.</p></li>
 <li><p><strong>Parameters.</strong> A driver does not say where a lens looks or how the sensor exposes an
-image, so a stream has no intrinsics and no pose, and its <code class="docutils literal notranslate"><span class="pre">shutter</span></code> is unknown.</p></li>
+image, so a stream has no intrinsics and no pose, and its <code class="docutils literal notranslate"><span class="pre">shutter</span></code> is unknown. A
+calibration file gives a camera its lens and pose: see <a class="reference internal" href="calibration.html"><span class="doc">Add a Camera’s Calibration</span></a>.</p></li>
+<li><p><strong>Colour.</strong> A <code class="docutils literal notranslate"><span class="pre">yuyv</span></code> stream’s <code class="docutils literal notranslate"><span class="pre">color_range</span></code> and <code class="docutils literal notranslate"><span class="pre">color_matrix</span></code> are what the driver
+says of the camera’s colour space. A camera’s compressed formats, such as MJPEG, are not
+read: a camera plugin publishes pixels and does not decode.</p></li>
 <li><p><strong>Controls.</strong> The plugin sets the format, the size and the rate, and no control.
 Exposure, gain, or a depth camera’s projector stay as they were last set, for example
 with <code class="docutils literal notranslate"><span class="pre">v4l2-ctl</span> <span class="pre">--set-ctrl</span></code>.</p></li>
