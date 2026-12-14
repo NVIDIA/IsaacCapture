@@ -252,7 +252,7 @@ class FakeEpisode:
 
     def end_episode(self, wait_for_validation=False):
         self.ended = True
-        return True
+        return "end_episode" not in self.refuse
 
 
 class FakeShard:
@@ -263,6 +263,7 @@ class FakeShard:
         self.refuse = refuse
         self.episode = FakeEpisode(self, blocked_attempts)
         self.findings, self.ended, self.discarded = findings, False, False
+        self.discard_script, self.discard_calls, self.end_shard_calls = [], 0, 0
 
     def reject(self):
         """Deliver the finding of a refused call, unless the script says none has arrived yet."""
@@ -278,6 +279,7 @@ class FakeShard:
 
     def end_shard(self):
         self.ended = True
+        self.end_shard_calls += 1
         for finding in self.findings:
             self.on_validation(finding)
         if "end_shard" in self.refuse:
@@ -285,7 +287,13 @@ class FakeShard:
         return not any(f.effect == "publication_blocked" for f in self.findings)
 
     def discard(self):
-        self.discarded = True
+        """Pops a scripted outcome (a bool, or an exception to raise); succeeds once the script is spent."""
+        self.discard_calls += 1
+        outcome = self.discard_script.pop(0) if self.discard_script else True
+        if isinstance(outcome, Exception):
+            raise outcome
+        self.discarded = bool(outcome)
+        return outcome
 
     def emit(self, code, message, *, effect=None, **where):
         self.on_validation(SimpleNamespace(code=code, message=message, effect=effect, **where))
@@ -533,6 +541,42 @@ def test_a_blocking_finding_with_a_true_end_shard_still_fails_the_seal(tmp_path)
     with pytest.raises(Human1MError, match="video.bad: frames disagree"):
         recorder.seal()
     assert not (recorder.container / DELIVERY_FILE).exists()
+
+
+def test_a_refused_end_episode_without_a_blocking_finding_fails_the_seal(tmp_path):
+    recorder, holder = scripted(tmp_path, refuse=("end_episode",))
+    recorder.start()
+    feed(recorder, rows=2)
+    with pytest.raises(Human1MError, match="the writer did not accept the episode"):
+        recorder.seal()
+    assert holder.shard.end_shard_calls == 1
+    assert not (recorder.container / DELIVERY_FILE).exists()
+
+
+def test_a_refused_end_episode_with_a_blocking_finding_reports_the_blocked_publication(tmp_path):
+    blocking = SimpleNamespace(code="video.bad", effect="publication_blocked", message="frames disagree")
+    recorder, holder = scripted(tmp_path, findings=(blocking,), refuse=("end_episode",))
+    recorder.start()
+    feed(recorder, rows=2)
+    with pytest.raises(Human1MError, match="video.bad: frames disagree") as raised:
+        recorder.seal()
+    assert "did not accept the episode" not in str(raised.value)
+    assert holder.shard.end_shard_calls == 1
+    assert not (recorder.container / DELIVERY_FILE).exists()
+
+
+@pytest.mark.parametrize("method", ["abort", "abandon"])
+@pytest.mark.parametrize("failure", [False, RuntimeError("disk gone")])
+def test_a_failed_discard_returns_false_and_a_second_call_retries_it(tmp_path, method, failure):
+    recorder, holder = scripted(tmp_path)
+    recorder.start()
+    feed(recorder, rows=2)
+    holder.shard.discard_script = [failure]
+    assert getattr(recorder, method)() is False
+    assert not holder.shard.discarded
+    assert getattr(recorder, method)() is True
+    assert holder.shard.discarded
+    assert holder.shard.discard_calls == 2
 
 
 def test_abort_releases_the_encoders_and_discards_the_staging_without_a_record(tmp_path):
