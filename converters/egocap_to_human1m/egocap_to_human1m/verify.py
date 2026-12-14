@@ -323,16 +323,29 @@ def _verify_videos(
                     )
 
 
-def _frame(path: Path, index: int) -> np.ndarray | None:
+def _frames(path: Path, indices: Sequence[int]) -> dict[int, np.ndarray]:
+    """The pictures at ``indices`` by sequential decoding, which is exact where seeking is not (long keyframe
+    intervals make a seek land on a neighboring picture)."""
     import cv2
 
+    wanted = sorted({int(i) for i in indices if i >= 0})
+    found: dict[int, np.ndarray] = {}
     cap = cv2.VideoCapture(str(path))
     try:
-        cap.set(cv2.CAP_PROP_POS_FRAMES, index)
-        ok, image = cap.read()
-        return image if ok else None
+        at = 0
+        for target in wanted:
+            while at < target:
+                if not cap.grab():
+                    return found
+                at += 1
+            ok, image = cap.read()
+            if not ok:
+                return found
+            found[target] = image
+            at += 1
     finally:
         cap.release()
+    return found
 
 
 def _distance(a: np.ndarray, b: np.ndarray) -> float:
@@ -366,9 +379,12 @@ def _verify_content(shard: Path, info: dict[str, Any], table: Any, group: Sequen
                 }
             )
             failed, distinguishing = False, 0
+            near_rows = {r for row in picks for r in (row - 1, row, row + 1) if 0 <= r < selected.size}
+            delivered_frames = _frames(path, [round(first * fps) + r for r in picks])
+            source_frames = _frames(item.take.video_path(camera), [int(selected[r]) for r in near_rows])
             for row in picks:
-                delivered = _frame(path, round(first * fps) + row)
-                source = _frame(item.take.video_path(camera), int(selected[row]))
+                delivered = delivered_frames.get(round(first * fps) + row)
+                source = source_frames.get(int(selected[row]))
                 if delivered is None or source is None or delivered.shape != source.shape:
                     item.report.add(
                         "verify.content", f"{camera} row {row}: a picture cannot be compared", camera=camera, row=row
@@ -378,9 +394,7 @@ def _verify_content(shard: Path, info: dict[str, Any], table: Any, group: Sequen
                 same = _distance(delivered, source)
                 near = []
                 for r in (row - 1, row + 1):
-                    neighbor = (
-                        _frame(item.take.video_path(camera), int(selected[r])) if 0 <= r < selected.size else None
-                    )
+                    neighbor = source_frames.get(int(selected[r])) if 0 <= r < selected.size else None
                     if neighbor is not None and neighbor.shape == delivered.shape:
                         near.append((_distance(delivered, neighbor), _distance(source, neighbor)))
                 separable = any(apart > AMBIGUOUS_S for _, apart in near)
