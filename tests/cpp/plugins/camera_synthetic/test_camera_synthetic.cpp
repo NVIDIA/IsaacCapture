@@ -365,7 +365,7 @@ TEST_CASE("the synthetic backend refuses options it does not know", "[unit][came
     REQUIRE_THROWS_WITH(open_synthetic("head:width=wide"), ContainsSubstring("whole number from 16 to 8192"));
     REQUIRE_THROWS_WITH(open_synthetic("head:fps=0"), ContainsSubstring("camera 'head' (synthetic backend)"));
     REQUIRE_THROWS_WITH(open_synthetic("head:streams=9"), ContainsSubstring("option 'streams'"));
-    REQUIRE_THROWS_WITH(open_synthetic("head:format=jpeg"), ContainsSubstring("bgra8, rgba8, gray8 or nv12"));
+    REQUIRE_THROWS_WITH(open_synthetic("head:format=jpeg"), ContainsSubstring("bgra8, rgba8, gray8, nv12 or yuyv"));
     REQUIRE_THROWS_WITH(open_synthetic("head:memory=disk"), ContainsSubstring("host or gpu"));
     REQUIRE_THROWS_WITH(open_synthetic("head:gpu=0"), ContainsSubstring("names the device of memory=gpu"));
     REQUIRE(open_synthetic("head:memory=host")->describe().streams[0].memory == MemoryKind::HOST);
@@ -389,6 +389,12 @@ TEST_CASE("the synthetic backend refuses options it does not know", "[unit][came
     REQUIRE(nv12.streams[2].plane_count == 2);
     REQUIRE(nv12.streams[2].planes[1].offset_bytes == 64u * 48u);
     REQUIRE(nv12.streams[2].slot_bytes == 64u * 48u * 3u / 2u);
+
+    const GroupDescription yuyv = open_synthetic("usb:streams=1,format=yuyv,width=64,height=48")->describe();
+    REQUIRE(yuyv.streams[0].pixel_format == PixelFormat::YUYV);
+    REQUIRE(yuyv.streams[0].plane_count == 1);
+    REQUIRE(yuyv.streams[0].planes[0].stride_bytes == 64u * 2u);
+    REQUIRE(yuyv.streams[0].slot_bytes == 64u * 48u * 2u);
 }
 
 TEST_CASE("synthetic cameras reach readers whole and in step", "[unit][camera_synthetic]")

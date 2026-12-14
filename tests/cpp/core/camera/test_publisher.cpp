@@ -717,6 +717,32 @@ TEST_CASE("a plane that does not lie inside the slot is rejected", "[unit][camer
     GroupDescription odd = with(nv12(24 + 8 + 6));
     odd.id = "odd";
     REQUIRE_NOTHROW(publisher.add_group(odd));
+
+    // YUYV: one plane, four bytes for every two pixels, and a row of an odd width ends with a
+    // whole pair.
+    const auto yuyv = [](std::uint32_t width, std::uint32_t stride, std::uint64_t slot_bytes)
+    {
+        return [=](StreamDescription& stream)
+        {
+            stream.id = "yuyv";
+            stream.pixel_format = PixelFormat::YUYV;
+            stream.width = width;
+            stream.height = 3;
+            stream.plane_count = 1;
+            stream.planes[0] = { .offset_bytes = 0, .stride_bytes = stride };
+            stream.slot_bytes = slot_bytes;
+        };
+    };
+    REQUIRE_THROWS_AS(publisher.add_group(with(yuyv(6, 11, 36))), std::invalid_argument); // a row needs 12
+    REQUIRE_THROWS_AS(publisher.add_group(with(yuyv(6, 12, 35))), std::invalid_argument); // three rows need 36
+    REQUIRE_THROWS_AS(publisher.add_group(with(yuyv(5, 10, 36))), std::invalid_argument); // five pixels are three pairs
+    GroupDescription pairs = with(yuyv(6, 12, 36));
+    pairs.id = "pairs";
+    REQUIRE_NOTHROW(publisher.add_group(pairs));
+    GroupDescription two_planes = with(yuyv(6, 12, 36));
+    two_planes.id = "two planes";
+    two_planes.streams[0].plane_count = 2;
+    REQUIRE_THROWS_AS(publisher.add_group(two_planes), std::invalid_argument);
 }
 
 TEST_CASE("a description is checked without sums that can wrap", "[unit][camera][validation]")

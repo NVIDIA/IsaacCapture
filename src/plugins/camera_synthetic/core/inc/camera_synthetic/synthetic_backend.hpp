@@ -14,7 +14,7 @@ namespace plugins::camera_synthetic
 
 /**
  * @brief A camera that needs no hardware. Options: `width`, `height`, `fps`, `streams`,
- * `format` (bgra8, rgba8, gray8 or nv12) and `imu`, the rate of an inertial sensor.
+ * `format` (bgra8, rgba8, gray8, nv12 or yuyv) and `imu`, the rate of an inertial sensor.
  *
  * Frame n of stream s starts with n as eight little-endian bytes; every other byte of the
  * image is synthetic_fill(n, s). A reader can therefore check that it got the whole of the

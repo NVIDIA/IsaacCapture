@@ -7,8 +7,8 @@ SPDX-License-Identifier: Apache-2.0
 
 A camera plugin for the cameras the Linux kernel has a video capture driver for, read
 through V4L2: USB cameras, and any other device that shows up as `/dev/video*`. It needs no
-SDK. A grey camera publishes one image per capture, and a stereo camera that delivers its
-left and right image in one frame publishes both as one frame set.
+SDK. A colour or a grey camera publishes one image per capture, and a stereo camera that
+delivers its left and right image in one frame publishes both as one frame set.
 
 Like every camera plugin it is one process that owns its cameras and serves their frames to
 any number of readers, which read its buffers in place through a
@@ -30,7 +30,7 @@ camera_v4l2_plugin
 CameraReader reader = CameraReader::open("head");
 while (auto frames = reader.next(std::chrono::seconds(1)))
 {
-    const ImageView left = frames->image(0); // head/left of a stereo camera, head/0 of a grey one
+    const ImageView left = frames->image(0); // head/left of a stereo camera, head/0 of any other
 }
 ```
 
@@ -69,7 +69,7 @@ number the kernel gives it.
 | Option | Default | Takes |
 |---|---|---|
 | `device` | `/dev/video0` when the camera is first opened, and that device from then on | the camera's video node |
-| `format` | `y8i` when the device has it, otherwise `grey` | `grey` or `y8i`, the driver's names for the formats (`v4l2-ctl --list-formats`), in either case |
+| `format` | the first of `y8i`, `yuyv` and `grey` that the device has | `grey`, `yuyv` or `y8i`, the driver's names for the formats (`v4l2-ctl --list-formats`), in either case |
 | `width`, `height` | the largest size the device has in the format | a size the device has in the format; they go together |
 | `fps` | the highest rate the size has | 1 to 1000; the driver takes the closest rate the size has, and a device that refuses to set a rate leaves the camera out |
 
@@ -90,7 +90,11 @@ some nodes carry no images at all. Each node is a camera of its own for the plug
 | `format` | Streams | Pixels |
 |---|---|---|
 | `grey` | `<camera>/0` | `gray8` |
+| `yuyv` | `<camera>/0` | `yuyv`: luma for every pixel and chroma for every two, as the camera sends it |
 | `y8i` | `<camera>/left`, `<camera>/right` | `gray8`, both of the same size |
+
+A camera's compressed formats, such as MJPEG, are not read: a camera plugin publishes
+pixels and does not decode.
 
 The frames are in host memory. The driver fills a buffer of its own, and the plugin copies
 each frame once from there into the buffer readers look at; for a stereo camera that one
@@ -104,7 +108,11 @@ copy is also what takes the two images apart.
   is unknown. `device_time_ns` is the same time as the driver gave it. `sdk_ready_ns` is
   when the driver handed the frame over.
 - **Parameters.** A driver does not say where a lens looks or how the sensor exposes an
-  image, so a stream has no intrinsics and no pose, and its `shutter` is unknown.
+  image, so a stream has no intrinsics and no pose, and its `shutter` is unknown. A
+  calibration file gives a camera its lens and pose (`calibration=FILE`, "A camera's
+  calibration file" in the [camera library's README](../../core/camera/README.md)).
+- **Colour.** A `yuyv` stream's `color_range` and `color_matrix` are what the driver says of
+  the camera's colour space, and unknown when it names none.
 - **Controls stay as the device has them.** The plugin sets the format, the size and the
   rate, and no control: exposure, gain, or a depth camera's projector are as they were last
   set, for example with `v4l2-ctl --set-ctrl` before the plugin starts or while it runs.
@@ -150,7 +158,8 @@ plugin does not pair two devices: each is a camera of its own, with its own fram
 at each step ([Measuring](../camera_synthetic/README.md#measuring)). `sdk ready -> published`
 is the plugin's copy. For a stereo pair of an Intel RealSense D415 on USB 3, read on a
 workstation, its median was 0.08 ms at 848x480 and 90 frames a second, 0.18 ms at 1280x720
-and 30, and 0.40 ms at 1920x1080 and 25; `published -> reader` stayed under 0.1 ms.
+and 30, and 0.40 ms at 1920x1080 and 25; `published -> reader` stayed under 0.1 ms. For the
+same camera's colour sensor in `yuyv` at 1920x1080 and 30 it was 0.50 ms.
 
 ## Layout
 
@@ -168,6 +177,6 @@ and 30, and 0.40 ms at 1920x1080 and 25; `published -> reader` stayed under 0.1 
   it opens a device; a device that is missing or is no camera leaves the camera out with the
   reason; an image of pixel pairs is split into its left and right image.
 - **Device** (`ctest -L device`), each skipped where no camera with the format is plugged
-  in: a grey camera and a stereo camera are read from another process, and what holds for
-  the frame sets of every camera holds for theirs; the plugin serves what it finds with
+  in: a grey camera, a colour camera and a stereo camera are read from another process, and
+  what holds for the frame sets of every camera holds for theirs; the plugin serves what it finds with
   `--auto`, leaves out a camera that is not there, and runs with none.

@@ -149,6 +149,8 @@ const char* name_of(const StreamDescription& stream)
         return "nv12";
     case PixelFormat::GRAY8:
         return "gray8";
+    case PixelFormat::YUYV:
+        return "yuyv";
     }
     return "unknown";
 }

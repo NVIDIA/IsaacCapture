@@ -84,7 +84,7 @@ stops with an error that says so.
 | `height` | 720 | 16 to 8192 |
 | `fps` | 60 | 1 to 1000 |
 | `streams` | 2 | 1 to 8, captured together as one frame set |
-| `format` | `bgra8` | `bgra8`, `rgba8`, `gray8`, `nv12` |
+| `format` | `bgra8` | `bgra8`, `rgba8`, `gray8`, `nv12`, `yuyv` |
 | `memory` | `host` | `host`, or `gpu` for frames on a GPU |
 | `gpu` | 0 | with `memory=gpu`: the device, by its index in the plugin's process |
 | `imu` | 0 | 0 for no inertial sensor, or its samples per second, up to 2000 |

@@ -55,6 +55,7 @@ inline std::optional<PixelFormat> exact_format(core::camera::PixelFormat format)
     case core::camera::PixelFormat::BGRA8:
         return PixelFormat::BGRA8;
     case core::camera::PixelFormat::NV12:
+    case core::camera::PixelFormat::YUYV:
         break;
     }
     return std::nullopt;
