@@ -89,9 +89,9 @@ V4L2Encoder::V4L2Encoder(
                                      static_cast<std::uint32_t>(V4L2_MPEG_VIDEO_H264_PROFILE_BASELINE)),
           "8-bit codec profile");
     check(encoder->setRateControlMode(V4L2_MPEG_VIDEO_BITRATE_MODE_CBR), "CBR");
-    frame_rate = fps;
     set_bitrate(bitrate);
-    // The V4L2 control uses bits. Bound the reservoir to one frame to limit IDR bursts.
+    // MMAPI permits VBV sizing only before buffer allocation. Size it to one frame
+    // at the initial bitrate; runtime bitrate feedback must not resize this reservoir.
     check(encoder->setVirtualBufferSize(bitrate / fps), "one-frame rate-control buffer");
     check(encoder->setFrameRate(fps, 1), "frame rate");
     check(encoder->setIDRInterval(options.idr_frames ? options.idr_frames : fps), "IDR interval");
@@ -128,7 +128,6 @@ void V4L2Encoder::set_bitrate(std::uint32_t bitrate)
     if (bitrate == current_bitrate)
         return;
     check(encoder->setBitrate(bitrate), "bitrate");
-    check(encoder->setVirtualBufferSize(std::max(1u, bitrate / frame_rate)), "rate-control buffer");
     current_bitrate = bitrate;
 }
 void V4L2Encoder::cancel() noexcept

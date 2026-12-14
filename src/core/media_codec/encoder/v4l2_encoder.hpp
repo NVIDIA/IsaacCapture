@@ -39,7 +39,6 @@ private:
     int input_fd = -1;
     std::uint32_t input_sizes[2]{};
     std::uint32_t current_bitrate = 0;
-    std::uint32_t frame_rate = 30;
     std::vector<std::uint8_t> vps, sps, pps;
     std::unique_ptr<PixelConverter> converter;
 };
