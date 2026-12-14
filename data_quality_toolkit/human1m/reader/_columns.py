@@ -83,6 +83,8 @@ def to_numpy(column: Any, field: Field, *, location: dict[str, Any]):
     mask = column.is_null().to_numpy(zero_copy_only=False) if nulls else np.zeros(count, dtype=bool)
     kind = column.type
     if pa.types.is_fixed_size_list(kind) or pa.types.is_list(kind) or pa.types.is_large_list(kind):
+        if not field.shape:
+            raise ShardFormatError(f"{field.name} is stored as {kind} but declares a scalar", **location)
         if pa.types.is_fixed_size_list(kind):
             lengths_ok = kind.list_size == width
             child = column.values.slice(column.offset * kind.list_size, count * kind.list_size)

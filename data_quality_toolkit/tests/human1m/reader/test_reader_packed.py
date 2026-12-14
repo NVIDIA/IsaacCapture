@@ -9,7 +9,6 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
-import pytest
 import reader_support as rs
 from data_quality_toolkit.human1m import reader
 
@@ -161,14 +160,16 @@ def test_a_field_declared_unavailable_and_absent_from_the_file_is_all_masked(tmp
     assert rows["index"].tolist() == [41, 42, 43, 44]
 
 
-def test_nulls_are_masked_and_a_stored_zero_next_to_them_is_not(tmp_path):
+def test_an_all_null_unavailable_field_is_masked_and_nullable_strings_mix_nulls_and_values(tmp_path):
     files = [rs.PackedFile(0, 0, 96, 8, 3)]
     episodes = [rs.PackedEpisode(0, 8, 96, unavailable=(rs.LEFT_CONF,))]
-    nulls = {rs.LEFT_CONF: (97, 98, 102)}
+    nulls = {rs.LEFT_CONF: tuple(range(96, 104)), "scene_id": (97, 98, 102)}
     path = rs.make_packed(tmp_path / "s", files, episodes, nulls=nulls)
     with reader.open_shard(path) as shard, shard.open_episode(next(shard.episodes())) as episode:
-        conf = episode.read(observations=[rs.LEFT_CONF])[rs.LEFT_CONF]
-        assert isinstance(conf, np.ma.MaskedArray) and conf.dtype == np.float32
-        assert np.ma.getmaskarray(conf).tolist() == [False, True, True, False, False, False, True, False]
-        assert conf[0] == 0.0 and conf[3] == pytest.approx(0.375) and not np.ma.getmaskarray(conf)[0]
-        assert conf.count() == 5
+        rows = episode.read(observations=[rs.LEFT_CONF, "scene_id", rs.LEFT_MASK])
+    conf = rows[rs.LEFT_CONF]
+    assert isinstance(conf, np.ma.MaskedArray) and conf.dtype == np.float32 and np.ma.getmaskarray(conf).all()
+    scene = rows["scene_id"]
+    assert np.ma.getmaskarray(scene).tolist() == [False, True, True, False, False, False, True, False]
+    assert scene.count() == 5 and scene[0] == "scene-0"
+    assert not np.ma.getmaskarray(rows[rs.LEFT_MASK]).any()  # a stored value next to masked ones stays data

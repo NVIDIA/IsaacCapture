@@ -192,7 +192,7 @@ def test_undeclared_video_properties_are_none(tmp_path):
 
 def test_a_shard_with_no_video_metadata_has_no_videos_and_no_reference_view(tmp_path):
     files = [rs.PackedFile(0, 0, 0, 3, 3)]
-    path = rs.make_packed(tmp_path / "s", files, [rs.PackedEpisode(0, 3, 0)])
+    path = rs.make_packed(tmp_path / "s", files, [rs.PackedEpisode(0, 3, 0)], video_names=())
     with reader.open_shard(path) as shard, shard.open_episode(next(shard.episodes())) as episode:
         assert dict(episode.videos) == {} and episode.reference_view is None
 
