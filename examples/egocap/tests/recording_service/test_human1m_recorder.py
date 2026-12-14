@@ -28,7 +28,7 @@ from egocap.recording.episode_layout import (
 from egocap.recording.episode_store import FieldSpec, NumericSourceSpec, VideoSourceSpec
 from recording_service import NumericSample, PixelFormat, VideoSample
 from recording_service import human1m_recorder as rec
-from recording_service.human1m_fields import MANUS, PICO, HandEvidence, Human1MInputs, MissingEvidence
+from recording_service.human1m_fields import MANUS, PICO, HandEvidence, Human1MInputs
 from recording_service.human1m_recorder import (
     DELIVERY_FILE,
     IDENTITY_FILE,
@@ -57,9 +57,7 @@ EPISODE_ID = "ep-0"
 INDEX = 0
 
 
-# Within tolerance of the identity but not the exact identity, which is the untracked placeholder.
 _TRACKED = np.eye(4)
-_TRACKED[0, 1] = 1e-9
 
 
 def _eye25() -> np.ndarray:
@@ -250,6 +248,9 @@ class FakeShard:
     def discard(self):
         self.discarded = True
 
+    def emit(self, code, message, *, effect=None, **where):
+        self.on_validation(SimpleNamespace(code=code, message=message, effect=effect, **where))
+
 
 def scripted(session: Path, *, blocked_attempts=0, findings=(), inputs=None, **overrides):
     """A recorder over a scripted shard; returns (recorder, the shard once started)."""
@@ -312,13 +313,37 @@ def test_scripted_take_delivers_rows_and_writes_each_encoder_once_per_row(tmp_pa
 
 def test_missing_evidence_stops_the_take_before_any_writer_or_encoder_exists(tmp_path):
     recorder, holder = scripted(tmp_path, inputs=Human1MInputs())
-    with pytest.raises(MissingEvidence) as caught:
+    with pytest.raises(Human1MError) as caught:
         recorder.start()
-    assert "head_camera_extrinsics" in caught.value.what
-    assert "hand_visibility_and_confidence" in caught.value.what
+    assert "head_camera_extrinsics" in str(caught.value)
+    assert "hand_visibility_and_confidence" in str(caught.value)
     assert holder.shard is None and CountingEncoder.instances == []
     assert not (recorder.container / SHARD_DIR).exists()
     assert not (recorder.container / DELIVERY_FILE).exists()
+
+
+def test_a_hand_the_glove_half_lost_is_reported_through_the_writer_callback_and_stops_the_take(tmp_path):
+    recorder, holder = scripted(tmp_path)
+    recorder.start()
+    partial = glove_fields()
+    partial["left_hand_joint_valid"] = np.ones(25, bool)
+    partial["left_hand_joint_valid"][1] = False
+    stream = [s for s in samples() if s.source != MANUS] + [
+        NumericSample(MANUS, 10.0 + j / 100.0, 10.0 + j / 100.0, partial, ("test", 1)) for j in range(60)
+    ]
+    stream.sort(key=lambda s: s.capture_time)
+    with pytest.raises(Human1MError, match="not valid"):
+        for sample in stream:
+            recorder.append(sample)
+    (finding,) = recorder.findings
+    assert (finding.code, finding.effect, finding.source_id) == (
+        "observation.tracking",
+        "publication_blocked",
+        MANUS,
+    )
+    assert holder.shard.episode.frames == [] and not holder.shard.ended
+    assert recorder.abort() and holder.shard.discarded
+    assert all(e.released == 1 for e in CountingEncoder.instances)
 
 
 def test_a_blocked_writer_is_retried_until_it_accepts_the_row(tmp_path):
@@ -406,7 +431,7 @@ def test_full_take_with_the_real_writer_passes_integrity(tmp_path, real_take):
 @real_writer
 def test_missing_evidence_with_the_real_writer_publishes_nothing(tmp_path):
     recorder = Human1MFormat(lambda m: Human1MInputs()).open_recorder(context(tmp_path))
-    with pytest.raises(MissingEvidence):
+    with pytest.raises(Human1MError):
         recorder.start()
     assert not (recorder.container / SHARD_DIR).exists()
 

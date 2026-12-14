@@ -135,6 +135,12 @@ def test_head_pose_valid():
     assert np.allclose(pose[:3, 3], [1.0, 0.0, 0.0], atol=1e-6)
 
 
+def test_a_valid_identity_head_pose_is_kept_and_an_invalid_nonidentity_one_is_dropped():
+    assert np.array_equal(convert_head_pose(tracking_dict()), np.eye(4))
+    moved = tracking_dict(**{"head.position": (1.0, 2.0, 3.0), "head.is_valid": 0})
+    assert convert_head_pose(moved) is None and build_pico_controller_fields(moved) is None
+
+
 def test_head_pose_invalid_is_none_not_identity():
     t = tracking_dict(**{"head.is_valid": 0})
     assert convert_head_pose(t) is None

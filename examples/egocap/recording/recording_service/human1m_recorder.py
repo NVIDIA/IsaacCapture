@@ -19,9 +19,11 @@ import threading
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 import cv2
+import numpy as np
+from scipy.spatial.transform import Rotation
 
 from egocap.recording.capture_qc import (
     AVATAR_HAND_LIVENESS,
@@ -46,9 +48,18 @@ from egocap.recording.episode_layout import (
 )
 from egocap.recording.episode_store import NumericSourceSpec, VideoSourceSpec
 
-from .human1m_align import Aligner, Row
+from .human1m_align import Aligner, AlignmentError, Row
 from .human1m_encoder import create_human1m_encoder
-from .human1m_fields import Human1MInputs, MissingEvidence, observation_fields
+from .human1m_fields import (
+    MANUS,
+    PICO,
+    SIDES,
+    Human1MError,
+    Human1MInputs,
+    hand_joints,
+    in_camera,
+    pose_at,
+)
 from .models import NumericSample, PixelFormat, VideoSample
 from .recorder import DataRecorder, TakeContext
 
@@ -73,10 +84,9 @@ VIDEO_PREFIX = "observation.images."
 #: How long a frame may wait for the writer to have capacity before the take fails.
 FRAME_WAIT_S = 10.0
 _FRAME_POLL_S = 0.005
-
-
-class Human1MError(RuntimeError):
-    """The take cannot be delivered as a Human-1M shard."""
+#: Geometry of a hand that carries none.
+_NO_POSITIONS = np.zeros((21, 3))
+_NO_ROTATIONS = np.zeros((21, 4))
 
 
 def _writer():
@@ -150,7 +160,14 @@ class Human1MDataRecorder:
         missing = self._inputs.missing()
         if missing:
             # Take-invariant inputs are checked once, before the writer or any encoder exists.
-            raise MissingEvidence(", ".join(missing))
+            raise Human1MError("missing: " + ", ".join(missing))
+        sources = {s.name for s in self._ctx.numeric_sources}
+        if not {PICO, MANUS} <= sources:
+            raise Human1MError(f"the take must record {PICO} and {MANUS}")
+        inputs = self._inputs
+        self._head_T_camera = np.asarray(inputs.head_T_camera, dtype=np.float64)
+        self._glove = {s: np.asarray(inputs.controller_T_glove[s], dtype=np.float64) for s in SIDES}
+        self._basis = np.asarray(inputs.joint_basis, dtype=np.float64)
         manifest = self._ctx.manifest
         begin = self._begin_shard or _writer().begin_shard
         fps = self._views[self._reference].fps
@@ -176,24 +193,64 @@ class Human1MDataRecorder:
 
     def append(self, sample: NumericSample | VideoSample) -> None:
         """Consume one sample; every row it completes is delivered before this returns."""
-        for row in self._aligner.push(sample):
+        try:
+            rows = self._aligner.push(sample)
+        except AlignmentError as error:
+            self._reject(error.code, str(error), error.source)
+        for row in rows:
             self._deliver(row)
 
+    def _reject(self, code: str, message: str, source: str) -> NoReturn:
+        """Report a source that cannot supply the next row through the writer's callback and stop the take."""
+        self._shard.emit(
+            code,
+            message,
+            phase="observation",
+            effect="publication_blocked",
+            episode=self._episode,
+            frame_index=self._rows,
+            source_id=source,
+        )
+        raise Human1MError(message)
+
     def _deliver(self, row: Row) -> None:
-        assert self._episode is not None
-        fields = observation_fields(row, self._inputs)
+        """Write one row: the camera pose, both hands, then the images."""
+        pico, glove, exposure = row.numeric[PICO], row.numeric[MANUS], row.reference
+        label = self._inputs.hand_evidence(self._reference, exposure.continuity, exposure.source_sequence)
+        if label is None or any(s not in label.mask or s not in label.confidence for s in SIDES):
+            self._reject(
+                "observation.label",
+                f"no hand label for exposure {exposure.continuity}/{exposure.source_sequence}",
+                self._reference,
+            )
+        camera = pose_at(pico, "head_pose") @ self._head_T_camera
         frame = self._begin_frame(row)
         try:
-            for name, value in fields.items():
-                frame.write(name, value)
-            images = {self._reference: row.reference, **row.views}
-            for name, sample in images.items():
-                self._write_image(name, sample)
+            frame.write("observation.state.camera_position", camera[:3, 3])
+            frame.write("observation.state.camera_rotation", Rotation.from_matrix(camera[:3, :3]).as_quat())
+            for side in SIDES:
+                confidence = label.confidence[side]
+                try:
+                    joints = hand_joints(glove, side) if confidence != 0.0 else None
+                except ValueError as error:
+                    self._reject("observation.tracking", str(error), MANUS)
+                if joints is None:
+                    # The format's sentinel: no geometry, whatever the glove reported or lost.
+                    positions, rotations, confidence = _NO_POSITIONS, _NO_ROTATIONS, 0.0
+                else:
+                    chain = np.linalg.inv(camera) @ pose_at(pico, f"{side}_pose") @ self._glove[side]
+                    positions, rotations = in_camera(chain, joints, self._basis)
+                frame.write(f"observation.state.hand_{side}_cam", positions)
+                frame.write(f"observation.state.hand_{side}_cam_rotation", rotations)
+                frame.write(f"{side}_hand_mask", label.mask[side])
+                frame.write(f"{side}_hand_confidence", confidence)
+            frame.end()
         except BaseException:
             frame.discard()
             raise
-        frame.end()
         self._rows += 1
+        for name, image in {self._reference: exposure, **row.views}.items():
+            self._write_image(name, image)
 
     def _write_image(self, name: str, sample: VideoSample) -> None:
         try:
@@ -224,7 +281,11 @@ class Human1MDataRecorder:
 
     def seal(self) -> dict[str, int]:
         """Resolve what remains, close the encoders, submit the videos and publish the shard."""
-        for row in self._aligner.finish():
+        try:
+            rows = self._aligner.finish()
+        except AlignmentError as error:
+            self._reject(error.code, str(error), error.source)
+        for row in rows:
             self._deliver(row)
         if not self._release(abandon=False):
             raise Human1MError("a video encoder did not confirm its release")
@@ -279,11 +340,18 @@ class Human1MDataRecorder:
         The take's manifest already names the interruption, and the writer's only cleanup of an unfinished shard
         deletes its staging, so nothing of the shard is kept.
         """
-        confirmed = self._release(abandon=False)
+        return self._stop(abandon=False)
+
+    def abandon(self) -> bool:
+        """Stop the encoders unfinished and delete the shard's staging, for a take whose data is going."""
+        return self._stop(abandon=True)
+
+    def _stop(self, *, abandon: bool) -> bool:
+        gone = self._release(abandon=abandon)
         # Live encoders still own their reserved files; never remove staging while release is unconfirmed.
-        if confirmed and not self._published:
-            confirmed = self._discard_shard()
-        return confirmed
+        if gone and not self._published:
+            gone = self._discard_shard()
+        return gone
 
     def _discard_shard(self) -> bool:
         if self._shard is None:
@@ -294,13 +362,6 @@ class Human1MDataRecorder:
             logger.exception("discarding the shard failed")
             return False
         return True
-
-    def abandon(self) -> bool:
-        """Stop the encoders and delete the shard's staging, for a take whose data is going."""
-        gone = self._release(abandon=True)
-        if gone and not self._published:
-            gone = self._discard_shard()
-        return gone
 
 
 def _read_json(path: Path) -> dict[str, Any] | None:
@@ -442,7 +503,7 @@ class Human1MFormat:
                 issues.append(f"{name}: no sample reached the dataset")
         for spec in video:
             issues.extend(_video_issues(shard, spec.name, delivery, rows))
-        owner = (_read_json(pending_dir / IDENTITY_FILE) or {}).get(IDENTITY_ATTR)
+        owner = Human1MFormat._marker(pending_dir)
         if owner is None or _shard_identity(shard) != owner:
             issues.append("the episode table's owner is not the take's")
         return issues
@@ -517,7 +578,7 @@ class Human1MFormat:
         """A published shard has no place for service attributes, so there is nothing to record."""
 
     def _owned_container(self, pending: Path, manifest: EpisodeManifest) -> None:
-        identity = (_read_json(pending / IDENTITY_FILE) or {}).get(IDENTITY_ATTR)
+        identity = self._marker(pending)
         if identity == manifest.episode_id:
             return
         removal = manifest.discard_requested or (

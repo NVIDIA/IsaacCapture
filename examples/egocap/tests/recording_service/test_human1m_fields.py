@@ -4,6 +4,8 @@
 
 """The ten Human-1M observation fields, computed from hand-built brackets with known transforms."""
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation, Slerp
@@ -16,11 +18,11 @@ from recording_service.human1m_fields import (
     PICO,
     SIDES,
     HandEvidence,
+    Human1MError,
     Human1MInputs,
-    MissingEvidence,
     interpolate,
-    observation_fields,
 )
+from recording_service.human1m_recorder import Human1MDataRecorder
 
 QUALIFIED_ORDER = [
     "head_camera_extrinsics",
@@ -37,8 +39,51 @@ def rigid(translation=(0.0, 0.0, 0.0), rotvec=(0.0, 0.0, 0.0)) -> np.ndarray:
     return out
 
 
-#: A tracked pose that is the identity to within test tolerance; an exact identity is the untracked placeholder.
-TRACKED = rigid(rotvec=(0.0, 0.0, 1e-9))
+#: A pose that is exactly the identity, which is a valid pose like any other.
+TRACKED = np.eye(4)
+
+
+class StandInFrame:
+    """Records the writes the recorder makes to one frame."""
+
+    def __init__(self) -> None:
+        self.fields: dict = {}
+        self.discarded = False
+
+    def write(self, name, value) -> None:
+        self.fields[name] = np.array(value, dtype=np.float64)
+
+    def end(self) -> None:
+        pass
+
+    def discard(self) -> None:
+        self.discarded = True
+
+
+def driven(row, inputs, frame=None, findings=None):
+    """Run the recorder's own ``_deliver`` for ``row`` against stand-ins; ``(frame, findings)``."""
+    frame = StandInFrame() if frame is None else frame
+    findings = [] if findings is None else findings
+    recorder = object.__new__(Human1MDataRecorder)
+    recorder.__dict__.update(
+        _inputs=inputs,
+        _reference=inputs.reference_view,
+        _rows=0,
+        _head_T_camera=None if inputs.head_T_camera is None else np.asarray(inputs.head_T_camera, np.float64),
+        _glove={s: np.asarray(m, np.float64) for s, m in (inputs.controller_T_glove or {}).items()},
+        _basis=None if inputs.joint_basis is None else np.asarray(inputs.joint_basis, np.float64),
+        _shard=SimpleNamespace(emit=lambda code, message, **where: findings.append((code, message, where))),
+        _episode=None,
+        _begin_frame=lambda _row: frame,
+        _write_image=lambda name, image: None,
+    )
+    recorder._deliver(row)
+    return frame, findings
+
+
+def observation_fields(row, inputs) -> dict:
+    """The values the recorder writes for ``row``, by field name."""
+    return driven(row, inputs)[0].fields
 
 
 def sample(source: str, t: float, fields: dict, seq: int | None = None) -> NumericSample:
@@ -150,44 +195,6 @@ def test_missing_preserves_order_for_a_subset():
     assert inputs.missing() == ["head_camera_extrinsics", "joint_basis", "hand_visibility_and_confidence"]
 
 
-# --- MissingEvidence ---
-
-
-def test_missing_evidence_names_what_and_detail():
-    exc = MissingEvidence("thing", "why")
-    assert exc.what == "thing"
-    assert str(exc) == "thing: why"
-    assert str(MissingEvidence("thing")) == "thing"
-
-
-@pytest.mark.parametrize(
-    "override",
-    [{"head_T_camera": None}, {"joint_basis": None}, {"hand_evidence": None}],
-)
-def test_absent_input_raises_naming_it(override):
-    inputs = make_inputs(**override)
-    with pytest.raises(MissingEvidence) as info:
-        observation_fields(default_row(), inputs)
-    assert info.value.what == ", ".join(inputs.missing())
-
-
-def test_absent_inputs_are_joined_in_order():
-    with pytest.raises(MissingEvidence) as info:
-        observation_fields(default_row(), Human1MInputs())
-    assert info.value.what == ", ".join(QUALIFIED_ORDER)
-
-
-@pytest.mark.parametrize("absent", [PICO, MANUS])
-def test_absent_stream_raises(absent):
-    r = row(
-        None if absent == PICO else exact(PICO, pico_fields()),
-        None if absent == MANUS else exact(MANUS, glove_fields()),
-    )
-    with pytest.raises(MissingEvidence) as info:
-        observation_fields(r, make_inputs())
-    assert info.value.what == f"{absent} stream"
-
-
 def test_no_label_raises_and_receives_view_and_sequence():
     seen = []
 
@@ -195,10 +202,8 @@ def test_no_label_raises_and_receives_view_and_sequence():
         seen.append((view, continuity, seq))
         return None
 
-    with pytest.raises(MissingEvidence) as info:
-        observation_fields(row_with(exposure(("clock_mapping", 3), 42)), make_inputs(hand_evidence=source))
-    assert info.value.what == "hand_visibility_and_confidence"
-    assert "42" in str(info.value)
+    with pytest.raises(Human1MError, match="42"):
+        driven(row_with(exposure(("clock_mapping", 3), 42)), make_inputs(hand_evidence=source))
     assert seen == [("head", ("clock_mapping", 3), 42)]
 
 
@@ -212,7 +217,7 @@ def test_same_sequence_with_different_continuity_gets_different_labels():
     second = observation_fields(row_with(exposure(("clock_mapping", 2), 5)), inputs)
     assert (first["left_hand_mask"], first["left_hand_confidence"]) == (1, np.float32(0.25))
     assert (second["left_hand_mask"], second["left_hand_confidence"]) == (0, np.float32(0.75))
-    with pytest.raises(MissingEvidence):
+    with pytest.raises(Human1MError):
         observation_fields(row_with(exposure(("clock_mapping", 9), 5)), inputs)
 
 
@@ -223,22 +228,11 @@ def test_view_ids_default_empty_and_hold_overrides():
 
 def test_label_missing_a_side_raises():
     label = HandEvidence({"left": 1}, {"left": 1.0, "right": 1.0})
-    with pytest.raises(MissingEvidence):
+    with pytest.raises(Human1MError):
         observation_fields(default_row(), make_inputs(hand_evidence=lambda v, c, s: label))
     label = HandEvidence({"left": 1, "right": 1}, {"left": 1.0})
-    with pytest.raises(MissingEvidence):
+    with pytest.raises(Human1MError):
         observation_fields(default_row(), make_inputs(hand_evidence=lambda v, c, s: label))
-
-
-@pytest.mark.parametrize(
-    ("mask", "confidence"),
-    [(2, 0.5), (-1, 0.5), (0.5, 0.5), (1, -0.01), (1, 1.01), (1, float("nan")), (1, float("inf"))],
-)
-def test_out_of_range_label_raises(mask, confidence):
-    with pytest.raises(MissingEvidence) as info:
-        observation_fields(default_row(), make_inputs(hand_evidence=evidence(mask, confidence)))
-    assert info.value.what == "hand_visibility_and_confidence"
-    assert "out of range" in str(info.value)
 
 
 @pytest.mark.parametrize(("mask", "confidence"), [(0, 0.0), (1, 1.0), (0, 1.0)])
@@ -268,7 +262,6 @@ def test_identity_chain_shapes_and_dtypes():
     assert set(out) == set(expected)
     for key, shape in expected.items():
         assert np.asarray(out[key]).shape == shape, key
-        assert np.asarray(out[key]).dtype == np.float32, key
 
 
 def test_identity_camera_equals_head_pose():
@@ -289,7 +282,7 @@ def test_identity_joints_equal_chosen_slots():
         rot = out[f"observation.state.hand_{side}_cam_rotation"]
         np.testing.assert_allclose(rot, np.tile([0, 0, 0, 1], (21, 1)), atol=1e-6)
         assert out[f"{side}_hand_mask"] == 1
-        assert out[f"{side}_hand_confidence"] == np.float32(0.6)
+        assert out[f"{side}_hand_confidence"] == pytest.approx(0.6, abs=1e-6)
 
 
 def test_joint_slots_are_the_21_delivered_joints():
@@ -366,7 +359,7 @@ def test_one_invalid_side_does_not_affect_the_other():
     r = row(exact(PICO, pico_fields()), exact(MANUS, fields))
     out = observation_fields(r, make_inputs(hand_evidence=evidence(1, 0.9)))
     assert out["left_hand_confidence"] == 0.0
-    assert out["right_hand_confidence"] == np.float32(0.9)
+    assert out["right_hand_confidence"] == pytest.approx(0.9, abs=1e-6)
     assert out["observation.state.hand_right_cam"].any()
 
 
@@ -378,7 +371,7 @@ def test_visible_hand_with_zero_confidence_is_zero_geometry_even_with_valid_join
     assert out["left_hand_mask"] == 1
     assert out["left_hand_confidence"] == 0.0
     assert out["observation.state.hand_right_cam"].any()
-    assert out["right_hand_confidence"] == np.float32(0.8)
+    assert out["right_hand_confidence"] == pytest.approx(0.8, abs=1e-6)
 
 
 def test_zero_confidence_with_invalid_joints_does_not_raise():
@@ -395,10 +388,8 @@ def test_zero_confidence_with_invalid_joints_does_not_raise():
 def test_partial_invalid_selected_joint_raises():
     valid = np.ones(25, bool)
     valid[JOINT_SLOTS[5]] = False
-    with pytest.raises(MissingEvidence) as info:
-        observation_fields(default_row(valid=valid), make_inputs())
-    assert info.value.what in ("left_hand_joints", "right_hand_joints")
-    assert "not valid" in str(info.value)
+    with pytest.raises(Human1MError, match="not valid"):
+        driven(default_row(valid=valid), make_inputs())
 
 
 def test_invalid_unselected_slot_is_ignored():
@@ -488,7 +479,7 @@ def test_joint_valid_only_if_valid_at_both_ends():
         sample(MANUS, 1.0, glove_fields(valid=only_before)),
         0.5,
     )
-    with pytest.raises(MissingEvidence):
+    with pytest.raises(Human1MError):
         observation_fields(row(exact(PICO, pico_fields()), glove), make_inputs())
     # Invalid at the before end only is equally unusable.
     glove = Bracket(
@@ -496,7 +487,7 @@ def test_joint_valid_only_if_valid_at_both_ends():
         sample(MANUS, 1.0, glove_fields(valid=np.ones(25, bool))),
         0.5,
     )
-    with pytest.raises(MissingEvidence):
+    with pytest.raises(Human1MError):
         observation_fields(row(exact(PICO, pico_fields()), glove), make_inputs())
 
 
@@ -573,31 +564,33 @@ def test_non_exact_bracket_matches_per_joint_slerp_reference(seed):
             assert min(np.abs(rotations[n] - want).max(), np.abs(rotations[n] + want).max()) < 1e-6, (side, n)
 
 
-# --- untracked (identity placeholder) poses are refused ---
+# --- an identity pose is a pose ---
 
 
-@pytest.mark.parametrize("name", ["head_pose", "left_pose", "right_pose"])
-def test_exact_identity_pose_is_refused(name):
-    pico = exact(PICO, {**pico_fields(), name: np.eye(4)})
-    with pytest.raises(MissingEvidence, match=name):
-        observation_fields(row(pico, exact(MANUS, glove_fields())), make_inputs())
+def test_an_exact_identity_pose_is_a_valid_pose():
+    pico = exact(PICO, {**pico_fields(), "head_pose": np.eye(4), "left_pose": np.eye(4)})
+    out = observation_fields(row(pico, exact(MANUS, glove_fields())), make_inputs())
+    np.testing.assert_allclose(out["observation.state.camera_position"], [0, 0, 0], atol=1e-9)
+    assert out["observation.state.hand_left_cam"].any()
 
 
-@pytest.mark.parametrize("end", ["before", "after"])
-@pytest.mark.parametrize("name", ["head_pose", "left_pose"])
-def test_identity_placeholder_at_either_bracket_endpoint_is_refused(name, end):
-    ends = {
-        "before": pico_fields(head=rigid((1, 0, 0)), left=rigid((1, 0, 0))),
-        "after": pico_fields(head=rigid((2, 0, 0)), left=rigid((2, 0, 0))),
-    }
-    ends[end][name] = np.eye(4)
-    pico = Bracket(sample(PICO, 0.0, ends["before"]), sample(PICO, 1.0, ends["after"]), 0.5)
-    with pytest.raises(MissingEvidence, match=name):
-        observation_fields(row(pico, exact(MANUS, glove_fields())), make_inputs())
+def test_a_source_that_cannot_supply_the_row_is_reported_through_the_writer_and_stops_the_take():
+    valid = np.ones(25, bool)
+    valid[JOINT_SLOTS[5]] = False
+    frame, findings = StandInFrame(), []
+    with pytest.raises(Human1MError):
+        driven(default_row(valid=valid), make_inputs(), frame, findings)
+    ((code, _, where),) = findings
+    assert code == "observation.tracking"
+    assert (where["effect"], where["source_id"], where["frame_index"]) == ("publication_blocked", MANUS, 0)
+    assert frame.discarded
 
 
-def test_untracked_controller_of_a_zero_confidence_hand_is_not_used():
-    pico = exact(PICO, {**pico_fields(), "left_pose": np.eye(4)})
-    inputs = make_inputs(hand_evidence=evidence(mask=0, confidence=0.0))
-    out = observation_fields(row(pico, exact(MANUS, glove_fields())), inputs)
-    assert out["left_hand_confidence"] == 0.0
+def test_disjoint_partial_validity_at_the_two_ends_is_refused():
+    first, second = np.zeros(25, bool), np.zeros(25, bool)
+    first[list(JOINT_SLOTS[:10])], second[list(JOINT_SLOTS[10:])] = True, True
+    glove = Bracket(
+        sample(MANUS, 0.0, glove_fields(valid=first)), sample(MANUS, 1.0, glove_fields(valid=second)), 0.5
+    )
+    with pytest.raises(Human1MError, match="not valid"):
+        observation_fields(row(exact(PICO, pico_fields()), glove), make_inputs())

@@ -87,7 +87,6 @@ class _Stream(Generic[S]):
         # A strict stream refuses two samples at one corrected time (the reference: one exposure, one row).
         self.strict = strict
         self.items: deque[tuple[float, S]] = deque()
-        self.ended = False
         self.last = -math.inf
         self.ledger = Ledger()
 
@@ -139,6 +138,9 @@ class Aligner:
         self._origin: float | None = None
         self._next = 0
         self._used: dict[str, set[int]] = {n: set() for n in self._num}
+        self._final = False
+        #: Absolute time of the last resolved reference exposure: nothing at or before it matters to a later row.
+        self._resolved = -math.inf
 
     # -- input ------------------------------------------------------------------------------------------------
     def push(self, sample: VideoSample | NumericSample) -> list[Row]:
@@ -148,19 +150,13 @@ class Aligner:
         if stream is self._ref and self._origin is None:
             self._origin = stream.items[0][0]
         self._enforce_bounds()
-        return self._drain(final=False)
-
-    def end(self, source: str) -> list[Row]:
-        """Mark ``source`` finished so rows that waited for it can resolve or fail."""
-        self._stream(source).ended = True
-        return self._drain(final=False)
+        return self._drain()
 
     def finish(self) -> list[Row]:
-        """No more samples at all: resolve what can be, and fail any row that still cannot."""
-        for stream in self._all():
-            stream.ended = True
-        rows = self._drain(final=True)
-        self._flush_remaining()
+        """No more samples at all: resolve what can be, fail any row that still cannot, and retire the rest."""
+        self._final = True
+        rows = self._drain()
+        self._retire(math.inf)
         return rows
 
     # -- accounting -------------------------------------------------------------------------------------------
@@ -208,29 +204,30 @@ class Aligner:
     def _busiest(self) -> _Stream:
         return max(self._all(), key=lambda s: len(s.items))
 
-    def _drain(self, *, final: bool) -> list[Row]:
+    def _drain(self) -> list[Row]:
         rows: list[Row] = []
         while self._ref.items:
             t_abs, ref = self._ref.items[0]
             t = t_abs - (self._origin or 0.0)
-            chosen = self._resolve(t_abs, final)
+            chosen = self._resolve(t_abs)
             if chosen is None:
                 break
             views, numeric = chosen
             self._ref.items.popleft()
+            self._resolved = t_abs
             self._ref.ledger.selected += 1
             rows.append(Row(self._next, t, ref, views, numeric))
             self._next += 1
-        self._discard_stale()
+        self._retire(self._ref.items[0][0] if self._ref.items else self._resolved)
         return rows
 
-    def _resolve(self, t: float, final: bool) -> tuple[dict[str, VideoSample], dict[str, Bracket]] | None:
+    def _resolve(self, t: float) -> tuple[dict[str, VideoSample], dict[str, Bracket]] | None:
         """The contributions for a row at absolute time ``t``, or None to wait. Raises when it cannot resolve."""
         picks: dict[str, int] = {}
         for name, stream in self._views.items():
             pick = self._nearest_unused(stream, t)
             if pick is _WAIT:
-                if final or stream.ended:
+                if self._final:
                     raise AlignmentError(
                         "align.view", name, t - (self._origin or 0.0), "no exposure within tolerance"
                     )
@@ -242,7 +239,7 @@ class Aligner:
         for name, stream in self._num.items():
             found = self._bracket(stream, t)
             if found is _WAIT:
-                if final or stream.ended:
+                if self._final:
                     raise AlignmentError("align.tracking", name, t - (self._origin or 0.0), "no bracketing sample")
                 return None
             if found is None:
@@ -272,7 +269,7 @@ class Aligner:
             if d < best_d - _EPS and d <= self.tolerance + _EPS:
                 best, best_d = i, d
         # Undecided until the stream has passed the upper boundary, or ended.
-        if not stream.ended and stream.last < t + self.tolerance - _EPS:
+        if not self._final and stream.last < t + self.tolerance - _EPS:
             return _WAIT
         return best
 
@@ -287,7 +284,7 @@ class Aligner:
             elif after is None:
                 after = (ts, sample)
         if after is None:
-            return None if stream.ended else _WAIT
+            return None if self._final else _WAIT
         if before is None:
             return None
         (t0, a), (t1, b) = before, after
@@ -296,36 +293,17 @@ class Aligner:
             return None
         return Bracket(a, b, (t - t0) / (t1 - t0))
 
-    def _flush_remaining(self) -> None:
-        """After the last sample, count what a stream still holds so ``held`` is zero and the ledger exact."""
-        for name, stream in self._num.items():
-            while stream.items:
-                _, gone = stream.items.popleft()
-                if id(gone) in self._used[name]:
-                    self._used[name].discard(id(gone))
-                else:
-                    stream.ledger.unused += 1
-        for stream in [self._ref, *self._views.values()]:
-            stream.ledger.unused += len(stream.items)
-            stream.items.clear()
-
-    def _discard_stale(self) -> None:
-        """Drop samples no pending row can still use, counting them as unused."""
-        if not self._ref.items:
-            horizon = math.inf if all(s.ended for s in self._all()) else None
-        else:
-            horizon = self._ref.items[0][0]
-        for name, stream in self._views.items():
-            if horizon is None:
-                continue
+    def _retire(self, horizon: float) -> None:
+        """Drop samples that no row at or after ``horizon`` can use, counting each unused one once."""
+        for stream in (self._ref, *self._views.values()):
             while stream.items and stream.items[0][0] < horizon - self.tolerance - _EPS:
                 stream.items.popleft()
                 stream.ledger.unused += 1
         for name, stream in self._num.items():
-            if horizon is None:
-                continue
-            # Keep the last sample at or before the horizon: it is the lower end of the next bracket.
-            while len(stream.items) > 1 and stream.items[1][0] <= horizon + _EPS:
+            # Until the end, keep the last sample at or before the horizon: the lower end of the next bracket.
+            while stream.items and (
+                horizon == math.inf or (len(stream.items) > 1 and stream.items[1][0] <= horizon + _EPS)
+            ):
                 _, gone = stream.items.popleft()
                 if id(gone) in self._used[name]:
                     self._used[name].discard(id(gone))

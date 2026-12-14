@@ -149,7 +149,7 @@ def test_row_waits_until_the_secondary_view_ends():
     aligner = with_view()
     aligner.push(vid(REF, 0.0))
     aligner.push(vid(SIDE, 0.0))
-    rows = aligner.end(SIDE)
+    rows = aligner.finish()
     assert [r.index for r in rows] == [0]
 
 
@@ -511,3 +511,21 @@ def test_random_cadences_keep_the_invariants(seed):
     ledgers = aligner.ledger()
     assert ledgers[REF].selected == len(rows)
     assert ledgers[SIDE].selected == len(rows)
+
+
+def test_a_long_healthy_stream_stays_within_the_default_bounds_and_reconciles():
+    """Exact tracker samples at every exposure, one reference camera: nothing old is held between rows."""
+    aligner = with_numeric()
+    rows = []
+    for k in range(600):
+        t = 10.0 + k / 30.0
+        rows += aligner.push(num(t))
+        rows += aligner.push(num(t + 0.001))
+        rows += aligner.push(vid(REF, t))
+        assert aligner.held() <= 4
+    rows += aligner.finish()
+    assert len(rows) == 600 and aligner.held() == 0
+    assert_ledgers_consistent(aligner)
+    ledger = aligner.ledger()
+    assert ledger[REF].selected == 600 and ledger[TRK].consumed == 1200
+    assert ledger[TRK].selected + ledger[TRK].unused == 1200

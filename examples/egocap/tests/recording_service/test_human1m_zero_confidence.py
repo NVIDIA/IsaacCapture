@@ -21,7 +21,7 @@ from test_human1m_recorder import (  # noqa: F401 - the fixture resets CountingE
     full_inputs,
 )
 
-from recording_service.human1m_fields import HandEvidence, Human1MInputs, MissingEvidence
+from recording_service.human1m_fields import HandEvidence, Human1MError, Human1MInputs
 from recording_service.human1m_recorder import SHARD_DIR, Human1MDataRecorder, Human1MFormat
 
 try:
@@ -75,9 +75,9 @@ def test_start_with_empty_inputs_raises_before_any_shard_or_encoder(tmp_path):
         make_encoder=CountingEncoder,
         begin_shard=lambda *args, **kwargs: begun.append(args),
     )
-    with pytest.raises(MissingEvidence) as caught:
+    with pytest.raises(Human1MError) as caught:
         recorder.start()
-    assert "head_camera_extrinsics" in caught.value.what
+    assert "head_camera_extrinsics" in str(caught.value)
     assert begun == [] and CountingEncoder.instances == []
     assert not (ctx.pending_dir / SHARD_DIR).exists()
     assert not (ctx.pending_dir / f"{SHARD_DIR}.partial").exists()
