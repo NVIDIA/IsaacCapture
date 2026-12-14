@@ -305,3 +305,60 @@ def edit_episode_table(path: Path, mutate: Callable[[Any], Any]) -> None:
 
     file = next(Path(path).glob("meta/episodes/chunk-*/file-*.parquet"))
     pq.write_table(mutate(pq.read_table(file)), file)
+
+
+# -- MP4 fixtures (PyAV) -------------------------------------------------------------------------------------
+TICKS_PER_S = 90000
+STEP = 3000  # 30 fps in ticks
+VIDEO_W, VIDEO_H = 64, 48
+
+
+def level(i: int) -> int:
+    """Red level that identifies picture ``i`` of a fixture (8 apart; survives lossy coding at CRF 10)."""
+    return 16 + 8 * i
+
+
+def encode_pts_mp4(path: Path, ticks: list[int], *, bframes: int = 2, gop: int = 8) -> None:
+    """H.264 MP4 whose picture ``i`` is solid ``(level(i), 255 - level(i), 100)`` with tick ``ticks[i]``
+    on a 1/90000 time base. ``bframes`` > 0 reorders pictures; ``ticks`` may be irregular and start anywhere."""
+    from fractions import Fraction
+
+    import av
+
+    base = Fraction(1, TICKS_PER_S)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with av.open(str(path), "w") as out:
+        stream = out.add_stream("libx264", rate=30)
+        stream.codec_context.width, stream.codec_context.height = VIDEO_W, VIDEO_H
+        stream.codec_context.pix_fmt = "yuv420p"
+        stream.codec_context.time_base = base
+        stream.codec_context.options = {"bf": str(bframes), "g": str(gop), "crf": "10"}
+        for i, tick in enumerate(ticks):
+            image = np.full((VIDEO_H, VIDEO_W, 3), (level(i), 255 - level(i), 100), np.uint8)
+            frame = av.VideoFrame.from_ndarray(image, format="rgb24")
+            frame.pts, frame.time_base = tick, base
+            for packet in stream.encode(frame):
+                out.mux(packet)
+        for packet in stream.encode():
+            out.mux(packet)
+
+
+def decode_sequentially(path: Path) -> tuple[np.ndarray, np.ndarray, float]:
+    """``(ticks, frames, seconds per tick)``: every picture of the file decoded once, in presentation order."""
+    import av
+
+    with av.open(str(path)) as container:
+        stream = container.streams.video[0]
+        decoded = sorted(
+            ((f.pts, f.to_ndarray(format="rgb24")) for f in container.decode(stream)), key=lambda x: x[0]
+        )
+        base = float(stream.time_base)
+    return np.array([t for t, _ in decoded], np.int64), np.stack([f for _, f in decoded]), base
+
+
+def keyframe_ticks(path: Path) -> list[int]:
+    import av
+
+    with av.open(str(path)) as container:
+        stream = container.streams.video[0]
+        return sorted(p.pts for p in container.demux(stream) if p.size and p.is_keyframe)
