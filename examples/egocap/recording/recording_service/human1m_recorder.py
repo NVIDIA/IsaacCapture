@@ -311,9 +311,12 @@ class Human1MDataRecorder:
         for name in self._views:
             if not self._episode.submit_video_file(self._video_id(name), self._frames[name]):
                 raise Human1MError(f"the writer refused the video of {name}: {self._refusals()}")
-        self._episode.end_episode()
+        episode_ended = self._episode.end_episode()
+        # end_shard() still runs when the episode was not accepted, so the writer closes and drains.
         published = self._shard.end_shard()
         blocking = [f for f in self.findings if f.effect == "publication_blocked"]
+        if not episode_ended and not blocking:
+            raise Human1MError("the writer did not accept the episode: " + self._refusals())
         if blocking or not published:
             raise Human1MError(
                 "the writer blocked publication: "
@@ -377,11 +380,13 @@ class Human1MDataRecorder:
         if self._shard is None:
             return True
         try:
-            self._shard.discard()
+            removed = self._shard.discard()
         except Exception:  # noqa: BLE001 - the caller keeps the take and may call again
             logger.exception("discarding the shard failed")
             return False
-        return True
+        if removed is False:
+            logger.error("the writer could not remove the shard's staging directory")
+        return removed is not False
 
 
 def _read_json(path: Path) -> dict[str, Any] | None:
