@@ -24,6 +24,8 @@ from vsupport import (
     only,
     open_world,
     pose,
+    put_videos,
+    write_rows,
 )
 
 BLOCKED = {"severity": "error", "effect": "publication_blocked"}
@@ -498,3 +500,60 @@ def clean_episode_with(world, cal):
     write_rows(episode)
     put_videos(episode)
     return episode
+
+
+def null_calibration(kind):
+    """A calibration whose view entries (all of them, or only the main camera's) and extrinsics are explicit
+    nulls."""
+    cal = support.calibration()
+    if kind == "mixed":
+        cal["views"][support.MAIN] = None
+    else:
+        cal["views"] = dict.fromkeys(cal["views"])
+    cal["extrinsics"] = dict.fromkeys(cal["extrinsics"])
+    return cal
+
+
+@pytest.mark.parametrize("kind", ["mixed", "all"])
+@pytest.mark.parametrize("level", LEVELS)
+def test_an_episode_whose_calibration_has_nulls_publishes_with_no_false_audit_finding(tmp_path, level, kind):
+    world = open_world(tmp_path, level)
+    episode = begin(world, cal=null_calibration(kind))
+    write_rows(episode)
+    put_videos(episode)
+    assert finish(world, episode) is not None
+    assert world.blocked() == []
+    assert {f.code for f in world.settle()} <= {"backfill.calibration", "backfill.extrinsics"}
+    for code in ("shard.schema", "episode.persisted_count", "episode.numeric_integrity", "audit.read_failed"):
+        assert only(world, code) == [], code
+
+
+@pytest.mark.parametrize("level", LEVELS)
+@covers("episode.numeric_integrity@episode_close/publication_blocked")
+def test_a_nonfinite_value_in_a_third_episode_is_reported_against_that_episode(tmp_path, level, monkeypatch):
+    alter_staged_rows(monkeypatch, nan_in_column("observation.state.camera_position", 2, 3), episode_index=2)
+    world = open_world(tmp_path, level)
+    episodes = [clean_episode(world, episode_id=f"ep-{k}") for k in (1,)]
+    episodes[0].end_episode()
+    for k in (2, 3):
+        episode = clean_episode(world, episode_id=f"ep-{k}")
+        if k == 2:
+            episode.end_episode()
+        episodes.append(episode)
+    finish(world, episodes[-1])
+    expect(
+        world,
+        "episode.numeric_integrity",
+        level,
+        phase="episode_close",
+        episode_index=2,
+        episode_id="ep-3",
+        frame_index=2,
+        field="observation.state.camera_position",
+        path=".rows/episode_002.parquet",
+        expected="finite",
+        **BLOCKED,
+    )
+    if level == "audit":
+        assert {f.episode_index for f in only(world, "episode.numeric_integrity")} == {2}
+    published_matches_level(world, level)

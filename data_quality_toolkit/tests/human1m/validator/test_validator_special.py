@@ -13,7 +13,7 @@ import time
 import pytest
 import support
 from data_quality_toolkit.human1m.types import ClockSegment, Interpolated, Measured, VideoTiming
-from data_quality_toolkit.human1m.writer import WriterError, media, tables
+from data_quality_toolkit.human1m.writer import UsageError, media, tables
 from data_quality_toolkit.human1m.writer.validator import closing
 from support import MAIN, WRIST_L, metadata, timestamps
 from vsupport import (
@@ -119,11 +119,10 @@ def test_malformed_timing_is_refused_at_every_level(tmp_path, level):
         {"left_hand": 0.5},
     ]
     for source in bad_sources:
-        with pytest.raises(WriterError):
-            episode.begin_frame(0, stamps[0], source_timing=source)
+        assert episode.begin_frame(0, stamps[0], source_timing=source) is None
     write_rows(episode)
     put_videos(episode, skip=(MAIN,))
-    path = episode.reserve_video_path(MAIN, (support.WIDTH, support.HEIGHT), "h264")
+    path = episode.reserve_video_path(MAIN)
     path.write_bytes(mp4_bytes(MAIN, CLEAN))
     for timing in (
         VideoTiming("bogus", []),
@@ -131,9 +130,8 @@ def test_malformed_timing_is_refused_at_every_level(tmp_path, level):
         VideoTiming("capture", [ClockSegment(0, CLEAN, 0.0, 0.0, rate=-1.0)]),
         "capture",
     ):
-        with pytest.raises(WriterError):
-            episode.submit_video_file(MAIN, CLEAN, timing=timing)
-    episode.submit_video_file(MAIN, CLEAN, timing=capture())  # nothing was consumed
+        assert episode.submit_video_file(MAIN, CLEAN, timing=timing) is False
+    assert episode.submit_video_file(MAIN, CLEAN, timing=capture()) is True  # nothing was consumed
     assert finish(world, episode) is not None
     codes = [(f.code, f.phase, f.effect) for f in world.settle()]
     assert codes.count(("timing.invalid", "observation", "input_rejected")) == 3
@@ -141,14 +139,14 @@ def test_malformed_timing_is_refused_at_every_level(tmp_path, level):
 
 
 @pytest.mark.parametrize("level", LEVELS)
-def test_timing_on_a_failed_video_is_refused(tmp_path, level):
+def test_timing_on_a_failed_video_is_a_usage_error(tmp_path, level):
     world = open_world(tmp_path, level)
     episode = begin(world)
-    episode.reserve_video_path(MAIN, (support.WIDTH, support.HEIGHT), "h264")
-    with pytest.raises(WriterError):
+    episode.reserve_video_path(MAIN)
+    with pytest.raises(UsageError):  # misuse of the arguments: raised, no finding, nothing consumed
         episode.submit_video_file(MAIN, failure_reason="encoder died", timing=capture())
-    assert [f.code for f in world.settle()] == ["timing.invalid"]
-    episode.submit_video_file(MAIN, failure_reason="encoder died")
+    assert world.settle() == []
+    assert episode.submit_video_file(MAIN, failure_reason="encoder died") is True
     assert world.blocked() == ["video.capture_failed"]
 
 
@@ -229,7 +227,7 @@ def test_a_discarded_shard_then_retry_of_the_same_destination_starts_fresh(tmp_p
     first = open_world(tmp_path, level, policy=policy)
     episode = begin(first)
     write_rows(episode, 12, fields=frozen)
-    episode.reserve_video_path(MAIN, (support.WIDTH, support.HEIGHT), "h264")  # a reserved, never written file
+    episode.reserve_video_path(MAIN)  # a reserved, never written file
     if level != "integrity":
         assert wait_for(lambda: {"tracking.freeze", "video.first_output_late"} <= {f.code for f in first.findings})
     first.shard.discard()
@@ -455,9 +453,9 @@ def test_discard_drains_the_helper_thread_findings(tmp_path, level):
     handler, started, finished = _slow_handler(0.3)
     world = open_world(tmp_path, level, handler=handler, policy={"first_output_deadline_s": 0.05, **FAST})
     episode = begin(world)
-    episode.reserve_video_path(MAIN, (support.WIDTH, support.HEIGHT), "h264")
+    episode.reserve_video_path(MAIN)
     if level == "integrity":
-        episode.reserve_video_path(WRIST_L, (support.WIDTH, support.HEIGHT), "h264")
+        episode.reserve_video_path(WRIST_L)
         world.shard.discard()
         assert started == [] and writer_threads() == []
         return
@@ -477,8 +475,7 @@ def test_handler_exceptions_never_change_a_decision(tmp_path, level):
     def scenario(world):
         episode = world.shard.begin_episode(metadata("ep-1", country=None), support.calibration())
         write_rows(episode, 3)
-        with pytest.raises(WriterError):  # a rejection still raises WriterError, not the handler's error
-            episode.begin_frame(9, 1.0)
+        assert episode.begin_frame(3, -1.0) is None  # a rejection still returns None, not the handler's error
         write_rows(episode, CLEAN - 3, first=3)
         put_videos(episode, skip=(WRIST_L,))  # one required source is never delivered: publication is blocked
         finish(world, episode)
@@ -501,7 +498,7 @@ def test_a_raising_handler_still_lets_a_good_shard_publish(tmp_path, level):
     )
     episode = world.shard.begin_episode(metadata("ep-1", country=None), support.calibration())
     write_rows(episode, fields=lambda i: pose(i, camera="const"))
-    path = episode.reserve_video_path(MAIN, (support.WIDTH, support.HEIGHT), "h264")
+    path = episode.reserve_video_path(MAIN)
     time.sleep(0.3)  # let the helper thread try to deliver
     path.write_bytes(mp4_bytes(MAIN, CLEAN))
     episode.submit_video_file(MAIN, CLEAN)

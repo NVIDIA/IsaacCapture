@@ -15,9 +15,7 @@ import numpy as np
 import pytest
 from data_quality_toolkit.human1m.writer import media, tables
 from support import (
-    HEIGHT,
     VIEW_IDS,
-    WIDTH,
     calibration,
     encode_episode_videos,
     encode_mp4,
@@ -53,7 +51,7 @@ def write_rows(episode, count, stamps=None, on_complete_last=None, retry_blocked
 
 def encode_static_videos(episode, count):
     for video_id in VIEW_IDS:
-        path = episode.reserve_video_path(video_id, (WIDTH, HEIGHT), "h264")
+        path = episode.reserve_video_path(video_id)
         encode_mp4(path, [pattern(video_id, 3)] * count)
         episode.submit_video_file(video_id, count)
 

@@ -11,7 +11,7 @@ import time
 
 import pytest
 from data_quality_toolkit.human1m.types import ShardConfig
-from data_quality_toolkit.human1m.writer import UsageError, WriterError, begin_shard
+from data_quality_toolkit.human1m.writer import UsageError, begin_shard
 from support import (
     MAIN,
     VIEWS,
@@ -198,7 +198,7 @@ def test_handler_does_not_change_the_output(tmp_path):
             assert (paths[key] / rel).read_bytes() == (paths["recorded"] / rel).read_bytes()
 
 
-def test_raising_handler_still_raises_writer_error_for_rejections(tmp_path):
+def test_raising_handler_still_returns_false_for_rejections(tmp_path):
     def raising(finding):
         raise ValueError("handler bug")
 
@@ -211,10 +211,10 @@ def test_raising_handler_still_raises_writer_error_for_rejections(tmp_path):
     world = make_world(tmp_path, handler=record_then_raise)
     episode = world.shard.begin_episode(metadata("ep-1"), calibration())
     frame = episode.begin_frame(0, 0.0)
-    with pytest.raises(WriterError):
-        frame.write("left_hand_mask", 2)
-    world.shard._await_deliveries()  # delivery is on the findings thread, shortly after the call raised
+    assert frame.write("left_hand_mask", 2) is False  # the handler's error never reaches the caller
+    world.shard._await_deliveries()  # delivery is on the findings thread, shortly after the call returned
     assert [f.code for f in seen] == ["observation.invalid"]
+    assert seen[0].effect == "input_rejected"
 
 
 # -- (9) usage errors -------------------------------------------------------------------------------------------
@@ -243,7 +243,7 @@ def test_calls_after_end_episode(tmp_path):
     with pytest.raises(UsageError):
         episode.write_subtask("a", start=0.0, end=1.0, source_id="s")
     with pytest.raises(UsageError):
-        episode.reserve_video_path(MAIN, (64, 48), "h264")
+        episode.reserve_video_path(MAIN)
     with pytest.raises(UsageError):
         episode.end_episode()
     world.shard.end_shard()
@@ -253,46 +253,48 @@ def test_calls_after_end_episode(tmp_path):
 def test_second_begin_episode_while_open(tmp_path):
     world = make_world(tmp_path)
     world.shard.begin_episode(metadata("ep-1"), calibration())
-    with pytest.raises(WriterError):
+    with pytest.raises(UsageError):
         world.shard.begin_episode(metadata("ep-2"), calibration())
-    assert world.rules() == ["episode.open"]
+    assert world.rules() == []  # misuse is not a finding
 
 
 def test_duplicate_episode_id(tmp_path):
     world = make_world(tmp_path)
     episode = finished_episode(world)
     episode.end_episode()
-    with pytest.raises(WriterError):
-        world.shard.begin_episode(metadata("ep-1"), calibration())
+    assert world.shard.begin_episode(metadata("ep-1"), calibration()) is None
     assert world.rules() == ["episode.duplicate"]
+    assert [f.effect for f in world.of(code="episode.duplicate")] == ["input_rejected"]
 
 
 def test_reserve_twice_and_unknown_view(tmp_path):
     world = make_world(tmp_path)
     episode = world.shard.begin_episode(metadata("ep-1"), calibration())
-    episode.reserve_video_path(MAIN, (64, 48), "h264")
-    with pytest.raises(WriterError):
-        episode.reserve_video_path(MAIN, (64, 48), "h264")
-    with pytest.raises(WriterError):
-        episode.reserve_video_path("observation.images.nope", (64, 48), "h264")
-    with pytest.raises(WriterError):
-        episode.reserve_video_path("observation.images.wrist_left", (64, 48), "av1")
-    assert world.rules() == ["video.reserved", "video.unknown", "video.codec"]
+    episode.reserve_video_path(MAIN)
+    with pytest.raises(UsageError):
+        episode.reserve_video_path(MAIN)
+    with pytest.raises(UsageError):
+        episode.reserve_video_path("observation.images.nope")
+    for bad in (None, 3, b"observation.images.main", ["observation.images.main"]):
+        with pytest.raises(UsageError):
+            episode.reserve_video_path(bad)
+    assert world.rules(None) == []
+    assert episode.reserve_video_path("observation.images.wrist_left").is_absolute()
 
 
 def test_submit_without_reservation_or_twice(tmp_path):
     world = make_world(tmp_path)
     episode = world.shard.begin_episode(metadata("ep-1"), calibration())
-    with pytest.raises(WriterError):
+    with pytest.raises(UsageError):
         episode.submit_video_file(MAIN, 3)
-    path = episode.reserve_video_path(MAIN, (64, 48), "h264")
-    with pytest.raises(WriterError):  # nothing encoded yet
-        episode.submit_video_file(MAIN, 3)
+    path = episode.reserve_video_path(MAIN)
+    assert episode.submit_video_file(MAIN, 3) is False  # nothing encoded yet
     path.write_bytes(b"x")
-    episode.submit_video_file(MAIN, 3)
-    with pytest.raises(WriterError):
+    assert episode.submit_video_file(MAIN, 3) is True  # the refusal consumed nothing: the reservation stands
+    with pytest.raises(UsageError):
         episode.submit_video_file(MAIN, 3)
-    assert world.rules() == ["video.unreserved", "video.missing", "video.submitted"]
+    assert world.rules() == ["video.missing"]
+    assert {f.effect for f in world.of(severity="error")} == {"input_rejected"}
 
 
 def test_existing_destination_and_staging_are_refused(tmp_path):
@@ -300,25 +302,28 @@ def test_existing_destination_and_staging_are_refused(tmp_path):
     config = ShardConfig("collection", 30, VIEWS)
     (tmp_path / "taken").mkdir()
     (tmp_path / "taken" / "keep.txt").write_text("mine")
-    with pytest.raises(WriterError):
+    with pytest.raises(UsageError):
         begin_shard(tmp_path / "taken", config, on_validation=findings.append)
     assert (tmp_path / "taken" / "keep.txt").read_text() == "mine"
     (tmp_path / "other.partial").mkdir()
-    with pytest.raises(WriterError):
+    with pytest.raises(UsageError):
         begin_shard(tmp_path / "other", config, on_validation=findings.append)
-    with pytest.raises(WriterError):
+    with pytest.raises(UsageError):
         begin_shard(tmp_path / "missing_parent" / "s", config, on_validation=findings.append)
-    assert [f.code for f in findings] == ["shard.destination", "shard.staging", "shard.destination"]
+    assert findings == []  # misuse is not a finding
     assert not (tmp_path / "other").exists()
+    assert begin_shard(tmp_path / "free", config, on_validation=findings.append) is not None
 
 
 def test_end_shard_with_open_episode_and_twice(tmp_path):
     world = make_world(tmp_path)
     episode = finished_episode(world)
-    with pytest.raises(WriterError):
-        world.shard.end_shard()
+    with pytest.raises(UsageError):
+        world.shard.end_shard()  # nothing closed, so it can be retried
+    assert world.rules() == []
+    assert world.published is None
     episode.end_episode()
-    world.shard.end_shard()
+    assert world.shard.end_shard() is True
     assert world.published is not None
     with pytest.raises(UsageError):
         world.shard.end_shard()

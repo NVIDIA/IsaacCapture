@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from data_quality_toolkit.human1m.writer import WriterError, media
+from data_quality_toolkit.human1m.writer import media
 from support import (
     FPS,
     HEIGHT,
@@ -47,7 +47,7 @@ def add_videos(episode, *, per_view=None):
     """Encode and submit every view; ``per_view[video_id]`` holds encode_mp4 keyword overrides."""
     for video_id in VIEW_IDS:
         kwargs = (per_view or {}).get(video_id, {})
-        path = episode.reserve_video_path(video_id, (WIDTH, HEIGHT), kwargs.get("declared_codec", "h264"))
+        path = episode.reserve_video_path(video_id)
         encode_mp4(
             path,
             [pattern(video_id, i) for i in range(N)],
@@ -125,7 +125,7 @@ def test_incomplete_packet_times_block_publication(tmp_path, monkeypatch, damage
 
 
 # -- per-view consistency across episodes ----------------------------------------------------------------------
-def test_later_episode_with_a_different_codec_is_inconsistent(tmp_path):
+def test_later_episode_with_a_different_codec_is_blocked(tmp_path):
     world = make_world(tmp_path)
     first = world.shard.begin_episode(metadata("ep-1"), calibration())
     write_rows(first)
@@ -133,10 +133,10 @@ def test_later_episode_with_a_different_codec_is_inconsistent(tmp_path):
     first.end_episode()
     second = world.shard.begin_episode(metadata("ep-2"), calibration())
     write_rows(second)
-    add_videos(second, per_view={MAIN: {"codec": "libx265", "declared_codec": "h265"}})
+    add_videos(second, per_view={MAIN: {"codec": "libx265"}})
     published = close(world, second)
     assert published is None
-    (finding,) = world.of(code="video.inconsistent")
+    (finding,) = world.of(code="video.codec")
     assert (finding.video_id, finding.severity, finding.effect, finding.phase) == (
         MAIN,
         "error",
@@ -144,8 +144,10 @@ def test_later_episode_with_a_different_codec_is_inconsistent(tmp_path):
         "video",
     )
     assert (finding.episode_index, finding.episode_id) == (1, "ep-2")
+    assert (finding.observed, finding.expected) == ("h265", "h264")
     assert not world.destination.exists() and world.destination.with_name("shard.partial").is_dir()
-    assert not any(f.code == "video.codec" for f in world.settle())  # each file matches its own declaration
+    assert not any(f.code in ("video.inconsistent", "video.resolution") for f in world.settle())
+    assert world.shard.geometry[MAIN][2] == "h264"  # the first file keeps the camera's codec
 
 
 def test_matching_episodes_are_consistent(tmp_path):
@@ -158,7 +160,7 @@ def test_matching_episodes_are_consistent(tmp_path):
         episodes.append(episode)
         episode.end_episode()
     world.shard.end_shard()
-    assert world.of(code="video.inconsistent") == [] and world.published is not None
+    assert world.of(code="video.codec") == [] and world.published is not None
 
 
 def test_unrecognized_codec_blocks_publication(tmp_path, monkeypatch):
@@ -176,17 +178,18 @@ def parked_handler():
     entered, gate = threading.Event(), threading.Event()
 
     def handler(finding):
-        if finding.code == "video.unknown" and not gate.is_set():
+        if finding.code == "frame.timestamp" and not gate.is_set():
+            handler.seen.append(finding)
             entered.set()
             assert gate.wait(30)
 
+    handler.seen = []
     return handler, entered, gate
 
 
 def refuse_a_call_parked_in_handler(episode, entered):
-    """The refusal raises at once; its finding then reaches the handler on the findings thread and parks there."""
-    with pytest.raises(Exception, match="not a declared view"):
-        episode.reserve_video_path("observation.images.nope", (WIDTH, HEIGHT), "h264")
+    """The refusal returns ``None`` at once; its finding reaches the handler on the findings thread and parks."""
+    assert episode.begin_frame(N, -1.0) is None
     assert entered.wait(30)
 
 
@@ -198,6 +201,7 @@ def test_close_waits_for_a_queued_handler_call(tmp_path, closer):
     write_rows(episode)
     add_videos(episode)
     refuse_a_call_parked_in_handler(episode, entered)
+    assert [(f.effect, "nonnegative" in f.message) for f in handler.seen] == [("input_rejected", True)]
     episode.end_episode() if closer == "end_shard" else None
     finished = threading.Event()
     errors = []
@@ -254,37 +258,34 @@ def test_caller_can_reuse_calibration_after_begin_episode(tmp_path):
 # -- the shard configuration is copied at begin_shard ------------------------------------------------------------
 def declarations(mapping_form: bool):
     """A fresh config with subtask and calibration declarations, in the mapping or the ShardConfig form."""
-    from data_quality_toolkit.human1m.types import ShardConfig, ViewGeometry
+    from data_quality_toolkit.human1m.types import ShardConfig
 
     extras = {
         "subtask_columns": {"note": {"type": "string"}},
         "calibration_features": {"camera_intrinsics/main": {"shape": [4], "dtype": "float64"}},
     }
     if mapping_form:
-        views = {v: {"width": WIDTH, "height": HEIGHT} for v in VIEW_IDS}
+        views = list(VIEW_IDS)
         return {"layout": "collection", "fps": FPS, "views": views, **extras}, views
-    views = {v: ViewGeometry(WIDTH, HEIGHT) for v in VIEW_IDS}
+    views = list(VIEW_IDS)
     return ShardConfig("collection", FPS, views, **extras), views
 
 
 @pytest.mark.parametrize("mapping_form", [True, False], ids=["mapping", "ShardConfig"])
 def test_caller_can_mutate_the_config_after_begin_shard(tmp_path, mapping_form):
-    from data_quality_toolkit.human1m.types import ViewGeometry
     from data_quality_toolkit.human1m.writer import begin_shard
 
     def run(name, mutate):
         config, views = declarations(mapping_form)
         shard = begin_shard(tmp_path / name, config)
         if mutate:
+            views.append("observation.images.extra")
+            views.remove(WRIST_L)
             if mapping_form:
-                views[MAIN]["width"] = 999
-                views["observation.images.extra"] = {"width": 8, "height": 8}
                 config["subtask_columns"]["note"]["type"] = "int64"
                 config["calibration_features"]["camera_intrinsics/main"]["shape"] = [9]
                 config["calibration_features"].clear()
             else:
-                views[MAIN] = ViewGeometry(1, 1)
-                views.pop(WRIST_L)
                 config.subtask_columns["note"]["type"] = "int64"
                 config.calibration_features["camera_intrinsics/main"]["shape"] = [9]
                 config.calibration_features.clear()
@@ -320,8 +321,7 @@ def test_timestamp_not_strictly_increasing_at_float32_is_refused(tmp_path, stamp
     world = make_world(tmp_path)
     episode = world.shard.begin_episode(metadata("ep-1"), calibration())
     write_frame_at(episode, 0, 1.0)
-    with pytest.raises(WriterError):
-        episode.begin_frame(1, stamp)
+    assert episode.begin_frame(1, stamp) is None
     (finding,) = world.settle()
     assert (finding.code, finding.severity, finding.effect, finding.phase) == (
         "frame.timestamp",
@@ -332,7 +332,7 @@ def test_timestamp_not_strictly_increasing_at_float32_is_refused(tmp_path, stamp
     assert (finding.episode_index, finding.frame_index) == (0, 1)
     write_frame_at(episode, 1, 1.001)  # nothing was consumed: the same index continues
     for video_id in VIEW_IDS:
-        path = episode.reserve_video_path(video_id, (WIDTH, HEIGHT), "h264")
+        path = episode.reserve_video_path(video_id)
         encode_mp4(path, [pattern(video_id, i) for i in range(2)])
         episode.submit_video_file(video_id, 2)
     published = close(world, episode)
@@ -345,8 +345,7 @@ def test_timestamp_not_strictly_increasing_at_float32_is_refused(tmp_path, stamp
 def test_overflowing_first_timestamp_is_refused(tmp_path):
     world = make_world(tmp_path)
     episode = world.shard.begin_episode(metadata("ep-1"), calibration())
-    with pytest.raises(WriterError):
-        episode.begin_frame(0, 1e39)
+    assert episode.begin_frame(0, 1e39) is None
     assert [(f.code, f.effect, f.frame_index) for f in world.settle()] == [
         ("frame.timestamp", "input_rejected", 0)
     ]

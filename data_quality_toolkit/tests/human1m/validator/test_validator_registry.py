@@ -224,8 +224,8 @@ def test_checks_md_ends_with_a_policy_table_naming_every_threshold():
 
 
 # -- the plan's table ---------------------------------------------------------------------------------------
-def test_inventory_has_28_rows_and_every_code_is_in_the_plan():
-    assert [row[0] for row in INVENTORY] == list(range(1, 29))
+def test_inventory_has_25_rows_and_every_code_is_in_the_plan():
+    assert [row[0] for row in INVENTORY] == list(range(1, 26))
     codes = {code for *_, row_codes in INVENTORY for code in row_codes}
     assert codes == set(PLAN_LEVELS)
 
@@ -237,7 +237,7 @@ def test_each_inventory_code_has_the_planned_level(code):
 
 
 def test_every_other_writer_rule_is_integrity_except_the_readback_failure():
-    """``audit.read_failed`` is the one code outside the plan's 28 rows: the audit's own failure to read."""
+    """``audit.read_failed`` is the one code outside the plan's 25 rows: the audit's own failure to read."""
     others = {c: r.level for c, r in RULES.items() if c not in PLAN_LEVELS}
     assert others.pop("audit.read_failed") == "audit"
     assert others and set(others.values()) == {"integrity"}
@@ -245,7 +245,7 @@ def test_every_other_writer_rule_is_integrity_except_the_readback_failure():
 
 def test_planned_level_counts():
     counts = {level: sum(1 for v in PLAN_LEVELS.values() if v == level) for level in LEVELS}
-    assert counts == {"integrity": 17, "capture": 18, "audit": 3}
+    assert counts == {"integrity": 13, "capture": 18, "audit": 3}
 
 
 def test_renamed_codes_exist_and_old_ones_are_gone():
@@ -253,7 +253,21 @@ def test_renamed_codes_exist_and_old_ones_are_gone():
         assert old not in RULES
     found, _ = emitted_codes()
     assert not {"storage.write", "episode.empty", "frame.timestamp.precision"} & set(found)
-    # video.frame_count survives only as the invalid-argument check; video.missing only for an absent file
-    assert RULES["video.frame_count"].outcomes == (("video", "input_rejected"),)
+    assert RULES["video.missing"].outcomes == (("video", "input_rejected"), ("video", "publication_blocked"))
     assert RULES["video.frame_count_mismatch"].version == 2
     assert {"video.frame_parity", "episode.required_source", "episode.timestamp_integrity"} <= set(RULES)
+
+
+REMOVED_MISUSE_CODES = (
+    "shard.destination shard.staging episode.open shard.episode_open frame.open video.reserved "
+    "video.unreserved video.submitted observation.duplicate config.invalid config.layout config.fps "
+    "config.views config.calibration_features config.subtask_columns config.capture_policy config.vendor_id "
+    "frame.index video.unknown video.path video.frame_count video.failure_reason video.inconsistent"
+).split()
+
+
+@pytest.mark.parametrize("code", REMOVED_MISUSE_CODES)
+def test_misuse_and_argument_errors_have_no_rule(code):
+    """Misuse and malformed arguments raise ``UsageError``; they are never findings, so no rule exists."""
+    assert code not in RULES
+    assert code not in emitted_codes()[0]
