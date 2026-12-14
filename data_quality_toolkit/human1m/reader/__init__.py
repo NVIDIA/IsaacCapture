@@ -12,6 +12,7 @@ from .discover import discover_episodes, discover_shards
 from .episode import Episode, VideoRef
 from .errors import (
     AmbiguousIdentityError,
+    MediaError,
     ReaderError,
     ShardFormatError,
     StaleReferenceError,
@@ -24,6 +25,7 @@ __all__ = [
     "Episode",
     "EpisodeRef",
     "Field",
+    "MediaError",
     "ReaderError",
     "Shard",
     "ShardFormatError",

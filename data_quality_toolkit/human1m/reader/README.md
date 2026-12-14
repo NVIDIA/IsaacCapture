@@ -41,6 +41,7 @@ with reader.open_shard(shard_path) as shard:  # or: for path in reader.discover_
   as a masked array whose mask is true everywhere, and `field.nullable` is true. A stored zero, such as a
   zero-confidence hand sentinel, is data and is not masked. A null in a field that is not declared nullable raises
   `ShardFormatError`.
+- **Revision scope.** A reference's `revision` covers `info.json` and the size and modification time of the metadata tables, dictionaries, data files and video files (stat only; no content is hashed or opened), so it detects a changed or replaced shard, not a same-size edit with an unchanged time.
 - **Videos.** `episode.videos` maps each full feature key to an immutable `VideoRef` (`name`, `filename`, `start_s`,
   `end_s`, `frame_count`, `width`, `height`, `fps`, `codec`). Frame k of every view is the k-th presented image of
   that view's own `[start_s, end_s)` segment; nothing is inferred from frame rate and no frame is decoded.
@@ -48,6 +49,10 @@ with reader.open_shard(shard_path) as shard:  # or: for path in reader.discover_
   `episode.metadata`, `calibration`, `annotations` and `capabilities` expose per-episode values. Null calibration
   stays `None`.
 
+Pictures and presentation times need the optional PyAV module (`pip install av`, the `human1m-video` extra); it is imported only when `video.read_frame(frame)`, `video.read(first_frame, num_frames)`, `video.scan(first_frame, num_frames, batch_size=32)` or `video.timestamps()` is called. Frame k is the k-th picture, in presentation order, of that view's own `[start_s, end_s)` segment; timestamps are the container's presentation times in seconds on the MP4's own timeline (`float64`), read from packet timing without decoding. Reads outside the segment raise `ValueError`, and a missing or damaged file, an ambiguous presentation time or a picture count that differs from the episode's frame count raises `MediaError`.
+
+`reader.discover_episodes(delivery)` returns every episode reference of a delivery and raises `AmbiguousIdentityError` when two shards hold the same episode ID.
+
 Errors name the shard, episode and range: `UnsupportedVersionError` (unknown codebase, format or extension
-version), `ShardFormatError` (missing, unreadable or inconsistent files), `AmbiguousIdentityError` (duplicate
+version), `ShardFormatError` (missing, unreadable or inconsistent files, including rows that do not belong to the episode), `MediaError` (video file or decoder problems), `AmbiguousIdentityError` (duplicate
 episode index or ID) and `StaleReferenceError`, all subclasses of `ReaderError`.
