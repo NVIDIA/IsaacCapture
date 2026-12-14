@@ -615,6 +615,9 @@ image, so a stream has no intrinsics and no pose, and its <code class="docutils 
 <li><p><strong>Colour.</strong> A <code class="docutils literal notranslate"><span class="pre">yuyv</span></code> stream’s <code class="docutils literal notranslate"><span class="pre">color_range</span></code> and <code class="docutils literal notranslate"><span class="pre">color_matrix</span></code> are what the driver
 says of the camera’s colour space. A camera’s compressed formats, such as MJPEG, are not
 read: a camera plugin publishes pixels and does not decode.</p></li>
+<li><p><strong>Controls.</strong> The plugin sets the format, the size and the rate, and no control.
+Exposure, gain, or a depth camera’s projector stay as they were last set, for example
+with <code class="docutils literal notranslate"><span class="pre">v4l2-ctl</span> <span class="pre">--set-ctrl</span></code>.</p></li>
 </ul>
 </section>
 <section id="stereo-cameras">
@@ -685,7 +688,9 @@ missing, one another program streams from, or one without the format, size or ra
 the camera asked for. The plugin serves its other cameras and looks again every two
 seconds.</p></li>
 <li><p class="sd-card-text">A camera that is unplugged, or that delivers no frame for two seconds, is opened again
-when it is back. Readers stay connected and see <code class="docutils literal notranslate"><span class="pre">generation</span></code> go up.</p></li>
+when it is back. Readers stay connected and see <code class="docutils literal notranslate"><span class="pre">generation</span></code> go up. A camera that
+waits for an outside trigger is therefore opened again whenever the trigger is idle
+for that long.</p></li>
 </ul>
 </div>
 </details></section>
@@ -833,7 +838,7 @@ plugin’s rules in <a class="reference external" href="https://github.com/NVIDI
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 11, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 14, 2026.
       <br/>
     
   </p>
