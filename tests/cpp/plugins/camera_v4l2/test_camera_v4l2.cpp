@@ -7,6 +7,7 @@
 #include <camera_v4l2/v4l2_backend.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
+#include <linux/videodev2.h>
 
 #include <csignal>
 #include <cstddef>
@@ -118,6 +119,51 @@ TEST_CASE("an image of pixel pairs is split into its left and right image", "[un
     REQUIRE_THROWS_AS(split_pixel_pairs(pairs, STRIDE, WIDTH, HEIGHT, left, small), std::invalid_argument);
 }
 
+TEST_CASE("a driver's colour fields say how a yuyv image's values are read", "[unit][camera_v4l2]")
+{
+    using plugins::camera_v4l2::color_matrix_of;
+    using plugins::camera_v4l2::color_range_of;
+
+    // A driver that names no colour space says nothing, whatever its other fields hold.
+    v4l2_pix_format format{};
+    format.priv = V4L2_PIX_FMT_PRIV_MAGIC;
+    format.ycbcr_enc = V4L2_YCBCR_ENC_709;
+    format.quantization = V4L2_QUANTIZATION_FULL_RANGE;
+    REQUIRE(color_matrix_of(format) == ColorMatrix::UNKNOWN);
+    REQUIRE(color_range_of(format) == ColorRange::UNKNOWN);
+
+    // A colour space alone stands for its defaults: sRGB, which a webcam names, is BT.601 in
+    // the limited range, and Rec. 709 is BT.709.
+    format = {};
+    format.priv = V4L2_PIX_FMT_PRIV_MAGIC;
+    format.colorspace = V4L2_COLORSPACE_SRGB;
+    REQUIRE(color_matrix_of(format) == ColorMatrix::BT601);
+    REQUIRE(color_range_of(format) == ColorRange::LIMITED);
+    format.colorspace = V4L2_COLORSPACE_REC709;
+    REQUIRE(color_matrix_of(format) == ColorMatrix::BT709);
+
+    // What the driver names outright takes the default's place, each field by itself.
+    format.colorspace = V4L2_COLORSPACE_SRGB;
+    format.ycbcr_enc = V4L2_YCBCR_ENC_709;
+    format.quantization = V4L2_QUANTIZATION_FULL_RANGE;
+    REQUIRE(color_matrix_of(format) == ColorMatrix::BT709);
+    REQUIRE(color_range_of(format) == ColorRange::FULL);
+
+    // An encoding the library has no name for leaves the matrix unknown and the range known.
+    format.ycbcr_enc = V4L2_YCBCR_ENC_SMPTE240M;
+    format.quantization = V4L2_QUANTIZATION_LIM_RANGE;
+    REQUIRE(color_matrix_of(format) == ColorMatrix::UNKNOWN);
+    REQUIRE(color_range_of(format) == ColorRange::LIMITED);
+
+    // A driver whose answer does not carry the extended fields: what is in their place is
+    // not read, and the colour space's defaults stand.
+    format.priv = 0;
+    format.ycbcr_enc = V4L2_YCBCR_ENC_BT2020;
+    format.quantization = V4L2_QUANTIZATION_FULL_RANGE;
+    REQUIRE(color_matrix_of(format) == ColorMatrix::BT601);
+    REQUIRE(color_range_of(format) == ColorRange::LIMITED);
+}
+
 TEST_CASE("a grey V4L2 camera is read from another process", "[device][camera_v4l2]")
 {
     const std::optional<CameraConfig> camera = camera_with("grey");
@@ -161,8 +207,6 @@ TEST_CASE("a colour V4L2 camera is read as yuyv from another process", "[device]
     REQUIRE(stream.plane_count == 1);
     REQUIRE(stream.planes[0].stride_bytes == stream.width * 2);
     REQUIRE(stream.slot_bytes == std::uint64_t{ stream.width } * 2 * stream.height);
-    // A driver that names a colour space says both how the values are to be read, or neither.
-    REQUIRE((stream.color_range == ColorRange::UNKNOWN) == (stream.color_matrix == ColorMatrix::UNKNOWN));
     require_frames_of_a_camera(*reader);
     REQUIRE(plugin.stop(SIGTERM) == 0);
 }

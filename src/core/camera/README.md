@@ -378,7 +378,9 @@ with CameraReader.open("head") as reader:
 - `bgra8` and `rgba8` images are `(height, width, 4)`, `gray8` is `(height, width)`; `nv12`
   has two planes, `plane(0)` and `plane(1)`; `yuyv` is `(height, width, 2)`, a pixel's luma
   and the chroma value it shares with its neighbour, U in an even column and V in an odd
-  one. `data` is the flat bytes of the whole slot.
+  one. An image of odd width ends in half a pair: the array stops at the last pixel, and
+  that pixel's V is the fourth byte of its pair, in `data`. `data` is the flat bytes of the
+  whole slot.
 - A stream's `intrinsics` and `pose`, and the group's `imu`, are `None` when the camera does
   not say, and its `shutter`, `capture_moment`, `color_range` and `color_matrix` are then
   the string `'unknown'`.

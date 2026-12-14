@@ -9,6 +9,8 @@
 #include <cstdint>
 #include <span>
 
+struct v4l2_pix_format; // <linux/videodev2.h>
+
 namespace plugins::camera_v4l2
 {
 
@@ -37,5 +39,14 @@ void split_pixel_pairs(std::span<const std::byte> pairs,
                        std::uint32_t height,
                        std::span<std::byte> left,
                        std::span<std::byte> right);
+
+/**
+ * @brief What a driver's format says of a luma and chroma image's values: the matrix that
+ * takes them to RGB, and their range. A field the driver leaves at its default, or does not
+ * carry, is the colour space's default as V4L2 defines it; a driver that names no colour
+ * space says nothing, and both are unknown.
+ */
+core::camera::ColorMatrix color_matrix_of(const v4l2_pix_format& format);
+core::camera::ColorRange color_range_of(const v4l2_pix_format& format);
 
 } // namespace plugins::camera_v4l2

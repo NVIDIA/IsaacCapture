@@ -96,46 +96,6 @@ constexpr std::size_t row_bytes_of(Content content, std::uint32_t width)
     return std::size_t{ width } * (content == Content::GREY ? 1 : 2);
 }
 
-// What the driver says of a luma and chroma image's values. A driver that leaves a field to
-// the colour space's default is taken at the default, as V4L2 defines it; one that names no
-// colour space says nothing.
-core::camera::ColorMatrix color_matrix_of(const v4l2_pix_format& format)
-{
-    if (format.colorspace == V4L2_COLORSPACE_DEFAULT)
-    {
-        return core::camera::ColorMatrix::UNKNOWN;
-    }
-    const std::uint32_t encoding = format.ycbcr_enc == V4L2_YCBCR_ENC_DEFAULT ?
-                                       static_cast<std::uint32_t>(V4L2_MAP_YCBCR_ENC_DEFAULT(format.colorspace)) :
-                                       format.ycbcr_enc;
-    switch (encoding)
-    {
-    case V4L2_YCBCR_ENC_601:
-    case V4L2_YCBCR_ENC_XV601:
-        return core::camera::ColorMatrix::BT601;
-    case V4L2_YCBCR_ENC_709:
-    case V4L2_YCBCR_ENC_XV709:
-        return core::camera::ColorMatrix::BT709;
-    case V4L2_YCBCR_ENC_BT2020:
-        return core::camera::ColorMatrix::BT2020;
-    default:
-        return core::camera::ColorMatrix::UNKNOWN;
-    }
-}
-
-core::camera::ColorRange color_range_of(const v4l2_pix_format& format)
-{
-    if (format.colorspace == V4L2_COLORSPACE_DEFAULT)
-    {
-        return core::camera::ColorRange::UNKNOWN;
-    }
-    const std::uint32_t range =
-        format.quantization == V4L2_QUANTIZATION_DEFAULT ?
-            static_cast<std::uint32_t>(V4L2_MAP_QUANTIZATION_DEFAULT(false, format.colorspace, format.ycbcr_enc)) :
-            format.quantization;
-    return range == V4L2_QUANTIZATION_FULL_RANGE ? core::camera::ColorRange::FULL : core::camera::ColorRange::LIMITED;
-}
-
 // A camera that is not there to be opened, with the reason: the plugin leaves it out and
 // looks for it again.
 class CameraNotThere : public std::runtime_error
@@ -818,8 +778,9 @@ std::vector<CameraConfig> discover()
                         { return std::find(offered.begin(), offered.end(), format.fourcc) != offered.end(); });
         if (readable)
         {
-            found.push_back(
-                { std::string(BACKEND_NAME) + "-" + name, BACKEND_NAME, { { "device", lasting_path_of(path) } } });
+            found.push_back({ .id = std::string(BACKEND_NAME) + "-" + name,
+                              .backend = BACKEND_NAME,
+                              .options = { { "device", lasting_path_of(path) } } });
         }
     }
     return found;
@@ -832,6 +793,49 @@ Backend v4l2_backend()
     const auto chosen = std::make_shared<ChosenDevices>();
     return { BACKEND_NAME, "cameras with a Linux video capture driver (V4L2), such as USB cameras",
              [chosen](std::span<const CameraConfig> cameras) { return open(cameras, *chosen); }, discover };
+}
+
+// The encoding and the quantization are extended fields of the format: a driver's answer
+// carries them only when its `priv` says so. Without them they are the colour space's
+// defaults, as they are for a driver that leaves a field at its default.
+core::camera::ColorMatrix color_matrix_of(const v4l2_pix_format& format)
+{
+    if (format.colorspace == V4L2_COLORSPACE_DEFAULT)
+    {
+        return core::camera::ColorMatrix::UNKNOWN;
+    }
+    const bool extended = format.priv == V4L2_PIX_FMT_PRIV_MAGIC;
+    const std::uint32_t encoding = extended && format.ycbcr_enc != V4L2_YCBCR_ENC_DEFAULT ?
+                                       format.ycbcr_enc :
+                                       static_cast<std::uint32_t>(V4L2_MAP_YCBCR_ENC_DEFAULT(format.colorspace));
+    switch (encoding)
+    {
+    case V4L2_YCBCR_ENC_601:
+    case V4L2_YCBCR_ENC_XV601:
+        return core::camera::ColorMatrix::BT601;
+    case V4L2_YCBCR_ENC_709:
+    case V4L2_YCBCR_ENC_XV709:
+        return core::camera::ColorMatrix::BT709;
+    case V4L2_YCBCR_ENC_BT2020:
+        return core::camera::ColorMatrix::BT2020;
+    default:
+        return core::camera::ColorMatrix::UNKNOWN;
+    }
+}
+
+core::camera::ColorRange color_range_of(const v4l2_pix_format& format)
+{
+    if (format.colorspace == V4L2_COLORSPACE_DEFAULT)
+    {
+        return core::camera::ColorRange::UNKNOWN;
+    }
+    const bool extended = format.priv == V4L2_PIX_FMT_PRIV_MAGIC;
+    const std::uint32_t range =
+        extended && format.quantization != V4L2_QUANTIZATION_DEFAULT ?
+            format.quantization :
+            static_cast<std::uint32_t>(V4L2_MAP_QUANTIZATION_DEFAULT(
+                false, format.colorspace, extended ? format.ycbcr_enc : std::uint32_t{ V4L2_YCBCR_ENC_DEFAULT }));
+    return range == V4L2_QUANTIZATION_FULL_RANGE ? core::camera::ColorRange::FULL : core::camera::ColorRange::LIMITED;
 }
 
 void split_pixel_pairs(std::span<const std::byte> pairs,

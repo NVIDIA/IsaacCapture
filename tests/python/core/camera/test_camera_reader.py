@@ -232,6 +232,29 @@ def test_a_yuyv_image_is_an_array_of_luma_and_chroma_pairs(
         assert_synthetic(yuyv, 0)
 
 
+def test_a_yuyv_image_of_odd_width_is_as_wide_as_the_image(
+    short_directory, start_plugin
+):
+    endpoint = str(short_directory / "yuyv.sock")
+    start_plugin(
+        f"--endpoint={endpoint}",
+        "--camera=usb:width=63,height=48,streams=1,format=yuyv,fps=120",
+    )
+    assert wait_until(lambda: published(endpoint=endpoint)), (
+        "the camera plugin did not start serving"
+    )
+    with (
+        CameraReader.open("usb", endpoint=endpoint) as reader,
+        reader.next(2.0) as frames,
+    ):
+        # A row is 32 pairs, and the last one is half a pixel's: the array leaves it out,
+        # and the flat bytes have it.
+        assert reader.group.streams[0].strides == [128]
+        yuyv = frames.image(0)
+        assert yuyv.array().shape == (48, 63, 2)
+        assert yuyv.data.shape == (64 * 48 * 2,)
+
+
 def test_an_image_is_asked_for_in_the_memory_it_is_in(plugin):
     endpoint, _ = plugin
     with CameraReader.open("head", endpoint=endpoint) as reader:

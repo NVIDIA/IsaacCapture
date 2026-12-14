@@ -111,6 +111,9 @@ copy is also what takes the two images apart.
   image, so a stream has no intrinsics and no pose, and its `shutter` is unknown.
 - **Colour.** A `yuyv` stream's `color_range` and `color_matrix` are what the driver says of
   the camera's colour space, and unknown when it names none.
+- **Controls stay as the device has them.** The plugin sets the format, the size and the
+  rate, and no control: exposure, gain, or a depth camera's projector are as they were last
+  set, for example with `v4l2-ctl --set-ctrl` before the plugin starts or while it runs.
 - **A frame the driver flags.** A frame the driver marks as possibly damaged is published
   with `IMAGE_FLAG_SDK_WARNING`. A frame that arrives with fewer bytes than an image has is
   dropped, and logged the first time.
@@ -142,7 +145,8 @@ plugin does not pair two devices: each is a camera of its own, with its own fram
   looks again every two seconds.
 - **A camera that is unplugged**, or that streams and delivers no frame for two seconds, is
   let go of and opened again when it is back. Readers stay connected and see `generation`
-  go up.
+  go up. So a camera that waits for an outside trigger is opened again whenever the trigger
+  is idle for that long.
 - **Only an option the backend does not accept stops the plugin**, and it is checked before
   a device is touched: a format the plugin does not read, a `width` without a `height`.
 
