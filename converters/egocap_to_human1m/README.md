@@ -71,7 +71,9 @@ seconds (default 0.25). Nothing is extrapolated or reused. Exposures outside the
 match, are trimmed from the ends and reported as omissions; a missing match inside the recording blocks the take.
 
 **Cameras.** The expected cameras come from the delivery file or the session's `camera_roles.json`, never from
-the files found. A missing stream or MP4, a role bound to the wrong view, or a duplicate video ID blocks the take.
+the files found. The session's recorded roles are authoritative: the delivery's optional `cameras.roles`
+(camera to `ego`, `wrist_left` or `wrist_right`) only fills roles the session does not record, and a mapping that
+contradicts the record, names another role or binds one role twice blocks the take. A missing stream or MP4, a role bound to the wrong view, or a duplicate video ID blocks the take.
 The writer is told the complete view list.
 
 **Historical takes.** Per-joint validity (`left_hand_joint_valid`, `right_hand_joint_valid`) is a prerequisite:
@@ -139,6 +141,7 @@ episode_metadata:            # required Human-1M metadata; a missing key is deli
 cameras:
   reference: head_camera     # defaults to the session's camera_roles.json "ego" camera
   views: {head_camera: main, left_cam: wrist_left}   # expected cameras -> video ID suffix
+  roles: {left_cam: wrist_left}      # optional; fills roles camera_roles.json does not record
 tracking: {pico: pico_controller, glove: manus_glove}
 transforms:
   convention: openxr
