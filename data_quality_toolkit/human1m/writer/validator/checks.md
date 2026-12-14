@@ -417,10 +417,10 @@ The default level checks every input and stored result the writer needs to produ
 
 #### validation.skipped
 
-- **Failure condition:** An episode declares a field unavailable, so a check that reads it is not evaluated. Reported once per episode, side and check; checks whose inputs are present still run.
+- **Failure condition:** An episode declares a field unavailable, or a clock mapping states no uncertainty, so a check that needs it is not evaluated. Reported once per episode, side and check, or per video; checks whose inputs are present still run.
 - **Inputs:** ``unavailable_fields`` of ``begin_episode``.
 - **Policy:** None.
-- **Callback parameters:** `code` `validation.skipped`; severity `info`; `rule_version` 1; phase / effect `declaration` / `continues`. Location: Episode; ``field`` is the unavailable input, ``source_id`` the hand and ``expected`` the code of the rule whose check was not evaluated.
+- **Callback parameters:** `code` `validation.skipped`; severity `info`; `rule_version` 1; phase / effect `declaration` / `continues`; `episode_close` / `continues`. Location: Episode; ``field`` is the unavailable input, ``source_id`` the hand (or ``video_id`` the video) and ``expected`` the code of the rule whose check was not evaluated.
 - **Example evidence:** field left_hand_confidence; source_id left_hand; expected observation.invalid.
 
 ## Capture
@@ -464,11 +464,11 @@ Adds recording-health checks of tracking, video output, clocks and cadence, whic
 
 #### tracking.freeze
 
-- **Failure condition:** The camera pose (position and rotation together) stays within ``freeze_tolerance`` of the first pose of the run, by largest absolute component difference, for longer than ``freeze_s`` of frame timestamps. Reported once per episode.
+- **Failure condition:** The camera position stays within ``freeze_tolerance`` metres and its orientation within ``freeze_angle_rad`` radians of the first pose of the run, for longer than ``freeze_s`` of frame timestamps. Orientations ``q`` and ``-q`` are equal. Reported once per episode.
 - **Why it matters:** A tracker that stops updating still produces well-formed rows, so a frozen pose looks like standing still.
 - **Inputs:** Camera position and rotation of each stored frame.
-- **Policy:** ``freeze_s`` (default 1 s); ``freeze_tolerance`` (default 1e-6, pose units).
-- **Callback parameters:** `code` `tracking.freeze`; severity `warning`; `rule_version` 1; phase / effect `observation` / `continues`. Location: Episode, ending frame, writer-defined ``source_id`` (``camera``, ``left_hand``, ``right_hand``) and ``field``.
+- **Policy:** ``freeze_s`` (default 1 s); ``freeze_tolerance`` (default 1e-6 m); ``freeze_angle_rad`` (default 1e-6 rad). ``freeze_version`` 1 restores the version 1 comparison, the largest absolute component difference of position and quaternion together against ``freeze_tolerance``.
+- **Callback parameters:** `code` `tracking.freeze`; severity `warning`; `rule_version` 2; phase / effect `observation` / `continues`. Location: Episode, ending frame, writer-defined ``source_id`` (``camera``, ``left_hand``, ``right_hand``) and ``field``.
 - **Example evidence:** observed 1.2 s; expected at most 1 s.
 
 #### tracking.stale
@@ -556,6 +556,15 @@ Adds recording-health checks of tracking, video output, clocks and cadence, whic
 - **Callback parameters:** `code` `timing.alignment`; severity `warning`; `rule_version` 1; phase / effect `episode_close` / `continues`. Location: Episode, worst frame, affected ``video_id``; ``source_id`` is the comparison view or tracking source.
 - **Example evidence:** inter-camera skew observed 0.018 s; permitted 0.010 s.
 
+#### timing.reference_offset
+
+- **Failure condition:** A fully mapped video's exposure times, matched to the stored rows by position, are offset from the row times by more than ``reference_offset_s`` plus the mapping's stated uncertainty. The whole-take, first-third and last-third medians are judged, so a shift, a drift and a clock change each show, even when all cameras agree with one another.
+- **Why it matters:** Cameras that agree with each other can still all be late or early against the rows they sit beside.
+- **Inputs:** Mapped capture-basis image times and the stored row timestamps.
+- **Policy:** ``reference_offset_s`` (default 0.100 s) plus the stated mapping uncertainty. Unknown uncertainty is reported as ``validation.skipped``; a video with no capture clock is not judged.
+- **Callback parameters:** `code` `timing.reference_offset`; severity `warning`; `rule_version` 1; phase / effect `episode_close` / `continues`. Location: Episode and ``video_id``.
+- **Example evidence:** observed +0.2 s; expected within 0.1 s.
+
 ### Capture cadence, coverage and take duration
 
 *Frame rate, drops and take length.*
@@ -623,6 +632,19 @@ Adds recording-health checks of tracking, video output, clocks and cadence, whic
 - **Callback parameters:** `code` `episode.duration`; severity `warning`; `rule_version` 1; phase / effect `episode_close` / `continues`. Location: Episode.
 - **Example evidence:** observed 0.7 s; expected 1-600 s.
 
+### Reopened tables and stored numeric integrity
+
+*Files read back after writing.*
+
+#### subtask.no_observations
+
+- **Failure condition:** A subtask occurrence has no stored observation assigned to it, by the same assignment the stored ``subtask_index`` uses (float32 timestamps, start inclusive, end exclusive). At most five are reported per episode.
+- **Why it matters:** An annotated step that no row belongs to labels nothing a reader can train on.
+- **Inputs:** Subtask occurrences and the stored row timestamps.
+- **Policy:** None.
+- **Callback parameters:** `code` `subtask.no_observations`; severity `warning`; `rule_version` 1; phase / effect `episode_close` / `continues`. Location: Episode and ``source_id``; the message names the occurrence number, label and interval.
+- **Example evidence:** observed 0 observations; expected at least 1.
+
 ## Audit
 
 Adds a readback of the written files to confirm the delivered shard holds what the writer accepted.
@@ -681,6 +703,8 @@ rules: an unknown name, or a non-numeric, non-finite or non-positive value, make
 | `monitor_interval_s` | 0.25 | seconds |
 | `freeze_s` | 1 | seconds |
 | `freeze_tolerance` | 1e-06 | value of the checked field (pose units) |
+| `freeze_angle_rad` | 1e-06 | radians |
+| `freeze_version` | 2 | rule version (1 = legacy largest-component comparison, 2 = metres and radians) |
 | `stale_age_s` | 0.05 | seconds |
 | `interpolation_gap_s` | 0.05 | seconds |
 | `hand_liveness_s` | 2 | seconds |
@@ -691,6 +715,7 @@ rules: an unknown name, or a non-numeric, non-finite or non-positive value, make
 | `mapping_age_s` | 5 | seconds |
 | `mapping_uncertainty_s` | 0.005 | seconds |
 | `alignment_tolerance_s` | 0.01 | seconds |
+| `reference_offset_s` | 0.1 | seconds |
 | `tracking_alignment_tolerance_s` | 0.05 | seconds |
 | `rate_span_s` | 1 | seconds |
 | `rate_ratio` | 0.86 | fraction |

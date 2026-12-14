@@ -112,7 +112,7 @@ class EpisodeTracking:
         self.policy = policy
         self._emit = emit
         self._reported: set[tuple[str, str]] = set()
-        self._freeze_ref: np.ndarray | None = None
+        self._freeze_ref: tuple[np.ndarray, np.ndarray] | None = None
         self._freeze_since = 0.0
         self._runs: dict[str, _Run] = {}
         self._previous: tuple[int, float] | None = None
@@ -156,7 +156,7 @@ class EpisodeTracking:
 
     # -- hand geometry -----------------------------------------------------------------------------------------
     def _geometry(self, side: str, fields: dict, index: int) -> None:
-        """A measured, positive confidence with every joint position exactly zero: geometry that was never filled."""
+        """A measured positive confidence with every joint position exactly zero: geometry never filled."""
         confidence = fields.get(f"{side}_hand_confidence")
         if confidence is None or not float(confidence) > 0.0:
             return
@@ -171,9 +171,8 @@ class EpisodeTracking:
 
     # -- freeze ------------------------------------------------------------------------------------------------
     def _freeze(self, fields: dict, ts: float, index: int) -> None:
-        pose = np.concatenate([fields[name].reshape(-1) for name in CAMERA])
-        if self._freeze_ref is None or np.max(np.abs(pose - self._freeze_ref)) > self.policy.freeze_tolerance:
-            self._freeze_ref, self._freeze_since = pose, ts
+        if self._moved(fields):
+            self._freeze_since = ts
             return
         held = ts - self._freeze_since
         if held > self.policy.freeze_s and self._once("tracking.freeze", "camera"):
@@ -183,6 +182,34 @@ class EpisodeTracking:
                 phase="observation", frame_index=index, source_id="camera", field=CAMERA[0],
                 observed=held, expected=self.policy.freeze_s, unit="s",
             )  # fmt: skip
+
+    def _moved(self, fields: dict) -> bool:
+        """True when the camera pose left the run's first pose (which it then becomes) or no run exists yet.
+
+        Version 2 compares position in metres and orientation as the rotation angle between unit quaternions,
+        so ``q`` and ``-q`` are the same orientation. ``freeze_version`` 1 keeps the largest absolute component
+        difference of position and quaternion together."""
+        position, rotation = (fields[name].reshape(-1).astype(np.float64) for name in CAMERA)
+        ref = self._freeze_ref
+        if ref is None:
+            self._freeze_ref = (position, rotation)
+            return True
+        if self.policy.freeze_version < 2:
+            moved = max(np.max(np.abs(position - ref[0])), np.max(np.abs(rotation - ref[1]))) > (
+                self.policy.freeze_tolerance
+            )
+        else:
+            norm = float(np.linalg.norm(rotation)) * float(np.linalg.norm(ref[1]))
+            sign = 1.0 if norm == 0.0 or float(rotation @ ref[1]) >= 0.0 else -1.0
+            half = min(1.0, float(np.linalg.norm(rotation - sign * ref[1])) / 2.0)
+            angle = 4.0 * math.asin(half)
+            moved = (
+                float(np.linalg.norm(position - ref[0])) > self.policy.freeze_tolerance
+                or angle > self.policy.freeze_angle_rad
+            )
+        if moved:
+            self._freeze_ref = (position, rotation)
+        return moved
 
     # -- source timing -----------------------------------------------------------------------------------------
     def _timing(self, timing: dict, ts: float, index: int) -> None:

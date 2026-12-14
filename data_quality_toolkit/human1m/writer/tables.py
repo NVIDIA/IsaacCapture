@@ -560,7 +560,26 @@ def _annotations(episode, stamps, err):
     which = np.searchsorted(starts, stored, side="right") - 1
     if np.any(which < 0) or any(stored[i] >= subs[w]["end"] for i, w in enumerate(which) if w >= 0):
         err("subtask.coverage", "an observation lies outside every subtask interval")
+    _empty_occurrences(episode, subs, which)
     return "T1_T2", which
+
+
+#: Most ``subtask.no_observations`` findings reported for one episode.
+MAX_EMPTY_REPORTS = 5
+
+
+def _empty_occurrences(episode, subs, which) -> None:
+    """Warn about occurrences no stored row was assigned to; ``which`` is the per-row occurrence index."""
+    held = np.bincount(which[which >= 0], minlength=len(subs))
+    for sub in np.flatnonzero(held == 0)[:MAX_EMPTY_REPORTS]:
+        occurrence = subs[int(sub)]
+        episode.shard.emit(
+            "subtask.no_observations",
+            f"subtask occurrence {int(sub)} ({occurrence['label']!r}, "
+            f"{occurrence['start']:g}-{occurrence['end']:g} s) holds no stored observation",
+            phase="episode_close", severity="warning", episode=episode, source_id=occurrence["source_id"],
+            observed=0, expected=1, unit="observations",
+        )  # fmt: skip
 
 
 # -- shard-level tables --------------------------------------------------------------------------------------
