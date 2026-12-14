@@ -378,6 +378,7 @@
 <li class="toctree-l2"><a class="reference internal" href="jetson.html">Jetson cameras</a></li>
 <li class="toctree-l2"><a class="reference internal" href="zed.html">ZED cameras</a></li>
 <li class="toctree-l2"><a class="reference internal" href="oak.html">OAK cameras</a></li>
+<li class="toctree-l2"><a class="reference internal" href="calibration.html">Add a Camera’s Calibration</a></li>
 <li class="toctree-l2"><a class="reference internal" href="add_camera.html">Add a New Camera</a></li>
 </ul>
 </details></li>
@@ -921,6 +922,7 @@ empty, not zero.</p>
 <ul class="simple">
 <li><p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">intrinsics</span></code>: a pinhole in pixels and the lens’s distortion, in OpenCV’s order.</p></li>
 <li><p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">pose</span></code>: where the sensor is in the camera’s reference frame, in metres.</p></li>
+<li><p class="sd-card-text">A camera that has neither gets them from a calibration file: see <a class="reference internal" href="calibration.html"><span class="doc">Add a Camera’s Calibration</span></a>.</p></li>
 <li><p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">shutter</span></code>, <code class="docutils literal notranslate"><span class="pre">capture_moment</span></code>, <code class="docutils literal notranslate"><span class="pre">color_range</span></code>, <code class="docutils literal notranslate"><span class="pre">color_matrix</span></code>: how the sensor
 exposes, and how a luma and chroma image is to be read.</p></li>
 <li><p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">frames.imu</span></code>: the inertial samples since the frame set before, in SI units, on the
@@ -945,9 +947,12 @@ is the camera library. What differs is a camera’s options, which each plugin�
 <span class="w">  </span><span class="nt">wrist</span><span class="p">:</span>
 <span class="w">    </span><span class="nt">backend</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">oak</span><span class="w">          </span><span class="c1"># served by camera_oak_plugin</span>
 <span class="w">    </span><span class="nt">sensor</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">color</span>
+<span class="w">    </span><span class="nt">calibration</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">wrist.yaml</span><span class="w">   </span><span class="c1"># optional: the camera's lens and pose</span>
 <span class="nt">slots</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">8</span><span class="w">                  </span><span class="c1"># frames kept per stream</span>
 </pre></div>
 </div>
+<p>A camera’s <code class="docutils literal notranslate"><span class="pre">calibration</span></code> names a file with the lens and the pose of its streams, for a
+camera that has none of its own; see <a class="reference internal" href="calibration.html"><span class="doc">Add a Camera’s Calibration</span></a>.</p>
 <p>A plugin takes its cameras from the first of these that is given:</p>
 <ol class="arabic simple">
 <li><p><code class="docutils literal notranslate"><span class="pre">--camera=ID[:KEY=VALUE,...]</span></code> on the command line, once per camera.</p></li>

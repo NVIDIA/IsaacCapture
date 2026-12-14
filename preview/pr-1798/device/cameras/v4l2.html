@@ -378,6 +378,7 @@
 <li class="toctree-l2"><a class="reference internal" href="jetson.html">Jetson cameras</a></li>
 <li class="toctree-l2"><a class="reference internal" href="zed.html">ZED cameras</a></li>
 <li class="toctree-l2"><a class="reference internal" href="oak.html">OAK cameras</a></li>
+<li class="toctree-l2"><a class="reference internal" href="calibration.html">Add a Camera’s Calibration</a></li>
 <li class="toctree-l2"><a class="reference internal" href="add_camera.html">Add a New Camera</a></li>
 </ul>
 </details></li>
@@ -611,7 +612,8 @@ a frame the driver dropped leaves a gap.</p></li>
 when the frame began to arrive at the host, a little after the exposure, so
 <code class="docutils literal notranslate"><span class="pre">capture_moment</span></code> is unknown. <code class="docutils literal notranslate"><span class="pre">sdk_ready_ns</span></code> is when the driver handed the frame over.</p></li>
 <li><p><strong>Parameters.</strong> A driver does not say where a lens looks or how the sensor exposes an
-image, so a stream has no intrinsics and no pose, and its <code class="docutils literal notranslate"><span class="pre">shutter</span></code> is unknown.</p></li>
+image, so a stream has no intrinsics and no pose, and its <code class="docutils literal notranslate"><span class="pre">shutter</span></code> is unknown. A
+calibration file gives a camera its lens and pose: see <a class="reference internal" href="calibration.html"><span class="doc">Add a Camera’s Calibration</span></a>.</p></li>
 <li><p><strong>Colour.</strong> A <code class="docutils literal notranslate"><span class="pre">yuyv</span></code> stream’s <code class="docutils literal notranslate"><span class="pre">color_range</span></code> and <code class="docutils literal notranslate"><span class="pre">color_matrix</span></code> are what the driver
 says of the camera’s colour space. A camera’s compressed formats, such as MJPEG, are not
 read: a camera plugin publishes pixels and does not decode.</p></li>
