@@ -22,6 +22,8 @@ class CapturePolicy:
     monitor_interval_s: float = 0.25
     freeze_s: float = 1.0
     freeze_tolerance: float = 1e-6
+    freeze_angle_rad: float = 1e-6
+    freeze_version: float = 2.0
     stale_age_s: float = 0.050
     interpolation_gap_s: float = 0.050
     hand_liveness_s: float = 2.0
@@ -32,6 +34,7 @@ class CapturePolicy:
     mapping_age_s: float = 5.0
     mapping_uncertainty_s: float = 0.005
     alignment_tolerance_s: float = 0.010
+    reference_offset_s: float = 0.100
     tracking_alignment_tolerance_s: float = 0.050
     rate_span_s: float = 1.0
     rate_ratio: float = 0.86
@@ -51,6 +54,10 @@ class CapturePolicy:
                 out[f.name] = "GiB"
             elif f.name.endswith("_s"):
                 out[f.name] = "seconds"
+            elif f.name == "freeze_version":
+                out[f.name] = "rule version (1 = legacy largest-component comparison, 2 = metres and radians)"
+            elif f.name.endswith("_rad"):
+                out[f.name] = "radians"
             elif f.name.endswith("_drops"):
                 out[f.name] = "estimated dropped images"
             elif f.name.endswith("ratio") or f.name == "rate_deviation":

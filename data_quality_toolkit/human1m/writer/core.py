@@ -408,7 +408,8 @@ class ShardWriter:
         Returns
         -------
         EpisodeWriter or None
-            ``None`` when the values were refused (finding ``episode.metadata``, ``episode.duplicate`` or ``calibration.inconsistent``);
+            ``None`` when the values were refused (finding ``episode.metadata``,
+            ``episode.duplicate`` or ``calibration.inconsistent``);
             nothing was opened.
 
         Raises

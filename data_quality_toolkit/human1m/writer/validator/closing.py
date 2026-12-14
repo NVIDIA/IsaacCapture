@@ -47,6 +47,7 @@ def close_capture(shard: ShardWriter, episode: EpisodeWriter, stamps: np.ndarray
     captures = {vid: entry["capture"] for vid, entry in episode.videos.items() if entry.get("capture") is not None}
     _coverage(shard, episode, stamps, decoded, captures, p, fps)
     _alignment(shard, episode, captures, p)
+    _reference(shard, episode, stamps, captures, p)
     if episode.tracking is not None:
         episode.tracking.close(int(max(episode._next_frame - 1, 0)))
 
@@ -65,6 +66,41 @@ def _coverage(shard, episode, stamps, decoded, captures, p, fps) -> None:
                 shard, episode, "video.capture_coverage",
                 f"{video_id} delivers {count} images for a {max(spans):.3g} s source span",
                 video_id=video_id, observed=count, expected=float(np.ceil(minimum)), unit="images",
+            )  # fmt: skip
+
+
+def _reference(shard, episode, stamps, captures, p) -> None:
+    """Offset of each fully mapped video's exposure times from the stored row times, matched by position.
+
+    The whole-take, first-third and last-third medians are compared, so a constant shift, a drift and a clock
+    change each show. A mapping of unknown uncertainty is reported as skipped, and a video without a capture
+    clock (a generated playback clock) cannot establish an offset, so it is not judged."""
+    for video_id, capture in captures.items():
+        if not capture.mapped:
+            continue
+        if capture.uncertainty is None:
+            shard.emit(
+                "validation.skipped",
+                f"timing.reference_offset was not evaluated for {video_id}: its clock mapping states "
+                "no uncertainty",
+                phase="episode_close", severity="info", episode=episode,
+                video_id=video_id, field="clock mapping uncertainty", expected="timing.reference_offset",
+            )  # fmt: skip
+            continue
+        m = min(len(capture.times), len(stamps))
+        if m == 0:
+            continue
+        offset = capture.times[:m] - np.asarray(stamps[:m], dtype=np.float64)
+        third = max(m // 3, 1)
+        medians = [float(np.median(part)) for part in (offset, offset[:third], offset[-third:])]
+        worst = max(medians, key=abs)
+        allowed = p.reference_offset_s + capture.uncertainty
+        if abs(worst) > allowed:
+            _warn(
+                shard, episode, "timing.reference_offset",
+                f"{video_id} exposures are {worst:+.3g} s from the stored row times "
+                f"(mapping uncertainty {capture.uncertainty:.3g} s)",
+                video_id=video_id, observed=worst, expected=allowed, unit="s",
             )  # fmt: skip
 
 

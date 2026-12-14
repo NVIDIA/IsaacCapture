@@ -564,14 +564,17 @@ _r(
     "capture",
     _W,
     "obs:warn",
-    "The camera pose (position and rotation together) stays within ``freeze_tolerance`` of the first pose of the "
-    "run, by largest absolute component difference, for longer than ``freeze_s`` of frame timestamps. Reported "
-    "once per episode.",
+    "The camera position stays within ``freeze_tolerance`` metres and its orientation within "
+    "``freeze_angle_rad`` radians of the first pose of the run, for longer than ``freeze_s`` of frame "
+    "timestamps. Orientations ``q`` and ``-q`` are equal. Reported once per episode.",
     "Camera position and rotation of each stored frame.",
-    "``freeze_s`` (default 1 s); ``freeze_tolerance`` (default 1e-6, pose units).",
+    "``freeze_s`` (default 1 s); ``freeze_tolerance`` (default 1e-6 m); ``freeze_angle_rad`` (default 1e-6 rad). "
+    "``freeze_version`` 1 restores the version 1 comparison, the largest absolute component difference of "
+    "position and quaternion together against ``freeze_tolerance``.",
     _TRACK,
     "observed 1.2 s; expected at most 1 s.",
     why="A tracker that stops updating still produces well-formed rows, so a frozen pose looks like standing still.",
+    version=2,
 )
 _r(
     "tracking.stale",
@@ -700,6 +703,23 @@ _r(
     "Episode, worst frame, affected ``video_id``; ``source_id`` is the comparison view or tracking source.",
     "inter-camera skew observed 0.018 s; permitted 0.010 s.",
     why="Misaligned streams make training pairs whose image and pose describe different moments.",
+)
+
+_r(
+    "timing.reference_offset",
+    "capture",
+    _W,
+    "ep:warn",
+    "A fully mapped video's exposure times, matched to the stored rows by position, are offset from the row "
+    "times by more than ``reference_offset_s`` plus the mapping's stated uncertainty. The whole-take, first-third "
+    "and last-third medians are judged, so a shift, a drift and a clock change each show, even when all cameras "
+    "agree with one another.",
+    "Mapped capture-basis image times and the stored row timestamps.",
+    "``reference_offset_s`` (default 0.100 s) plus the stated mapping uncertainty. Unknown uncertainty is "
+    "reported as ``validation.skipped``; a video with no capture clock is not judged.",
+    _VID,
+    "observed +0.2 s; expected within 0.1 s.",
+    why="Cameras that agree with each other can still all be late or early against the rows they sit beside.",
 )
 
 _fam("Capture cadence, coverage and take duration", "Frame rate, drops and take length")
@@ -833,6 +853,20 @@ _r(
     why="Storage faults can corrupt values after every input check passed, and one NaN spoils downstream statistics.",
 )
 _r(
+    "subtask.no_observations",
+    "capture",
+    _W,
+    "ep:warn",
+    "A subtask occurrence has no stored observation assigned to it, by the same assignment the stored "
+    "``subtask_index`` uses (float32 timestamps, start inclusive, end exclusive). At most five are reported per "
+    "episode.",
+    "Subtask occurrences and the stored row timestamps.",
+    "",
+    "Episode and ``source_id``; the message names the occurrence number, label and interval.",
+    "observed 0 observations; expected at least 1.",
+    why="An annotated step that no row belongs to labels nothing a reader can train on.",
+)
+_r(
     "audit.read_failed",
     "audit",
     _E,
@@ -850,13 +884,14 @@ _r(
     "validation.skipped",
     "integrity",
     "info",
-    "decl:warn",
-    "An episode declares a field unavailable, so a check that reads it is not evaluated. Reported once per "
-    "episode, side and check; checks whose inputs are present still run.",
+    "decl:warn ep:warn",
+    "An episode declares a field unavailable, or a clock mapping states no uncertainty, so a check that needs "
+    "it is not evaluated. Reported once per episode, side and check, or per video; checks whose inputs are "
+    "present still run.",
     "``unavailable_fields`` of ``begin_episode``.",
     "",
-    "Episode; ``field`` is the unavailable input, ``source_id`` the hand and ``expected`` the code of the "
-    "rule whose check was not evaluated.",
+    "Episode; ``field`` is the unavailable input, ``source_id`` the hand (or ``video_id`` the video) and "
+    "``expected`` the code of the rule whose check was not evaluated.",
     "field left_hand_confidence; source_id left_hand; expected observation.invalid.",
 )
 
