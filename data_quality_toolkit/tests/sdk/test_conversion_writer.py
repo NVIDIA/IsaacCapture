@@ -107,6 +107,7 @@ def test_v21_layout(clean_art, tmp_path, pq):
     for rel in (
         "data/chunk-000/episode_000000.parquet",
         "meta/info.json",
+        "meta/episodes_stats.jsonl",
         "meta/modality.json",
         "meta/episodes.jsonl",
         "meta/tasks.jsonl",
@@ -116,6 +117,10 @@ def test_v21_layout(clean_art, tmp_path, pq):
         assert (root / rel).is_file(), rel
     info = json.loads((root / "meta/info.json").read_text())
     assert info["codebase_version"] == "v2.1" and info["total_frames"] == n and info["fps"] == 30
+    assert info["chunks_size"] >= n
+    stats = json.loads((root / "meta/episodes_stats.jsonl").read_text().splitlines()[0])
+    assert stats["episode_index"] == 0 and set(stats["stats"]) == set(info["features"])
+    assert len(stats["stats"]["action"]["mean"]) == 76 and stats["stats"]["action"]["count"] == [n]
     assert info["features"]["observation.state"]["shape"] == [85] and info["features"]["action"]["shape"] == [76]
     table = pq.read_table(root / "data/chunk-000/episode_000000.parquet")
     assert table.num_rows == n and len(table.column("observation.state")[0]) == 85
@@ -216,6 +221,24 @@ def test_concurrent_publisher_that_won_the_rename_is_tolerated(clean_art, tmp_pa
     monkeypatch.setattr(writer, "write_dataset", racing)
     evaluation = writer.published_evaluation(clean_art, settings)
     assert evaluation.commands.angles.shape[0] == clean_art.angles.shape[0]
+
+
+def test_published_rows_that_do_not_match_the_episode_are_unavailable(clean_art, tmp_path, pq):
+    """A reopened export whose timestamps differ from the artifact's rows is not scored."""
+    settings = {"export_dir": str(tmp_path)}
+    root = writer._export_root(clean_art, settings)
+    writer.write_dataset(clean_art, root)
+    path = root / "data/chunk-000/episode_000000.parquet"
+    table = pq.read_table(path)
+    shifted = table.set_column(
+        table.schema.get_field_index("timestamp"), "timestamp", table.column("timestamp").cast("float64")
+    )
+    import pyarrow as pa
+
+    bumped = pa.array(np.asarray(shifted.column("timestamp")) + 0.01, pa.float32())
+    pq.write_table(table.set_column(table.schema.get_field_index("timestamp"), "timestamp", bumped), path)
+    with pytest.raises(sdk.EvidenceUnavailable, match="do not match the episode's rows"):
+        writer.published_evaluation(clean_art, settings)
 
 
 def test_a_failed_publication_with_no_winner_still_raises(clean_art, tmp_path, pq, monkeypatch):

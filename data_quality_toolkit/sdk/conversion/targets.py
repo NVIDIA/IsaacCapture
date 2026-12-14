@@ -21,6 +21,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ..errors import EvidenceUnavailable
 from .episode import Take
 from .robot import SIDES, RobotProfile
 
@@ -142,6 +143,11 @@ def _gravity_alignment(take: Take, robot: RobotProfile) -> np.ndarray:
 def compute_targets(take: Take, robot: RobotProfile) -> Targets:
     """Wrist targets (N, 4, 4, metres, robot base) and palm-local landmarks (N, L, 3) for each side."""
     head = openxr_to_flu(take.head)
+    rotation0 = head[0, :3, :3]
+    if not (np.all(np.isfinite(head[0])) and np.allclose(rotation0 @ rotation0.T, np.eye(3), atol=1e-3)):
+        raise EvidenceUnavailable(
+            "the first headset pose is missing or not a rigid pose; it is the reference frame"
+        )
     head0_inv = invert(head[0])
     camera_chain = robot.base_from_camera @ invert(take.t_headset_camera) @ head0_inv
     raw = {}
