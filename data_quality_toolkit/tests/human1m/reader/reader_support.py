@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -206,6 +207,7 @@ def make_packed(
     drop_columns: tuple[str, ...] = (),
     nulls: dict[str, tuple[int, ...]] | None = None,
     info: dict[str, Any] | None = None,
+    edit: Callable[[Any], Any] | None = None,
 ) -> Path:
     """Write a shard directory with pyarrow and json only; no MP4 exists. ``nulls`` maps a column to global indices
     whose value is stored as a null; ``drop_columns`` leaves columns out of every data file."""
@@ -243,6 +245,8 @@ def make_packed(
             for g in indices:
                 columns[name][g - f.base] = None
         table = pa.table(columns, schema=arrow).drop_columns(list(drop_columns))
+        if edit is not None:
+            table = edit(table)
         path = root / schema.DATA_PATH.format(chunk_index=f.chunk, file_index=f.file)
         path.parent.mkdir(parents=True, exist_ok=True)
         pq.write_table(table, path, row_group_size=f.row_group_size)
@@ -288,3 +292,16 @@ def make_packed(
     }.items():
         pq.write_table(pa.table(cols), meta / f"{name}.parquet")
     return root
+
+
+def replace_column(table: Any, name: str, array: Any) -> Any:
+    """``table`` with column ``name`` replaced by ``array`` (any Arrow type)."""
+    return table.set_column(table.schema.get_field_index(name), name, array)
+
+
+def edit_episode_table(path: Path, mutate: Callable[[Any], Any]) -> None:
+    """Rewrite the shard's first episode-table file through ``mutate(table)``."""
+    import pyarrow.parquet as pq
+
+    file = next(Path(path).glob("meta/episodes/chunk-*/file-*.parquet"))
+    pq.write_table(mutate(pq.read_table(file)), file)

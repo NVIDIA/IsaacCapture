@@ -86,3 +86,36 @@ def copy_of(tmp_path):
         return target
 
     return copy
+
+
+@pytest.fixture
+def mp4_opens(monkeypatch):
+    """The list of MP4 paths opened (``open``, ``io.open``, ``os.open``, ``Path.open``) while a test runs."""
+    import builtins
+    import io
+    import os
+    from pathlib import Path
+
+    opened: list[str] = []
+
+    def wrap(real):
+        def spy(file, *args, **kwargs):
+            if str(file).endswith(".mp4"):
+                opened.append(str(file))
+            return real(file, *args, **kwargs)
+
+        return spy
+
+    monkeypatch.setattr(builtins, "open", wrap(builtins.open))
+    monkeypatch.setattr(io, "open", wrap(io.open))
+    monkeypatch.setattr(os, "open", wrap(os.open))
+    real_path_open = Path.open
+    monkeypatch.setattr(
+        Path,
+        "open",
+        lambda self, *a, **k: (
+            opened.append(str(self)) if self.suffix == ".mp4" else None,
+            real_path_open(self, *a, **k),
+        )[1],
+    )
+    return opened
