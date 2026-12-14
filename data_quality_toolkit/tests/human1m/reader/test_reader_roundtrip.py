@@ -209,10 +209,6 @@ def test_observation_subset_keeps_request_order_and_collapses_repeats(rich):
         assert episode.read(observations=("timestamp",))["timestamp"].shape == (7,)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Episode._names iterates `observations` twice, so a one-shot iterator silently selects no fields",
-)
 def test_a_one_shot_iterator_of_names_selects_those_names(rich):
     with reader.open_shard(rich.path) as shard, shard.open_episode(open_ref(shard, "ep-a")) as episode:
         assert list(episode.read(observations=iter(["timestamp"]))) == ["timestamp"]
@@ -308,14 +304,14 @@ def test_invalid_read_arguments_raise_value_error(rich, args):
         with pytest.raises(ValueError):
             episode.read(**args)
         with pytest.raises(ValueError):
-            next(episode.scan(**args))
+            episode.scan(**args)  # checked at the call, before any iteration
 
 
 @pytest.mark.parametrize("batch_size", [0, -1, True, 2.0, 1.5, None, "2"])
 def test_invalid_batch_size_raises_value_error(rich, batch_size):
     with reader.open_shard(rich.path) as shard, shard.open_episode(open_ref(shard, "ep-b")) as episode:
         with pytest.raises(ValueError):
-            next(episode.scan(batch_size=batch_size))
+            episode.scan(batch_size=batch_size)  # checked at the call
 
 
 def test_numpy_integers_are_accepted_and_the_video_key_hint_is_given(rich):
