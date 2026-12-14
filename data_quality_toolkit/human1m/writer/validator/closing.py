@@ -337,3 +337,155 @@ def audit_shard(shard: ShardWriter, sink: ShardSink) -> None:
                 f"the data file holds {persisted} rows for {record['length']} accepted",
                 phase="shard_close", path=data, observed=persisted, expected=record["length"], unit="rows",
             )  # fmt: skip
+    _structure(shard, root, data)
+
+
+#: Most structural findings reported for one shard, so a corrupt file does not flood the handler.
+MAX_STRUCTURE_FINDINGS = 20
+_INDEX_COLUMNS = (
+    "index",
+    "episode_index",
+    "frame_index",
+    "task_index",
+    "subtask_index",
+    "environment_index",
+    "scene_index",
+)
+
+
+def _structure(shard, root: Path, data: str) -> None:
+    """Check the serialized data table against the serialized episode table and dictionaries.
+
+    Nothing is read from the writer's in-memory records, so an error shared by the writer's own state and its
+    files cannot satisfy both sides. Row positions, episode order, per-episode local indices and bounds, the
+    episode table's references and every dictionary index are compared; each finding names its location."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    reported = 0
+
+    def block(code: str, episode, message: str, **where: Any) -> None:
+        nonlocal reported
+        if reported < MAX_STRUCTURE_FINDINGS:
+            reported += 1
+            _block(shard, episode, code, message, phase="shard_close", **where)
+
+    def owner_of(index: int):
+        return shard.episodes[index] if 0 <= index < len(shard.episodes) else None
+
+    eps_rel = schema.EPISODES_PATH.format(chunk_index=0, file_index=0)
+    try:
+        eps = pq.read_table(root / eps_rel).to_pydict()
+        known = {}
+        for name, column in (("tasks", "task"), ("environments", "environment"), ("scenes", "scene")):
+            table = pq.read_table(root / schema.DICTIONARY_DIR / f"{name}.parquet")
+            known[f"{column}_index"] = set(table.column(f"{column}_index").to_pylist())
+        sub = pq.read_table(root / schema.DICTIONARY_DIR / "subtasks.parquet")
+        known["subtask_index"] = set(sub.column("subtask_index").to_pylist())
+        file = pq.ParquetFile(root / data)
+    except (OSError, pa.ArrowException, KeyError) as error:
+        _read_failed(shard, None, eps_rel, "shard_close", error)
+        return
+    episodes = len(eps["episode_index"])
+    first = [None] * episodes
+    last = [None] * episodes
+    count = [0] * episodes
+    row = 0
+    previous_owner = -1
+    bad_dictionary: set[str] = set()
+    for batch in file.iter_batches(batch_size=BATCH_ROWS, columns=list(_INDEX_COLUMNS)):
+        cols = {name: batch.column(name).to_numpy(zero_copy_only=False) for name in _INDEX_COLUMNS}
+        n = batch.num_rows
+        bad = np.flatnonzero(cols["index"] != np.arange(row, row + n))
+        if len(bad):
+            at = int(bad[0])
+            block(
+                "audit.index_mismatch", None,
+                f"row {row + at} of the data file has global index {int(cols['index'][at])}",
+                path=data, field="index", observed=int(cols["index"][at]), expected=row + at, unit="index",
+            )  # fmt: skip
+        owners = cols["episode_index"]
+        steps = np.diff(np.concatenate(([previous_owner], owners)))
+        if (steps < 0).any():
+            at = int(np.flatnonzero(steps < 0)[0])
+            block(
+                "audit.index_mismatch", owner_of(int(owners[at])),
+                f"row {row + at} returns to episode {int(owners[at])} after a later one",
+                path=data, field="episode_index", observed=int(owners[at]), expected=previous_owner, unit="index",
+            )  # fmt: skip
+        previous_owner = int(owners[-1]) if n else previous_owner
+        for owner in np.unique(owners):
+            owner = int(owner)
+            mask = owners == owner
+            if not 0 <= owner < episodes:
+                block(
+                    "audit.reference_mismatch", None,
+                    f"the data file names episode {owner}, which the episode table lacks",
+                    path=data, field="episode_index", observed=owner, expected=f"0..{episodes - 1}",
+                )  # fmt: skip
+                continue
+            positions = np.flatnonzero(mask)
+            expected = count[owner] + np.arange(len(positions))
+            wrong = np.flatnonzero(cols["frame_index"][positions] != expected)
+            if len(wrong):
+                at = int(wrong[0])
+                block(
+                    "audit.index_mismatch", owner_of(owner),
+                    f"episode {owner} row {int(expected[at])} stores frame_index "
+                    f"{int(cols['frame_index'][positions][at])}",
+                    path=data, field="frame_index", frame_index=int(expected[at]),
+                    observed=int(cols["frame_index"][positions][at]), expected=int(expected[at]), unit="index",
+                )  # fmt: skip
+            if first[owner] is None:
+                first[owner] = int(cols["index"][positions[0]])
+            last[owner] = int(cols["index"][positions[-1]])
+            count[owner] += len(positions)
+        for name, allowed in known.items():
+            if name in bad_dictionary:
+                continue
+            outside = ~np.isin(cols[name], list(allowed | {schema.NO_SUBTASK}))
+            if outside.any():
+                at = int(np.argmax(outside))
+                bad_dictionary.add(name)
+                block(
+                    "audit.reference_mismatch", owner_of(int(owners[at])),
+                    f"row {row + at} has {name} {int(cols[name][at])}, which no dictionary entry defines",
+                    path=data, field=name, observed=int(cols[name][at]), expected="a dictionary index",
+                )  # fmt: skip
+        row += n
+    for i in range(episodes):
+        problems = []
+        if eps["episode_index"][i] != i:
+            problems.append(("episode_index", eps["episode_index"][i], i))
+        if first[i] is None:
+            problems.append(("length", eps["length"][i], 0))
+        else:
+            for name, found in (
+                ("dataset_from_index", first[i]), ("dataset_to_index", last[i] + 1), ("length", count[i])
+            ):  # fmt: skip
+                if eps[name][i] != found:
+                    problems.append((name, eps[name][i], found))
+        if (eps["data/chunk_index"][i], eps["data/file_index"][i]) != (0, 0):
+            problems.append(("data/file_index", eps["data/file_index"][i], 0))
+        for video_id in shard.config.views:
+            rel = schema.VIDEO_PATH.format(
+                video_key=video_id,
+                chunk_index=eps[f"videos/{video_id}/chunk_index"][i],
+                file_index=eps[f"videos/{video_id}/file_index"][i],
+            )
+            if not (root / rel).is_file():
+                problems.append((f"videos/{video_id}", rel, "an existing file"))
+            elif eps[f"videos/{video_id}/from_timestamp"][i] > eps[f"videos/{video_id}/to_timestamp"][i]:
+                problems.append(
+                    (
+                        f"videos/{video_id}/to_timestamp",
+                        eps[f"videos/{video_id}/to_timestamp"][i],
+                        "at least from_timestamp",
+                    )
+                )
+        for name, observed, expected in problems:
+            block(
+                "audit.reference_mismatch", owner_of(i),
+                f"episode table row {i}: {name} is {observed}, expected {expected}",
+                path=eps_rel, field=name, observed=observed, expected=expected,
+            )  # fmt: skip

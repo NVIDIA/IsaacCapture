@@ -879,6 +879,36 @@ _r(
     why="Unreadable output cannot be verified, so the shard is not published as verified.",
 )
 
+_r(
+    "audit.index_mismatch",
+    "audit",
+    _E,
+    "shard:blk",
+    "The written data file's own indices are inconsistent: a global ``index`` that differs from the row's "
+    "position, episodes that do not appear in order, or a ``frame_index`` that is not the row's position "
+    "within its episode.",
+    "The data file as serialized. Nothing is taken from the writer's in-memory records.",
+    "Every row is checked, in bounded batches.",
+    "Shard-relative ``path``, ``field`` and, for a local index, the episode and ``frame_index``.",
+    "field frame_index; observed 7; expected 6.",
+    why="Readers address rows by these indices, so a wrong one silently pairs frames with the wrong episode.",
+)
+_r(
+    "audit.reference_mismatch",
+    "audit",
+    _E,
+    "shard:blk",
+    "A reference in the written files points at the wrong place: an episode table bound, length, episode "
+    "number or file reference that disagrees with the data file, or a task, subtask, environment or scene "
+    "index that no written dictionary defines.",
+    "The episode table, the dictionaries and the data file as serialized.",
+    "Observed bounds, counts and file existence against the stored values; a null dictionary index (-1) is "
+    "allowed.",
+    "Shard-relative ``path`` and ``field``; the episode when the reference belongs to one.",
+    "field dataset_to_index; observed 140; expected 150.",
+    why="A wrong bound or reference makes a reader load another episode's rows or a missing file.",
+)
+
 _fam("Skipped checks", "Checks skipped for missing input")
 _r(
     "validation.skipped",
