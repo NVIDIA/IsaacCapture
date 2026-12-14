@@ -25,10 +25,14 @@ camera = "observation.images.main"
 findings = SimpleQueue()
 shard = begin_shard(
     destination,
-    {"layout": "collection", "fps": 30, "views": {camera: {"width": 1280, "height": 720}}},
+    {"layout": "collection", "fps": 30, "views": [camera]},
     on_validation=findings.put,
 )
+if shard is None:
+    raise RuntimeError("the shard was not opened; read the finding in `findings`")
 ```
+
+`begin_shard` raises `UsageError` for a configuration or destination that is not valid, and returns `None` only when a validation finding, such as low free space at the `capture` level, refused the open. The rest of this guide checks each result the same way. The complete caller at the end shows the whole flow with cleanup.
 
 ## Describe one episode
 
@@ -58,43 +62,70 @@ calibration = {
     "extrinsics": {},
 }
 episode = shard.begin_episode(metadata, calibration)
-path = episode.reserve_video_path(camera, (1280, 720), "h264")
+if episode is None:
+    shard.discard()
+    raise RuntimeError("the episode was refused; read the finding in `findings`")
+path = episode.reserve_video_path(camera)
 ```
 
-Open your MP4 encoder at `path`. Feed it the images for this episode in presentation order. Keep its count of written images. You can submit observations while the encoder is open.
+Open your H.264 or H.265 MP4 encoder at `path`, at your camera's own resolution. Each camera may have a different size; the first usable file of a camera sets its size and codec for the shard, and later episodes must match. Feed it the images for this episode in presentation order. Keep its count of written images. You can submit observations while the encoder is open.
 
 ## Write an observation
 
 For each presented image, open a frame at its zero-based index and measured episode-relative time in seconds. The example uses application variables for the ten measured fields. Supply camera position in meters and rotation as an XYZW unit quaternion. Each hand has 21 joint positions and 21 joint rotations. The visibility mask is 0 or 1 and confidence ranges from 0 to 1.
 
 ```python
-frame = episode.begin_frame(frame_index, timestamp_s)
-frame.write("observation.state.camera_position", camera_position)
-frame.write("observation.state.camera_rotation", camera_rotation)
-frame.write("observation.state.hand_left_cam", left_positions)
-frame.write("observation.state.hand_left_cam_rotation", left_rotations)
-frame.write("left_hand_mask", left_visible)
-frame.write("left_hand_confidence", left_confidence)
-frame.write("observation.state.hand_right_cam", right_positions)
-frame.write("observation.state.hand_right_cam_rotation", right_rotations)
-frame.write("right_hand_mask", right_visible)
-frame.write("right_hand_confidence", right_confidence)
-frame.end()
+def write_frame(episode, frame_index, timestamp_s, fields) -> bool:
+    """Write one observation row; False means it was refused and nothing was kept."""
+    frame = episode.begin_frame(frame_index, timestamp_s)
+    if frame is None:
+        return False
+    for name, value in fields.items():
+        if not frame.write(name, value):
+            frame.discard()
+            return False
+    if not frame.end():
+        frame.discard()
+        return False
+    return True
+
+
+fields = {
+    "observation.state.camera_position": camera_position,
+    "observation.state.camera_rotation": camera_rotation,
+    "observation.state.hand_left_cam": left_positions,
+    "observation.state.hand_left_cam_rotation": left_rotations,
+    "left_hand_mask": left_visible,
+    "left_hand_confidence": left_confidence,
+    "observation.state.hand_right_cam": right_positions,
+    "observation.state.hand_right_cam_rotation": right_rotations,
+    "right_hand_mask": right_visible,
+    "right_hand_confidence": right_confidence,
+}
+if not write_frame(episode, frame_index, timestamp_s, fields):
+    ...  # decide: drop this image's row, or fix the data and call write_frame again with the same index
 ```
 
-A successful field write copies the value, so your application can reuse its buffer. If `begin_frame` raises `BlockingIOError`, retain the measurements and retry the same index once the writer has capacity. To abandon an open frame and start that index again, call `frame.discard()`. To receive a staging notification for a completed frame, pass a zero-argument callable to `frame.end(on_complete=...)`. It runs after that frame’s row group flushes successfully.
+A successful field write copies the value, so your application can reuse its buffer. A call that refuses your data consumes nothing, sends a finding to your callback (asynchronously, so it may arrive just after the call returns) and returns `None` for a handle or `False` for `write` and `frame.end`. Calls with invalid arguments or in the wrong order, such as a repeated field or a frame index that is not the next one, raise `UsageError`.
+
+A refused `frame.end()` leaves the frame open. If a field was only missing, write it and call `end()` again. If a field you already wrote is inconsistent with another (for example zero hand confidence with nonzero joint positions), you cannot overwrite it: call `frame.discard()` and rebuild the frame at the same index, as `write_frame` does. An accepted `end()` closes the frame, even if `frame.end(wait_for_validation=True)` later returns `False` because a check blocked publication, so do not rebuild that index. Use an explicit `end()` rather than a `with` block: leaving a `with` block discards a frame whose end was refused without telling you.
+
+If `begin_frame` raises `BlockingIOError`, retain the measurements and retry the same index once the writer has capacity. To receive a staging notification for a completed frame, pass a zero-argument callable to `frame.end(on_complete=...)`. It runs after that frame’s row group flushes successfully.
 
 ## Close the video and publish
 
 Flush and close your encoder first. Pass its count of **presented images** to the writer. The writer checks the closed MP4 against the episode observations.
 
 ```python
-episode.submit_video_file(camera, frame_count)
-episode.end_episode()
-shard.end_shard()
+if not episode.submit_video_file(camera, frame_count):
+    ...  # refused (a missing file or malformed timing): see the finding, fix and submit again
+if not episode.end_episode(wait_for_validation=True):
+    ...  # an open frame was abandoned or a check of this episode blocked publication
+if not shard.end_shard():
+    ...  # not published as verified: inspect the findings, then shard.discard()
 ```
 
-Episode close queues verification. You can then open the next episode or finish the shard. Shard close waits for verification, publication and outstanding validation callbacks. A recording path that must not wait calls `shard.end_shard(on_complete=callback)`, which returns at once and calls `callback` once, on a background thread, after the shard is published or failed. After successful publication, inspect the delivered observation table independently:
+Episode close queues verification, and `wait_for_validation=True` also waits for it. You can then open the next episode or finish the shard. `end_shard()` waits for verification, publication and outstanding validation callbacks, and returns `True` only if the shard was published as verified, so gate any hand-off of the destination on it. A recording path that must not wait calls `shard.end_shard(on_complete=callback)`, which returns at once and calls `callback` once, on a background thread, after the shard is published or failed. The callback receives no arguments: read `shard.published` inside it, which is `True` only when the shard was published as verified, and use the findings to explain a failure. After successful publication, inspect the delivered observation table independently:
 
 ```python
 import pyarrow.parquet as pq
@@ -112,4 +143,37 @@ If an encoder fails, close it and report the reason on the reserved video. For e
 
 ## Choose how much to validate
 
-By default the writer checks what you hand it and what it publishes. To add recording-health warnings while you record, or readback of the stored tables for delivery, open the shard with `validation_level="capture"` or `"audit"`. The levels, the finding fields, the thread guarantees and the optional timing arguments are in the validation API guide (`writer/validator/README.md`, published as "Human-1M validation API guide"). Every rule, with its level, thresholds and example evidence, is in the rule reference (`writer/validator/checks.md`, published as "Human-1M validation rules").
+By default the writer checks what you hand it and what it publishes. To add recording-health warnings while you record, or readback of the stored tables for delivery, open the shard with `validation_level="capture"` or `"audit"`. The levels, the finding fields, the thread guarantees and the optional timing arguments are in the validation API guide (`writer/validator/README.md`), published on the Human-1M validation page. Every rule, with its level, thresholds and example evidence, is in the rule reference (`writer/validator/checks.md`), published on the same page.
+
+## A complete caller
+
+This function records one shard with one camera and shows the control flow around each result: it gates publication on a successful waiting close and discards the shard on any failure, including an exception.
+
+```python
+def record_shard(destination, camera, episodes, findings) -> bool:
+    shard = begin_shard(
+        destination, {"layout": "collection", "fps": 30, "views": [camera]}, on_validation=findings.put
+    )
+    if shard is None:
+        return False
+    try:
+        for metadata, calibration, frames, encode in episodes:
+            episode = shard.begin_episode(metadata, calibration)
+            if episode is None:
+                return False
+            path = episode.reserve_video_path(camera)
+            for index, (timestamp_s, fields) in enumerate(frames):
+                if not write_frame(episode, index, timestamp_s, fields):
+                    return False
+            frame_count = encode(path)  # your encoder writes and closes the MP4 at `path`
+            if not episode.submit_video_file(camera, frame_count):
+                return False
+            if not episode.end_episode(wait_for_validation=True):
+                return False
+        return shard.end_shard()
+    finally:
+        if not destination.exists():
+            shard.discard()
+```
+
+`record_shard` returns `True` only when the shard was published as verified. The `finally` block removes an unpublished shard, so a failed or interrupted run leaves no `.partial` directory behind and the destination can be reused.

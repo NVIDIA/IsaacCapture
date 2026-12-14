@@ -12,7 +12,7 @@ import math
 import os
 import shutil
 import sys
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -112,7 +112,7 @@ def check_subtask_values(attributes: Mapping[str, Any], declared: Mapping[str, A
     return None
 
 
-def check_calibration_features(declared: Any, views: Mapping[str, Any]) -> str | None:
+def check_calibration_features(declared: Any, views: Collection[str]) -> str | None:
     """A message for the first malformed calibration feature declaration, or None."""
     if not isinstance(declared, Mapping):
         return "calibration_features must be a mapping"
@@ -138,6 +138,13 @@ def check_calibration_features(declared: Any, views: Mapping[str, Any]) -> str |
             or shape[0] <= 0
         ):
             return f"{name} needs a one-dimensional positive integer shape"
+        frame = descriptor.get("frame")
+        if frame is not None:
+            if not isinstance(frame, Mapping):
+                return f"{name} frame must be a mapping"
+            for key in ("width", "height"):
+                if key in frame and (not is_int(frame[key]) or frame[key] <= 0):
+                    return f"{name} frame.{key} must be a positive integer"
     return None
 
 
@@ -324,7 +331,7 @@ def finalize_episode(episode: EpisodeWriter) -> None:
         )  # fmt: skip
     decoded: dict[str, int] = {}
     no_data: set[str] = set()
-    for video_id, geometry in shard.config.views.items():
+    for video_id in shard.config.views:
         if shard._cancelled:
             return
         entry = episode.videos.get(video_id)
@@ -357,14 +364,44 @@ def finalize_episode(episode: EpisodeWriter) -> None:
                 f"{video_id}: the presentation interval could not be read from every packet (ffprobe is required)",
                 "video", video_id=video_id,
             )  # fmt: skip
-        if (info.width, info.height) != (geometry.width, geometry.height):
+        frame = (
+            shard.config.calibration_features.get(
+                "camera_intrinsics/" + video_id.removeprefix(schema.IMAGE_PREFIX)
+            )
+            or {}
+        ).get("frame")
+        if frame and any(k in frame for k in ("width", "height")):
+            declared = (frame.get("width", info.width), frame.get("height", info.height))
+            if declared != (info.width, info.height):
+                block(
+                    "video.resolution",
+                    f"{video_id} decodes at {info.width}x{info.height}, but its calibration frame is "
+                    f"{declared[0]}x{declared[1]}",
+                    "video",
+                    video_id=video_id,
+                    observed=[info.width, info.height],
+                    expected=list(declared),
+                    unit="pixels",
+                )
+        known = shard.geometry.get(video_id)
+        if (
+            known is None
+            and info.codec
+            and min(info.width, info.height) > 0
+            and info.frames > 0
+            and entry["frames"]
+        ):
+            # The first usable file in episode order sets this camera's size and codec for the shard.
+            known = shard.geometry[video_id] = (info.width, info.height, info.codec)
+        if known is not None and (info.width, info.height) != known[:2]:
             block(
                 "video.resolution",
-                f"{video_id} decodes at {info.width}x{info.height}",
+                f"{video_id} decodes at {info.width}x{info.height}, but the shard's first file is "
+                f"{known[0]}x{known[1]}",
                 "video",
                 video_id=video_id,
                 observed=[info.width, info.height],
-                expected=[geometry.width, geometry.height],
+                expected=[known[0], known[1]],
                 unit="pixels",
             )
         if not (math.isfinite(info.fps) and info.fps > 0):
@@ -384,10 +421,10 @@ def finalize_episode(episode: EpisodeWriter) -> None:
                 "video",
                 video_id=video_id,
             )
-        elif info.codec != entry["codec"]:
+        elif known is not None and info.codec != known[2]:
             block(
-                "video.codec", f"{video_id} is {info.codec}", "video", video_id=video_id,
-                observed=info.codec, expected=entry["codec"],
+                "video.codec", f"{video_id} is {info.codec}, but the shard's first file is {known[2]}", "video",
+                video_id=video_id, observed=info.codec, expected=known[2],
             )  # fmt: skip
         if entry["frames"] == 0:
             no_data.add(video_id)
@@ -523,14 +560,7 @@ class ShardSink:
         }  # fmt: skip
         for video_id, entry in episode.videos.items():
             info = entry["info"]
-            known = self.views.setdefault(video_id, (info.width, info.height, entry["codec"]))
-            if known != (info.width, info.height, entry["codec"]):
-                shard.emit(
-                    "video.inconsistent",
-                    f"{video_id} is {info.width}x{info.height} {entry['codec']} but the shard declares "
-                    f"{known[0]}x{known[1]} {known[2]}",
-                    phase="video", effect="publication_blocked", episode=episode, video_id=video_id,
-                )  # fmt: skip
+            self.views.setdefault(video_id, shard.geometry.get(video_id) or (info.width, info.height, info.codec))
             record["videos"][video_id] = (info.start, info.end, episode.index)
         self.records.append(record)
         os.remove(shard.staging / ".rows" / f"episode_{episode.index:03d}.parquet")

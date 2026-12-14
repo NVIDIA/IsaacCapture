@@ -10,7 +10,6 @@ from ..types import (
     ShardConfig,
     ValidationFinding,
     VideoTiming,
-    ViewGeometry,
 )
 from .checks import UsageError, WriterError
 from .core import EpisodeWriter, FrameWriter, ShardWriter, begin_shard
@@ -28,7 +27,6 @@ __all__ = [
     "UsageError",
     "ValidationFinding",
     "VideoTiming",
-    "ViewGeometry",
     "WriterError",
     "begin_shard",
 ]

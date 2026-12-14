@@ -43,11 +43,15 @@ def is_real(value: Any) -> bool:
 
 
 class WriterError(ValueError):
-    """A value or call the writer refuses. A matching finding is reported first, except for ``UsageError``."""
+    """Base of the errors the writer raises. Validation outcomes are never raised: they are findings."""
 
 
 class UsageError(WriterError):
-    """A call on a handle that is closed or finished."""
+    """A call on a handle that is closed or finished, or from a thread that may not make it."""
+
+
+class Refused(Exception):
+    """Internal: unwinds a public call after its ``input_rejected`` finding was raised; never escapes the API."""
 
 
 def is_rigid(matrix: np.ndarray) -> bool:

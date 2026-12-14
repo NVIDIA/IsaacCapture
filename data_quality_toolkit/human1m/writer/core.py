@@ -3,10 +3,13 @@
 
 """Shard, episode and frame handles of the Human-1M writer.
 
-Every call returns immediately except ``end_shard`` (unless given ``on_complete``) and ``discard``. Worker threads
-write rows, verify closed videos and publish, and one more delivers findings to ``on_validation``, so a slow
-handler never delays a producer. Outcomes are reported through those findings; a refused input also raises.
-``BlockingIOError`` from ``begin_frame`` is a capacity signal, not an error, and consumes nothing.
+Every call returns immediately except ``discard``, ``end_shard`` (which waits unless given ``on_complete`` or
+``wait_for_validation=False``) and the end calls asked to wait with ``wait_for_validation=True``. Worker
+threads write rows, verify closed videos and publish, and one more delivers findings to ``on_validation``, so a
+slow handler never delays a producer. Every validation outcome is reported through those findings and never
+raised. A call that refuses its input consumes nothing and returns ``False``, or ``None`` where it would return
+a handle or path. ``UsageError`` marks misuse of a handle and ``BlockingIOError`` from ``begin_frame`` is a
+capacity signal; neither is validation.
 """
 
 from __future__ import annotations
@@ -22,16 +25,16 @@ import re
 import shutil
 import threading
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
 from .. import schema
-from ..types import ShardConfig, ValidationFinding, VideoTiming, ViewGeometry
+from ..types import ShardConfig, ValidationFinding, VideoTiming
 from . import checks, tables
-from .checks import Issue, UsageError, WriterError
+from .checks import Issue, Refused, UsageError
 from .delivery import Dispatcher
 from .validator import RULES, CapturePolicy, Validator, check_timing, level_rank
 from .validator.rules import DEFAULT_LEVEL
@@ -68,6 +71,22 @@ def _admitted(method):
     return wrapper
 
 
+def _refusable(default):
+    """A refused call (its ``input_rejected`` finding already raised) returns ``default`` instead of raising."""
+
+    def decorate(method):
+        @functools.wraps(method)
+        def wrapper(*args, **kwargs):
+            try:
+                return method(*args, **kwargs)
+            except Refused:
+                return default
+
+        return wrapper
+
+    return decorate
+
+
 #: Bound on frames that were begun but are not yet in a file. Internal: not part of the public API.
 MAX_OPEN_ROWS = 256
 _VIEW_ID = re.compile(re.escape(schema.IMAGE_PREFIX) + r"[A-Za-z0-9_]+")
@@ -79,8 +98,8 @@ def begin_shard(
     *,
     validation_level: str = DEFAULT_LEVEL,
     on_validation: Callable[[ValidationFinding], None] | None = None,
-) -> ShardWriter:
-    """Reserve a new shard at ``destination`` and return its handle.
+) -> ShardWriter | None:
+    """Reserve a new shard at ``destination`` and return its handle, or ``None`` if it was refused.
 
     Parameters
     ----------
@@ -103,18 +122,28 @@ def begin_shard(
 
     Returns
     -------
-    ShardWriter
+    ShardWriter or None
+        ``None`` when the destination's free space is below the ``capture`` floor: the ``storage.free_space``
+        finding is delivered to ``on_validation`` and nothing was created.
 
     Raises
     ------
-    ValueError
-        ``validation_level`` is not supported; nothing was created.
-    WriterError
-        The declaration or destination was refused; the matching finding was delivered first and nothing was
-        created.
+    UsageError
+        The configuration, ``validation_level`` or ``on_validation`` is invalid, or the destination or its
+        ``.partial`` staging directory already exists, or the parent is not a directory; nothing was created.
+    OSError
+        The staging directory could not be created.
     """
-    level_rank(validation_level)
-    return ShardWriter(Path(destination), config, on_validation, validation_level)
+    try:
+        level_rank(validation_level)
+    except ValueError as error:
+        raise UsageError(str(error)) from None
+    if on_validation is not None and not callable(on_validation):
+        raise UsageError("on_validation must be callable")
+    try:
+        return ShardWriter(Path(destination), config, on_validation, validation_level)
+    except Refused:
+        return None
 
 
 def _config(raw: ShardConfig | Mapping[str, Any]) -> ShardConfig:
@@ -124,21 +153,13 @@ def _config(raw: ShardConfig | Mapping[str, Any]) -> ShardConfig:
     if not isinstance(raw, Mapping):
         raise ValueError("config must be a mapping")
     views = raw.get("views")
-    if not isinstance(views, Mapping):
-        raise ValueError("config.views must be a mapping")
-    geometry = {}
-    for key, value in views.items():
-        if isinstance(value, ViewGeometry):
-            geometry[key] = value
-        elif isinstance(value, Mapping) and {"width", "height"} <= set(value):
-            geometry[key] = ViewGeometry(value["width"], value["height"])
-        else:
-            raise ValueError(f"view {key!r} needs width and height")
+    if isinstance(views, (str, bytes, Mapping)) or not isinstance(views, Sequence):
+        raise ValueError("config.views must be a sequence of video IDs")
     return _snapshot(
         ShardConfig(
             layout=raw.get("layout"),  # type: ignore[arg-type]
             fps=raw.get("fps"),  # type: ignore[arg-type]
-            views=geometry,
+            views=tuple(views),
             vendor_id=raw.get("vendor_id"),
             subtask_columns=raw.get("subtask_columns", {}),
             calibration_features=raw.get("calibration_features", {}),
@@ -152,7 +173,7 @@ def _snapshot(config: ShardConfig) -> ShardConfig:
     try:
         return dataclasses.replace(
             config,
-            views=copy.deepcopy(config.views),
+            views=tuple(config.views) if isinstance(config.views, Sequence) else config.views,
             subtask_columns=copy.deepcopy(config.subtask_columns),
             calibration_features=copy.deepcopy(config.calibration_features),
         )
@@ -161,7 +182,10 @@ def _snapshot(config: ShardConfig) -> ShardConfig:
 
 
 class ShardWriter:
-    """Owns episode ordering, the shared tables and publication of one shard directory."""
+    """Owns episode ordering, the shared tables and publication of one shard directory.
+
+    ``published`` is ``True`` once the shard directory was published as verified, so a completion callback can
+    read the outcome from it."""
 
     def __init__(
         self,
@@ -183,7 +207,7 @@ class ShardWriter:
         self._cancelled = False
         self._close_done: threading.Event | None = None
         self._discard_done: threading.Event | None = None
-        self._discard_error: Exception | None = None
+        self._discard_failed = False
         self._close_lock = threading.RLock()
         self._admit = threading.RLock()
         try:
@@ -196,19 +220,17 @@ class ShardWriter:
         try:
             self.config = _config(config)
         except ValueError as error:
-            raise self._refuse("config.invalid", str(error), phase="declaration") from None
+            raise UsageError(str(error)) from None
         self._check_config(self.config)
         self.validator = Validator(self, self.level, CapturePolicy.from_mapping(self.config.capture_policy))
         # Advisory: publication itself refuses a destination that appears later.
         if destination.exists():
-            raise self._refuse("shard.destination", f"{destination} already exists", phase="declaration")
+            raise UsageError(f"{destination} already exists")
         self.staging = destination.with_name(destination.name + ".partial")
         if self.staging.exists():
-            raise self._refuse("shard.staging", f"{self.staging} already exists", phase="declaration")
+            raise UsageError(f"{self.staging} already exists")
         if not destination.parent.is_dir():
-            raise self._refuse(
-                "shard.destination", f"{destination.parent} is not a directory", phase="declaration"
-            )
+            raise UsageError(f"{destination.parent} is not a directory")
         tables.require_dependencies()
         free = self.validator.free_gib(destination.parent)
         if free is not None and free < self.validator.policy.min_free_gib:
@@ -235,8 +257,11 @@ class ShardWriter:
                 f"cannot reserve {self.staging.name}: {type(error).__name__}: {error}",
                 phase="declaration",
             ) from None
+        self._findings.spill_to(self.staging / ".rows")
         self.extra, self.declared = tables.calibration_columns(self.config.calibration_features)
         self.unwritten = 0
+        #: ``(width, height, codec)`` of each camera, set by its first usable verified file in episode order.
+        self.geometry: dict[str, tuple[int, int, str]] = {}
         self.episodes: list[EpisodeWriter] = []
         self._open: EpisodeWriter | None = None
         self._closed = False
@@ -317,60 +342,47 @@ class ShardWriter:
             unit=issue.unit,
         )
 
-    def _refuse(self, code: str, message: str, *, phase: str, **where: Any) -> WriterError:
+    def _refuse(self, code: str, message: str, *, phase: str, **where: Any) -> Refused:
         self.emit(code, message, phase=phase, **where)
-        return WriterError(message)
+        return Refused(message)
 
     def _check_config(self, c: ShardConfig) -> None:
-        def refuse(code: str, message: str, **where: Any) -> WriterError:
-            return self._refuse(code, message, phase="declaration", **where)
-
+        """Raise ``UsageError`` for a declaration the writer cannot be opened with."""
         if c.layout not in schema.LAYOUTS:
-            raise refuse("config.layout", f"layout must be one of {schema.LAYOUTS}")
+            raise UsageError(f"layout must be one of {schema.LAYOUTS}")
         if not checks.is_int(c.fps) or c.fps <= 0:
-            raise refuse(
-                "config.fps",
-                "fps must be a positive integer",
-                field="config.fps",
-                observed=c.fps if isinstance(c.fps, (int, float, str)) else None,
-                expected="positive integer",
-                unit="frames/s",
-            )
+            raise UsageError("fps must be a positive integer")
         if not c.views:
-            raise refuse("config.views", "at least one view must be declared")
-        for key, geometry in c.views.items():
+            raise UsageError("at least one view must be declared")
+        if isinstance(c.views, (str, bytes, Mapping)) or not isinstance(c.views, Sequence):
+            raise UsageError("views must be a sequence of video IDs")
+        for key in c.views:
             if not isinstance(key, str) or not _VIEW_ID.fullmatch(key):
-                raise refuse(
-                    "config.views",
-                    f"view {key!r} must be 'observation.images.' plus letters, digits and underscores",
+                raise UsageError(
+                    f"view {key!r} must be 'observation.images.' plus letters, digits and underscores"
                 )
-            if (
-                not (checks.is_int(geometry.width) and checks.is_int(geometry.height))
-                or min(geometry.width, geometry.height) <= 0
-            ):
-                raise refuse("config.views", f"view {key} needs positive integer dimensions")
-        for code, problem in (
-            (
-                "config.calibration_features",
-                tables.check_calibration_features(c.calibration_features, c.views),
-            ),
-            ("config.subtask_columns", tables.check_subtask_columns(c.subtask_columns)),
+        if len(set(c.views)) != len(c.views):
+            raise UsageError("each view must be declared once")
+        for problem in (
+            tables.check_calibration_features(c.calibration_features, c.views),
+            tables.check_subtask_columns(c.subtask_columns),
         ):
             if problem:
-                raise refuse(code, problem)
+                raise UsageError(problem)
         if c.layout == "packaging" and not c.vendor_id:
-            raise refuse("config.vendor_id", "the packaging layout needs a vendor_id")
+            raise UsageError("the packaging layout needs a vendor_id")
         if c.layout == "collection" and c.vendor_id:
-            raise refuse("config.vendor_id", "vendor_id belongs to the packaging layout only")
+            raise UsageError("vendor_id belongs to the packaging layout only")
         try:
             CapturePolicy.from_mapping(c.capture_policy)
         except ValueError as error:
-            raise refuse("config.capture_policy", str(error)) from None
+            raise UsageError(f"capture_policy: {error}") from None
 
     # -- handles ----------------------------------------------------------------------------------------------
+    @_refusable(None)
     @_admitted
-    def begin_episode(self, metadata: Mapping[str, Any], calibration: Mapping[str, Any]) -> EpisodeWriter:
-        """Open the next episode and return its handle.
+    def begin_episode(self, metadata: Mapping[str, Any], calibration: Mapping[str, Any]) -> EpisodeWriter | None:
+        """Open the next episode and return its handle, or ``None`` if the values were refused.
 
         Parameters
         ----------
@@ -385,20 +397,21 @@ class ShardWriter:
             ``views``: for each declared view ``{"model", "parameter_names", "intrinsics"}`` (or ``None``), and
             ``extrinsics``: ``{"T_<i>_<j>": 4x4 rigid row-major matrix or None}``.
 
+        Returns
+        -------
+        EpisodeWriter or None
+            ``None`` when the values were refused (finding ``episode.metadata`` or ``episode.duplicate``);
+            nothing was opened.
+
         Raises
         ------
-        WriterError
-            The values were refused (finding ``episode.metadata`` or ``episode.duplicate``); nothing was
-            opened.
         UsageError
-            The shard is closed or discarded.
+            The shard is closed or discarded, or another episode is still open.
         """
         if self._closed or self._cancelled:
             raise UsageError("the shard is closed")
         if self._open is not None:
-            raise self._refuse(
-                "episode.open", "end the open episode before beginning another", phase="declaration"
-            )
+            raise UsageError("end the open episode before beginning another")
         if not isinstance(metadata, Mapping):
             raise self._refuse("episode.metadata", "metadata must be a mapping", phase="declaration")
         issues, errors = checks.check_metadata(metadata, self.config.layout == "collection")
@@ -450,18 +463,23 @@ class ShardWriter:
         Do not call ``end_shard`` or ``discard`` from a handler or ``on_complete``.
 
         Returns ``False`` only when it waited and the shard was not published as verified (a finding with
-        effect ``publication_blocked``); otherwise ``True``, including when it did not wait.
+        effect ``publication_blocked``); otherwise ``True``. Without waiting, ``True`` does not mean publication
+        succeeded. Raises
+        ``UsageError`` if the shard is already closing or discarded, or an episode is still open; nothing was
+        closed in the second case, so end the episode and call again.
         """
         self._refuse_on_writer_thread()
         if on_complete is not None and not callable(on_complete):
             raise UsageError("on_complete must be callable")
+        if wait_for_validation is not None and not isinstance(wait_for_validation, bool):
+            raise UsageError("wait_for_validation must be a bool")
         wait = on_complete is None if wait_for_validation is None else bool(wait_for_validation)
         with self._close_lock:
             done = self._close_admission()
             self.validator.close_admission()
             if on_complete is None and wait:
                 self._finish(done)
-                return self.published and not self.failed
+                return self.published and not self.failed and not self._findings.lost
         if on_complete is None:
             on_complete = _no_callback
         self._completer = threading.Thread(
@@ -470,7 +488,7 @@ class ShardWriter:
         self._completer.start()
         if wait:
             self._completer.join()
-            return self.published and not self.failed
+            return self.published and not self.failed and not self._findings.lost
         return True
 
     def _finish(self, done: threading.Event) -> None:
@@ -480,8 +498,10 @@ class ShardWriter:
         self._verifier.join()
         self.validator.stop()
         self._await_deliveries()
-        if self.published:  # a blocked shard can still raise a finding from discard()
+        if self.published:
             self._findings.stop()
+        else:  # a failed shard keeps no idle thread; a finding raised later by discard() starts a new one
+            self._findings.idle_stop()
 
     def _complete(self, done: threading.Event, on_complete: Callable[[], None]) -> None:
         try:
@@ -524,7 +544,7 @@ class ShardWriter:
             if self._cancelled:
                 return False
         self._await_deliveries()
-        return not self._cancelled
+        return not self._cancelled and not self._findings.lost
 
     def _refuse_on_writer_thread(self) -> None:
         own = (self._thread, self._verifier, self._findings.thread, getattr(self, "_completer", None))
@@ -537,22 +557,21 @@ class ShardWriter:
         if self._closed or self._cancelled:
             raise UsageError("the shard is already closing or discarded")
         if self._open is not None:
-            raise self._refuse(
-                "shard.episode_open", "end the open episode before ending the shard", phase="shard_close"
-            )
+            raise UsageError("end the open episode before ending the shard")
         self._closed = True
         done = self._close_done = threading.Event()
         self._tasks.put(("shard", done))
         return done
 
-    def discard(self) -> None:
+    def discard(self) -> bool:
         """Abandon this open, unpublished shard and delete its staging directory.
 
         Stop producers and close encoders first. Admission closes, queued work is cancelled without being
         written, running callbacks finish, and only this handle's ``<destination>.partial`` is removed, so the
         destination can be reopened immediately. Repeating a successful discard does nothing; discarding a
         published shard raises ``UsageError`` and never touches it. A cleanup failure is delivered as a
-        ``shard.discard`` finding and raised as ``WriterError``. Not callable from an ``on_complete`` callback.
+        ``shard.discard`` finding and returns ``False``; otherwise returns ``True``. Not callable from an
+        ``on_complete`` callback.
         """
         self._refuse_on_writer_thread()
         with self._close_lock:
@@ -563,7 +582,7 @@ class ShardWriter:
                 self._verifier.join()
             if self._discard_done is None:
                 if not self._cancel_admission():
-                    return
+                    return True
                 self.validator.stop(cancel=True)
                 if self._thread.is_alive():
                     self._discard_done = threading.Event()
@@ -575,13 +594,14 @@ class ShardWriter:
                 self._thread.join()
                 self._verifier.join()
             self._await_deliveries()
-            if self._discard_error is not None:
-                error, self._discard_error = self._discard_error, None
+            if self._discard_failed:
+                self._discard_failed = False
                 self._discard_done = None
-                raise error
+                return False
             # Retain a successful request even if the caller is interrupted before observing completion.
             self._discarded = True
             self._findings.stop()
+            return True
 
     @_admitted
     def _cancel_admission(self) -> bool:
@@ -637,7 +657,7 @@ class ShardWriter:
                 effect="publication_blocked",
                 path=self.staging.name,
             )
-            self._discard_error = WriterError(message)
+            self._discard_failed = True
 
     # -- admission --------------------------------------------------------------------------------------------
     def reserve_slot(self) -> bool:
@@ -778,9 +798,9 @@ class EpisodeWriter:
         #: Set once the episode's verification and its rules have finished (or the shard was discarded).
         self._validated = threading.Event()
 
-    def _refuse(self, code: str, message: str, *, phase: str, **where: Any) -> WriterError:
+    def _refuse(self, code: str, message: str, *, phase: str, **where: Any) -> Refused:
         self.shard.emit(code, message, phase=phase, episode=self, **where)
-        return WriterError(message)
+        return Refused(message)
 
     def _usable(self) -> None:
         if self._closed or self.shard._cancelled:
@@ -788,56 +808,34 @@ class EpisodeWriter:
 
     # -- video ------------------------------------------------------------------------------------------------
     @_admitted
-    def reserve_video_path(self, video_id: str, resolution: tuple[int, int], codec: str) -> Path:
+    def reserve_video_path(self, video_id: str) -> Path:
         """Return the absolute path where the caller must write this episode's MP4 for ``video_id``.
 
         Open the encoder there once, feed it the camera images, flush and close it, then call
-        :meth:`submit_video_file`. ``video_id`` must be a declared view, ``resolution`` is ``(width, height)``
-        in pixels and must match the declaration, and ``codec`` is ``"h264"`` or ``"h265"``. A refusal
-        (``video.unknown``, ``video.reserved``, ``video.resolution``, ``video.codec``) raises ``WriterError``.
+        :meth:`submit_video_file`. ``video_id`` must be a declared view. Encode H.264 or H.265 at any size: the
+        first usable file of a camera sets its size and codec for the shard, and later files must match. An
+        undeclared ``video_id`` or reserving one twice raises ``UsageError``; the file itself is checked when
+        the episode closes. Filesystem failures raise ``OSError``.
         """
         self._usable()
-        geometry = self.shard.config.views.get(video_id) if isinstance(video_id, str) else None
-        if geometry is None:
-            raise self._refuse(
-                "video.unknown", f"{video_id!r} is not a declared view", phase="video", video_id=video_id
-            )
+        if not isinstance(video_id, str) or video_id not in self.shard.config.views:
+            raise UsageError(f"{video_id!r} is not a declared view")
         if video_id in self.videos:
-            raise self._refuse(
-                "video.reserved", f"{video_id} was already reserved", phase="video", video_id=video_id
-            )
-        if not (
-            isinstance(resolution, (tuple, list))
-            and len(resolution) == 2
-            and all(checks.is_int(v) for v in resolution)
-            and tuple(resolution) == (geometry.width, geometry.height)
-        ):
-            raise self._refuse(
-                "video.resolution",
-                f"{video_id} resolution differs from its declaration",
-                phase="video",
-                video_id=video_id,
-                observed=resolution if isinstance(resolution, (tuple, list)) else None,
-                expected=[geometry.width, geometry.height],
-                unit="pixels",
-            )
-        if codec not in schema.CODECS:
-            raise self._refuse(
-                "video.codec", f"codec must be one of {schema.CODECS}", phase="video", video_id=video_id
-            )
+            raise UsageError(f"{video_id} was already reserved")
         path = self.shard.staging / schema.VIDEO_PATH.format(
             video_key=video_id, chunk_index=0, file_index=self.index
         )
         if not path.resolve().is_relative_to(self.shard.staging.resolve()):
-            raise self._refuse("video.path", f"{video_id} resolves outside the staging directory", phase="video")
+            raise UsageError(f"{video_id} resolves outside the staging directory")
         path.parent.mkdir(parents=True, exist_ok=True)
         self.videos[video_id] = {
-            "path": path, "codec": codec, "frames": None, "failed": False,
+            "path": path, "frames": None, "failed": False,
             "timing": None, "capture": None, "capture_done": threading.Event(),
         }  # fmt: skip
         self.shard.validator.video_reserved(self, video_id, path)
         return path.resolve()
 
+    @_refusable(False)
     @_admitted
     def submit_video_file(
         self,
@@ -846,45 +844,35 @@ class EpisodeWriter:
         *,
         failure_reason: str | None = None,
         timing: VideoTiming | None = None,
-    ) -> None:
+    ) -> bool:
         """Report a closed MP4, or report that recording this view failed.
 
         Supply exactly one of ``frame_count`` (images written to the closed file; verified against the decoded
         count when the episode closes) or a nonblank ``failure_reason``. A failure releases the reservation,
-        delivers ``video.capture_failed`` with the reason as its message, and blocks publication. Anything else
-        is refused with ``WriterError``. ``timing`` (a :class:`~data_quality_toolkit.human1m.types.VideoTiming`)
-        says what the MP4's presentation times mean; it is validated at every level and evaluated at ``capture``
-        and above, and omitting it leaves capture-timing assessments unknown.
+        delivers ``video.capture_failed`` with the reason as its message, and blocks publication. Returns
+        ``False`` when the file is missing (``video.missing``) or ``timing`` is malformed (``timing.invalid``);
+        otherwise ``True``. A ``video_id`` with no reserved path or one already submitted, neither or both of
+        ``frame_count`` and ``failure_reason``, a blank reason, an invalid count, or ``timing`` on a failure,
+        raises ``UsageError``. ``timing`` (a
+        :class:`~data_quality_toolkit.human1m.types.VideoTiming`) says what the MP4's presentation times mean;
+        it is validated at every level and evaluated at ``capture`` and above, and omitting it leaves
+        capture-timing assessments unknown.
         """
         self._usable()
+        if not isinstance(video_id, str):
+            raise UsageError("video_id must be a string")
         entry = self.videos.get(video_id)
         if entry is None:
-            raise self._refuse(
-                "video.unreserved", f"{video_id} has no reserved path", phase="video", video_id=video_id
-            )
+            raise UsageError(f"{video_id} has no reserved path")
         if entry["frames"] is not None or entry["failed"]:
-            raise self._refuse(
-                "video.submitted", f"{video_id} was already submitted", phase="video", video_id=video_id
-            )
+            raise UsageError(f"{video_id} was already submitted")
         if failure_reason is not None:
             if frame_count is not None:
-                raise self._refuse(
-                    "video.failure_reason",
-                    "supply a frame count or a failure_reason, not both",
-                    phase="video",
-                    video_id=video_id,
-                )
+                raise UsageError("supply a frame count or a failure_reason, not both")
             if not isinstance(failure_reason, str) or not failure_reason.strip():
-                raise self._refuse(
-                    "video.failure_reason",
-                    "failure_reason must be a nonempty string",
-                    phase="video",
-                    video_id=video_id,
-                )
+                raise UsageError("failure_reason must be a nonempty string")
             if timing is not None:
-                raise self._refuse(
-                    "timing.invalid", "timing applies to a successful submission", phase="video", video_id=video_id
-                )
+                raise UsageError("timing applies to a successful submission")
             entry["failed"] = True
             self.shard.validator.video_closed(self, video_id, analyse=False)
             self.shard.emit(
@@ -895,15 +883,9 @@ class EpisodeWriter:
                 episode=self,
                 video_id=video_id,
             )
-            return
+            return True
         if not checks.is_int(frame_count) or frame_count < 0:
-            raise self._refuse(
-                "video.frame_count",
-                "frame_count must be a nonnegative integer",
-                phase="video",
-                video_id=video_id,
-                observed=frame_count if isinstance(frame_count, (int, float, str)) else None,
-            )
+            raise UsageError("supply a nonnegative integer frame_count or a failure_reason")
         if not entry["path"].is_file():
             raise self._refuse(
                 "video.missing",
@@ -919,31 +901,38 @@ class EpisodeWriter:
             entry["timing"] = timing
         entry["frames"] = frame_count
         self.shard.validator.video_closed(self, video_id, analyse=timing is not None)
+        return True
 
     # -- subtasks ---------------------------------------------------------------------------------------------
+    @_refusable(False)
     @_admitted
     def write_subtask(
         self, label: str, *, start: float, end: float, source_id: str, attributes: Mapping[str, Any] | None = None
-    ) -> None:
+    ) -> bool:
         """Record one completed annotation occurrence on the episode clock.
 
         ``start`` and ``end`` are finite seconds with ``0 <= start < end``; the interval includes ``start`` and
-        excludes ``end``. ``attributes`` may only name columns declared in ``config.subtask_columns``. With no
+        excludes ``end``. ``attributes`` may only name columns declared in ``config.subtask_columns``; a wrong
+        argument type or an undeclared column raises ``UsageError``. With no
         subtasks the episode is tier ``T1``; with any it is ``T1_T2`` and the occurrences must cover every
-        observation without gaps or overlaps, which is checked when the episode closes.
+        observation without gaps or overlaps, which is checked when the episode closes. Returns ``False`` when the
+        values were refused (finding ``subtask.invalid``), otherwise ``True``.
         """
         self._usable()
+        if not isinstance(label, str) or not isinstance(source_id, str):
+            raise UsageError("label and source_id must be strings")
+        if not (checks.is_real(start) and checks.is_real(end)):
+            raise UsageError("start and end must be numbers")
+        if attributes is not None and not isinstance(attributes, Mapping):
+            raise UsageError("attributes must be a mapping")
+        unknown = set(attributes or {}) - set(self.shard.config.subtask_columns)
+        if unknown:
+            raise UsageError(f"attributes name columns not declared in config.subtask_columns: {sorted(unknown)}")
         problem = None
-        if not isinstance(label, str) or not label or not isinstance(source_id, str) or not source_id:
-            problem = "label and source_id must be nonempty strings"
-        elif not (checks.is_real(start) and checks.is_real(end)):
-            problem = "start and end must be numbers"
+        if not label or not source_id:
+            problem = "label and source_id must be nonempty"
         elif not (math.isfinite(start) and math.isfinite(end)) or start < 0 or end <= start:
             problem = "start must be finite and nonnegative, and end must exceed it"
-        elif not isinstance(attributes or {}, Mapping) or set(attributes or {}) - set(
-            self.shard.config.subtask_columns
-        ):
-            problem = "attributes must name columns declared in config.subtask_columns"
         else:
             problem = tables.check_subtask_values(attributes or {}, self.shard.config.subtask_columns)
         if problem:
@@ -951,7 +940,7 @@ class EpisodeWriter:
                 "subtask.invalid",
                 problem,
                 phase="episode_close",
-                source_id=source_id if isinstance(source_id, str) else None,
+                source_id=source_id,
             )
         self.subtasks.append(
             {
@@ -962,37 +951,35 @@ class EpisodeWriter:
                 "attributes": copy.deepcopy(dict(attributes or {})),
             }
         )
+        return True
 
     # -- frames -----------------------------------------------------------------------------------------------
+    @_refusable(None)
     @_admitted
     def begin_frame(
         self, frame_index: int, timestamp: float, *, source_timing: Mapping[str, Any] | None = None
-    ) -> FrameWriter:
-        """Reserve the next observation row and return its handle.
+    ) -> FrameWriter | None:
+        """Reserve the next observation row and return its handle, or ``None`` if the call was refused.
 
-        ``frame_index`` must be the next consecutive integer (starting at 0) and ``timestamp`` a finite,
-        nonnegative, strictly increasing number of seconds on the episode's data clock. Raises
+        ``frame_index`` must be the next consecutive integer (starting at 0), or ``UsageError`` is raised: it
+        numbers the writer's output rows, it is not a device sequence. ``timestamp`` must be a finite,
+        nonnegative, strictly increasing number of seconds on the episode's data clock, or the call is refused
+        (finding ``frame.timestamp``) and returns ``None``; a refusal consumes nothing. Raises
         ``BlockingIOError`` when the bounded buffer is full; nothing is consumed, so retry the same call. Only
-        one frame is open at a time. ``source_timing`` maps each independently timed source to
-        ``Measured(at)``, ``Interpolated(before, after)`` or ``None`` (observed unavailable); an omitted source
-        is unknown. It is validated at every level and evaluated at ``capture`` and above.
+        one frame is open at a time: beginning another raises ``UsageError``. ``source_timing`` maps each
+        independently timed source to ``Measured(at)``, ``Interpolated(before, after)`` or ``None`` (observed
+        unavailable); an omitted source is unknown. It is validated at every level and evaluated at ``capture``
+        and above.
         """
         self._usable()
         located = {"frame_index": frame_index if checks.is_int(frame_index) else None}
         if self._frame is not None:
-            raise self._refuse(
-                "frame.open", "end the open frame before beginning another", phase="observation", **located
-            )
+            raise UsageError("end the open frame before beginning another")
         if not checks.is_int(frame_index) or frame_index != self._next_frame:
-            raise self._refuse(
-                "frame.index",
-                f"expected frame_index {self._next_frame}",
-                phase="observation",
-                observed=frame_index if checks.is_int(frame_index) else None,
-                expected=self._next_frame,
-                **located,
-            )
-        if not checks.is_real(timestamp) or not math.isfinite(timestamp) or timestamp < 0:
+            raise UsageError(f"expected frame_index {self._next_frame}")
+        if not checks.is_real(timestamp):
+            raise UsageError("timestamp must be a number")
+        if not math.isfinite(timestamp) or timestamp < 0:
             raise self._refuse(
                 "frame.timestamp",
                 "timestamp must be finite and nonnegative",
@@ -1045,19 +1032,24 @@ class EpisodeWriter:
         checks of this episode have run and every finding raised so far has been delivered; otherwise episode
         findings may arrive after this returns. Do not wait from a handler or ``on_complete``.
 
-        Returns ``False`` only when it waited and a check of this episode failed (a finding with effect
-        ``publication_blocked``) or the shard was discarded; otherwise ``True``.
+        Returns ``False`` when the immediate check failed (an open frame was abandoned) or, if it waited, a
+        check of this episode blocked publication or the shard was discarded; otherwise ``True``. Without
+        waiting, ``True`` does not mean the later checks passed.
         """
+        if not isinstance(wait_for_validation, bool):
+            raise UsageError("wait_for_validation must be a bool")
         if wait_for_validation:
             self.shard._refuse_on_writer_thread()
-        self._end_episode()
+        immediate = self._end_episode()
         if not wait_for_validation:
-            return True
-        return self.shard._wait_for(self._validated) and not self.blocked
+            return immediate
+        return self.shard._wait_for(self._validated) and immediate and not self.blocked
 
     @_admitted
-    def _end_episode(self) -> None:
+    def _end_episode(self) -> bool:
+        """Close input; False when an open frame had to be abandoned, which blocks publication."""
         self._usable()
+        abandoned = self._frame is not None
         if self._frame is not None:
             index = self._frame.frame_index
             self._frame.discard()
@@ -1072,6 +1064,7 @@ class EpisodeWriter:
         self._closed = True
         self.shard._open = None
         self.shard.submit(("episode", self))
+        return not abandoned
 
     # -- worker side ------------------------------------------------------------------------------------------
     def write_rows(self, rows: list[dict[str, Any]]) -> None:
@@ -1123,20 +1116,26 @@ class FrameWriter:
         self.fields: dict[str, np.ndarray] = {}
         self._finished = False
 
-    def _refuse(self, code: str, message: str, **where: Any) -> WriterError:
+    def _refuse(self, code: str, message: str, **where: Any) -> Refused:
         return self.episode._refuse(code, message, phase="observation", frame_index=self.frame_index, **where)
 
+    @_refusable(False)
     @_admitted
-    def write(self, field: str, value: Any) -> None:
+    def write(self, field: str, value: Any) -> bool:
         """Copy one numeric field into the open row.
 
         ``field`` is one of the ten schema names (camera position and rotation; per hand: joint positions,
         joint rotations, visibility mask, confidence) or a declared per-frame ``camera_extrinsics/T_<i>_<j>``
-        feature. The value is copied, so the caller may reuse its buffer at once. A refused value raises
-        ``WriterError`` and is not admitted, so the caller can write a corrected one.
+        feature. The value is copied, so the caller may reuse its buffer at once. Returns ``False`` for a
+        refused value, which is not admitted, so the caller can write a corrected one; otherwise ``True``.
+        An unknown field name or writing a field twice raises ``UsageError``.
         """
         if self._finished or self.episode.shard._cancelled:
             raise UsageError("the frame is finished or its shard was discarded")
+        if not isinstance(field, str) or checks.field_spec(field, self.episode.shard.declared) is None:
+            raise UsageError(f"unknown observation field {field!r}")
+        if field in self.fields:
+            raise UsageError(f"{field} was already written")
         checked = checks.check_value(field, value, self.episode.shard.declared)
         if isinstance(checked, str):
             raise self._refuse(
@@ -1145,28 +1144,36 @@ class FrameWriter:
                 field=field if isinstance(field, str) else None,
                 **checks.shape_evidence(field, value, self.episode.shard.declared),
             )
-        if field in self.fields:
-            raise self._refuse("observation.duplicate", f"{field} was already written", field=field)
         self.fields[field] = checked
+        return True
 
     def end(self, on_complete: Callable[[], None] | None = None, *, wait_for_validation: bool = False) -> bool:
         """Check the row is complete and enqueue it; returns immediately unless ``wait_for_validation``.
 
         With ``wait_for_validation=True`` the call also waits until this row is stored, every rule that reads
         it has run and every finding raised so far has been delivered to the handler. Do not wait from a
-        handler or ``on_complete``. A refused row raises before any wait. Returns ``False`` only when it waited
-        and a check of this row failed (a finding with effect ``publication_blocked``, such as a failed write)
-        or the shard was discarded; otherwise ``True``.
+        handler or ``on_complete``. A refused row returns ``False`` before any wait and the frame stays open for
+        correction. An accepted end closes the frame; it returns ``False`` only if it waited and a check of this
+        row blocked publication (such as a failed write) or the shard was discarded, otherwise ``True``.
+        Without waiting, ``True`` does not mean the row was stored or passed the later rules. In a ``with``
+        block a refused end discards the frame on exit.
 
         ``on_complete()`` runs once on the writer thread after the row group holding this frame is flushed to
         the episode's staging file (handed to the operating system, not synced). It is not called when the
-        write fails; that is reported as a finding. A missing, duplicate or inconsistent field raises
-        ``WriterError`` and leaves the frame open.
+        write fails; that is reported as a finding. A missing or inconsistent field is refused and leaves the
+        frame open.
         """
         shard = self.episode.shard
+        if on_complete is not None and not callable(on_complete):
+            raise UsageError("on_complete must be callable")
+        if not isinstance(wait_for_validation, bool):
+            raise UsageError("wait_for_validation must be a bool")
         if wait_for_validation:
             shard._refuse_on_writer_thread()
-        waiter = self._end(on_complete, wait_for_validation)
+        try:
+            waiter = self._end(on_complete, wait_for_validation)
+        except Refused:
+            return False
         if waiter is None:
             return True
         return shard._wait_for(waiter.event) and not waiter.failed
@@ -1242,5 +1249,4 @@ class FrameWriter:
             return
         if exc_type is None:
             self.end()
-        else:
-            self.discard()
+        self.discard()

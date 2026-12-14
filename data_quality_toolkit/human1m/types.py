@@ -44,20 +44,13 @@ class ValidationFinding:
 
 
 @dataclass(frozen=True)
-class ViewGeometry:
-    """Delivered pixel size of one camera view, after any crop, resize or rectification."""
-
-    width: int
-    height: int
-
-
-@dataclass(frozen=True)
 class ShardConfig:
     """Shard-level declarations.
 
     ``layout`` is ``collection`` or ``packaging`` (the latter needs ``vendor_id``). ``fps`` is the nominal
-    frame rate of every delivered video. ``views`` maps each full video ID (``observation.images.<name>``,
-    letters, digits and underscores) to its delivered pixel size. ``subtask_columns`` maps extra subtask
+    frame rate of every delivered video. ``views`` lists the full video IDs of the shard's cameras
+    (``observation.images.<name>``, letters, digits and underscores, each once); every camera's size and codec
+    come from its first usable video file. ``subtask_columns`` maps extra subtask
     column names to ``{"type": ..., "description": ...}``. ``calibration_features`` declares
     ``camera_intrinsics/<cam>`` and per-frame ``camera_extrinsics/T_<i>_<j>`` observation columns.
     ``capture_policy`` overrides recording-health thresholds (a mapping of
@@ -67,7 +60,7 @@ class ShardConfig:
 
     layout: str
     fps: int
-    views: Mapping[str, ViewGeometry]
+    views: Sequence[str]
     vendor_id: str | None = None
     subtask_columns: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
     calibration_features: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)

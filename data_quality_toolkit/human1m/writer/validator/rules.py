@@ -91,127 +91,6 @@ _VID = "Episode and ``video_id``."
 
 _fam("Destination, configuration and calibration", "Setup arguments and calibration accepted")
 _r(
-    "shard.destination",
-    "integrity",
-    _E,
-    "decl:rej",
-    "The destination exists, or its parent is not a directory.",
-    "Filesystem state at open.",
-    "",
-    _SHARD,
-    "observed an existing destination; expected a new path.",
-)
-_r(
-    "shard.staging",
-    "integrity",
-    _E,
-    "decl:rej",
-    "The ``<destination>.partial`` staging directory exists or cannot be created.",
-    "Filesystem state at open.",
-    "",
-    _SHARD + " The message names the ``.partial`` path so the workflow can check ownership.",
-    "``/data/shard-001.partial already exists``.",
-)
-_r(
-    "config.invalid",
-    "integrity",
-    _E,
-    "decl:rej",
-    "The configuration is not a mapping or ``ShardConfig``, or cannot be copied.",
-    "The ``config`` argument.",
-    "",
-    _SHARD,
-    "``config.views must be a mapping``.",
-)
-_r(
-    "config.layout",
-    "integrity",
-    _E,
-    "decl:rej",
-    "``layout`` is not ``collection`` or ``packaging``.",
-    "``config.layout``.",
-    "",
-    _SHARD,
-    "",
-)
-_r(
-    "config.fps",
-    "integrity",
-    _E,
-    "decl:rej",
-    "The nominal frame rate is not a positive integer.",
-    "``config.fps``.",
-    "Positive integer, frames/s.",
-    "Shard, ``field=config.fps``.",
-    "observed 0; expected a positive integer; unit frames/s.",
-)
-_r(
-    "config.views",
-    "integrity",
-    _E,
-    "decl:rej",
-    "No view is declared, a view ID is malformed, or its size is not a positive integer pair.",
-    "``config.views``.",
-    "",
-    _SHARD,
-    "",
-)
-_r(
-    "config.calibration_features",
-    "integrity",
-    _E,
-    "decl:rej",
-    "A calibration feature declaration is malformed.",
-    "``config.calibration_features``.",
-    "",
-    _SHARD,
-    "",
-)
-_r(
-    "config.subtask_columns",
-    "integrity",
-    _E,
-    "decl:rej",
-    "An extra subtask column declaration is malformed.",
-    "``config.subtask_columns``.",
-    "",
-    _SHARD,
-    "",
-)
-_r(
-    "config.capture_policy",
-    "integrity",
-    _E,
-    "decl:rej",
-    "``capture_policy`` names an unknown threshold or a non-positive value.",
-    "``config.capture_policy``.",
-    "",
-    _SHARD,
-    "",
-)
-_r(
-    "config.vendor_id",
-    "integrity",
-    _E,
-    "decl:rej",
-    "``vendor_id`` is missing for packaging or present for collection.",
-    "``config.vendor_id``.",
-    "",
-    _SHARD,
-    "",
-)
-_r(
-    "episode.open",
-    "integrity",
-    _E,
-    "decl:rej",
-    "An episode is begun while another is open.",
-    "Call order.",
-    "",
-    "Shard.",
-    "",
-)
-_r(
     "episode.metadata",
     "integrity",
     _E,
@@ -304,28 +183,6 @@ _r(
 
 _fam("Frame sequence and observation validity", "Frame order and observation values")
 _r(
-    "frame.open",
-    "integrity",
-    _E,
-    "obs:rej",
-    "A frame is begun while another is open.",
-    "Call order.",
-    "",
-    "Episode, frame.",
-    "",
-)
-_r(
-    "frame.index",
-    "integrity",
-    _E,
-    "obs:rej",
-    "The frame index skips or repeats.",
-    "``begin_frame`` index.",
-    "Next consecutive index.",
-    "Episode and submitted frame index.",
-    "observed 44; expected 43.",
-)
-_r(
     "frame.timestamp",
     "integrity",
     _E,
@@ -357,17 +214,6 @@ _r(
     "Finite; unit quaternions; mask 0 or 1; confidence in [0, 1].",
     "Episode, frame and field.",
     "``camera_position``: observed shape [2]; expected [3].",
-)
-_r(
-    "observation.duplicate",
-    "integrity",
-    _E,
-    "obs:rej",
-    "A field was written twice in one frame.",
-    "``frame.write``.",
-    "",
-    "Episode, frame and field.",
-    "",
 )
 _r(
     "observation.missing",
@@ -427,35 +273,14 @@ _r(
 
 _fam("Delivered media and source completeness", "Delivered videos and required sources")
 _r(
-    "video.unknown",
-    "integrity",
-    _E,
-    "vid:rej",
-    "The video ID is not a declared view.",
-    "``reserve_video_path``.",
-    "",
-    "Episode and ``video_id``.",
-    "",
-)
-_r(
-    "video.reserved",
-    "integrity",
-    _E,
-    "vid:rej",
-    "The video was already reserved.",
-    "``reserve_video_path``.",
-    "",
-    "Episode and ``video_id``.",
-    "",
-)
-_r(
     "video.resolution",
     "integrity",
     _E,
-    "vid:rej vid:blk",
-    "The reserved or encoded size differs from the declaration.",
-    "Reserved size; decoded size at close.",
-    "Declared width and height; unit pixels.",
+    "vid:blk",
+    "A camera's file differs in size from the first usable file of that camera in the shard, or from the "
+    "``frame`` width and height of its declared ``camera_intrinsics/<cam>`` calibration feature.",
+    "Decoded size at close; the optional calibration ``frame`` entry.",
+    "The first usable file's, or the declared frame's, width and height; unit pixels.",
     "Episode and ``video_id``.",
     "observed [1280, 720]; expected [1920, 1080]; unit pixels.",
 )
@@ -463,67 +288,12 @@ _r(
     "video.codec",
     "integrity",
     _E,
-    "vid:rej vid:blk",
-    "The codec is not h264 or h265, or the file holds another codec than reserved.",
-    "Reserved and decoded codec.",
+    "vid:blk",
+    "A camera's file holds another codec than the first usable file of that camera in the shard.",
+    "Decoded codec at close.",
     "",
     "Episode and ``video_id``.",
     "observed h265; expected h264.",
-)
-_r(
-    "video.path",
-    "integrity",
-    _E,
-    "vid:rej",
-    "The reserved path resolves outside staging.",
-    "Reserved path.",
-    "",
-    "Episode and ``video_id``.",
-    "",
-)
-_r(
-    "video.unreserved",
-    "integrity",
-    _E,
-    "vid:rej",
-    "A video is submitted without a reservation.",
-    "``submit_video_file``.",
-    "",
-    "Episode and ``video_id``.",
-    "",
-)
-_r(
-    "video.submitted",
-    "integrity",
-    _E,
-    "vid:rej",
-    "A video is submitted twice.",
-    "``submit_video_file``.",
-    "",
-    "Episode and ``video_id``.",
-    "",
-)
-_r(
-    "video.failure_reason",
-    "integrity",
-    _E,
-    "vid:rej",
-    "Both a frame count and a failure reason, or a blank reason, was given.",
-    "``submit_video_file``.",
-    "",
-    "Episode and ``video_id``.",
-    "",
-)
-_r(
-    "video.frame_count",
-    "integrity",
-    _E,
-    "vid:rej",
-    "The submitted frame count is not a nonnegative integer.",
-    "``frame_count``.",
-    "",
-    "Episode and ``video_id``.",
-    "",
 )
 _r(
     "video.missing",
@@ -587,17 +357,6 @@ _r(
     "vid:blk",
     "The codec could not be identified.",
     "Decoder.",
-    "",
-    "Episode and ``video_id``.",
-    "",
-)
-_r(
-    "video.inconsistent",
-    "integrity",
-    _E,
-    "vid:blk",
-    "Two episodes deliver different sizes or codecs for one view.",
-    "Decoded size and codec.",
     "",
     "Episode and ``video_id``.",
     "",
@@ -696,17 +455,6 @@ _r(
     2,
 )
 _r("shard.empty", "integrity", _E, "shard:blk", "The shard has no episode.", "Episode list.", "", "Shard.", "")
-_r(
-    "shard.episode_open",
-    "integrity",
-    _E,
-    "shard:rej",
-    "``end_shard`` is called while an episode is open.",
-    "Call order.",
-    "",
-    "Shard.",
-    "",
-)
 _r(
     "shard.incomplete",
     "integrity",
@@ -1106,9 +854,6 @@ def render_reference() -> str:
                 lines.append(
                     f"- **Example evidence:** {r.example or 'The message states the observed condition.'}"
                 )
-                note = _MIGRATION.get(r.code)
-                if note:
-                    lines.append(f"- **Migration:** {note}")
     from .policy import CapturePolicy
 
     defaults = CapturePolicy()
@@ -1117,8 +862,8 @@ def render_reference() -> str:
         "## Capture policy thresholds",
         "",
         "`ShardConfig.capture_policy` overrides any threshold below for one shard. It affects only the `capture`",
-        "rules: an unknown name, a non-numeric, non-finite or non-positive value is refused at `begin_shard` as",
-        "`config.capture_policy`. Unnamed thresholds keep their default.",
+        "rules: an unknown name, or a non-numeric, non-finite or non-positive value, makes `begin_shard` raise",
+        "`UsageError`. Unnamed thresholds keep their default.",
         "",
         "| Name | Default | Unit |",
         "|---|---|---|",
@@ -1126,14 +871,3 @@ def render_reference() -> str:
     for name, unit in CapturePolicy.units().items():
         lines.append(f"| `{name}` | {getattr(defaults, name):g} | {unit} |")
     return "\n".join(lines) + "\n"
-
-
-#: Callback codes of the first writer release that this follow-up renamed or split.
-_MIGRATION = {
-    "writer.io_failed": "Replaces `storage.write`; the same conditions, one finding each, never both.",
-    "video.frame_count_mismatch": "Replaces the close-time use of `video.frame_count` (reported vs decoded count). "
-    "`video.frame_count` now means only an invalid `frame_count` argument. The rows-versus-decoded comparison moved to `video.frame_parity`.",
-    "video.frame_parity": "Split out of the old combined `video.frame_count` close-time check.",
-    "episode.required_source": "Replaces `episode.empty` and the close-time `video.missing` for a video that was never submitted.",
-    "episode.timestamp_integrity": "Replaces `frame.timestamp.precision`; the finding now names the first offending frame.",
-}
