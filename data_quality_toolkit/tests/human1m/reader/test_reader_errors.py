@@ -70,11 +70,12 @@ def test_episode_ref_is_frozen_and_hashable(rich):
         assert len({ref, reader.EpisodeRef.from_dict(ref.to_dict())}) == 1
 
 
-def test_episode_ref_from_dict_without_a_field_is_a_reader_error(rich):
+@pytest.mark.parametrize("key", sorted(reader.EpisodeRef.__dataclass_fields__))
+def test_episode_ref_from_dict_without_a_field_is_a_reader_error(rich, key):
     with reader.open_shard(rich.path) as shard:
         data = first_ref(shard).to_dict()
-    del data["revision"]
-    with pytest.raises(reader.ReaderError, match="revision"):
+    del data[key]
+    with pytest.raises(reader.ReaderError, match=key):
         reader.EpisodeRef.from_dict(data)
 
 
@@ -302,9 +303,6 @@ def test_a_null_in_a_field_not_declared_unavailable_is_a_format_error(tmp_path):
             list(episode.scan(batch_size=4, observations=[rs.RIGHT_CONF]))
 
 
-@pytest.mark.xfail(
-    strict=True, reason="_columns.to_numpy is given a location without the shard, so its errors do not name it"
-)
 def test_a_null_in_a_required_field_names_the_shard(tmp_path):
     files = [rs.PackedFile(0, 0, 10, 8, 4)]
     path = rs.make_packed(tmp_path / "s", files, [rs.PackedEpisode(3, 8, 10)], nulls={rs.RIGHT_CONF: (13,)})
