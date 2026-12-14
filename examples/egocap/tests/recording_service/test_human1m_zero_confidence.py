@@ -8,6 +8,7 @@ The writer tests need ``data_quality_toolkit.human1m`` (pyarrow, OpenCV, ``ffpro
 with the reason when it cannot be imported.
 """
 
+import importlib
 import shutil
 
 import pytest
@@ -24,8 +25,8 @@ from recording_service.human1m_fields import HandEvidence, Human1MInputs, Missin
 from recording_service.human1m_recorder import SHARD_DIR, Human1MDataRecorder, Human1MFormat
 
 try:
-    import data_quality_toolkit.human1m.writer  # noqa: F401
-    import pyarrow  # noqa: F401
+    importlib.import_module("data_quality_toolkit.human1m.writer")
+    importlib.import_module("pyarrow")
 
     _REASON = None
 except ImportError as exc:  # pragma: no cover - depends on the environment

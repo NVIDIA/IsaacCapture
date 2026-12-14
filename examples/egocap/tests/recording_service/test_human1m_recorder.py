@@ -8,6 +8,7 @@ Tests marked ``real_writer`` need ``data_quality_toolkit.human1m`` (pyarrow, Ope
 are skipped with the reason when it cannot be imported. The rest drive the recorder through its constructor hooks.
 """
 
+import importlib
 import json
 import shutil
 from pathlib import Path
@@ -39,8 +40,8 @@ from recording_service.human1m_recorder import (
 from recording_service.recorder import TakeContext
 
 try:
-    import data_quality_toolkit.human1m.writer  # noqa: F401
-    import pyarrow  # noqa: F401
+    importlib.import_module("data_quality_toolkit.human1m.writer")
+    importlib.import_module("pyarrow")
 
     _REAL_WRITER_REASON = None
 except ImportError as exc:  # pragma: no cover - depends on the environment
