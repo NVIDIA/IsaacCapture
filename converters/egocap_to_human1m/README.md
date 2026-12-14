@@ -169,4 +169,4 @@ configured rate and its counters; the delivery does not carry those, so original
 reproduced from it. A later acquisition profile of the shared Human-1M library is the place to persist them.
 
 Not provided: resuming a partial conversion (a rerun starts from scratch), copying media without re-encoding, and
-per-frame calibration transforms. 
+per-frame calibration transforms.
