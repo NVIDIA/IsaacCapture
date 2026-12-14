@@ -69,7 +69,7 @@ class VideoRef:
         return video.read(self, first_frame, num_frames)
 
     def scan(self, first_frame: int = 0, num_frames: int | None = None, *, batch_size: int = 32):
-        """Sequential batches of at most ``batch_size`` pictures from one decoder (arguments checked at the call)."""
+        """Sequential batches of at most ``batch_size`` pictures from one decoder; arguments checked at the call."""
         from . import video
 
         return video.scan(self, first_frame, num_frames, batch_size=batch_size)
