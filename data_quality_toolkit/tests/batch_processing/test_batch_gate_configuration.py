@@ -25,9 +25,11 @@ from data_quality_toolkit.batch_processing.app import (  # noqa: E402
     EXIT_PROBLEMS,
     EXIT_USAGE,
     resume_run,
+    start_run,
 )
 from data_quality_toolkit.batch_processing.processes import default_registry  # noqa: E402
 from data_quality_toolkit.batch_processing.runstate import run_dir  # noqa: E402
+from data_quality_toolkit.sdk.config import resolve_configuration  # noqa: E402
 from data_quality_toolkit.sdk.gates import GATES  # noqa: E402
 from gate_config_support import GATE, TOTAL, install, write_bundle  # noqa: E402
 from sdk_support import CAM, clean_times, make_episode, profile  # noqa: E402
@@ -130,10 +132,10 @@ def test_resume_with_a_changed_staged_asset_is_a_usage_error_naming_it(tmp_path,
     asset.write_text('{"offset": 1000}')
     capsys.readouterr()
     assert main(["resume", "r1", "--work-dir", str(work)]) == EXIT_USAGE
-    assert "models/tables/offset.json" in capsys.readouterr().err
+    assert "models/tables/offset.json" in capsys.readouterr().out
     asset.unlink()
     assert main(["resume", "r1", "--work-dir", str(work)]) == EXIT_USAGE
-    assert "models/tables/offset.json" in capsys.readouterr().err
+    assert "models/tables/offset.json" in capsys.readouterr().out
     assert len(processor.builds) == 1
 
 
@@ -193,6 +195,24 @@ def test_an_invalid_gate_file_is_refused_before_anything_is_written(tmp_path, pr
     assert batch(source, work, "--profile", str(bundle)) == EXIT_USAGE
     assert "budget must be" in capsys.readouterr().err
     assert not (work / "runs").exists() and not (work / "configs").exists()
+
+
+def tree(root):
+    """Every path under ``root`` with its bytes, so any write into it shows."""
+    return {p.relative_to(root): p.read_bytes() if p.is_file() else None for p in sorted(root.rglob("*"))}
+
+
+def test_a_work_dir_inside_a_recording_leaves_the_recording_untouched(tmp_path, processor, source):
+    """Neither the command line nor ``start_run`` stages the configuration before the overlap check."""
+    bundle, work = write_bundle(tmp_path / "b"), source / "e1" / "out"
+    before = tree(source)
+    assert batch(source, work, "--profile", str(bundle)) == EXIT_USAGE
+    assert tree(source) == before
+    code, message = start_run(
+        source, work, [GATE], default_registry(), configuration=resolve_configuration(str(bundle))
+    )
+    assert code == EXIT_USAGE and "overlaps a raw episode" in message
+    assert tree(source) == before
 
 
 def test_a_changed_sibling_calibration_invalidates_prepare_criteria_and_gate(tmp_path, processor, source):

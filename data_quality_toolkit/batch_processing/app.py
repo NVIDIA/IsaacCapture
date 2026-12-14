@@ -13,13 +13,14 @@ from __future__ import annotations
 import json
 import os
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from ..sdk.config import Configuration
 from ..sdk.errors import ValidationError
+from ..sdk.profile import Profile
 from .artifacts import ArtifactStore
 from .episodes import Episode, ScanResult, scan, source_revision
 from .planner import Plan, build_plan, plan_counts
@@ -78,12 +79,15 @@ def start_run(
     progress: Progress | None = None,
     profile: Mapping[str, Any] | None = None,
     configuration: Configuration | None = None,
+    bind: Callable[[Configuration], Registry] | None = None,
 ) -> tuple[int, str]:
     """Scan ``source``, freeze the plan under a new run id and run it. Returns ``(exit status, message)``.
 
     ``profile`` is the legacy quality profile (its JSON form) the registry was built with. ``configuration`` is a
-    per-gate configuration already frozen by ``freeze_configuration``. Either is stored in the run manifest so a
-    resume rebuilds the same registry without the original files.
+    resolved per-gate configuration; once the source and ``work_dir`` pass their checks its assets are copied into
+    ``work_dir``, and ``bind`` (when given) builds the registry that reads those copies. Either is stored in the
+    run manifest so a resume rebuilds the same registry without the original files. Nothing is written to
+    ``work_dir`` before the checks pass.
     """
     progress = progress or Progress()
     settings = settings or RunSettings()
@@ -113,6 +117,13 @@ def start_run(
             f"  {e.path}" for e in overlapping
         )
     work_dir.mkdir(parents=True, exist_ok=True)
+    if configuration is not None:
+        try:
+            configuration = freeze_configuration(configuration, work_dir)
+        except (ValidationError, OSError) as exc:
+            return EXIT_USAGE, str(exc)
+        if bind is not None:
+            registry = bind(configuration)
     run_id = run_id or new_run_id()
     directory = run_dir(work_dir, run_id)
     plan = build_plan(found.episodes, registry, targets, overrides)
@@ -143,12 +154,16 @@ def _overlaps(work_dir: Path, episode: Path) -> bool:
 def resume_run(
     run_id: str,
     work_dir: Path,
-    registry: Registry,
+    registry: Registry | None,
     *,
     settings: RunSettings | None = None,
     progress: Progress | None = None,
+    bind: Callable[[Configuration | Profile | None], Registry] | None = None,
 ) -> tuple[int, str]:
-    """Reopen a saved run, verify its sources and finish whatever is outstanding."""
+    """Reopen a saved run, verify its sources and finish whatever is outstanding.
+
+    Without a ``registry``, ``bind`` builds one from the run's saved configuration or profile.
+    """
     progress = progress or Progress()
     settings = settings or RunSettings()
     work_dir = Path(os.path.abspath(work_dir))
@@ -162,9 +177,14 @@ def resume_run(
     try:
         # A run's frozen assets are checked here, so a caller that supplies its own registry cannot skip them
         # even when every job is already cached.
-        saved_configuration(run_id, work_dir)
+        frozen = saved_configuration(run_id, work_dir)
     except ValidationError as exc:
         return EXIT_USAGE, f"run {run_id} cannot be resumed: {exc}"
+    if registry is None:
+        if bind is None:
+            return EXIT_USAGE, f"run {run_id} cannot be resumed: no registry"
+        saved = saved_profile(run_id, work_dir)
+        registry = bind(frozen or (Profile.from_json(saved) if saved else None))
     changed = [
         n for n in manifest["process_revisions"] if _revision_of(registry, n) != manifest["process_revisions"][n]
     ]
