@@ -128,7 +128,13 @@ set(SPDLOG_INSTALL OFF CACHE BOOL "Skip spdlog install target" FORCE)
 # Set in both directions, because FORCE writes the cache: setting it only in the
 # ON branch left an earlier -DBUILD_PLUGIN_OAK_CAMERA=ON standing in a build
 # directory reconfigured with the option off.
-if(BUILD_PLUGIN_OAK_CAMERA)
+# The optional CameraReader backend must still configure without its SDK installed.
+# Probe fmt quietly here; DepthAI's own package resolves required dependencies later.
+if(BUILD_PLUGIN_CAMERA_OAK AND NOT BUILD_PLUGIN_OAK_CAMERA)
+    find_package(fmt CONFIG QUIET)
+endif()
+if(BUILD_PLUGIN_OAK_CAMERA OR (BUILD_PLUGIN_CAMERA_OAK AND fmt_FOUND))
+    # Both OAK plugins must share the fmt ABI used by DepthAI.
     # Explicit, though spdlog would find_package(fmt) on its own: a missing fmt
     # should fail here, naming this as the reason, not inside spdlog's build.
     find_package(fmt CONFIG REQUIRED)

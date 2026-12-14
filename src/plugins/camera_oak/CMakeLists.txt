@@ -17,6 +17,19 @@ if(NOT depthai_FOUND)
     return()
 endif()
 
+# Some static DepthAI 3 packages export private link targets without finding them.
+# Resolve only dependencies named by that SDK, in this directory's target scope.
+get_target_property(_oak_sdk_links depthai::core INTERFACE_LINK_LIBRARIES)
+set(_oak_dependency_targets fmt::fmt BZip2::BZip2 LibArchive::LibArchive ZLIB::ZLIB
+    httplib::httplib semver::semver magic_enum::magic_enum liblzma::liblzma lz4::lz4 Eigen3::Eigen)
+set(_oak_dependency_packages fmt BZip2 LibArchive ZLIB httplib semver magic_enum liblzma lz4 Eigen3)
+foreach(_oak_target _oak_package IN ZIP_LISTS _oak_dependency_targets _oak_dependency_packages)
+    string(FIND "${_oak_sdk_links}" "${_oak_target}" _oak_link_position)
+    if(NOT _oak_link_position EQUAL -1 AND NOT TARGET ${_oak_target})
+        find_package(${_oak_package} REQUIRED)
+    endif()
+endforeach()
+
 # app/ copies the manifest next to the executable, which makes that directory one the plugin
 # manager can start the plugin from.
 set(CAMERA_OAK_PLUGIN_MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/plugin.yaml")

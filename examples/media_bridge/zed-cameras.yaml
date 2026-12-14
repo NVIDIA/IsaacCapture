@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+cameras:
+  head:
+    backend: zed
+    # Set serial to the device serial number when multiple ZED cameras are attached.
+    resolution: hd720
+    fps: 30
+    memory: gpu
+    gpu: 0

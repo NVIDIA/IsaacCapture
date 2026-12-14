@@ -187,14 +187,15 @@ contract described below; opaque messages are not a substitute.
 (libx264/libx265/libaom-av1) and Jetson V4L2 (H.264/HEVC) implementations. It consumes CameraReader image views;
 the application retains each camera lease until encoding completes or is cancelled.
 `media_codec::decoder` supplies `Decoder` and its FFmpeg implementation, returning
-host RGBA. These libraries live under `src/core/media_codec`, depend
+host RGBA or CUDA NV12. These libraries live under `src/core/media_codec`, depend
 on no LiveKit SDK, and can also be used by a built-in transport. Applications
 still choose capture, processing and display; transport providers need not replace
 codecs that already meet their requirements.
 
 Enable shared libraries independently with `BUILD_MEDIA_CODEC_ENCODER` and
-`BUILD_MEDIA_CODEC_DECODER`. Encoder selection uses the
-`MEDIA_BRIDGE_SOFTWARE_ENCODER` / `MEDIA_BRIDGE_V4L2` build options. Existing example/plugin builds enable the components
+`BUILD_MEDIA_CODEC_DECODER`. Encoder selection uses the existing
+`MEDIA_BRIDGE_SOFTWARE_ENCODER` / `MEDIA_BRIDGE_V4L2` build options; CUDA decode
+uses `MEDIA_BRIDGE_GPU`. Existing example/plugin builds enable the components
 they need automatically. Software encoding requires the selected FFmpeg encoder library.
 
 Providers may export `isaac_media_transport_capabilities_v1()` returning a static
@@ -207,8 +208,9 @@ report compiled support; factories still validate devices, credentials and runti
 resources. The codec field requires the v5 transport entry point; rebuild providers against matching headers.
 
 The stock LiveKit provider declares publishing, host reception and messaging.
-No audio or tactile streaming capability is implied by opaque messaging;
-the LiveKit provider does not currently implement the continuous-stream extension.
+Its RTP adapter declares reception only, including CUDA NV12 when built with
+CUDA. No audio or tactile streaming capability is implied by opaque messaging;
+neither LiveKit provider currently implements the continuous-stream extension.
 
 ## Online profiling
 
@@ -248,7 +250,7 @@ unknown codecs and older wire versions are rejected before decoding. Each codec
 uses the framing and random-access contract in `video_codec.hpp`.
 Access units carry frame ID, sender timestamp, keyframe flag and optional existing
 video timing metadata. Receivers validate sizes before allocation and preserve
-metadata through CPU decode. Unknown records and partial/stalled records
+metadata through CPU or CUDA decode. Unknown records and partial/stalled records
 close the connection; no payload is deserialized into executable types.
 
 Each video publisher holds at most two queued access units plus the in-flight
@@ -302,4 +304,4 @@ The loader retains the provider for session lifetimes. The continuous-stream ext
 vtable; missing extensions reject stream factories rather than
 silently tunneling large blocks through opaque messages. The same-toolchain C++
 ABI requirements still apply. TCP implements this extension; the current LiveKit
-provider does not.
+and RTP providers do not.

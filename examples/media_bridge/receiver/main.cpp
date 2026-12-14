@@ -1,7 +1,13 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 #include "latency.hpp"
+#ifdef MEDIA_BRIDGE_GPU
+#    include "gpu_display.hpp"
+#endif
 #include "stereo_pair.hpp"
+#ifdef MEDIA_BRIDGE_XR
+#    include "xr_display.hpp"
+#endif
 
 #include <log_bridge/logger.hpp>
 #include <media_transport/provider.hpp>
@@ -146,6 +152,10 @@ int main(int argc, char** argv)
 {
     try
     {
+#ifdef MEDIA_BRIDGE_GPU
+        if (argc == 4 && std::string(argv[1]) == "--gpu-viewer")
+            return GpuDisplay::child(std::stoi(argv[2]), std::stoul(argv[3]));
+#endif
         std::string url, token_file, plugin_path, publisher = "client-camera", stereo;
         std::vector<std::string> tracks;
         double seconds = 3600;
@@ -161,8 +171,8 @@ int main(int argc, char** argv)
                 std::cout
                     << "media_bridge_receiver --url tcp://IP:PORT/LOCAL_ID [--transport-plugin /absolute/plugin.so --token-file FILE]\n"
                        "  [--publisher client-camera] [--track NAME ...] [--stereo LEFT,RIGHT] [--seconds 3600] [--headless]\n"
-                       "  [--display window] [--immediate-playout] [--clock-file PATH] [--profiling on|off|verbose]\n"
-                       "Window display uses CPU-decoded RGBA.\n";
+                       "  [--display window|gpu|gpu-ipc|xr] [--immediate-playout] [--clock-file PATH] [--profiling on|off|verbose]\n"
+                       "GPU modes use NVDEC and device NV12; default window uses CPU RGBA. XR requires an XR-enabled build and exactly two stereo tracks.\n";
                 return 0;
             }
             if (arg == "--immediate-playout")
@@ -228,16 +238,20 @@ int main(int argc, char** argv)
         const bool gpu = display_mode == "gpu" || display_mode == "gpu-ipc";
         if (headless && gpu)
             throw std::invalid_argument("GPU display requires a visible window");
+#ifndef MEDIA_BRIDGE_GPU
         if (gpu)
             throw std::invalid_argument("Configure MEDIA_BRIDGE_GPU=ON for GPU display");
+#endif
         if (display_mode != "window" && display_mode != "xr" && !gpu)
             throw std::invalid_argument("--display must be window or xr, or gpu/gpu-ipc in a GPU build");
         const bool xr = display_mode == "xr";
         if (xr && (headless || !eyes || tracks.size() != 2))
             throw std::invalid_argument(
                 "--display xr requires exactly two tracks and --stereo LEFT,RIGHT; omit --headless");
+#ifndef MEDIA_BRIDGE_XR
         if (xr)
             throw std::invalid_argument("XR display is not built; configure BUILD_VIZ=ON and BUILD_MEDIA_BRIDGE_XR=ON");
+#endif
         if (url.empty() || (!plugin_path.empty() && token_file.empty()) || publisher.empty())
             throw std::invalid_argument("Supply URL and publisher; external plugins also require a token file");
         std::string token;
@@ -254,6 +268,18 @@ int main(int argc, char** argv)
         }
         std::signal(SIGINT, stop);
         std::signal(SIGTERM, stop);
+#ifdef MEDIA_BRIDGE_XR
+        // Initialize the runtime before subscribing so headset startup does not age queued frames.
+        std::unique_ptr<XrDisplay> xr_display;
+        std::optional<std::pair<mt::DecodedFrame, mt::DecodedFrame>> xr_pair;
+        if (xr)
+            xr_display = std::make_unique<XrDisplay>();
+#endif
+#ifdef MEDIA_BRIDGE_GPU
+        std::unique_ptr<GpuDisplay> gpu_display;
+        if (gpu)
+            gpu_display = std::make_unique<GpuDisplay>(tracks, display_mode == "gpu-ipc");
+#endif
         latency::Report latency_report(clock_file, profiling != "off");
         mt::Provider plugin(plugin_path);
         struct Track
@@ -280,7 +306,12 @@ int main(int argc, char** argv)
         auto show = [&](std::size_t i, std::uint64_t pair_ready)
         {
             paired_at[i] = pair_ready;
-            display.upload(i, channels[i].pending.front());
+#ifdef MEDIA_BRIDGE_GPU
+            if (gpu_display)
+                gpu_display->upload(i, channels[i].pending.front());
+            else
+#endif
+                display.upload(i, channels[i].pending.front());
             const auto now = Clock::now();
             if (channels[i].shown)
             {
@@ -296,6 +327,10 @@ int main(int argc, char** argv)
         };
         while (!stopped && std::chrono::duration<double>(Clock::now() - start).count() < seconds && !display.closed())
         {
+#ifdef MEDIA_BRIDGE_GPU
+            if (gpu_display && gpu_display->closed())
+                break;
+#endif
             bool changed = false, finished = false;
             for (std::size_t i = 0; i < channels.size(); ++i)
             {
@@ -348,6 +383,10 @@ int main(int argc, char** argv)
                     if (match == StereoMatch::Pair)
                     {
                         const auto pair_ready = latency::now();
+#ifdef MEDIA_BRIDGE_XR
+                        if (xr_display)
+                            xr_pair = std::make_pair(left.pending.front(), right.pending.front());
+#endif
                         show(eyes->first, pair_ready);
                         show(eyes->second, pair_ready);
                         changed = true;
@@ -389,10 +428,37 @@ int main(int argc, char** argv)
             if (changed && !xr)
             {
                 std::uint64_t submit = 0;
-                submit = display.present();
+#ifdef MEDIA_BRIDGE_GPU
+                if (gpu_display)
+                {
+                    submit = gpu_display->present();
+                    if (gpu_display->closed())
+                        stopped = true;
+                }
+                else
+#endif
+                    submit = display.present();
                 if (!stopped && submit)
                     record_submission(submit);
             }
+#ifdef MEDIA_BRIDGE_XR
+            // OpenXR must be serviced at headset cadence, even without a new camera pair.
+            if (xr_display)
+            {
+                if (xr_pair)
+                {
+                    xr_display->upload(xr_pair->first, xr_pair->second);
+                    xr_pair.reset();
+                }
+                if (const auto submit = xr_display->present())
+                    record_submission(submit);
+                if (xr_display->closed())
+                {
+                    stopped = true;
+                    break;
+                }
+            }
+#endif
             if (finished)
             {
                 logger->info("A selected video track ended");
@@ -435,6 +501,10 @@ int main(int argc, char** argv)
                              << ". Stage means sum to TOTAL for the same qualified frames; p95 values do not.\n";
                     const auto title = latency_report.print(text, profiling == "verbose", reason);
                     display.report_title(title);
+#ifdef MEDIA_BRIDGE_GPU
+                    if (gpu_display)
+                        gpu_display->report_title(title);
+#endif
                     logger->info("{}", text.str());
                 }
                 previous_pairs = pairs;
