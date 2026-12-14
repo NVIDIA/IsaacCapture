@@ -40,9 +40,15 @@ class Take:
     t_headset_camera: np.ndarray
     wrist_rotation: dict[str, np.ndarray]
     wrist_translation: dict[str, np.ndarray]
+    #: Fixed-axis XYZ Euler angles (degrees) turning the offset controller frame into the wrist frame.
+    wrist_correction_deg: dict[str, np.ndarray]
     calibration_ids: dict[str, str]
     #: Row rate in Hz: the requested grid for raw episodes, the median recorded rate for aligned ones.
     fps: float = 30.0
+
+
+#: The recorder's turn from the offset controller frame to the wrist, used when a calibration file states none.
+DEFAULT_WRIST_CORRECTION_DEG = (0.0, -90.0, 0.0)
 
 
 def _read_json(path: Path) -> tuple[dict[str, Any], str]:
@@ -184,17 +190,25 @@ def read_take(episode: str | Path, *, fps: float = 30.0, max_gap_s: float = 0.1)
             )
     try:
         t_hc = np.asarray(extrinsics["T_headset_camera"], dtype=np.float64)
-        rotation, translation = {}, {}
+        rotation, translation, correction = {}, {}, {}
         for side in SIDES:
             entry = offsets[side]
+            # A file that states no correction was made with the recorder's standard one.
+            correction[side] = np.asarray(
+                offsets.get(f"corr_{side}_deg", DEFAULT_WRIST_CORRECTION_DEG), dtype=np.float64
+            )
             rotation[side] = np.asarray(entry[f"hand_{side}_pico_rotation"], dtype=np.float64)
             translation[side] = np.asarray(entry[f"hand_{side}_pico_translation"], dtype=np.float64)
     except (KeyError, TypeError, ValueError) as exc:
         raise EvidenceUnavailable(f"a calibration transform is missing or malformed: {exc!r}") from exc
-    if t_hc.shape != (4, 4) or any(rotation[s].shape != (3, 3) or translation[s].shape != (3,) for s in SIDES):
+    if t_hc.shape != (4, 4) or any(
+        rotation[s].shape != (3, 3) or translation[s].shape != (3,) or correction[s].shape != (3,) for s in SIDES
+    ):
         raise EvidenceUnavailable("a calibration transform has the wrong shape")
     ids = {EXTRINSICS_FILE: extrinsics_id, WRIST_OFFSETS_FILE: offsets_id}
-    return Take(times, head, controller, skeleton, valid, tracked, t_hc, rotation, translation, ids, fps)
+    return Take(
+        times, head, controller, skeleton, valid, tracked, t_hc, rotation, translation, correction, ids, fps
+    )
 
 
 def _digest(raw: bytes) -> str:

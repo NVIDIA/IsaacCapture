@@ -7,8 +7,8 @@ Conventions (also written to the conversion manifest):
 
 * Recorded controller and head poses are OpenXR (X right, Y up, Z back); they are conjugated into
   forward-left-up axes by ``C`` before anything else.
-* ``T_world_wrist = T_world_controller @ inv([R|t])`` with ``R, t`` the saved pico offset; no further flange
-  rotation is applied.
+* ``T_world_wrist = T_world_controller @ inv([R|t]) @ CORR`` with ``R, t`` the saved pico offset and ``CORR`` the
+  file's ``corr_<side>_deg``, as the recorder defines the wrist; no robot flange rotation is applied.
 * Targets are relative to the first headset frame: ``T_base_wrist = base_from_camera @ inv(T_headset_camera) @
   inv(T_world_head[0]) @ T_world_wrist``, then the profile's gravity tilt about the wrist
   centroid and fixed base offset.
@@ -154,7 +154,8 @@ def compute_targets(take: Take, robot: RobotProfile) -> Targets:
     for side in SIDES:
         offset = np.eye(4)
         offset[:3, :3], offset[:3, 3] = take.wrist_rotation[side], take.wrist_translation[side]
-        raw[side] = camera_chain @ (openxr_to_flu(take.controller[side]) @ invert(offset))
+        correction = euler_xyz_pose(tuple(take.wrist_correction_deg[side]))
+        raw[side] = camera_chain @ (openxr_to_flu(take.controller[side]) @ invert(offset) @ correction)
     finite = {s: np.all(np.isfinite(raw[s]), axis=(1, 2)) for s in SIDES}
     # Gravity correction turns the whole episode about the centroid of both wrists' valid positions.
     points = np.concatenate([raw[s][finite[s] & take.tracked[s], :3, 3] for s in SIDES])
