@@ -85,6 +85,8 @@ class CapturePolicy:
                 or value <= 0
             ):
                 raise ValueError(f"capture_policy {key} must be a positive finite number")
+            if key.endswith("_fraction") and value > 1:
+                raise ValueError(f"capture_policy {key} must be at most 1")
         if "freeze_version" in overrides and overrides["freeze_version"] not in (1, 2):
             raise ValueError("capture_policy freeze_version must be 1 or 2")
         return cls(**{k: float(v) for k, v in overrides.items()})
