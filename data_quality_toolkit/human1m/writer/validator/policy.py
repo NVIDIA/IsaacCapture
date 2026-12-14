@@ -25,6 +25,7 @@ class CapturePolicy:
     stale_age_s: float = 0.050
     interpolation_gap_s: float = 0.050
     hand_liveness_s: float = 2.0
+    observation_gap_s: float = 0.25
     hand_motion_tolerance: float = 1e-6
     flat_s: float = 2.0
     flat_tolerance: float = 1e-3

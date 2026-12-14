@@ -34,6 +34,15 @@ The default level checks every input and stored result the writer needs to produ
 - **Callback parameters:** `code` `episode.metadata`; severity `error`; `rule_version` 1; phase / effect `declaration` / `input_rejected`. Location: Episode; ``field`` names the calibration entry and ``video_id`` the view for intrinsics.
 - **Example evidence:** observed 3 parameters; expected 4; unit parameters.
 
+#### calibration.inconsistent
+
+- **Failure condition:** A view's intrinsics are well formed but cannot describe a camera: a parameter name appears twice, or a ``pinhole`` view has a zero or negative ``fx`` or ``fy``.
+- **Why it matters:** Nothing is written, and ``begin_episode`` can be called again with a corrected declaration.
+- **Inputs:** Calibration views of ``begin_episode``.
+- **Policy:** Each parameter name once; ``fx`` and ``fy`` of a ``pinhole`` view above 0. Other models get only the repeated-name check.
+- **Callback parameters:** `code` `calibration.inconsistent`; severity `error`; `rule_version` 1; phase / effect `declaration` / `input_rejected`. Location: Episode, ``video_id`` and ``field`` of the first problem.
+- **Example evidence:** observed 0; expected > 0.
+
 #### episode.duplicate
 
 - **Failure condition:** The episode ID already exists in the shard.
@@ -498,6 +507,15 @@ Adds recording-health checks of tracking, video output, clocks and cadence, whic
 - **Callback parameters:** `code` `tracking.flat_pose`; severity `warning`; `rule_version` 1; phase / effect `observation` / `continues`; `episode_close` / `continues`. Location: Episode, ending frame, writer-defined ``source_id`` (``camera``, ``left_hand``, ``right_hand``) and ``field``. Whole-take constancy is reported at ``episode_close``.
 - **Example evidence:** observed 2.4 s; expected at most 2 s.
 
+#### hand.geometry_missing
+
+- **Failure condition:** A hand reports a measured confidence above 0 while all 21 joint positions are exactly zero. Reported once per episode and side.
+- **Why it matters:** The tracker reported a hand but the geometry was never filled in.
+- **Inputs:** Hand positions and confidence of each stored frame.
+- **Policy:** No threshold. Unknown confidence, a measured 0 (the sentinel) and a single zero joint are not reported; the visibility mask is not consulted.
+- **Callback parameters:** `code` `hand.geometry_missing`; severity `warning`; `rule_version` 1; phase / effect `observation` / `continues`. Location: Episode, ending frame, writer-defined ``source_id`` (``camera``, ``left_hand``, ``right_hand``) and ``field``.
+- **Example evidence:** observed all zero; expected measured joint positions.
+
 ### Clock mapping and alignment
 
 *Camera clocks against the episode clock.*
@@ -541,6 +559,15 @@ Adds recording-health checks of tracking, video output, clocks and cadence, whic
 ### Capture cadence, coverage and take duration
 
 *Frame rate, drops and take length.*
+
+#### timing.observation_gap
+
+- **Failure condition:** Adjacent stored rows are more than ``observation_gap_s`` apart. At most five are reported per episode.
+- **Why it matters:** A pause in the stored rows is lost motion that the take's timestamps otherwise hide.
+- **Inputs:** Timestamps of stored rows.
+- **Policy:** ``observation_gap_s`` (default 0.25 s).
+- **Callback parameters:** `code` `timing.observation_gap`; severity `warning`; `rule_version` 1; phase / effect `observation` / `continues`. Location: Episode and the later row's frame; the message names both row indices.
+- **Example evidence:** observed 0.5 s; expected at most 0.25 s.
 
 #### video.rate_span
 
@@ -657,6 +684,7 @@ rules: an unknown name, or a non-numeric, non-finite or non-positive value, make
 | `stale_age_s` | 0.05 | seconds |
 | `interpolation_gap_s` | 0.05 | seconds |
 | `hand_liveness_s` | 2 | seconds |
+| `observation_gap_s` | 0.25 | seconds |
 | `hand_motion_tolerance` | 1e-06 | value of the checked field (pose units) |
 | `flat_s` | 2 | seconds |
 | `flat_tolerance` | 0.001 | value of the checked field (pose units) |

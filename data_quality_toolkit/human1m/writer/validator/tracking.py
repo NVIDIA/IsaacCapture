@@ -21,6 +21,8 @@ CAMERA = ("observation.state.camera_position", "observation.state.camera_rotatio
 #: Source keys of ``source_timing`` that carry a hand's measurement time.
 HAND_SOURCES = {"left": "left_hand", "right": "right_hand"}
 Emit = Callable[..., None]
+#: Most ``timing.observation_gap`` findings reported for one episode.
+MAX_GAP_REPORTS = 5
 
 
 def _finite(value: Any) -> bool:
@@ -113,6 +115,8 @@ class EpisodeTracking:
         self._freeze_ref: np.ndarray | None = None
         self._freeze_since = 0.0
         self._runs: dict[str, _Run] = {}
+        self._previous: tuple[int, float] | None = None
+        self._gaps = 0
         self._live: dict[str, dict[str, Any]] = {}
         #: Per source key, ``(frame_index, earliest, latest)`` measurement time of the samples that built
         #: each frame. A measured sample has ``earliest == latest``; an interpolated one keeps its bracket.
@@ -127,11 +131,43 @@ class EpisodeTracking:
     def observe(self, row: dict[str, Any]) -> None:
         fields, ts, index = row["fields"], row["timestamp"], row["frame_index"]
         timing = row.get("source_timing") or {}
+        self._gap(ts, index)
         self._freeze(fields, ts, index)
         self._timing(timing, ts, index)
         for side in ("left", "right"):
+            self._geometry(side, fields, index)
             self._hand(side, fields, timing, ts, index)
         self._flat(fields, ts, index)
+
+    # -- observation cadence -----------------------------------------------------------------------------------
+    def _gap(self, ts: float, index: int) -> None:
+        previous, self._previous = self._previous, (index, ts)
+        if previous is None:
+            return
+        interval = ts - previous[1]
+        if interval > self.policy.observation_gap_s and self._gaps < MAX_GAP_REPORTS:
+            self._gaps += 1
+            self._emit(
+                "timing.observation_gap",
+                f"{interval:.3g} s passed between stored rows {previous[0]} and {index}",
+                phase="observation", frame_index=index,
+                observed=interval, expected=self.policy.observation_gap_s, unit="s",
+            )  # fmt: skip
+
+    # -- hand geometry -----------------------------------------------------------------------------------------
+    def _geometry(self, side: str, fields: dict, index: int) -> None:
+        """A measured, positive confidence with every joint position exactly zero: geometry that was never filled."""
+        confidence = fields.get(f"{side}_hand_confidence")
+        if confidence is None or not float(confidence) > 0.0:
+            return
+        name = _hand_fields(side)[0]
+        if not np.any(fields[name]) and self._once("hand.geometry_missing", side):
+            self._emit(
+                "hand.geometry_missing",
+                f"the {side} hand has confidence {float(confidence):.3g} but every joint position is zero",
+                phase="observation", frame_index=index, source_id=HAND_SOURCES[side], field=name,
+                observed="all zero", expected="measured joint positions",
+            )  # fmt: skip
 
     # -- freeze ------------------------------------------------------------------------------------------------
     def _freeze(self, fields: dict, ts: float, index: int) -> None:

@@ -102,6 +102,20 @@ _r(
     "observed 3 parameters; expected 4; unit parameters.",
 )
 _r(
+    "calibration.inconsistent",
+    "integrity",
+    _E,
+    "decl:rej",
+    "A view's intrinsics are well formed but cannot describe a camera: a parameter name appears twice, or a "
+    "``pinhole`` view has a zero or negative ``fx`` or ``fy``.",
+    "Calibration views of ``begin_episode``.",
+    "Each parameter name once; ``fx`` and ``fy`` of a ``pinhole`` view above 0. Other models get only the "
+    "repeated-name check.",
+    "Episode, ``video_id`` and ``field`` of the first problem.",
+    "observed 0; expected > 0.",
+    why="Nothing is written, and ``begin_episode`` can be called again with a corrected declaration.",
+)
+_r(
     "episode.duplicate",
     "integrity",
     _E,
@@ -615,6 +629,21 @@ _r(
     why="Constant values, including all zeros, usually mean a disconnected sensor rather than a still subject.",
 )
 
+_r(
+    "hand.geometry_missing",
+    "capture",
+    _W,
+    "obs:warn",
+    "A hand reports a measured confidence above 0 while all 21 joint positions are exactly zero. Reported once "
+    "per episode and side.",
+    "Hand positions and confidence of each stored frame.",
+    "No threshold. Unknown confidence, a measured 0 (the sentinel) and a single zero joint are not reported; "
+    "the visibility mask is not consulted.",
+    _TRACK,
+    "observed all zero; expected measured joint positions.",
+    why="The tracker reported a hand but the geometry was never filled in.",
+)
+
 _fam("Clock mapping and alignment", "Camera clocks against the episode clock")
 _SEG = "Episode, ``video_id`` and first affected image index (``frame_index``)."
 _r(
@@ -674,6 +703,18 @@ _r(
 )
 
 _fam("Capture cadence, coverage and take duration", "Frame rate, drops and take length")
+_r(
+    "timing.observation_gap",
+    "capture",
+    _W,
+    "obs:warn",
+    "Adjacent stored rows are more than ``observation_gap_s`` apart. At most five are reported per episode.",
+    "Timestamps of stored rows.",
+    "``observation_gap_s`` (default 0.25 s).",
+    "Episode and the later row's frame; the message names both row indices.",
+    "observed 0.5 s; expected at most 0.25 s.",
+    why="A pause in the stored rows is lost motion that the take's timestamps otherwise hide.",
+)
 _r(
     "video.rate_span",
     "capture",

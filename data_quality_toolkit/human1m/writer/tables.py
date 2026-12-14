@@ -242,6 +242,50 @@ def check_calibration(calibration: Any, config: ShardConfig) -> tuple[list[Issue
     return findings, errors, where
 
 
+#: Parameter names that carry a pinhole focal length; each must be positive.
+_FOCAL_NAMES = ("fx", "fy")
+
+
+def check_calibration_consistency(calibration: Any, config: ShardConfig) -> tuple[list[str], dict[str, Any]]:
+    """Messages and the first one's evidence for intrinsics that are well formed but cannot describe a camera.
+
+    Runs on a calibration that already passed ``check_calibration``. Every model is checked for repeated
+    parameter names; the ``pinhole`` model also needs positive ``fx`` and ``fy``. Other models receive only
+    the checks whose meaning does not depend on the model."""
+    problems: list[str] = []
+    where: dict[str, Any] = {}
+    views = calibration.get("views", {}) if isinstance(calibration, Mapping) else {}
+    for video_id in config.views:
+        entry = views.get(video_id) if isinstance(views, Mapping) else None
+        if not isinstance(entry, Mapping):
+            continue
+        names, values = list(entry.get("parameter_names") or ()), _numbers(entry.get("intrinsics"))
+        field = f"calibration.views.{video_id}.intrinsics"
+        repeated = sorted({n for n in names if names.count(n) > 1})
+        found: list[tuple[str, dict[str, Any]]] = []
+        if repeated:
+            found.append(
+                (
+                    f"{video_id} repeats parameter name {', '.join(map(repr, repeated))}",
+                    {"observed": repeated, "expected": "each name once", "field": field},
+                )
+            )
+        if values and str(entry.get("model")).lower() == "pinhole":
+            for name in _FOCAL_NAMES:
+                if name in names and not values[names.index(name)] > 0.0:
+                    found.append(
+                        (
+                            f"{video_id} {name} must be positive, got {values[names.index(name)]:g}",
+                            {"observed": values[names.index(name)], "expected": "> 0", "field": field},
+                        )
+                    )
+        for message, evidence in found:
+            problems.append(message)
+            if not where:
+                where.update(evidence, video_id=video_id)
+    return problems, where
+
+
 # -- staged rows ---------------------------------------------------------------------------------------------
 def _pa():
     import pyarrow as pa
