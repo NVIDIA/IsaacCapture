@@ -86,6 +86,7 @@ class Episode:
             return list(self.observations)
         if isinstance(observations, str):
             raise ValueError("observations must be a sequence of names, not a string")
+        observations = list(observations)
         unknown = [n for n in observations if n not in self.observations]
         if unknown:
             hint = " (videos are in episode.videos)" if any(n in self.shard.video_names for n in unknown) else ""
@@ -110,7 +111,7 @@ class Episode:
             return {f.name: _columns.empty(f) for f in fields}
         present = set(self.shard.file_columns(self._path))
         stored = [f.name for f in fields if f.name in present]
-        where = {**self._where, "frames": f"{first}..{first + count}"}
+        where = {"shard": self.shard.path, **self._where, "frames": f"{first}..{first + count}"}
         table = (
             self.shard.read_rows(self._path, self.ref.dataset_from + first, count, stored, where)
             if stored
@@ -137,12 +138,16 @@ class Episode:
     ) -> Iterator[dict[str, np.ndarray]]:
         """The same dictionary as ``read``, in consecutive batches of at most ``batch_size`` frames.
 
-        Batches are independent arrays that stay valid after the iterator advances."""
+        Arguments are checked at the call. Batches are independent arrays that stay valid after the iterator
+        advances."""
         size = _int_arg(batch_size, "batch_size")
         if size <= 0:
             raise ValueError("batch_size must be positive")
         first, count = self._window(first_frame, num_frames)
         names = self._names(observations)
+        return self._batches(first, count, size, names)
+
+    def _batches(self, first: int, count: int, size: int, names: list[str]) -> Iterator[dict[str, np.ndarray]]:
         for begin in range(first, first + count, size):
             yield self._read(begin, min(size, first + count - begin), names)
 

@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -28,22 +29,31 @@ def _search(root: Path, depth: int) -> Iterator[Path]:
         yield from _search(child, depth - 1)
 
 
+def _version_key(name: str) -> tuple:
+    """Natural order, so ``v10`` follows ``v2``."""
+    return tuple((0, int(part)) if part.isdigit() else (1, part) for part in re.split(r"(\d+)", name) if part)
+
+
 def discover_shards(delivery_path: str | Path, version: str | None = None) -> Iterator[Path]:
     """The shard directories of a delivery, in sorted order.
 
     ``delivery_path`` may itself be a shard. ``version`` selects the delivery's version directory
-    (``"latest_complete"`` picks the last version directory that is not a ``.partial`` staging directory and
-    holds at least one shard; it is resolved once, here). ``.partial`` staging directories are skipped."""
+    (``"latest_complete"`` picks the last version directory, in natural order, that is not a ``.partial`` staging
+    directory and holds at least one shard; it is resolved once, here). ``.partial`` staging directories are
+    skipped. A problem with the path or version raises ``ReaderError`` at the call, not on first iteration."""
     root = Path(delivery_path)
     if not root.is_dir():
         raise ReaderError("the delivery path is not a directory", path=root)
     if version is not None:
         if version == "latest_complete":
-            candidates = [
-                p
-                for p in sorted(root.iterdir())
-                if p.is_dir() and not p.name.endswith(".partial") and any(_search(p, MAX_DEPTH))
-            ]
+            candidates = sorted(
+                (
+                    p
+                    for p in root.iterdir()
+                    if p.is_dir() and not p.name.endswith(".partial") and any(_search(p, MAX_DEPTH))
+                ),
+                key=lambda p: _version_key(p.name),
+            )
             if not candidates:
                 raise ReaderError("the delivery has no complete version", path=root)
             root = candidates[-1]
@@ -51,4 +61,4 @@ def discover_shards(delivery_path: str | Path, version: str | None = None) -> It
             root = root / version
             if not root.is_dir():
                 raise ReaderError(f"the delivery has no version {version!r}", path=delivery_path)
-    yield from _search(root, MAX_DEPTH)
+    return _search(root, MAX_DEPTH)
