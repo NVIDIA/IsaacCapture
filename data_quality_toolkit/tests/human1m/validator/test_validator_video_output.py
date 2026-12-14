@@ -11,7 +11,7 @@ import threading
 import pytest
 from data_quality_toolkit.human1m.writer import media
 from data_quality_toolkit.human1m.writer.validator.video import has_image_data
-from support import HEIGHT, MAIN, WIDTH, WRIST_L, WRIST_R
+from support import MAIN, WRIST_L, WRIST_R
 from vsupport import (
     CLEAN,
     FIRST_SAMPLE,
@@ -101,7 +101,7 @@ def _reserved(tmp_path, level, content, **policy):
     world = open_world(tmp_path, level, policy={**FAST, **policy})
     episode = begin(world)
     write_rows(episode)
-    path = episode.reserve_video_path(MAIN, (WIDTH, HEIGHT), "h264")
+    path = episode.reserve_video_path(MAIN)
     path.write_bytes(content)
     return world, episode, path
 
@@ -185,8 +185,8 @@ def test_file_deadlines_fire_while_another_videos_analysis_is_slow(tmp_path, lev
     episode = begin(world)
     write_rows(episode)
     put_video(episode, MAIN, timing=capture())  # queues an analysis that now blocks the analysis thread
-    never = episode.reserve_video_path(WRIST_L, (WIDTH, HEIGHT), "h264")
-    stuck = episode.reserve_video_path(WRIST_R, (WIDTH, HEIGHT), "h264")
+    never = episode.reserve_video_path(WRIST_L)
+    stuck = episode.reserve_video_path(WRIST_R)
     stuck.write_bytes(with_first_sample())
     try:
         assert entered.wait(10)

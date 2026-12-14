@@ -11,14 +11,12 @@ import sys
 from types import SimpleNamespace
 
 import pytest
-from data_quality_toolkit.human1m.writer import WriterError, begin_shard, media
+from data_quality_toolkit.human1m.writer import UsageError, begin_shard, media
 from support import (
     EXTR_FRAME,
     FPS,
-    HEIGHT,
     MAIN,
     VIEW_IDS,
-    WIDTH,
     calibration,
     close,
     encode_episode_videos,
@@ -51,26 +49,23 @@ def test_intrinsics_feature_for_an_undeclared_view_is_refused(tmp_path):
     config = {
         "layout": "collection",
         "fps": FPS,
-        "views": {MAIN: {"width": WIDTH, "height": HEIGHT}},
+        "views": [MAIN],
         "calibration_features": {"camera_intrinsics/wrist_left": {"shape": [4]}},
     }
-    with pytest.raises(WriterError):
+    with pytest.raises(UsageError, match="wrist_left"):
         begin_shard(parent / "s", config, on_validation=findings.append)
-    assert [(f.code, f.effect) for f in findings] == [("config.calibration_features", "input_rejected")]
-    assert "wrist_left" in findings[0].message
-    assert list(parent.iterdir()) == []
+    assert findings == [] and list(parent.iterdir()) == []
 
 
 def test_intrinsics_length_must_match_the_declared_shape(tmp_path):
     world = make_world(tmp_path, calibration_features={"camera_intrinsics/main": {"shape": [6]}})
-    with pytest.raises(WriterError):
-        world.shard.begin_episode(metadata("ep-1"), calibration())  # four values for a declared six
+    assert world.shard.begin_episode(metadata("ep-1"), calibration()) is None  # four values for a declared six
     (finding,) = world.settle()
     assert (finding.severity, finding.effect, finding.phase) == ("error", "input_rejected", "declaration")
     assert "declared shape" in finding.message and "6" in finding.message
     cal = calibration()
     cal["views"][MAIN].update(parameter_names=list("abcdef"), intrinsics=[1, 2, 3, 4, 5, 6])
-    world.shard.begin_episode(metadata("ep-1"), cal)  # the matching length is accepted
+    assert world.shard.begin_episode(metadata("ep-1"), cal) is not None  # the matching length is accepted
 
 
 # -- subtask attribute values ----------------------------------------------------------------------------------
@@ -101,8 +96,7 @@ BAD_ATTRIBUTES = {
 def test_subtask_attribute_value_of_the_wrong_type_is_refused(tmp_path, attributes):
     world = make_world(tmp_path, subtask_columns=SUBTASK_COLUMNS)
     episode = world.shard.begin_episode(metadata("ep-1"), calibration())
-    with pytest.raises(WriterError):
-        episode.write_subtask("a", start=0.0, end=1.0, source_id="s", attributes=attributes)
+    assert episode.write_subtask("a", start=0.0, end=1.0, source_id="s", attributes=attributes) is False
     (finding,) = world.settle()
     assert (finding.code, finding.effect) == ("subtask.invalid", "input_rejected")
     assert episode.subtasks == []  # nothing was recorded
@@ -111,10 +105,10 @@ def test_subtask_attribute_value_of_the_wrong_type_is_refused(tmp_path, attribut
 def test_refused_subtask_value_never_reaches_the_published_table(tmp_path):
     world = make_world(tmp_path, subtask_columns=SUBTASK_COLUMNS)
     episode = full_episode(world)
-    with pytest.raises(WriterError):
-        episode.write_subtask("a", start=0.0, end=1.0, source_id="s", attributes={"score": "0.5"})
+    assert episode.write_subtask("a", start=0.0, end=1.0, source_id="s", attributes={"score": "0.5"}) is False
+    assert [(f.code, f.effect) for f in world.settle()] == [("subtask.invalid", "input_rejected")]
     good = {"text": "t", "count": 3, "score": 0.5, "flag": True, "tags": ["p", "q"]}
-    episode.write_subtask("a", start=0.0, end=1.0, source_id="s", attributes=good)
+    assert episode.write_subtask("a", start=0.0, end=1.0, source_id="s", attributes=good) is True
     path = close(world, episode)
     assert path is not None and world.blocked() == []
     table = read_shard(path).subtasks
@@ -126,7 +120,7 @@ def test_refused_subtask_value_never_reaches_the_published_table(tmp_path):
 def test_missing_dependency_leaves_no_partial_directory_and_a_retry_works(tmp_path, monkeypatch):
     parent = tmp_path / "parent"
     parent.mkdir()
-    config = {"layout": "collection", "fps": FPS, "views": {MAIN: {"width": WIDTH, "height": HEIGHT}}}
+    config = {"layout": "collection", "fps": FPS, "views": [MAIN]}
     monkeypatch.setitem(sys.modules, "pyarrow", None)  # `import pyarrow` now raises ModuleNotFoundError
     with pytest.raises(ImportError):
         begin_shard(parent / "s", config)

@@ -14,8 +14,8 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 import support
-from data_quality_toolkit.human1m.writer import WriterError, tables
-from support import HEIGHT, MAIN, WIDTH, WRIST_L, calibration, timestamps
+from data_quality_toolkit.human1m.writer import UsageError, tables
+from support import MAIN, WRIST_L, calibration, timestamps
 from vsupport import (
     CLEAN,
     LEVELS,
@@ -47,49 +47,42 @@ def names(root: Path) -> list[str]:
 
 # -- declaration ------------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("level", LEVELS)
-@covers("shard.destination@declaration/input_rejected")
-def test_shard_destination_exists(tmp_path, level):
+def test_shard_destination_exists_is_usage_error(tmp_path, level):
     (tmp_path / "shard").mkdir()
     (tmp_path / "shard" / "keep.txt").write_text("mine")
     world, findings, error = try_open(tmp_path, level)
-    assert world is None and isinstance(error, WriterError)
-    f = expect(
-        findings, "shard.destination", level, phase="declaration", episode_index=None, frame_index=None, **REJECT
-    )
-    assert f.destination == tmp_path / "shard" and "already exists" in f.message
+    assert world is None and isinstance(error, UsageError) and "already exists" in str(error)
+    assert findings == []  # misuse is not a finding
     assert (tmp_path / "shard" / "keep.txt").read_text() == "mine"
     assert names(tmp_path) == ["shard"]  # no staging directory, nothing touched
+    (tmp_path / "shard" / "keep.txt").unlink()
+    (tmp_path / "shard").rmdir()
+    assert try_open(tmp_path, level)[0] is not None  # the corrected call opens
 
 
 @pytest.mark.parametrize("level", LEVELS)
-@covers("shard.destination@declaration/input_rejected")
-def test_shard_destination_parent_is_not_a_directory(tmp_path, level):
+def test_shard_destination_parent_is_not_a_directory_is_usage_error(tmp_path, level):
     (tmp_path / "file").write_text("x")
     world, findings, error = try_open(tmp_path, level, name="file/shard")
-    assert world is None and isinstance(error, WriterError)
-    f = expect(findings, "shard.destination", level, phase="declaration", episode_index=None, **REJECT)
-    assert "not a directory" in f.message
+    assert world is None and isinstance(error, UsageError) and "not a directory" in str(error)
+    assert findings == []
     assert names(tmp_path) == ["file"]
 
 
 @pytest.mark.parametrize("level", LEVELS)
-@covers("shard.staging@declaration/input_rejected")
-def test_shard_staging_directory_exists(tmp_path, level):
+def test_shard_staging_directory_exists_is_usage_error(tmp_path, level):
     (tmp_path / "shard.partial").mkdir()
     (tmp_path / "shard.partial" / "theirs.txt").write_text("someone else's recovery")
     world, findings, error = try_open(tmp_path, level)
-    assert world is None and isinstance(error, WriterError)
-    f = expect(
-        findings, "shard.staging", level, phase="declaration", episode_index=None, frame_index=None, **REJECT
-    )
-    assert "shard.partial" in f.message and "exists" in f.message  # names the .partial path
+    assert world is None and isinstance(error, UsageError)
+    assert "shard.partial" in str(error) and "exists" in str(error)  # names the .partial path
+    assert findings == []
     assert (tmp_path / "shard.partial" / "theirs.txt").read_text() == "someone else's recovery"
     assert not (tmp_path / "shard").exists()
 
 
 @pytest.mark.parametrize("level", LEVELS)
-@covers("shard.staging@declaration/input_rejected")
-def test_shard_staging_cannot_be_created(tmp_path, level, monkeypatch):
+def test_shard_staging_that_cannot_be_created_propagates_the_os_error(tmp_path, level, monkeypatch):
     real = Path.mkdir
 
     def failing(self, *args, **kwargs):
@@ -97,47 +90,28 @@ def test_shard_staging_cannot_be_created(tmp_path, level, monkeypatch):
             raise PermissionError(13, "Permission denied", str(self))
         return real(self, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "mkdir", failing)
-    world, findings, error = try_open(tmp_path, level)
-    assert world is None and isinstance(error, WriterError)
-    f = expect(findings, "shard.staging", level, phase="declaration", episode_index=None, **REJECT)
-    assert "shard.partial" in f.message and "PermissionError" in f.message
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "mkdir", failing)
+        with pytest.raises(PermissionError) as info:
+            try_open(tmp_path, level)
+    assert not isinstance(info.value, UsageError)  # a filesystem failure, not misuse
     assert names(tmp_path) == []
+    assert try_open(tmp_path, level)[0] is not None  # the corrected call opens
 
 
 @pytest.mark.parametrize("fps", [0, -30, 29.97, "30", None, True])
 @pytest.mark.parametrize("level", LEVELS)
-@covers("config.fps@declaration/input_rejected")
-def test_config_fps_invalid(tmp_path, level, fps):
+def test_config_fps_invalid_is_usage_error(tmp_path, level, fps):
     world, findings, error = try_open(tmp_path, level, fps=fps)
-    assert world is None and isinstance(error, WriterError)
-    f = expect(findings, "config.fps", level, phase="declaration", episode_index=None, frame_index=None, **REJECT)
-    assert f.destination == tmp_path / "shard" and names(tmp_path) == []
-
-
-@pytest.mark.parametrize("fps", [0, -30])
-@pytest.mark.parametrize("level", LEVELS)
-@covers("config.fps@declaration/input_rejected")
-def test_config_fps_evidence(tmp_path, level, fps):
-    world, findings, error = try_open(tmp_path, level, fps=fps)
-    expect(
-        findings,
-        "config.fps",
-        level,
-        phase="declaration",
-        field="config.fps",
-        observed=fps,
-        unit="frames/s",
-        **REJECT,
-    )
+    assert world is None and isinstance(error, UsageError) and "fps" in str(error)
+    assert findings == [] and names(tmp_path) == []
 
 
 def _bad_intrinsics(tmp_path, level):
     world = open_world(tmp_path, level)
     cal = calibration()
     cal["views"][MAIN]["intrinsics"] = [50.0, 51.0, 32.0]  # three values for four declared parameters
-    with pytest.raises(WriterError):
-        world.shard.begin_episode(support.metadata("ep-1"), cal)
+    assert world.shard.begin_episode(support.metadata("ep-1"), cal) is None
     return world
 
 
@@ -145,8 +119,7 @@ def _bad_transform(tmp_path, level):
     world = open_world(tmp_path, level)
     cal = calibration()
     cal["extrinsics"]["T_main_wrist_right"] = [[2.0, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]
-    with pytest.raises(WriterError):
-        world.shard.begin_episode(support.metadata("ep-1"), cal)
+    assert world.shard.begin_episode(support.metadata("ep-1"), cal) is None
     return world
 
 
@@ -216,7 +189,7 @@ def test_video_capture_failed_message_is_the_reason_verbatim(tmp_path, level):
     episode = begin(world2)
     write_rows(episode)
     put_videos(episode, skip=(MAIN,))
-    episode.reserve_video_path(MAIN, (WIDTH, HEIGHT), "h264")
+    episode.reserve_video_path(MAIN)
     episode.submit_video_file(MAIN, failure_reason=reason)
     f = expect(
         world2,
@@ -357,11 +330,10 @@ def _invalid_shape(tmp_path, level):
     episode = begin(world)
     stamps = write_rows(episode, CLEAN - 1, stamps=timestamps(CLEAN))
     frame = episode.begin_frame(CLEAN - 1, stamps[CLEAN - 1])
-    with pytest.raises(WriterError):
-        frame.write("observation.state.camera_position", [0.0, 0.0])
+    assert frame.write("observation.state.camera_position", [0.0, 0.0]) is False
     for name, value in pose(CLEAN - 1).items():  # the corrected value is accepted: nothing was consumed
-        frame.write(name, value)
-    frame.end()
+        assert frame.write(name, value) is True
+    assert frame.end() is True
     put_videos(episode)
     return world, episode
 
@@ -393,27 +365,18 @@ def test_observation_invalid_shape_evidence(tmp_path, level):
 
 
 @pytest.mark.parametrize("level", LEVELS)
-@covers("frame.index@observation/input_rejected")
-def test_frame_index_skipped(tmp_path, level):
+@pytest.mark.parametrize("bad", [5, 0, 2, -1])
+def test_frame_index_that_is_not_the_next_one_is_usage_error(tmp_path, level, bad):
     world = open_world(tmp_path, level)
     episode = begin(world)
     stamps = write_rows(episode, 3, stamps=timestamps(CLEAN))
-    with pytest.raises(WriterError):
-        episode.begin_frame(5, stamps[5])
+    with pytest.raises(UsageError):
+        episode.begin_frame(bad, stamps[5])
+    assert world.rules(None) == []  # misuse is not a finding
     write_rows(episode, CLEAN - 3, stamps=stamps, first=3)  # index 3 is still the next one
-    expect(
-        world,
-        "frame.index",
-        level,
-        phase="observation",
-        episode_index=0,
-        frame_index=5,
-        observed=5,
-        expected=3,
-        **REJECT,
-    )
     put_videos(episode)
     assert finish(world, episode) is not None
+    assert world.rules(None) == []
 
 
 @pytest.mark.parametrize("level", LEVELS)
@@ -422,8 +385,7 @@ def test_frame_timestamp_repeated(tmp_path, level):
     world = open_world(tmp_path, level)
     episode = begin(world)
     stamps = write_rows(episode, 4, stamps=timestamps(CLEAN))
-    with pytest.raises(WriterError):
-        episode.begin_frame(4, stamps[3])  # the previous timestamp again
+    assert episode.begin_frame(4, stamps[3]) is None  # the previous timestamp again
     write_rows(episode, CLEAN - 4, stamps=stamps, first=4)
     expect(
         world,
@@ -450,11 +412,10 @@ def _missing_field(tmp_path, level):
     fields = pose(CLEAN - 1)
     for name in written:
         frame.write(name, fields[name])
-    with pytest.raises(WriterError):
-        frame.end()
+    assert frame.end() is False
     for name in set(fields) - written:  # the frame stays open and can be completed
-        frame.write(name, fields[name])
-    frame.end()
+        assert frame.write(name, fields[name]) is True
+    assert frame.end() is True
     put_videos(episode)
     return world, episode, sorted(set(support.SUPPLIED) - written)[0]
 
@@ -488,37 +449,15 @@ def test_observation_missing_field_evidence(tmp_path, level):
 
 # -- submitted video --------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("level", LEVELS)
-@covers("video.resolution@video/input_rejected")
-def test_video_resolution_rejected_at_reservation(tmp_path, level):
-    world = open_world(tmp_path, level)
-    episode = begin(world)
-    write_rows(episode)
-    with pytest.raises(WriterError):
-        episode.reserve_video_path(MAIN, (1280, 720), "h264")
-    expect(
-        world,
-        "video.resolution",
-        level,
-        phase="video",
-        video_id=MAIN,
-        episode_index=0,
-        expected=[64, 48],
-        unit="pixels",
-        observed=lambda v: list(v) == [1280, 720],
-        **REJECT,
-    )
-    put_videos(episode)
-    assert finish(world, episode) is not None
-
-
-@pytest.mark.parametrize("level", LEVELS)
 @covers("video.resolution@video/publication_blocked")
-def test_video_resolution_differs_when_decoded(tmp_path, level):
+def test_video_resolution_differs_from_the_cameras_first_file(tmp_path, level):
     world = open_world(tmp_path, level)
-    episode = begin(world)
+    first = clean_episode(world)
+    first.end_episode()
+    episode = begin(world, "ep-2")
     write_rows(episode)
     put_videos(episode, skip=(MAIN,))
-    put_video(episode, MAIN, data=mp4_bytes(MAIN, CLEAN, size=(32, 24)))  # reserved at 64x48, encoded at 32x24
+    put_video(episode, MAIN, data=mp4_bytes(MAIN, CLEAN, size=(32, 24)))  # the first file is 64x48
     assert finish(world, episode) is None
     expect(
         world,
@@ -526,7 +465,7 @@ def test_video_resolution_differs_when_decoded(tmp_path, level):
         level,
         phase="video",
         video_id=MAIN,
-        episode_index=0,
+        episode_index=1,
         observed=[32, 24],
         expected=[64, 48],
         unit="pixels",
@@ -534,6 +473,7 @@ def test_video_resolution_differs_when_decoded(tmp_path, level):
         **BLOCKED,
     )
     assert world.published is None and (tmp_path / "shard.partial").is_dir()
+    assert world.shard.geometry[MAIN][:2] == (64, 48)
 
 
 @pytest.mark.parametrize("level", LEVELS)
@@ -543,9 +483,8 @@ def test_video_missing_at_submission(tmp_path, level):
     episode = begin(world)
     write_rows(episode)
     put_videos(episode, skip=(MAIN,))
-    path = episode.reserve_video_path(MAIN, (WIDTH, HEIGHT), "h264")
-    with pytest.raises(WriterError):
-        episode.submit_video_file(MAIN, CLEAN)  # nothing was written at the reserved path
+    path = episode.reserve_video_path(MAIN)
+    assert episode.submit_video_file(MAIN, CLEAN) is False  # nothing was written at the reserved path
     expect(
         world,
         "video.missing",

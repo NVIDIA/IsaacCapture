@@ -11,14 +11,19 @@ import threading
 
 import pytest
 import support
-from data_quality_toolkit.human1m.writer import EpisodeWriter, FrameWriter, ShardWriter, WriterError, begin_shard
+from data_quality_toolkit.human1m.writer import (
+    EpisodeWriter,
+    FrameWriter,
+    ShardWriter,
+    UsageError,
+    begin_shard,
+)
 from support import metadata
 from vsupport import (
     LEVELS,
     UNSET,
     begin,
     clean_episode,
-    covers,
     finish,
     make_config,
     open_world,
@@ -50,11 +55,10 @@ def test_omitting_the_level_behaves_exactly_as_integrity(tmp_path):
         world = open_world(tmp_path, level, name=f"s{index}", policy={"min_free_gib": 1e12})
         episode = begin(world)
         write_rows(episode, 3, fields=lambda i: support.values(i))
-        with pytest.raises(WriterError):
-            episode.begin_frame(7, 5.0)
+        assert episode.begin_frame(3, -1.0) is None  # a data refusal: a finding and no frame
         outcomes.append((world.shard.level, [(f.code, f.phase, f.effect) for f in world.settle()]))
         world.shard.discard()
-    assert outcomes[0] == outcomes[1] == ("integrity", [("frame.index", "observation", "input_rejected")])
+    assert outcomes[0] == outcomes[1] == ("integrity", [("frame.timestamp", "observation", "input_rejected")])
 
 
 @pytest.mark.parametrize("level", LEVELS)
@@ -78,14 +82,14 @@ def test_the_level_cannot_be_changed_after_begin_shard():
 
 @pytest.mark.parametrize("bad", ["full", "CAPTURE", "", " capture", None, 1, 0, True, ["capture"], b"capture"])
 @pytest.mark.parametrize("config", ["valid", "mapping"])
-def test_invalid_level_raises_value_error_and_creates_nothing(tmp_path, bad, config):
+def test_invalid_level_raises_usage_error_and_creates_nothing(tmp_path, bad, config):
     before = {t for t in threading.enumerate()}
-    cfg = make_config() if config == "valid" else {"layout": "collection", "fps": 30, "views": {}}
+    cfg = make_config() if config == "valid" else {"layout": "collection", "fps": 30, "views": list(support.VIEWS)}
     destination = tmp_path / "shard"
     findings = []
-    with pytest.raises(ValueError, match="validation_level") as info:
+    with pytest.raises(UsageError, match="validation_level") as info:
         begin_shard(destination, cfg, validation_level=bad, on_validation=findings.append)
-    assert not isinstance(info.value, WriterError)  # an argument error, not a finding
+    assert isinstance(info.value, ValueError)  # an argument error, not a finding
     assert names(tmp_path) == [] and not destination.exists()
     assert not destination.with_name("shard.partial").exists()
     assert findings == []  # no finding either: nothing was opened
@@ -93,7 +97,7 @@ def test_invalid_level_raises_value_error_and_creates_nothing(tmp_path, bad, con
 
 
 def test_invalid_level_leaves_a_later_valid_open_possible(tmp_path):
-    with pytest.raises(ValueError):
+    with pytest.raises(UsageError):
         begin_shard(tmp_path / "shard", make_config(), validation_level="nope")
     world = open_world(tmp_path, "capture")
     finish(world, clean_episode(world))
@@ -116,31 +120,17 @@ BAD_POLICIES = [
 
 @pytest.mark.parametrize("level", LEVELS)
 @pytest.mark.parametrize("policy", BAD_POLICIES, ids=repr)
-@covers("config.capture_policy")
-def test_bad_capture_policy_is_refused_with_a_finding_and_nothing_is_created(tmp_path, level, policy):
+def test_bad_capture_policy_raises_usage_error_and_nothing_is_created(tmp_path, level, policy):
     world, findings, error = try_open(tmp_path, level, policy=policy)
-    assert world is None and isinstance(error, WriterError)
-    (finding,) = findings
-    assert (finding.code, finding.phase, finding.severity, finding.effect) == (
-        "config.capture_policy",
-        "declaration",
-        "error",
-        "input_rejected",
-    )
-    assert finding.episode_index is None and finding.frame_index is None
+    assert world is None and isinstance(error, UsageError) and findings == []
     assert names(tmp_path) == []
 
 
 @pytest.mark.parametrize("level", LEVELS)
 def test_bad_capture_policy_in_a_mapping_config(tmp_path, level):
-    config = {
-        "layout": "collection",
-        "fps": 30,
-        "views": {v: {"width": 64, "height": 48} for v in support.VIEW_IDS},
-        "capture_policy": {"stall_s": -2},
-    }
+    config = {"layout": "collection", "fps": 30, "views": list(support.VIEWS), "capture_policy": {"stall_s": -2}}
     world, findings, error = try_open(tmp_path, level, config=config)
-    assert world is None and [f.code for f in findings] == ["config.capture_policy"]
+    assert world is None and isinstance(error, UsageError) and findings == []
     assert names(tmp_path) == []
 
 
@@ -149,7 +139,7 @@ def test_capture_policy_given_in_a_mapping_config_takes_effect(tmp_path, level):
     config = {
         "layout": "collection",
         "fps": 30,
-        "views": {v: {"width": 64, "height": 48} for v in support.VIEW_IDS},
+        "views": list(support.VIEWS),
         "capture_policy": {"min_free_gib": 1e12},
     }
     world, findings, error = try_open(tmp_path, level, config=config)
@@ -175,10 +165,9 @@ def test_omitting_the_callback_keeps_rejections(tmp_path, level):
     kwargs = {"validation_level": level}
     shard = begin_shard(tmp_path / "shard", make_config(), **kwargs)
     episode = shard.begin_episode(metadata("ep-1"), support.calibration())
-    with pytest.raises(WriterError):  # a rejection still raises
-        episode.begin_frame(3, 1.0)
-    with pytest.raises(WriterError):
-        shard.begin_episode(metadata("ep-2"), support.calibration())  # an episode is already open
+    assert episode.begin_frame(0, -1.0) is None  # a rejection still refuses the call
+    with pytest.raises(UsageError):  # an episode is already open: misuse raises, with or without a callback
+        shard.begin_episode(metadata("ep-2"), support.calibration())
     assert shard.level == level
     shard.discard()
     assert names(tmp_path) == []
@@ -205,7 +194,8 @@ def test_omitting_the_callback_keeps_publication_decisions(tmp_path, level):
     assert not (tmp_path / "bad.partial").exists()
 
 
-def test_a_rejected_open_without_a_callback_still_raises(tmp_path):
+def test_an_open_onto_an_existing_destination_raises_without_a_callback(tmp_path):
     (tmp_path / "shard").mkdir()
-    with pytest.raises(WriterError):
+    with pytest.raises(UsageError):
         begin_shard(tmp_path / "shard", make_config(), validation_level="audit")
+    assert (tmp_path / "shard").is_dir() and not (tmp_path / "shard.partial").exists()

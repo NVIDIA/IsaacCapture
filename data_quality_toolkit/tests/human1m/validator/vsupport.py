@@ -19,7 +19,7 @@ import numpy as np
 import pytest
 import support
 from data_quality_toolkit.human1m.types import ShardConfig
-from data_quality_toolkit.human1m.writer import WriterError, begin_shard
+from data_quality_toolkit.human1m.writer import UsageError, begin_shard
 from support import (
     FPS,
     HEIGHT,
@@ -44,12 +44,12 @@ TRACKING = "human1m-validator-tracking"
 #: First bytes of a coded sample: a four-byte NAL length (5) then a NAL header byte with a clear forbidden bit.
 FIRST_SAMPLE = b"\x00\x00\x00\x05\x65\x88\x84\x00\x10"
 
-#: The minimum level of every code in the 28-row inventory, as the plan's table gives it.
+#: The minimum level of every code in the 25-row inventory, as the plan's table gives it.
 PLAN_LEVELS: dict[str, str] = {
     **dict.fromkeys(
         (
-            "shard.destination shard.staging config.fps episode.metadata video.capture_failed writer.io_failed "
-            "frame.index frame.timestamp observation.invalid observation.missing video.resolution video.missing "
+            "episode.metadata video.capture_failed writer.io_failed "
+            "frame.timestamp observation.invalid observation.missing video.resolution video.missing "
             "video.unreadable video.frame_count_mismatch video.frame_parity episode.required_source "
             "episode.timestamp_integrity"
         ).split(),
@@ -67,66 +67,63 @@ PLAN_LEVELS: dict[str, str] = {
     **dict.fromkeys("shard.schema episode.persisted_count episode.numeric_integrity".split(), "audit"),
 }
 
-#: The 28 rows of the live-checks inventory: (row, section, check, callback codes).
+#: The 25 rows of the live-checks inventory: (row, section, check, callback codes).
 INVENTORY: list[tuple[int, str, str, tuple[str, ...]]] = [
     (1, "Setup", "Recording storage below the free-space floor", ("storage.free_space",)),
-    (2, "Setup", "Shard destination already exists", ("shard.destination",)),
-    (3, "Setup", "Staging directory already exists", ("shard.staging",)),
-    (4, "Setup", "Invalid nominal frame rate", ("config.fps",)),
-    (5, "Setup", "Malformed intrinsics or nonrigid transform", ("episode.metadata",)),
-    (6, "Video", "First video output misses the deadline", ("video.first_output_late",)),
-    (7, "Video", "Open MP4 stops showing write progress", ("video.output_stalled",)),
-    (8, "Video", "Caller ends a reserved video as failed", ("video.capture_failed",)),
-    (9, "Video", "Recording or storage operation fails", ("video.capture_failed", "writer.io_failed")),
-    (10, "Observation", "Invalid shape, rotation or numeric value", ("observation.invalid",)),
+    (2, "Setup", "Malformed intrinsics or nonrigid transform", ("episode.metadata",)),
+    (3, "Video", "First video output misses the deadline", ("video.first_output_late",)),
+    (4, "Video", "Open MP4 stops showing write progress", ("video.output_stalled",)),
+    (5, "Video", "Caller ends a reserved video as failed", ("video.capture_failed",)),
+    (6, "Video", "Recording or storage operation fails", ("video.capture_failed", "writer.io_failed")),
+    (7, "Observation", "Invalid shape, rotation or numeric value", ("observation.invalid",)),
     (
-        11,
+        8,
         "Observation",
-        "Frame index, timestamp or missing field",
-        ("frame.index", "frame.timestamp", "observation.missing"),
+        "Frame timestamp or missing field",
+        ("frame.timestamp", "observation.missing"),
     ),
-    (12, "Observation", "Pose stays frozen", ("tracking.freeze",)),
+    (9, "Observation", "Pose stays frozen", ("tracking.freeze",)),
     (
-        13,
+        10,
         "Observation",
         "Stale measurement or wide interpolation",
         ("tracking.stale", "tracking.interpolation_gap"),
     ),
-    (14, "Observation", "Hand lacks valid varying state", ("tracking.hand_liveness",)),
-    (15, "Observation", "Pose block near zero or flat", ("tracking.flat_pose",)),
+    (11, "Observation", "Hand lacks valid varying state", ("tracking.hand_liveness",)),
+    (12, "Observation", "Pose block near zero or flat", ("tracking.flat_pose",)),
     (
-        16,
+        13,
         "Video timing",
         "Clock mapping stale, uncertain or segments inconsistent",
         ("timing.mapping_age", "timing.mapping_uncertainty", "timing.segment_boundary"),
     ),
     (
-        17,
+        14,
         "Video timing",
         "Span too short, low rate or incomplete coverage",
         ("video.rate_span", "video.capture_rate", "video.capture_coverage"),
     ),
     (
-        18,
+        15,
         "Video timing",
         "Burst of drops or average rate deviation",
         ("video.capture_gap", "video.rate_deviation"),
     ),
-    (19, "Video timing", "Encoded resolution differs from the reservation", ("video.resolution",)),
+    (16, "Video timing", "Encoded resolution differs from the camera's first file", ("video.resolution",)),
     (
-        20,
+        17,
         "Video timing",
         "MP4 missing, unreadable or wrong frame count",
         ("video.missing", "video.unreadable", "video.frame_count_mismatch"),
     ),
-    (21, "Video timing", "Camera exposures or tracking times misaligned", ("timing.alignment",)),
-    (22, "Stored", "Reopened table disagrees with the schema", ("shard.schema",)),
-    (23, "Stored", "Required source has no delivered data", ("episode.required_source",)),
-    (24, "Stored", "Accepted rows differ from persisted rows", ("episode.persisted_count",)),
-    (25, "Stored", "Stored timestamp moves backward or is nonfinite", ("episode.timestamp_integrity",)),
-    (26, "Stored", "Stored numeric field is nonfinite", ("episode.numeric_integrity",)),
-    (27, "Stored", "Decoded camera counts disagree", ("video.frame_parity",)),
-    (28, "Stored", "Take duration outside the range", ("episode.duration",)),
+    (18, "Video timing", "Camera exposures or tracking times misaligned", ("timing.alignment",)),
+    (19, "Stored", "Reopened table disagrees with the schema", ("shard.schema",)),
+    (20, "Stored", "Required source has no delivered data", ("episode.required_source",)),
+    (21, "Stored", "Accepted rows differ from persisted rows", ("episode.persisted_count",)),
+    (22, "Stored", "Stored timestamp moves backward or is nonfinite", ("episode.timestamp_integrity",)),
+    (23, "Stored", "Stored numeric field is nonfinite", ("episode.numeric_integrity",)),
+    (24, "Stored", "Decoded camera counts disagree", ("video.frame_parity",)),
+    (25, "Stored", "Take duration outside the range", ("episode.duration",)),
 ]
 
 
@@ -229,7 +226,7 @@ def put_video(
     data: bytes | None = None,
 ) -> Path:
     """Reserve ``video_id``, write a (cached) MP4 of ``count`` images there and submit it."""
-    path = episode.reserve_video_path(video_id, (WIDTH, HEIGHT), "h264")
+    path = episode.reserve_video_path(video_id)
     path.write_bytes(data if data is not None else mp4_bytes(video_id, count, rate, gaps))
     if submit:
         episode.submit_video_file(video_id, count if reported is None else reported, timing=timing)
@@ -326,9 +323,9 @@ def write_rows(
 
 # -- shards --------------------------------------------------------------------------------------------------
 def make_config(
-    *, policy: dict | None = None, fps: Any = FPS, views: dict | None = None, **extra: Any
+    *, policy: dict | None = None, fps: Any = FPS, views: list | None = None, **extra: Any
 ) -> ShardConfig:
-    return ShardConfig(layout="collection", fps=fps, views=views or VIEWS, capture_policy=policy, **extra)
+    return ShardConfig(layout="collection", fps=fps, views=list(views or VIEWS), capture_policy=policy, **extra)
 
 
 def open_world(
@@ -353,14 +350,17 @@ def open_world(
 
 
 def try_open(tmp_path: Path, level: Any = UNSET, *, name: str = "shard", **cfg: Any):
-    """``(world or None, findings, error or None)`` for an open that may be refused."""
+    """``(world or None, findings, error or None)``: a refused open gives ``None`` and no error; an argument
+    error (``ValueError``) or misuse (``UsageError``) is returned as ``error``."""
     findings: list = []
     kwargs = {} if level is UNSET else {"validation_level": level}
     config = cfg.pop("config", None) or make_config(**cfg)
     try:
         shard = begin_shard(tmp_path / name, config, on_validation=findings.append, **kwargs)
-    except (WriterError, ValueError) as error:
+    except (ValueError, UsageError) as error:
         return None, findings, error
+    if shard is None:
+        return None, findings, None
     world = World(tmp_path / name, shard, findings)
     support.ALL_WORLDS.append(world)
     return world, findings, None
@@ -414,9 +414,10 @@ def run(
     return world
 
 
-def alter_staged_rows(monkeypatch: Any, edit: Callable) -> None:
+def alter_staged_rows(monkeypatch: Any, edit: Callable, *, episode_index: int | None = None) -> None:
     """After the row thread closes an episode's staged file, rewrite it with ``edit(table) -> table``, so the
-    audit (and the integrity checks) read a file the writer never wrote."""
+    audit (and the integrity checks) read a file the writer never wrote. ``episode_index`` limits the edit to
+    one episode; the default alters every episode."""
     import pyarrow.parquet as pq
     from data_quality_toolkit.human1m.writer import tables
 
@@ -424,8 +425,9 @@ def alter_staged_rows(monkeypatch: Any, edit: Callable) -> None:
 
     def closing(episode):
         real(episode)
-        path = episode.shard.staging / ".rows" / f"episode_{episode.index:03d}.parquet"
-        pq.write_table(edit(pq.read_table(path)), path)
+        if episode_index is None or episode.index == episode_index:
+            path = episode.shard.staging / ".rows" / f"episode_{episode.index:03d}.parquet"
+            pq.write_table(edit(pq.read_table(path)), path)
 
     monkeypatch.setattr(tables, "close_rows", closing)
 

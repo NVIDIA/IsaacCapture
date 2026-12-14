@@ -2,14 +2,16 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Rejected values: an error finding, a WriterError, no trace in the shard, and a corrected retry that succeeds."""
+"""Rejected values: a finding and a falsy return, or UsageError for a wrong call; nothing reaches the shard."""
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pytest
-from data_quality_toolkit.human1m.types import ShardConfig, ViewGeometry
-from data_quality_toolkit.human1m.writer import WriterError, begin_shard
+from data_quality_toolkit.human1m.types import ShardConfig
+from data_quality_toolkit.human1m.writer import UsageError, begin_shard
 from support import (
     EXTR_FRAME,
     FPS,
@@ -97,9 +99,8 @@ def test_each_bad_write_is_refused_then_corrected(tmp_path):
         frame = episode.begin_frame(i, stamps[i])
         for name, value in values(i).items():
             if name == field:
-                with pytest.raises(WriterError):
-                    frame.write(name, bad)
-            frame.write(name, value)
+                assert frame.write(name, bad) is False
+            assert frame.write(name, value) is True
         frame.end()
     refusals = [(f.code, f.effect, f.frame_index, f.field) for f in world.settle()]
     assert refusals == [(rule, "input_rejected", i, field) for i, (_c, field, _b, rule) in enumerate(BAD_WRITES)]
@@ -107,8 +108,9 @@ def test_each_bad_write_is_refused_then_corrected(tmp_path):
 
 
 def test_frame_structure_refusals_are_corrected_in_one_episode(tmp_path):
-    """Unknown/duplicate/missing fields, hand sentinel and quaternion checks, index/timestamp and open-frame
-    refusals, an exception inside ``with``, and an accepted untracked hand: one shard, no trace of any refusal."""
+    """Unknown/missing fields, hand sentinel and quaternion checks, index/timestamp refusals, duplicate-field
+    and open-frame misuse (raised, never reported), an exception inside ``with``, and an accepted untracked
+    hand: one shard, no trace of any refusal."""
     stamps = timestamps(9)
     world, episode = new_episode(tmp_path)
     expected: list[tuple[str, int | None]] = []
@@ -119,19 +121,21 @@ def test_frame_structure_refusals_are_corrected_in_one_episode(tmp_path):
             frame.write(name, value)
         frame.end()
 
-    def refused(call, code, frame_index):
-        with pytest.raises(WriterError):
-            call()
+    def refused(call, code, frame_index, returns=False):
+        assert call() is returns
         expected.append((code, frame_index))
 
     # frame 0: unknown field, duplicate field (first value kept), missing field at end, then completed
     frame = episode.begin_frame(0, stamps[0])
-    refused(lambda: frame.write("observation.state.bogus", [1, 2, 3]), "observation.invalid", 0)
+    with pytest.raises(UsageError):  # an unknown field name raises and reports no finding
+        frame.write("observation.state.bogus", [1, 2, 3])
     for name, value in values(0).items():
         if name != "left_hand_mask":
             frame.write(name, value)
-    refused(lambda: frame.write(CAMERA_POSITION, [9.0, 9.0, 9.0]), "observation.duplicate", 0)
+    with pytest.raises(UsageError):  # misuse: raises, reports no finding, keeps the first value
+        frame.write(CAMERA_POSITION, [9.0, 9.0, 9.0])
     refused(frame.end, "observation.missing", 0)
+    assert not frame._finished  # the refused end left the frame open
     frame.write("left_hand_mask", 1)
     frame.end()
 
@@ -149,15 +153,17 @@ def test_frame_structure_refusals_are_corrected_in_one_episode(tmp_path):
         frame.discard()
         complete(i)
 
-    # frame 4: index and timestamp refusals consume nothing
+    # frame 4: a wrong index raises, a bad timestamp is refused; neither consumes anything
     for bad_index in (5, 0, -1):
-        refused(lambda b=bad_index: episode.begin_frame(b, stamps[4]), "frame.index", bad_index)
+        with pytest.raises(UsageError):
+            episode.begin_frame(bad_index, stamps[4])
     for bad_stamp in (0.0, stamps[3], -1.0, float("nan"), float("inf")):
-        refused(lambda b=bad_stamp: episode.begin_frame(4, b), "frame.timestamp", 4)
+        refused(lambda b=bad_stamp: episode.begin_frame(4, b), "frame.timestamp", 4, returns=None)
     complete(4)
     # frame 5: a second begin_frame while one is open
     frame = episode.begin_frame(5, stamps[5])
-    refused(lambda: episode.begin_frame(6, stamps[6]), "frame.open", 6)
+    with pytest.raises(UsageError):  # misuse: raises and reports no finding
+        episode.begin_frame(6, stamps[6])
     complete(5, frame=frame)
     assert [(f.code, f.frame_index) for f in world.settle()] == expected
 
@@ -184,17 +190,18 @@ def _episode_with_video(world):
 def test_subtask_start_wrong_type(tmp_path):
     world, episode = new_episode(tmp_path)
     for start, end in (("bad", 1.0), (True, 1.0), (0.0, "x"), (0.0, True), (None, 1.0)):
-        with pytest.raises(WriterError):
+        with pytest.raises(UsageError):
             episode.write_subtask("a", start=start, end=end, source_id="s")
-    assert world.rules() == ["subtask.invalid"] * 5
+    assert world.rules(None) == [] and episode.subtasks == []
+    assert episode.write_subtask("a", start=0.0, end=1.0, source_id="s") is True  # nothing was consumed
 
 
 def test_frame_index_wrong_type(tmp_path):
     world, episode = new_episode(tmp_path)
     for bad in (0.0, True, "0", None):
-        with pytest.raises(WriterError):
+        with pytest.raises(UsageError):
             episode.begin_frame(bad, 0.0)
-    assert world.rules() == ["frame.index"] * 4
+    assert world.rules(None) == []
     with episode.begin_frame(0, STAMPS[0]) as f:  # nothing was consumed
         write_all(f)
 
@@ -202,47 +209,79 @@ def test_frame_index_wrong_type(tmp_path):
 def test_timestamp_wrong_type(tmp_path):
     world, episode = new_episode(tmp_path)
     for bad in (True, "0.1", None):
-        with pytest.raises(WriterError):
+        with pytest.raises(UsageError):
             episode.begin_frame(0, bad)
-    assert world.rules() == ["frame.timestamp"] * 3
+    assert world.rules(None) == []
     with episode.begin_frame(0, STAMPS[0]) as f:
         write_all(f)
 
 
-def test_view_geometry_float(tmp_path):
+@pytest.mark.parametrize(
+    "views",
+    [
+        {MAIN: (64, 48)},
+        MAIN,
+        "",
+        5,
+        None,
+        [],
+        [MAIN, MAIN],
+        ["main"],
+        ["observation.images."],
+        ["observation.images.bad-name"],
+        [MAIN, 3],
+    ],
+    ids=[
+        "mapping",
+        "str",
+        "empty_str",
+        "int",
+        "none",
+        "empty",
+        "duplicate",
+        "short",
+        "no_name",
+        "bad_chars",
+        "non_str",
+    ],
+)
+def test_views_must_be_unique_full_video_ids(tmp_path, views):
     findings = []
-    config = ShardConfig("collection", FPS, {MAIN: ViewGeometry(64.0, 48)})
-    with pytest.raises(WriterError):
+    config = ShardConfig("collection", FPS, views)
+    with pytest.raises(UsageError):
         begin_shard(tmp_path / "s", config, on_validation=findings.append)
-    assert [(f.severity, f.code) for f in findings] == [("error", "config.views")]
+    with pytest.raises(UsageError):
+        begin_shard(
+            tmp_path / "m", {"layout": "collection", "fps": FPS, "views": views}, on_validation=findings.append
+        )
+    assert findings == [] and list(tmp_path.iterdir()) == []
 
 
 @pytest.mark.parametrize("fps", [True, 30.0, "30", 0, -5])
 def test_fps_wrong_type(tmp_path, fps):
     findings = []
     config = ShardConfig("collection", fps, VIEWS)
-    with pytest.raises(WriterError):
+    with pytest.raises(UsageError):
         begin_shard(tmp_path / "s", config, on_validation=findings.append)
-    assert [(f.severity, f.code) for f in findings] == [("error", "config.fps")]
+    assert findings == [] and list(tmp_path.iterdir()) == []
 
 
-def test_resolution_with_floats(tmp_path):
+def test_reserve_video_path_returns_a_path_for_a_declared_view(tmp_path):
     world, episode = new_episode(tmp_path)
-    with pytest.raises(WriterError):
-        episode.reserve_video_path(MAIN, (64.0, 48.0), "h264")
-    assert world.rules() == ["video.resolution"]
-    assert episode.reserve_video_path(MAIN, (64, 48), "h264").parent.is_dir()  # still reservable
+    path = episode.reserve_video_path(MAIN)
+    assert isinstance(path, Path) and path.is_absolute() and path.parent.is_dir()
+    assert world.rules(None) == []
 
 
 @pytest.mark.parametrize("count", [True, 2.0, "2", -1, None])
 def test_frame_count_wrong_type(tmp_path, count):
     world, episode = new_episode(tmp_path)
-    path = episode.reserve_video_path(MAIN, (64, 48), "h264")
+    path = episode.reserve_video_path(MAIN)
     path.write_bytes(b"x")
-    with pytest.raises(WriterError):
+    with pytest.raises(UsageError):
         episode.submit_video_file(MAIN, count)
-    assert world.rules() == ["video.frame_count"]
-    episode.submit_video_file(MAIN, 2)  # a correct retry is still accepted
+    assert world.rules(None) == []
+    assert episode.submit_video_file(MAIN, 2) is True  # a correct retry is still accepted
 
 
 # -- malformed calibration and metadata containers ---------------------------------------------------------
@@ -294,19 +333,19 @@ MALFORMED_CALIBRATION = {
 @pytest.mark.parametrize("cal", MALFORMED_CALIBRATION.values(), ids=MALFORMED_CALIBRATION.keys())
 def test_malformed_calibration_is_an_error_finding(tmp_path, cal):
     world = make_world(tmp_path)
-    with pytest.raises(WriterError):
-        world.shard.begin_episode(metadata("ep-1"), cal)
+    assert world.shard.begin_episode(metadata("ep-1"), cal) is None
     assert world.rules() == ["episode.metadata"]
+    assert [f.effect for f in world.of(code="episode.metadata")] == ["input_rejected"]
     # the failed call opened nothing: a valid episode can begin
-    world.shard.begin_episode(metadata("ep-1"), calibration())
+    assert world.shard.begin_episode(metadata("ep-1"), calibration()) is not None
 
 
 @pytest.mark.parametrize("bad", [None, "ep-1", ["episode_id", "ep-1"], 5])
 def test_metadata_not_a_mapping(tmp_path, bad):
     world = make_world(tmp_path)
-    with pytest.raises(WriterError):
-        world.shard.begin_episode(bad, calibration())
+    assert world.shard.begin_episode(bad, calibration()) is None
     assert world.rules() == ["episode.metadata"]
+    assert [f.effect for f in world.of(code="episode.metadata")] == ["input_rejected"]
 
 
 def test_numpy_calibration_is_accepted(tmp_path):
@@ -416,12 +455,9 @@ def test_malformed_shard_declarations_are_refused_cleanly(tmp_path, config_kwarg
     parent.mkdir()
     findings = []
     config = ShardConfig("collection", FPS, VIEWS, **config_kwargs)
-    with pytest.raises(WriterError):
+    with pytest.raises(UsageError):
         begin_shard(parent / "s", config, on_validation=findings.append, **begin_kwargs)
-    assert [(f.severity, f.effect, f.phase, f.code) for f in findings] == [
-        ("error", "input_rejected", "declaration", rule)
-    ]
-    assert list(parent.iterdir()) == []
+    assert findings == [] and list(parent.iterdir()) == []
 
 
 def test_valid_declarations_work_end_to_end(tmp_path):

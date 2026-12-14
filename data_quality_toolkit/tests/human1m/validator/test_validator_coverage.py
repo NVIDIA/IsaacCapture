@@ -45,8 +45,8 @@ def test_every_outcome_of_every_inventory_code_has_a_test(code):
         assert None in seen or outcome in seen, (code, outcome)
 
 
-def test_the_28_rows_are_all_in_the_map():
-    assert len(INVENTORY) == 28
+def test_the_25_rows_are_all_in_the_map():
+    assert len(INVENTORY) == 25
 
 
 def test_coverage_md_is_current():
@@ -56,4 +56,4 @@ def test_coverage_md_is_current():
     )
     assert "NO TEST" not in text
     assert text.startswith("<!--\nSPDX-FileCopyrightText")
-    assert text.count("\n## Row ") == 28
+    assert text.count("\n## Row ") == 25

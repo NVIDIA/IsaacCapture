@@ -11,7 +11,7 @@ import time
 from dataclasses import replace
 
 import pytest
-from data_quality_toolkit.human1m.writer import WriterError, begin_shard, media, tables
+from data_quality_toolkit.human1m.writer import UsageError, begin_shard, media, tables
 from support import (
     FPS,
     HEIGHT,
@@ -47,22 +47,17 @@ def run(tmp_path, name, *, reject: bool):
     world = make_world(tmp_path, name=name)
     episode = world.shard.begin_episode(metadata("ep-1"), calibration())
     if reject:
-        with pytest.raises(WriterError):
-            episode.reserve_video_path("observation.images.nope", (WIDTH, HEIGHT), "h264")
-        with pytest.raises(WriterError):
-            episode.write_subtask("a", start="x", end=1.0, source_id="s")
-        with pytest.raises(WriterError):
-            episode.begin_frame(3, 0.0)
+        assert episode.write_subtask("a", start=1.0, end=0.5, source_id="s") is False
+        assert episode.begin_frame(0, -1.0) is None
     for i in range(N):
         frame = episode.begin_frame(i, STAMPS[i])
         for field, value in values(i).items():
             if reject and i == 1 and field == "left_hand_mask":
-                with pytest.raises(WriterError):
-                    frame.write(field, 2)
+                assert frame.write(field, 2) is False
             frame.write(field, value)
         if reject and i == 2:
-            with pytest.raises(WriterError):
-                episode.begin_frame(2, STAMPS[2])  # a frame is already open
+            with pytest.raises(UsageError):  # misuse: raises, no finding
+                episode.begin_frame(2, STAMPS[2])
         frame.end()
     encode_episode_videos(episode, N)
     return world, close(world, episode)
@@ -72,19 +67,17 @@ def test_corrected_retry_publishes_and_lists_refusals(tmp_path):
     world, path = run(tmp_path, "rejected", reject=True)
     assert path is not None and world.blocked() == []
     assert [(f.code, f.effect, f.severity) for f in world.settle()] == [
-        ("video.unknown", "input_rejected", "error"),
         ("subtask.invalid", "input_rejected", "error"),
-        ("frame.index", "input_rejected", "error"),
+        ("frame.timestamp", "input_rejected", "error"),
         ("observation.invalid", "input_rejected", "error"),
-        ("frame.open", "input_rejected", "error"),
     ]
     by_code = {f.code: f for f in world.settle()}
     assert (by_code["observation.invalid"].frame_index, by_code["observation.invalid"].field) == (
         1,
         "left_hand_mask",
     )
-    assert by_code["video.unknown"].video_id == "observation.images.nope"
-    assert {f.phase for f in world.settle()} == {"video", "episode_close", "observation"}
+    assert (by_code["frame.timestamp"].frame_index, by_code["subtask.invalid"].frame_index) == (0, None)
+    assert {f.phase for f in world.settle()} == {"episode_close", "observation"}
 
 
 def test_refused_calls_leave_no_trace_in_published_files(tmp_path):
@@ -102,9 +95,9 @@ def test_findings_carry_destination_and_zero_based_locations(tmp_path):
     world = make_world(tmp_path)
     episode = world.shard.begin_episode(metadata("ep-1"), calibration())
     frame = episode.begin_frame(0, STAMPS[0])
-    with pytest.raises(WriterError):
-        frame.write("right_hand_confidence", 1.4)
+    assert frame.write("right_hand_confidence", 1.4) is False
     (finding,) = world.settle()
+    assert finding.effect == "input_rejected"
     assert finding.destination == world.destination
     assert (finding.episode_index, finding.frame_index) == (0, 0)  # zero is a location, not "unknown"
     assert finding.episode_index is not None and finding.frame_index is not None
@@ -150,7 +143,7 @@ def test_close_failure_blocks_publication(tmp_path):
     episode = world.shard.begin_episode(metadata("ep-1"), calibration())
     write_rows_for(episode)
     for video_id in VIEW_IDS:
-        path = episode.reserve_video_path(video_id, (WIDTH, HEIGHT), "h264")
+        path = episode.reserve_video_path(video_id)
         encode_mp4(path, [pattern(video_id, i) for i in range(N - 1 if video_id == MAIN else N)])
         episode.submit_video_file(video_id, N)
     published = close(world, episode)
@@ -202,10 +195,10 @@ def test_failure_reason_blocks_publication_with_the_exact_message(tmp_path):
     write_rows_for(episode)
     for video_id in VIEW_IDS:
         if video_id == WRIST_L:
-            episode.reserve_video_path(video_id, (WIDTH, HEIGHT), "h264")
+            episode.reserve_video_path(video_id)
             episode.submit_video_file(video_id, failure_reason="Encoder stopped: disk full")  # no raise
         else:
-            path = episode.reserve_video_path(video_id, (WIDTH, HEIGHT), "h264")
+            path = episode.reserve_video_path(video_id)
             encode_mp4(path, [pattern(video_id, i) for i in range(N)])
             episode.submit_video_file(video_id, N)
     assert world.published is None
@@ -235,17 +228,15 @@ def test_failure_reason_blocks_publication_with_the_exact_message(tmp_path):
     ],
     ids=["neither", "empty", "whitespace", "not_str", "both"],
 )
-def test_submit_needs_a_count_or_a_nonblank_reason(tmp_path, kwargs):
+def test_submit_needs_a_count_or_a_nonblank_reason_else_usage_error(tmp_path, kwargs):
     world = make_world(tmp_path)
     episode = world.shard.begin_episode(metadata("ep-1"), calibration())
-    path = episode.reserve_video_path(MAIN, (WIDTH, HEIGHT), "h264")
+    path = episode.reserve_video_path(MAIN)
     path.write_bytes(b"x")
-    with pytest.raises(WriterError):
+    with pytest.raises(UsageError):
         episode.submit_video_file(MAIN, **kwargs)
-    assert world.of(code="video.capture_failed") == []  # a refused report blocks nothing
-    (finding,) = world.settle()
-    assert (finding.severity, finding.effect, finding.video_id) == ("error", "input_rejected", MAIN)
-    assert finding.code in ("video.frame_count", "video.failure_reason")
+    assert world.settle() == []  # misuse is not a finding and blocks nothing
+    assert episode.submit_video_file(MAIN, N) is True  # the reservation stands
 
 
 # -- mapping config -------------------------------------------------------------------------------------------
@@ -253,7 +244,7 @@ def test_mapping_config_is_accepted(tmp_path):
     config = {
         "layout": "collection",
         "fps": FPS,
-        "views": {MAIN: {"width": WIDTH, "height": HEIGHT}},
+        "views": [MAIN],
     }
     findings = []
     shard = begin_shard(tmp_path / "s", config, on_validation=findings.append)
@@ -261,7 +252,7 @@ def test_mapping_config_is_accepted(tmp_path):
     cal["views"] = {MAIN: cal["views"][MAIN]}
     episode = shard.begin_episode(metadata("ep-1"), cal)
     write_rows_for(episode)
-    path = episode.reserve_video_path(MAIN, (WIDTH, HEIGHT), "h264")
+    path = episode.reserve_video_path(MAIN)
     encode_mp4(path, [pattern(MAIN, i) for i in range(N)])
     episode.submit_video_file(MAIN, N)
     episode.end_episode()
@@ -276,23 +267,32 @@ def test_mapping_config_is_accepted(tmp_path):
         ["layout"],
         "collection",
         {"layout": "collection", "fps": FPS},
-        {"layout": "collection", "fps": FPS, "views": [MAIN]},
-        {"layout": "collection", "fps": FPS, "views": {MAIN: {"width": WIDTH}}},
-        {"layout": "collection", "fps": FPS, "views": {MAIN: "64x48"}},
+        {"layout": "collection", "fps": FPS, "views": {MAIN: {"width": WIDTH, "height": HEIGHT}}},
+        {"layout": "collection", "fps": FPS, "views": MAIN},
+        {"layout": "collection", "fps": FPS, "views": [MAIN, MAIN]},
+        {"layout": "collection", "fps": FPS, "views": [MAIN, 3]},
+        {"layout": "collection", "fps": FPS, "views": [MAIN], "vendor_id": "v"},
+        {"layout": "packaging", "fps": FPS, "views": [MAIN]},
     ],
-    ids=["list", "string", "no_views", "views_list", "no_height", "view_string"],
+    ids=[
+        "list",
+        "string",
+        "no_views",
+        "views_mapping",
+        "views_str",
+        "views_duplicate",
+        "view_int",
+        "vendor",
+        "no_vendor",
+    ],
 )
-def test_bad_mapping_config_is_config_invalid(tmp_path, config):
+def test_bad_mapping_config_is_a_usage_error(tmp_path, config):
     parent = tmp_path / "parent"
     parent.mkdir()
     findings = []
-    with pytest.raises(WriterError):
+    with pytest.raises(UsageError):
         begin_shard(parent / "s", config, on_validation=findings.append)
-    assert [(f.code, f.severity, f.effect, f.phase) for f in findings] == [
-        ("config.invalid", "error", "input_rejected", "declaration")
-    ]
-    assert findings[0].destination == parent / "s"
-    assert list(parent.iterdir()) == []
+    assert findings == [] and list(parent.iterdir()) == []
 
 
 # -- end_shard and callbacks ----------------------------------------------------------------------------------
@@ -308,7 +308,7 @@ def test_end_shard_blocks_until_every_callback_returned(tmp_path):
     episode = world.shard.begin_episode(metadata("ep-1"), calibration())
     write_rows_for(episode)
     for video_id in VIEW_IDS:
-        path = episode.reserve_video_path(video_id, (WIDTH, HEIGHT), "h264")
+        path = episode.reserve_video_path(video_id)
         encode_mp4(path, [pattern(video_id, i) for i in range(N - 1)])
         episode.submit_video_file(video_id, N - 1)
     n_before = len(finished)
@@ -333,7 +333,7 @@ def test_end_episode_returns_before_verification_finishes(tmp_path):
     episode = world.shard.begin_episode(metadata("ep-1"), calibration())
     write_rows_for(episode)
     for video_id in VIEW_IDS:
-        path = episode.reserve_video_path(video_id, (WIDTH, HEIGHT), "h264")
+        path = episode.reserve_video_path(video_id)
         encode_mp4(path, [pattern(video_id, i) for i in range(N - 1)])
         episode.submit_video_file(video_id, N - 1)
     begin = time.monotonic()

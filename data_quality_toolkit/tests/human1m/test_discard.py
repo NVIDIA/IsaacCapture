@@ -13,10 +13,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from data_quality_toolkit.human1m.writer import UsageError, WriterError, begin_shard, core
+from data_quality_toolkit.human1m.writer import UsageError, begin_shard, core
 from support import (
     MAIN,
-    WIDTH,
     add_episode,
     calibration,
     close,
@@ -192,8 +191,7 @@ def test_cleanup_failure_is_a_finding_and_a_retry_succeeds(tmp_path, monkeypatch
             onexc(None, str(path), PermissionError("denied"))
 
     monkeypatch.setattr(core, "shutil", SimpleNamespace(rmtree=stuck))
-    with pytest.raises(WriterError):
-        world.shard.discard()
+    assert world.shard.discard() is False
     (finding,) = world.of(code="shard.discard")
     assert (finding.severity, finding.effect, finding.phase) == ("error", "publication_blocked", "shard_close")
     assert finding.path == partial(world).name
@@ -203,10 +201,10 @@ def test_cleanup_failure_is_a_finding_and_a_retry_succeeds(tmp_path, monkeypatch
     assert partial(world).is_dir() and not world.destination.exists()
 
     monkeypatch.undo()
-    world.shard.discard()  # a later attempt may succeed
+    assert world.shard.discard() is True  # a later attempt may succeed
     assert_gone(world)
     assert len(world.of(code="shard.discard")) == 1
-    world.shard.discard()
+    assert world.shard.discard() is True
 
 
 # -- idempotence and protection -------------------------------------------------------------------------------
@@ -255,13 +253,13 @@ def test_discard_never_removes_an_unrelated_partial_directory(tmp_path):
     unrelated.mkdir()
     (unrelated / "keep.txt").write_text("not ours")
     findings = []
-    with pytest.raises(WriterError):
+    with pytest.raises(UsageError):
         begin_shard(
             tmp_path / "other",
-            {"layout": "collection", "fps": 30, "views": {MAIN: {"width": WIDTH, "height": 48}}},
+            {"layout": "collection", "fps": 30, "views": [MAIN]},
             on_validation=findings.append,
         )
-    assert [f.code for f in findings] == ["shard.staging"]
+    assert findings == []
     assert (unrelated / "keep.txt").read_text() == "not ours"
     mine = make_world(tmp_path, name="mine")
     mine.shard.discard()
@@ -281,7 +279,7 @@ def test_calls_after_discard_raise_usage_error(tmp_path):
     with pytest.raises(UsageError):
         episode.begin_frame(0, STAMPS[0])
     with pytest.raises(UsageError):
-        episode.reserve_video_path(MAIN, (WIDTH, 48), "h264")
+        episode.reserve_video_path(MAIN)
     with pytest.raises(UsageError):
         episode.submit_video_file(MAIN, 1)
     with pytest.raises(UsageError):
@@ -391,7 +389,7 @@ def assert_producers_refused(world, tmp_path, episode, frame=None):
     queued_before = world.shard._tasks.qsize()
     calls = [
         lambda: world.shard.begin_episode(metadata("ep-9"), calibration()),
-        lambda: episode.reserve_video_path(MAIN, (WIDTH, 48), "h264"),
+        lambda: episode.reserve_video_path(MAIN),
         lambda: episode.submit_video_file(MAIN, 1),
         lambda: episode.write_subtask("a", start=0.0, end=1.0, source_id="s"),
         lambda: episode.begin_frame(0, STAMPS[0]),
@@ -451,7 +449,7 @@ def test_discard_waits_for_an_in_flight_begin_episode(tmp_path, monkeypatch):
 def test_discard_waits_for_an_in_flight_submit_video_file(tmp_path, monkeypatch):
     world = make_world(tmp_path)
     episode = world.shard.begin_episode(metadata("ep-1"), calibration())
-    path = episode.reserve_video_path(MAIN, (WIDTH, 48), "h264")
+    path = episode.reserve_video_path(MAIN)
     path.write_bytes(b"x")
     entered, gate = park_inside(monkeypatch, Path, "is_file")
     thread, producer = producer_thread(lambda: episode.submit_video_file(MAIN, 1))
@@ -465,7 +463,7 @@ def test_discard_waits_for_an_in_flight_reserve_video_path(tmp_path, monkeypatch
     world = make_world(tmp_path)
     episode = world.shard.begin_episode(metadata("ep-1"), calibration())
     entered, gate = park_inside(monkeypatch, Path, "mkdir")
-    thread, producer = producer_thread(lambda: episode.reserve_video_path(MAIN, (WIDTH, 48), "h264"))
+    thread, producer = producer_thread(lambda: episode.reserve_video_path(MAIN))
     assert_discard_waits(world, entered, gate, producer)
     thread.join(TIMEOUT)
     assert producer.error is None
@@ -493,7 +491,7 @@ def test_worker_callback_calling_producer_apis_during_discard_does_not_deadlock(
             try:
                 call()
                 attempts.append(None)
-            except WriterError as error:
+            except UsageError as error:
                 attempts.append(type(error))
 
     frame1.end(on_complete=callback)
@@ -529,7 +527,7 @@ def test_worker_handler_calling_producer_apis_during_end_shard_does_not_deadlock
             try:
                 call()
                 attempts.append(None)
-            except WriterError as error:
+            except UsageError as error:
                 attempts.append(type(error))
 
     world = make_world(tmp_path, handler=handler)
@@ -550,7 +548,7 @@ def test_worker_handler_calling_producer_apis_during_end_shard_does_not_deadlock
 
 
 # -- config and staging edge cases ----------------------------------------------------------------------------
-def test_staging_mkdir_failures_are_a_shard_staging_finding(tmp_path, monkeypatch):
+def test_staging_mkdir_failures_propagate_as_os_error(tmp_path, monkeypatch):
     real_mkdir = Path.mkdir
 
     def failing(self, *args, **kwargs):
@@ -564,14 +562,12 @@ def test_staging_mkdir_failures_are_a_shard_staging_finding(tmp_path, monkeypatc
         return real_mkdir(self, *args, **kwargs)
 
     monkeypatch.setattr(Path, "mkdir", failing)
-    config = {"layout": "collection", "fps": 30, "views": {MAIN: {"width": WIDTH, "height": 48}}}
-    for name in ("contested", "denied"):
+    config = {"layout": "collection", "fps": 30, "views": [MAIN]}
+    for name in ("contested", "denied"):  # a lost race and a permission failure are both real OSErrors
         findings = []
-        with pytest.raises(WriterError):
+        with pytest.raises(OSError) as raised:
             begin_shard(tmp_path / name, config, on_validation=findings.append)
-        assert [(f.code, f.severity, f.effect, f.phase) for f in findings] == [
-            ("shard.staging", "error", "input_rejected", "declaration")
-        ]
+        assert not isinstance(raised.value, UsageError) and findings == []
         assert not (tmp_path / name).exists()
     assert sorted(p.name for p in tmp_path.iterdir()) == ["contested.partial"]  # no other leftovers
     assert [p.name for p in (tmp_path / "contested.partial").iterdir()] == ["theirs.txt"]

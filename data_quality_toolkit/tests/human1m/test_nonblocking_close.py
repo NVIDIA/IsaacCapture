@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 import support
-from data_quality_toolkit.human1m.writer import UsageError, WriterError, core, tables
+from data_quality_toolkit.human1m.writer import UsageError, core, tables
 from data_quality_toolkit.human1m.writer.validator import backlog as backlog_module
 from data_quality_toolkit.human1m.writer.validator.backlog import Backlog
 from data_quality_toolkit.human1m.writer.validator.tracking import EpisodeTracking
@@ -550,7 +550,7 @@ def test_blocking_end_shard_returns_only_after_every_finding_was_delivered(tmp_p
     assert closing.pending()
     probe.gate.release()
     assert closing.get() is True
-    assert not world.shard._findings.thread.is_alive()  # nothing is left to deliver
+    assert world.shard._findings.thread is None  # nothing is left to deliver
     assert {"backfill.country", "tracking.freeze"} <= set(probe.codes())
 
 
@@ -662,7 +662,7 @@ def test_discard_after_a_blocked_end_shard_still_delivers_its_findings(tmp_path,
     episode.end_episode()
     assert world.shard.end_shard(on_complete=probe.complete) is True
     assert_completed_once(probe, world)
-    assert world.shard._findings.thread.is_alive()  # a blocked shard keeps its delivery thread for discard
+    assert world.shard._findings.thread is None  # a blocked shard keeps no idle delivery thread
 
     real, attempts = core.shutil.rmtree, []
 
@@ -673,12 +673,11 @@ def test_discard_after_a_blocked_end_shard_still_delivers_its_findings(tmp_path,
         return real(path, onexc=onexc, **kwargs)
 
     monkeypatch.setattr(core.shutil, "rmtree", failing)
-    with pytest.raises(WriterError):
-        world.shard.discard()
-    assert "shard.discard" in probe.codes()  # delivered by the discard that raised, after completion
+    assert world.shard.discard() is False
+    assert "shard.discard" in probe.codes()  # delivered by the discard that returned False, after completion
     assert probe.log[-1][1].code == "shard.discard"
-    world.shard.discard()  # the retry succeeds and ends the delivery thread
-    assert not world.shard._findings.thread.is_alive()
+    assert world.shard.discard() is True  # the retry succeeds and leaves no delivery thread
+    assert world.shard._findings.thread is None
     assert not world.destination.with_name("shard.partial").exists()
 
 
@@ -819,15 +818,16 @@ def test_waiting_on_a_later_frame_of_a_failed_batch_returns_false(tmp_path, monk
     assert waiting.get() is False
 
 
-def test_a_refused_frame_end_raises_before_any_wait(tmp_path, gates):
+def test_a_refused_frame_end_returns_false_before_any_wait(tmp_path, gates):
     probe = Probe(gates, pause=True)
     world = open_probe(tmp_path, "capture", probe)
     episode = start(world)
     assert probe.gate.entered.wait(TIMEOUT)  # a wait would now block on the paused handler
     frame = episode.begin_frame(0, STAMPS[0])
     call = Call(lambda: frame.end(wait_for_validation=True))  # no field was written
-    assert call.done.wait(TIMEOUT)
-    assert isinstance(call.error, WriterError)
+    assert call.done.wait(TIMEOUT)  # it did not wait on the paused handler
+    assert call.error is None and call.result is False
+    assert not frame._finished  # the frame stays open
     probe.gate.release()
 
 
@@ -997,3 +997,179 @@ def test_discard_releases_a_waiting_episode_and_it_returns_false(tmp_path, monke
     assert waiting.get() is False
     verify.release()
     discarding.get()
+
+
+# -- 12. a tracking rule that raises ---------------------------------------------------------------------------
+def fail_tracking_on(monkeypatch, frame_index):
+    """Make the tracking rules raise on one frame; ``seen`` records every frame that reached them."""
+    real = EpisodeTracking.observe
+    seen = []
+
+    def observe(self, row):
+        seen.append(row["frame_index"])
+        if row["frame_index"] == frame_index:
+            raise RuntimeError("tracking exploded")
+        return real(self, row)
+
+    monkeypatch.setattr(EpisodeTracking, "observe", observe)
+    return seen
+
+
+def assert_tracking_failure_is_blocking(world, frame_index=0):
+    (finding,) = world.of(code="writer.io_failed")
+    assert (finding.severity, finding.effect, finding.phase) == ("error", "publication_blocked", "observation")
+    assert (finding.episode_index, finding.frame_index) == (0, frame_index)
+    assert finding.message == "tracking rules failed: RuntimeError: tracking exploded"
+
+
+@pytest.mark.parametrize("level", TRACKED)
+def test_a_tracking_rule_that_raises_blocks_the_shard_when_its_frame_was_waited_on(tmp_path, monkeypatch, level):
+    seen = fail_tracking_on(monkeypatch, 0)
+    world = open_world(tmp_path, level)
+    episode = start(world)
+    assert put_frame(episode, 0, wait_for_validation=True) is False  # the waiter learns of the failure
+    put_frames(episode, 4, first=1)  # the tracking thread keeps running: later frames still validate
+    assert put_frame(episode, 5, wait_for_validation=True) is True
+    put_videos(episode, 6)  # one image per frame in every view
+    assert episode.end_episode(wait_for_validation=True) is False
+    assert world.shard.end_shard() is False
+    assert world.published is None and not world.destination.exists()
+    assert world.destination.with_name("shard.partial").is_dir()
+    assert_tracking_failure_is_blocking(world)
+    assert seen == list(range(6)) and "shard.incomplete" in world.blocked()
+    settle(world)
+
+
+@pytest.mark.parametrize("level", TRACKED)
+def test_a_tracking_rule_that_raises_blocks_the_shard_with_no_one_waiting(tmp_path, monkeypatch, level):
+    seen = fail_tracking_on(monkeypatch, 0)
+    world = open_world(tmp_path, level)
+    episode = start(world)
+    assert put_frame(episode, 0) is True  # nobody waits, so the failure cannot reach this return value
+    put_frames(episode, 4, first=1)
+    put_videos(episode, 5)
+    assert episode.end_episode(wait_for_validation=True) is False
+    assert world.shard.end_shard() is False
+    assert world.published is None and not world.destination.exists()
+    assert_tracking_failure_is_blocking(world)
+    assert seen == list(range(5))
+    settle(world)
+
+
+@pytest.mark.parametrize("level", TRACKED)
+def test_a_tracking_rule_that_raises_on_a_later_frame_blocks_only_through_that_frame(tmp_path, monkeypatch, level):
+    fail_tracking_on(monkeypatch, 3)
+    world = open_world(tmp_path, level)
+    episode = start(world)
+    put_frames(episode, 3)
+    assert put_frame(episode, 3, wait_for_validation=True) is False
+    assert put_frame(episode, 4, wait_for_validation=True) is True
+    put_videos(episode, 5)
+    assert episode.end_episode() is True  # the immediate check passed; the block shows when waiting
+    assert world.shard.end_shard() is False
+    assert_tracking_failure_is_blocking(world, 3)
+    settle(world)
+
+
+# -- 13. one hand-off item per flushed row batch ----------------------------------------------------------------
+def test_the_tracking_thread_gets_one_backlog_item_per_flushed_batch(tmp_path, monkeypatch, gates):
+    handoffs = []
+    real_put = Backlog.put
+
+    def spy(self, item, weight=1):
+        if isinstance(item, tuple) and item[0] == 0 and isinstance(item[1], list):
+            handoffs.append((len(item[1]), weight))
+        return real_put(self, item, weight)
+
+    monkeypatch.setattr(Backlog, "put", spy)
+    flush, real_append = Gate(gates), tables.append_rows
+
+    def parked(episode, rows):
+        if not flush.entered.is_set():
+            flush.pause()
+        return real_append(episode, rows)
+
+    monkeypatch.setattr(tables, "append_rows", parked)
+    validated = []
+    probe = Probe(gates)
+    world = open_probe(tmp_path, "capture", probe)
+    real_validated = world.shard._frame_validated
+    monkeypatch.setattr(
+        world.shard,
+        "_frame_validated",
+        lambda index, frame: (validated.append((index, frame)), real_validated(index, frame))[1],
+    )
+    episode = start(world)
+    put_frame(episode, 0)
+    assert flush.entered.wait(TIMEOUT)  # frame 0 alone is in the parked flush
+    put_frames(episode, 3, first=1)
+    waiting = Call(lambda: put_frame(episode, 4, wait_for_validation=True))
+    assert waiting.pending()
+    flush.release()  # frames 1-4 are flushed as one batch
+    assert waiting.get() is True
+    assert handoffs == [(1, 1), (4, 4)]  # one item per batch, weighing its rows
+    put_videos(episode, 5)
+    assert episode.end_episode(wait_for_validation=True) is True
+    assert world.shard.end_shard() is True
+    assert sorted(validated) == [(0, i) for i in range(5)]  # every row was still signaled to its waiter
+    assert world.shard.validator.peak_backlog >= 1
+
+
+# -- 14. a failed shard keeps no idle delivery thread -----------------------------------------------------------
+def findings_threads():
+    return [t for t in threading.enumerate() if t.name == "human1m-findings" and t.is_alive()]
+
+
+@pytest.mark.parametrize("level", LEVELS)
+def test_a_blocked_shard_leaves_no_delivery_thread_without_discard_and_a_late_finding_is_delivered(
+    tmp_path, monkeypatch, level
+):
+    before = set(findings_threads())
+    world = open_world(tmp_path, level)
+    episode = start(world)
+    put_frames(episode, 5)
+    fail_main_video(episode, 5, "encoder died")
+    episode.end_episode()
+    assert world.shard.end_shard() is False
+    assert [t for t in findings_threads() if t not in before] == []  # no discard() was ever called
+    assert world.shard._findings.thread is None and "video.capture_failed" in world.rules()
+    delivered = len(world.settle())
+
+    real = core.shutil.rmtree
+    attempts = []
+
+    def failing(path, onexc=None, **kwargs):
+        if not attempts:
+            attempts.append(path)
+            return onexc(None, str(path), OSError(13, "Permission denied"))
+        return real(path, onexc=onexc, **kwargs)
+
+    monkeypatch.setattr(core.shutil, "rmtree", failing)
+    assert world.shard.discard() is False
+    assert [f.code for f in world.settle()[delivered:]] == ["shard.discard"]  # a new thread delivered it
+    assert world.shard.discard() is True
+    assert [t for t in findings_threads() if t not in before] == []
+    assert not world.destination.with_name("shard.partial").exists()
+
+
+# -- 15. a lost finding blocks publication ----------------------------------------------------------------------
+def test_a_lost_finding_blocks_publication_of_an_otherwise_good_shard(tmp_path, monkeypatch):
+    world = open_world(tmp_path, "integrity")
+    backlog = world.shard._findings._backlog
+
+    def broken(item, weight=1):
+        raise OSError(28, "No space left on device")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(backlog, "put", broken)
+        episode = start(world)  # the country backfill warning cannot be queued
+    assert world.shard._findings.lost == 1
+    put_frames(episode, 5)
+    put_videos(episode, 5)
+    assert episode.end_episode() is True
+    assert world.shard.end_shard(wait_for_validation=True) is False
+    assert world.shard.published is False and not world.destination.exists()
+    blocking = [f for f in world.settle() if f.code == "writer.io_failed" and f.effect == "publication_blocked"]
+    assert blocking, world.findings
+    assert world.destination.with_name("shard.partial").is_dir()
+    settle(world)

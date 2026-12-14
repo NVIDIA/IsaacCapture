@@ -12,9 +12,8 @@ import time
 import pytest
 import support
 from data_quality_toolkit.human1m.types import ClockSegment, Interpolated, Measured
-from data_quality_toolkit.human1m.writer import WriterError
 from data_quality_toolkit.human1m.writer.validator import CapturePolicy
-from support import HEIGHT, MAIN, WIDTH, WRIST_L, timestamps
+from support import MAIN, WRIST_L, timestamps
 from vsupport import (
     CLEAN,
     LEVELS,
@@ -54,7 +53,7 @@ def first_index(stamps, predicate):
 def test_storage_free_space_below_the_floor(tmp_path, level):
     world, findings, error = try_open(tmp_path, level, policy={"min_free_gib": 1e12})
     active = level != "integrity"
-    assert (error is not None) == active
+    assert error is None and (world is None) == active
     f = expect(
         findings,
         "storage.free_space",
@@ -68,7 +67,7 @@ def test_storage_free_space_below_the_floor(tmp_path, level):
         **REJECT,
     )
     if active:
-        assert isinstance(error, WriterError) and f.destination == tmp_path / "shard"
+        assert f.destination == tmp_path / "shard"
         assert list(tmp_path.iterdir()) == []  # no staging directory
     else:
         world.shard.discard()  # a capture-only rule: the open succeeded
@@ -90,7 +89,7 @@ def _file_progress(tmp_path, level, *, partial: bytes | None, wait_s: float = 0.
     world = open_world(tmp_path, level, policy={**FAST, **policy})
     episode = begin(world)
     write_rows(episode)
-    path = episode.reserve_video_path(MAIN, (WIDTH, HEIGHT), "h264")
+    path = episode.reserve_video_path(MAIN)
     if partial is not None:
         path.write_bytes(partial)
     if level == "integrity":
