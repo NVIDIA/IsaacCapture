@@ -13,8 +13,8 @@ SIPL on a Jetson; this page says SDK for both.
 A camera plugin is the SDK's capture code, its **backend**, and the camera library, which is
 everything else: the command line, the configuration file, the shared buffers, the readers,
 and opening a camera again that went away. Readers work with the new plugin as they are, so
-nothing changes in an application. Existing plugins include ``camera_zed``, ``camera_oak``,
-``camera_argus`` and ``camera_sipl``; see :doc:`index`.
+nothing changes in an application. Existing plugins include ``camera_v4l2``, ``camera_zed``,
+``camera_oak``, ``camera_argus`` and ``camera_sipl``; see :doc:`index`.
 
 There is one plugin per vendor or SDK: a plugin links exactly one camera SDK. To add a
 camera, follow these five steps. The reference implementation is the **synthetic camera

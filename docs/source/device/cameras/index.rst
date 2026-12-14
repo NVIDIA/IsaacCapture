@@ -39,8 +39,17 @@ application reads frames and how a camera plugin is run.
 Supported cameras
 -----------------
 
-.. grid:: 1 1 3 3
+.. grid:: 1 2 2 2
    :gutter: 3
+
+   .. grid-item-card:: V4L2 cameras
+      :link: v4l2
+      :link-type: doc
+
+      USB and other cameras with a Linux driver. Grey images, or a stereo pair from one
+      device. No SDK.
+      +++
+      ``camera_v4l2``
 
    .. grid-item-card:: Jetson cameras
       :link: jetson
@@ -532,6 +541,7 @@ files. To add camera input to an application, paste this into a coding agent:
    :titlesonly:
    :hidden:
 
+   v4l2
    jetson
    zed
    oak
