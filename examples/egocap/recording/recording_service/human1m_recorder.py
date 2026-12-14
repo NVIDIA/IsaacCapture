@@ -384,9 +384,9 @@ class Human1MDataRecorder:
         except Exception:  # noqa: BLE001 - the caller keeps the take and may call again
             logger.exception("discarding the shard failed")
             return False
-        if removed is False:
+        if not removed:
             logger.error("the writer could not remove the shard's staging directory")
-        return removed is not False
+        return removed
 
 
 def _read_json(path: Path) -> dict[str, Any] | None:
