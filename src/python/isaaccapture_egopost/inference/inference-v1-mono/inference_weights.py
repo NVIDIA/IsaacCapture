@@ -65,6 +65,26 @@ class CheckpointSource:
         """The subset of a checkpoint dict that model-side validators read."""
         return {"hyper_parameters": {"cfg": self.cfg}, **self.checkpoint_fields}
 
+    def load_without_backbone(self) -> dict:
+        """Select P3's weights without materializing the encoder from an export."""
+        if self.format == EXPORT_FORMAT:
+            from safetensors import safe_open
+
+            with safe_open(
+                str(self.path / WEIGHTS_FILENAME), framework="pt", device="cpu"
+            ) as f:
+                return {
+                    k: f.get_tensor(k)
+                    for k in f.keys()
+                    if not k.startswith("backbone.")
+                }
+        # Lightning tensors are memory-mapped when the checkpoint supports it.
+        return {
+            k: v
+            for k, v in self.load_state_dict().items()
+            if not k.startswith("backbone.")
+        }
+
 
 def is_inference_export(path: str | Path) -> bool:
     """True for an export folder or its ``model.safetensors`` file."""

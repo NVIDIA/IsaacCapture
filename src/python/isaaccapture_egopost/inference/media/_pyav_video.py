@@ -21,6 +21,8 @@ import queue
 import threading
 from collections import OrderedDict, deque
 from collections.abc import Iterator, Sequence
+from itertools import chain
+from math import atan2, degrees
 from pathlib import Path
 from typing import Any
 
@@ -40,30 +42,52 @@ _DONE = object()
 _ERROR = object()
 
 
-def _get_display_rotation(stream: Any) -> int:
-    """Return non-zero display rotation angle (degrees mod 360), or 0 if upright."""
-    side_data = getattr(stream, "side_data", None) or {}
-    for key in ("DISPLAYMATRIX", "displaymatrix"):
-        if key in side_data:
-            try:
-                raw_angle = float(side_data[key])
-            except (TypeError, ValueError):
-                continue
-            mod_angle = raw_angle % 360.0
-            if mod_angle > 1e-3 and abs(mod_angle - 360.0) > 1e-3:
-                return round(mod_angle) % 360 or 1
-
-    metadata = getattr(stream, "metadata", None) or {}
-    raw_rotate = metadata.get("rotate")
-    if raw_rotate is not None:
+def _get_display_rotation(source: Any) -> int:
+    """Read display rotation from a PyAV stream or decoded frame."""
+    side_data = getattr(source, "side_data", None) or {}
+    # PyAV 13 exposes degrees on the stream, but a native int32[9] on the frame.
+    if isinstance(side_data, dict):
+        matrix = side_data.get("DISPLAYMATRIX", side_data.get("displaymatrix"))
+    else:
+        matrix = next((s for s in side_data if s.type.name == "DISPLAYMATRIX"), None)
+    if matrix is not None and not isinstance(matrix, (int, float, str)):
         try:
-            raw_angle = float(raw_rotate)
+            values = np.frombuffer(matrix, dtype=np.int32, count=9)
+            matrix = degrees(atan2(-float(values[1]), float(values[0])))
         except (TypeError, ValueError):
-            return 0
-        mod_angle = raw_angle % 360.0
-        if mod_angle > 1e-3 and abs(mod_angle - 360.0) > 1e-3:
+            matrix = None
+    metadata = getattr(source, "metadata", None) or {}
+    for angle in (getattr(source, "rotation", None), matrix, metadata.get("rotate")):
+        if angle is None:
+            continue
+        try:
+            mod_angle = float(angle) % 360.0
+        except (TypeError, ValueError):
+            continue
+        if 1e-3 < mod_angle < 360.0 - 1e-3:
             return round(mod_angle) % 360 or 1
     return 0
+
+
+def _prepare_decode(container: Any, stream: Any, threads: int) -> Iterator | None:
+    """Return the unconsumed decode iterator, or None for the rotated fallback."""
+    if _get_display_rotation(stream):
+        return None
+    stream.thread_type = "AUTO"
+    stream.thread_count = threads
+    frames = container.decode(stream)
+    # PyAV 13 reports rotation on the stream. Keep decoding on the producer
+    # thread when the stream API is available.
+    if getattr(stream, "side_data", None) is not None:
+        return frames
+    # Newer PyAV exposes the display matrix only on decoded frames. Reuse the
+    # first frame so the probe neither drops a PTS nor requires a second pass.
+    first = next(frames, None)
+    if first is None:
+        return iter(())
+    if _get_display_rotation(first):
+        return None
+    return chain((first,), frames)
 
 
 def _put_with_stop(
@@ -154,16 +178,13 @@ def iter_video_chunks_pyav(
         if not container.streams.video:
             raise VideoDecodeError(f"Input has no video stream: {path_str}")
         stream = container.streams.video[0]
-        rotated = _get_display_rotation(stream) != 0
-        if not rotated:
-            stream.thread_type = "AUTO"
-            stream.thread_count = int(threads)
+        frames = _prepare_decode(container, stream, threads)
     except BaseException:
         container.close()
         raise
 
     # Rotated videos fall back to video_io so display orientation matches OpenCV/FFmpeg.
-    if rotated:
+    if frames is None:
         container.close()
         yield from _iter_fallback_chunks(path_str, chunk_size, max_frames)
         return
@@ -178,7 +199,7 @@ def iter_video_chunks_pyav(
         last_kf_pts: int | None = None
         decoded = 0
         try:
-            for frame in container.decode(stream):
+            for frame in frames:
                 if stop_event.is_set():
                     return
                 if frame.pts is not None:
@@ -389,12 +410,10 @@ class SeekablePyAVFrames:
             if not container.streams.video:
                 raise VideoDecodeError(f"Input has no video stream: {self.video_path}")
             stream = container.streams.video[0]
-            if _get_display_rotation(stream) != 0:
+            if _prepare_decode(container, stream, self._threads) is None:
                 container.close()
                 self._mode = "opencv"
                 return
-            stream.thread_type = "AUTO"
-            stream.thread_count = int(self._threads)
         except BaseException:
             container.close()
             raise
@@ -476,10 +495,12 @@ class SeekablePyAVFrames:
         )
 
     def _decode_opencv(self, idx: int) -> np.ndarray:
+        from ._opencv_video import _open_capture
+
         if self._cv_cap is None or idx < self._cv_next_idx:
             if self._cv_cap is not None:
                 self._cv_cap.release()
-            self._cv_cap = cv2.VideoCapture(self.video_path)
+            self._cv_cap = _open_capture(self.video_path)
             self._cv_next_idx = 0
         while self._cv_next_idx <= idx:
             ok, frame = self._cv_cap.read()

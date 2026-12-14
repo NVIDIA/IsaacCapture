@@ -3,12 +3,16 @@
 
 """Hand-crop preprocessing and crop-frame projection helpers."""
 
+import logging
+
 import cv2
 import numpy as np
 import torch
 
 from egohand.utils.cam_utils import perspective_projection
 from egohand.utils.crop_transform import get_transform
+
+log = logging.getLogger("isaaccapture.egopost.crop")
 
 IMAGENET_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
 IMAGENET_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
@@ -55,6 +59,86 @@ def crop_and_preprocess(img_bgr, bbx_xys):
     """
     img_crop = crop_uint8(img_bgr, bbx_xys)
     return normalize_crop(img_crop), img_crop
+
+
+def build_crop_record(job, *, use_perspective_cropping: bool, camera_mode: str):
+    """Build a uint8 RGB hand crop and its model/output camera metadata.
+
+    Return ``(image_id, hand, record)`` with a canonical HWC ``crop_u8`` for
+    ``normalize_crop``, or ``None`` in place of the record for an invalid ROI.
+    """
+    # Mirroring imports the projection helper from this module.
+    from inference.preprocessing.mirroring import (
+        mirror_full_image_camera_horizontal,
+        prepare_right_hand_model_input_uint8,
+    )
+
+    image_id, hand, image_bgr, bbx_array, source_camera = job
+    if use_perspective_cropping:
+        from inference.camera.perspective_crop import perspective_crop_uint8
+
+        try:
+            crop_u8, K_virtual, bbox_virtual, crop_to_source_rotation = (
+                perspective_crop_uint8(image_bgr, bbx_array, source_camera, IMG_SIZE)
+            )
+        except (FloatingPointError, ValueError) as exc:
+            log.warning(
+                "[Skip] %s %s: perspective cropping failed: %s", image_id, hand, exc
+            )
+            return image_id, hand, None
+        model_bbx_xys = bbox_virtual
+        model_K = K_virtual
+        # Only the model sees the mirrored view; the output camera stays unmirrored.
+        if hand == "right":
+            crop_u8 = np.ascontiguousarray(crop_u8[:, ::-1])
+            model_bbx_xys, model_K = mirror_full_image_camera_horizontal(
+                model_bbx_xys, model_K, crop_u8.shape[1]
+            )
+        return (
+            image_id,
+            hand,
+            {
+                "image_id": image_id,
+                "real_hand_side": hand,
+                "crop_u8": crop_u8,
+                "model_bbx_xys": model_bbx_xys,
+                "model_K": model_K,
+                "model_img_size": np.array(
+                    [crop_u8.shape[1], crop_u8.shape[0]], dtype=np.float32
+                ),
+                "output_bbx_xys": bbox_virtual,
+                "output_K": K_virtual,
+                "crop_to_source_camera_rotation": crop_to_source_rotation,
+            },
+        )
+    K_fullimg = np.asarray(source_camera, dtype=np.float32)
+    image_width = image_bgr.shape[1]
+    image_height = image_bgr.shape[0]
+    model_bbx_xys = bbx_array.copy()
+    model_K = K_fullimg.copy()
+    if hand == "right":
+        crop_u8, model_bbx_xys, model_K = prepare_right_hand_model_input_uint8(
+            image_bgr,
+            model_bbx_xys,
+            model_K,
+            calibrated_full_image=camera_mode == "sam3db_perspective",
+        )
+    else:
+        crop_u8 = crop_uint8(image_bgr, bbx_array)
+    return (
+        image_id,
+        hand,
+        {
+            "image_id": image_id,
+            "real_hand_side": hand,
+            "crop_u8": crop_u8,
+            "model_bbx_xys": model_bbx_xys,
+            "model_K": model_K,
+            "model_img_size": np.array([image_width, image_height], dtype=np.float32),
+            "output_bbx_xys": bbx_array,
+            "output_K": K_fullimg,
+        },
+    )
 
 
 def project_camera_points_to_crop_with_validity(
