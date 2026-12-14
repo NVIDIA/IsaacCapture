@@ -9,7 +9,6 @@ Nothing is extrapolated, reused or guessed: what cannot be established is report
 
 from __future__ import annotations
 
-import math
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -33,6 +32,9 @@ class MissingEvidence(RuntimeError):
         self.what = what
 
 
+ACCEPTED_SCOPES = ("clock_mapping", "host_clock")
+
+
 @dataclass
 class Plan:
     """Which native samples make each row; computed once and used for both preflight and writing."""
@@ -45,49 +47,111 @@ class Plan:
     omissions: list[dict[str, Any]] = field(default_factory=list)
     ledger: dict[str, dict[str, int]] = field(default_factory=dict)
     problems: list[tuple[str, str, dict[str, Any]]] = field(default_factory=list)
+    warnings: list[tuple[str, str, dict[str, Any]]] = field(default_factory=list)
+    origin: float = 0.0
 
     @property
     def frames(self) -> int:
         return int(self.times.shape[0])
 
 
+@dataclass
+class Inputs:
+    """What the row math needs beyond the samples: qualified transforms and independent hand labels."""
+
+    head_T_camera: np.ndarray
+    controller_T_glove: Mapping[str, np.ndarray]
+    joint_basis: np.ndarray
+    labels: Mapping[str, np.ndarray]
+
+
 def _clock(take: Take, source: str, offsets: Mapping[str, float]) -> np.ndarray:
     return take.array(source, "capture_time").astype(np.float64) + float(offsets.get(source, 0.0))
 
 
-def plan_take(take: Take, delivery: Delivery, reference: str) -> Plan:
+def _check_continuity(take: Take, delivery: Delivery, sources: list[str], plan: Plan) -> dict[str, list[int]]:
+    """Break rows per tracking source from the stored manifest; missing evidence blocks unless explicitly accepted."""
+    evidence = take.continuity()
+    breaks: dict[str, list[int]] = {}
+    for name in sources:
+        entry = (evidence or {}).get(name)
+        good = (
+            isinstance(entry, dict)
+            and entry.get("known") is True
+            and entry.get("scope") in ACCEPTED_SCOPES
+            and isinstance(entry.get("identity"), (str, int))
+            and isinstance(entry.get("breaks"), list)
+            and all(isinstance(b, int) and 0 <= b < take.rows(name) for b in entry["breaks"])
+        )
+        if good:
+            breaks[name] = sorted(entry["breaks"])
+        elif name in delivery.accept_missing_continuity:
+            breaks[name] = []
+            plan.warnings.append(
+                (
+                    "continuity.accepted",
+                    f"{name} has no usable continuity evidence; accepted by the delivery file",
+                    {"source": name},
+                )
+            )
+        else:
+            plan.problems.append(
+                (
+                    "continuity.missing",
+                    f"{name} has no qualified continuity evidence in the session manifest",
+                    {"source": name},
+                )
+            )
+    return breaks
+
+
+def plan_take(take: Take, delivery: Delivery, reference: str, cameras: list[str]) -> Plan:
     """Align the take; ``Plan.problems`` lists blocking reasons as ``(code, message, detail)``."""
-    problems: list[tuple[str, str, dict[str, Any]]] = []
     omissions: list[dict[str, Any]] = []
-    empty = Plan(reference, {}, np.zeros(0), 0, {}, omissions, {}, problems)
+    empty = Plan(reference, {}, np.zeros(0), 0, {}, omissions)
+    problems = empty.problems
+    tracking_names = [delivery.pico, delivery.glove]
+    for name in [*cameras, *tracking_names]:
+        if not take.qualified(name) and name not in delivery.accept_unqualified:
+            problems.append(
+                ("timing.unqualified", f"{name} has no qualified event time in the take's timing", {"source": name})
+            )
     ref_t = _clock(take, reference, delivery.offsets)
-    if ref_t.size < 2 or not np.isfinite(ref_t).all():
-        problems.append(("align.reference", "the reference camera needs at least two finite exposures", {}))
-        return empty
-    steps = np.diff(ref_t)
-    if (steps == 0).any():
-        problems.append(("align.duplicate", "two reference exposures share one corrected time", {}))
-    if (steps < 0).any():
-        problems.append(("align.order", "reference exposure times step backward", {}))
-    if problems:
-        return empty
-    rate = 1.0 / float(np.median(steps))
-    tracking = {name: _clock(take, name, delivery.offsets) for name in (delivery.pico, delivery.glove)}
-    for name, t in tracking.items():
+    clocks = {name: _clock(take, name, delivery.offsets) for name in [*cameras, *tracking_names]}
+    for name, t in clocks.items():
         if t.size == 0:
             problems.append(("source.missing", f"the take has no {name} samples", {"source": name}))
-        elif not np.isfinite(t).all() or (np.diff(t) < 0).any():
-            problems.append(("align.order", f"{name} sample times are not finite and ordered", {"source": name}))
+        elif not np.isfinite(t).all():
+            problems.append(("align.order", f"{name} has a non-finite time", {"source": name}))
+        elif (np.diff(t) == 0).any():
+            problems.append(("align.duplicate", f"{name} has two samples at one corrected time", {"source": name}))
+        elif (np.diff(t) < 0).any():
+            problems.append(("align.order", f"{name} sample times step backward", {"source": name}))
+    if ref_t.size < 2 and not problems:
+        problems.append(("align.reference", "the reference camera needs at least two exposures", {}))
+    breaks = _check_continuity(take, delivery, tracking_names, empty)
+    for name in tracking_names:
+        if take.has(name, "source_sequence"):
+            seq = take.array(name, "source_sequence")
+            step = np.diff(seq)
+            known = (seq[1:] >= 0) & (seq[:-1] >= 0)
+            at_break = np.isin(np.arange(1, seq.size), breaks.get(name, []))
+            if (known & (step <= 0) & ~at_break).any():
+                problems.append(
+                    ("align.sequence", f"{name} source sequence is not increasing outside a restart", {"source": name})
+                )
     if problems:
         return empty
+    rate = 1.0 / float(np.median(np.diff(ref_t)))
+    tracking = {name: clocks[name] for name in tracking_names}
     lo, hi = max(t[0] for t in tracking.values()), min(t[-1] for t in tracking.values())
     keep = (ref_t >= lo - EXACT_S) & (ref_t <= hi + EXACT_S)
     chosen: dict[str, np.ndarray] = {reference: np.flatnonzero(keep)}
     tolerance = 0.5 / rate
-    for camera in take.cameras:
+    for camera in cameras:
         if camera == reference:
             continue
-        cam_t, matched, last = _clock(take, camera, delivery.offsets), [], -1
+        cam_t, matched, last = clocks[camera], [], -1
         for k in chosen[reference]:
             j = int(np.searchsorted(cam_t, ref_t[k]))
             options = [i for i in (j - 1, j) if 0 <= i < cam_t.size and i > last]
@@ -99,7 +163,7 @@ def plan_take(take: Take, delivery: Delivery, reference: str) -> Plan:
                 matched.append(-1)
         chosen[camera] = np.asarray(matched)
     ok = np.ones(chosen[reference].shape, bool)
-    for camera, picked in chosen.items():
+    for picked in chosen.values():
         ok &= picked >= 0
     if not ok.any():
         problems.append(("align.coverage", "no reference exposure has a match in every stream", {}))
@@ -110,9 +174,8 @@ def plan_take(take: Take, delivery: Delivery, reference: str) -> Plan:
             ("align.view", "an exposure inside the recording has no one-to-one match in another camera", {})
         )
         return empty
-    window = slice(first, last_ok + 1)
     for camera in chosen:
-        chosen[camera] = chosen[camera][window]
+        chosen[camera] = chosen[camera][first : last_ok + 1]
     sel_t = ref_t[chosen[reference]]
     trimmed = int(ref_t.size - sel_t.size)
     if trimmed:
@@ -126,27 +189,35 @@ def plan_take(take: Take, delivery: Delivery, reference: str) -> Plan:
         i0 = np.where(exact, j, np.maximum(j - 1, 0))
         i1 = j
         gap = t[i1] - t[i0]
-        bad = ~exact & (gap > delivery.max_bracket_s)
-        if bad.any():
+        if (~exact & (gap > delivery.max_bracket_s)).any():
             problems.append(
                 (
                     "align.tracking",
-                    f"{name} has a gap above {delivery.max_bracket_s:g} s around {int(bad.sum())} exposures",
+                    f"{name} has a gap above {delivery.max_bracket_s:g} s around {int((~exact & (gap > delivery.max_bracket_s)).sum())} exposures",
                     {"source": name, "max_gap_s": float(gap.max())},
                 )
             )
+        for b in breaks.get(name, []):
+            crossing = ~exact & (i0 < b) & (i1 >= b)
+            if crossing.any():
+                problems.append(
+                    (
+                        "align.reset",
+                        f"{name} restarts at row {b}; {int(crossing.sum())} exposures would interpolate across it",
+                        {"source": name, "row": b},
+                    )
+                )
         with np.errstate(invalid="ignore", divide="ignore"):
             weight = np.where(exact, 0.0, (sel_t - t[i0]) / np.where(gap > 0, gap, 1.0))
         brackets[name] = (i0, i1, weight)
     fps = delivery.fps or max(1, round(rate))
-    ledger = {
-        camera: {"recorded": int(_clock(take, camera, {}).size), "selected": int(picked.size)}
-        for camera, picked in chosen.items()
-    }
+    ledger = {c: {"recorded": int(clocks[c].size), "selected": int(p.size)} for c, p in chosen.items()}
     for name, (i0, i1, _) in brackets.items():
-        used = np.union1d(i0, i1).size
-        ledger[name] = {"recorded": int(tracking[name].size), "selected": int(used)}
-    return Plan(reference, chosen, sel_t - sel_t[0], fps, brackets, omissions, ledger, problems)
+        ledger[name] = {"recorded": int(tracking[name].size), "selected": int(np.union1d(i0, i1).size)}
+    plan = Plan(
+        reference, chosen, sel_t - sel_t[0], fps, brackets, omissions, ledger, problems, empty.warnings, float(sel_t[0])
+    )
+    return plan
 
 
 def _interp(a: np.ndarray, b: np.ndarray, w: float) -> np.ndarray:
@@ -211,18 +282,18 @@ def iter_fields(
     take: Take,
     delivery: Delivery,
     plan: Plan,
-    head_T_camera: np.ndarray,
-    controller_T_glove: Mapping[str, np.ndarray],
-    joint_basis: np.ndarray,
+    inputs: Inputs,
     *,
     batch: int = 256,
+    stats: dict[str, int] | None = None,
 ) -> Iterator[tuple[int, dict[str, np.ndarray]]]:
     """Yield ``(first_row, fields)`` batches; each field has one leading entry per row of the batch.
 
+    Geometry is delivered only for a hand that is fully tracked and has a label confidence above zero. A hand whose
+    tracking failed entirely, or whose labelled confidence is zero, is delivered as the format's zero sentinel with
+    its mask preserved; a tracking failure also forces the delivered confidence to zero (``stats`` counts it).
     Raises :class:`MissingEvidence` naming the row when the evidence for a row is absent or unqualified."""
-    confidence = delivery.confidence_when_tracked
-    if confidence is None or not (math.isfinite(confidence) and 0.0 < confidence <= 1.0):
-        raise MissingEvidence("hand_visibility_and_confidence", "hands.confidence_when_tracked is not set in (0, 1]")
+    stats = stats if stats is not None else {}
     tracking = _Tracking(take, delivery)
     pico_b, glove_b = plan.brackets[delivery.pico], plan.brackets[delivery.glove]
     for start in range(0, plan.frames, batch):
@@ -234,30 +305,35 @@ def iter_fields(
         for side in SIDES:
             out[f"observation.state.hand_{side}_cam"] = np.zeros((count, 21, 3), np.float32)
             out[f"observation.state.hand_{side}_cam_rotation"] = np.zeros((count, 21, 4), np.float32)
-            out[f"{side}_hand_mask"] = np.zeros(count, np.float32)
-            out[f"{side}_hand_confidence"] = np.zeros(count, np.float32)
+            out[f"{side}_hand_mask"] = inputs.labels[f"{side}_mask"][start : start + count].astype(np.float32)
+            out[f"{side}_hand_confidence"] = inputs.labels[f"{side}_confidence"][start : start + count].astype(
+                np.float32
+            )
         for n in range(count):
             k = start + n
             try:
-                camera = _pose(tracking.pico["head_pose"], pico_b, k, "head_pose") @ head_T_camera
+                camera = _pose(tracking.pico["head_pose"], pico_b, k, "head_pose") @ inputs.head_T_camera
                 inverse = np.linalg.inv(camera)
                 out["observation.state.camera_position"][n] = camera[:3, 3]
                 out["observation.state.camera_rotation"][n] = _quat(camera)
                 for side in SIDES:
+                    confidence = float(out[f"{side}_hand_confidence"][n])
                     joints, ok, any_valid = _hand(tracking, glove_b, k, side)
+                    if confidence == 0.0:
+                        continue  # the format's zero sentinel: a hand with no measured confidence carries no geometry
                     if not ok.all():
                         if any_valid:
                             raise MissingEvidence(f"{side}_hand_joints", "some selected joints are not valid")
-                        continue  # a known whole-hand failure: the zero sentinel with zero confidence
+                        out[f"{side}_hand_confidence"][n] = 0.0
+                        stats[f"{side}_tracking_failed"] = stats.get(f"{side}_tracking_failed", 0) + 1
+                        continue
                     world = _pose(tracking.pico[f"{side}_pose"], pico_b, k, f"{side}_pose")
-                    moved = inverse @ world @ controller_T_glove[side] @ joints @ joint_basis
+                    moved = inverse @ world @ inputs.controller_T_glove[side] @ joints @ inputs.joint_basis
                     quats = Rotation.from_matrix(moved[:, :3, :3]).as_quat()
                     out[f"observation.state.hand_{side}_cam"][n] = moved[:, :3, 3]
                     out[f"observation.state.hand_{side}_cam_rotation"][n] = quats / np.linalg.norm(
                         quats, axis=1, keepdims=True
                     )
-                    out[f"{side}_hand_mask"][n] = 1.0
-                    out[f"{side}_hand_confidence"][n] = confidence
             except MissingEvidence as error:
                 raise MissingEvidence(error.what, f"row {k}: {error}") from error
         yield start, out

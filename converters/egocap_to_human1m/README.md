@@ -5,11 +5,12 @@ SPDX-License-Identifier: Apache-2.0
 
 # egocap-to-human1m
 
-Converts finalized native EgoCap takes (Zarr groups, MP4s and the session files beside them) to a verified
-Human-1M delivery written through the public shard writer. It reads source files and never modifies them.
-Install it on a CPU machine with `ffmpeg` and `ffprobe` on `PATH`; it needs neither the station runtime nor the
-Human-1M reader. The shard writer is imported from the repository root, like the rest of
-`data_quality_toolkit` (`PYTHONPATH=<repository root>`).
+A bridge for historical native EgoCap recordings: it converts finalized native takes (Zarr v3 groups, MP4s and
+the session files beside them) to a verified standard Human-1M delivery through the public shard writer, until
+EgoCap writes Human-1M directly. It reads source files and never modifies them. Only Zarr v3 takes are read; a
+take in another Zarr version is reported as `source.unsupported_format`. Install it on a CPU machine with
+`ffmpeg` and `ffprobe` on `PATH`; it needs neither the station runtime nor the Human-1M reader. The shard writer
+is imported from the repository root like the rest of `data_quality_toolkit` (`PYTHONPATH=<repository root>`).
 
 ```sh
 egocap-to-human1m inspect /archive/session
@@ -35,26 +36,71 @@ if not report.ok:
 | `validate(output, *, source=None)` | Recheck a delivery without rewriting it. With `source`, also compare it with the native evidence. |
 
 The command line prints the report as JSON and exits 0 on success, 1 when the report is not `ok` and 2 for
-invalid arguments or an operational failure (for example an existing output or a missing `ffmpeg`).
-Invalid recording data is a finding, never an exception. `convert` refuses an existing `output` and an existing
+invalid arguments or an operational failure (for example an existing output or a missing `ffmpeg`). Invalid
+recording data is a finding, never an exception. `convert` refuses an existing `output` and an existing
 `.<output>.partial` directory beside it.
 
 ## What conversion does
 
 A take is a native raw recording. Aligned copies, quarantined takes and pending takes are reported and not
-converted. The reference camera produces one row per exposure. Other cameras are matched one to one to the
+converted. Every take is checked before any video is encoded, including a full pass over the row math; if any
+take is blocked, nothing is written.
+
+**Evidence the take must carry.** Each camera and tracking stream used needs a qualified event time in the
+take's `timing` attribute, and each tracking stream needs qualified continuity evidence in the session's
+`.recording/episode_<N>.json` manifest. Times must be strictly increasing, tracking source sequences must
+increase outside a restart, and no tracking bracket may cross a restart, however short. The delivery file can
+accept a stream with unqualified timing (`clock.accept_unqualified`) or without continuity evidence
+(`clock.accept_missing_continuity`); every acceptance is recorded in the report and the correspondence of that
+camera is then reported as `accepted_unqualified`.
+
+**Alignment.** The reference camera produces one row per exposure. Other cameras are matched one to one to the
 nearest exposure within half a reference period. Tracking is bracketed by the nearest samples around each
-exposure and interpolated (linear translation, shortest-arc SLERP) only across gaps of at most `clock.max_bracket_s`
+exposure and interpolated (linear translation, shortest-arc SLERP) across gaps of at most `clock.max_bracket_s`
 seconds (default 0.25). Nothing is extrapolated or reused. Exposures outside the tracking span, or without a
 match, are trimmed from the ends and reported as omissions; a missing match inside the recording blocks the take.
 
-Every take is checked before any video is encoded, including a full pass over the row math. If any take is
-blocked, nothing is written. Otherwise takes with the same frame rate and view sizes are written into shards
-under a private staging directory, each camera is encoded once (libx264, CRF 12, keyframe interval 15), the
-writer waits for validation, and the result is verified independently with `pyarrow` and `ffprobe` before the
-single atomic rename. Output contains one `shard-NNNN` directory per shard and `delivery.json`, the full report
-with source hashes, policy, omissions and the episode-to-source mapping. A failed run leaves `output` untouched
-and removes its staging directory. A rerun starts from scratch.
+**Cameras.** The expected cameras come from the delivery file or the session's `camera_roles.json`, never from
+the files found. A missing stream or MP4, a role bound to the wrong view, or a duplicate video ID blocks the take.
+The writer is told the complete view list.
+
+**Hands.** Glove joint validity says whether the device tracked a hand, not whether it is visible, and no
+constant stands in for a measured confidence. Visibility and confidence come from an independent label file
+(`hands.evidence`, `.parquet` or `.jsonl`) with one record per reference exposure:
+`episode_id, frame, capture_time, left_mask, left_confidence, right_mask, right_confidence`. `frame` is the native
+row of the reference camera and `capture_time` must match that exposure; a delivered exposure without a label,
+with a mismatched time or with an invalid value blocks the take. Geometry is delivered for a side only when the
+glove tracked all 21 delivered joints and the labelled confidence is above zero. A zero label confidence, or a
+side whose tracking failed entirely, is delivered as the format's zero sentinel with the mask preserved; a
+tracking failure also forces that row's confidence to zero and is reported (`hand.tracking_failed`). A partly
+valid hand blocks the take. An identity pose placeholder is never used.
+
+**Transforms and calibration.** `head_T_camera` (default: the session's `T_headset_camera_openxr`),
+`controller_T_glove` and `joint_basis` must be rigid transforms; explicit ones must declare
+`transforms.convention: openxr`. Intrinsics come from the session (pinhole or fisheye, with the OpenCV
+distortion coefficients as additional ordered parameters) or from the delivery file, and must describe the
+delivered pixels: the state pixel size must equal the decoded video size, and the writer re-checks it through
+`calibration_features`. A view with no calibration is delivered as an explicit null with a backfill finding.
+Fixed camera-to-camera transforms `T_<i>_<j>` come from the `extrinsics` section. Per-frame transforms are not
+available from native takes and are not delivered.
+
+**Annotations.** `subtasks` supplies T2 occurrences per episode ID in seconds on the corrected reference clock;
+they are shifted to the episode clock, clipped to the delivered rows and must then cover every row without a gap
+or overlap. With none supplied the episode is tier T1.
+
+**Writing and publishing.** Takes with the same frame rate, view sizes and annotation columns share a shard.
+Each camera is encoded once (libx264, CRF 12, keyframe interval 15) into a private staging directory, the writer
+runs at audit level and waits for validation, and the result is verified independently with `pyarrow` and
+`ffprobe` before one atomic rename publishes it. Output holds one `shard-NNNN` directory per shard and
+`delivery.json`, the full report with policy, omissions, source and output digests, external inputs and the
+episode-to-source mapping. A failed run leaves `output` untouched and removes its staging directory.
+
+**Verification.** The converter recomputes every delivered observation field from the source and compares the
+whole data table in bounded batches, reconciles the shard and file inventory and digests in `delivery.json`,
+rejects duplicate episode IDs, checks codec, size and span of every video, and decodes sampled delivered pictures
+and compares them with the source exposure the plan selected (and its neighbors), so a shifted or swapped video of
+the same size and frame count is caught. A take's correspondence is reported as `verified_by_content` only when
+that check passed.
 
 ## Delivery file
 
@@ -72,29 +118,36 @@ episode_metadata:            # required Human-1M metadata; a missing key is deli
   task_diversity_id: t-9
 cameras:
   reference: head_camera     # defaults to the session's camera_roles.json "ego" camera
-  views: {head_camera: main, left_cam: wrist_left}   # camera -> video ID suffix
+  views: {head_camera: main, left_cam: wrist_left}   # expected cameras -> video ID suffix
 tracking: {pico: pico_controller, glove: manus_glove}
 transforms:
-  head_T_camera: from_session        # or an explicit 4x4; from_session reads T_headset_camera_openxr
-  controller_T_glove:                # required; the recording holds no usable form of it
+  convention: openxr
+  head_T_camera: from_session        # or an explicit rigid 4x4
+  controller_T_glove:                # required rigid 4x4 per side
     left: [[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]]
     right: [[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]]
-  joint_basis: identity              # or 21 explicit 4x4 matrices
+  joint_basis: identity              # or 21 explicit rigid 4x4 matrices
 hands:
-  confidence_when_tracked: 1.0       # required; the recording stores validity, not a confidence
-calibration: from_session            # or {main: {model, parameter_names, intrinsics}, ...}
+  evidence: hand_labels.parquet      # independent per-exposure visibility and confidence
+calibration: from_session            # or {main: {model, parameter_names, intrinsics, frame: {width, height}}, ...}
+extrinsics: {}                       # optional fixed T_<i>_<j> rigid transforms between delivered views
+subtasks: {}                         # optional {episode_id: [{label, source_id, start, end, attributes}, ...]}
 clock:
   offsets: {}                        # seconds added to a stream's capture times, applied once
   max_bracket_s: 0.25
+  accept_unqualified: []             # sources whose unqualified timing is accepted (recorded in the report)
+  accept_missing_continuity: []      # tracking sources without continuity evidence that are accepted
 overrides: {}                        # fps: nominal rate when the reference cadence is irregular
 shard: {max_episodes: 100}
 ```
 
-A hand is delivered with mask 1 and `confidence_when_tracked` only when all 21 delivered joints are valid at
-both bracketing samples; a hand with no valid joint is delivered as the zero sentinel with confidence 0; a partly
-valid hand blocks the take. An identity pose placeholder is never used. Calibration is applied to the delivered
-pixels: `from_session` reads only pinhole intrinsics, and a view without them is delivered as an explicit null
-with a backfill finding.
+## Scope and deviations
 
-Deferred: acquisition extensions (original independent-rate samples and clocks), resuming a partial conversion,
-copying media without re-encoding, and fisheye or rectified-lens calibration.
+Delivered checks are the writer's audit checks and the verification above, which test the delivered Human-1M
+tables and videos. They are not the acquisition checks that need each original stream's full timestamp array, its
+configured rate and its counters; the delivery does not carry those, so original-rate and loss verdicts cannot be
+reproduced from it. A later acquisition profile of the shared Human-1M library is the place to persist them.
+
+Deferred: resuming a partial conversion (a rerun starts from scratch), copying media without re-encoding, and
+per-frame calibration transforms. The package is named `egocap_to_human1m` and its command `egocap-to-human1m`,
+which differs from the `guman_*` names in the planning notes.

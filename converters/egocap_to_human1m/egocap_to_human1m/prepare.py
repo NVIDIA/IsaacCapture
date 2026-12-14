@@ -1,0 +1,201 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""Inventory, evidence and alignment of one native take: everything decided before any video is encoded."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from . import hands, rows, subtasks, video
+from . import metadata as meta
+from .native import Take, UnsupportedFormat, fingerprint
+from .reports import TakeReport
+
+
+@dataclass
+class Prepared:
+    """A take that passed inventory, evidence and alignment, ready for writing."""
+
+    take: Take
+    report: TakeReport
+    episode_id: str
+    reference: str
+    cameras: list[str]
+    views: dict[str, str]
+    plan: rows.Plan
+    inputs: rows.Inputs
+    metadata: dict[str, Any]
+    calibration: dict[str, Any]
+    features: dict[str, Any]
+    extrinsics: dict[str, Any]
+    frame_sizes: dict[str, tuple[int, int]]
+    occurrences: list[subtasks.Occurrence] = field(default_factory=list)
+    subtask_columns: dict[str, str] = field(default_factory=dict)
+    geometry: tuple[Any, ...] = ()
+
+    @property
+    def video_ids(self) -> list[str]:
+        return [self.views[c] for c in self.cameras]
+
+
+def prepare_take(
+    path: Path,
+    delivery: meta.Delivery,
+    labels: Mapping[str, hands.Labels] | None,
+    *,
+    fields: bool,
+) -> tuple[TakeReport, Prepared | None]:
+    """Inventory, evidence and alignment of one take; with ``fields`` also a full pass over the row math."""
+    report = TakeReport(source=str(path))
+    try:
+        take = Take(path)
+    except UnsupportedFormat as error:
+        report.add("source.unsupported_format", str(error))
+        return report, None
+    except Exception as error:  # noqa: BLE001 - an unreadable take is reported, not raised
+        report.add("source.unreadable", f"{type(error).__name__}: {error}")
+        return report, None
+    episode_id, recorded = take.episode_id()
+    report.episode_id = episode_id
+    report.streams = {
+        "cameras": {c: take.rows(c) for c in take.cameras},
+        "tracking": {n: take.rows(n) for n in take.numeric},
+    }
+    report.source_hashes, tree = fingerprint(path)
+    report.source_hashes["tree"] = tree
+    if not recorded:
+        report.add("episode_id.derived", "no recorded episode ID; a stable one was derived", "warning")
+    if take.aligned:
+        report.add("source.aligned", "an aligned copy is not a raw take; convert the raw recording")
+    if take.quarantined:
+        report.add("source.quarantined", "the take was marked bad or quarantined by capture checks")
+    cameras, reference, problems = meta.expected_cameras(delivery, take)
+    for problem in problems:
+        report.add("evidence.missing", problem)
+    for camera in cameras:
+        if camera not in take.groups:
+            report.add("source.camera_missing", f"expected camera {camera!r} has no recorded stream", camera=camera)
+        elif camera not in take.mp4:
+            report.add("source.camera_missing", f"expected camera {camera!r} has no MP4 file", camera=camera)
+    unexpected = [c for c in take.cameras if c not in cameras]
+    if unexpected:
+        report.add("source.camera_unexpected", f"recorded cameras {unexpected} are not delivered", "warning")
+    for name in (delivery.pico, delivery.glove):
+        if name not in take.numeric:
+            report.add("source.missing", f"the take has no {name} stream", source=name)
+    views, problems = meta.view_ids(delivery, cameras, reference, take)
+    for problem in problems:
+        report.add("evidence.missing", problem)
+    sizes: dict[str, tuple[int, int]] = {}
+    for camera in (c for c in cameras if c in take.cameras):
+        width, height, count = video.size_and_count(take.video_path(camera))
+        sizes[camera] = (width, height)
+        if width <= 0 or height <= 0:
+            report.add("source.video", f"{camera}.mp4 cannot be read", camera=camera)
+        elif count and count != take.rows(camera):
+            report.add(
+                "source.frame_count",
+                f"{camera}.mp4 has {count} frames but {take.rows(camera)} recorded rows",
+                camera=camera,
+            )
+    head, head_source, why = meta.head_T_camera(delivery, take)
+    glove, glove_why = meta.controller_T_glove(delivery)
+    basis, basis_why = meta.joint_basis(delivery)
+    for value, what, reason in (
+        (head, "head_camera_extrinsics", why),
+        (glove, "controller_to_glove_offsets", glove_why),
+        (basis, "joint_basis", basis_why),
+    ):
+        if value is None:
+            report.add("evidence.missing", f"required evidence is missing or invalid: {what}: {reason}", evidence=what)
+    if not report.ok or reference is None:
+        return report, None
+    calibration, features, unavailable, errors = meta.calibration(delivery, take, views, sizes)
+    for video_id in unavailable:
+        report.add("backfill.calibration", f"{video_id} calibration unavailable; delivered as null", "warning")
+    for error in errors:
+        report.add("calibration.invalid", error)
+    extrinsics, errors = meta.fixed_extrinsics(delivery, views)
+    for error in errors:
+        report.add("calibration.invalid", error)
+    metadata = {key: None for key in meta.REQUIRED_METADATA}
+    metadata.update({"task": take.attrs.get("task_description")}, **delivery.episode_metadata)
+    metadata["episode_id"] = episode_id
+    for key in meta.REQUIRED_METADATA:
+        if metadata.get(key) is None:
+            report.add("backfill.metadata", f"{key} is not supplied; delivered as null", "warning", key=key)
+    if not report.ok:
+        return report, None
+    plan = rows.plan_take(take, delivery, reference, cameras)
+    for code, message, detail in plan.problems:
+        report.add(code, message, **detail)
+    for code, message, detail in plan.warnings:
+        report.add(code, message, "warning", **detail)
+    report.frames, report.omissions = plan.frames, plan.omissions
+    report.streams["ledger"] = plan.ledger
+    if not report.ok:
+        return report, None
+    report.streams["correspondence"] = {
+        camera: {
+            "native_rows": [int(plan.index[camera][0]), int(plan.index[camera][-1])],
+            "timing": "qualified" if take.qualified(camera) else "accepted_unqualified",
+            "verified_by_content": False,
+        }
+        for camera in cameras
+    }
+    labels_for = (
+        hands.per_row(
+            (labels or {}).get(episode_id),
+            plan.index[reference],
+            take.array(reference, "capture_time")[plan.index[reference]],
+        )
+        if delivery.hand_evidence
+        else (None, ["the delivery file names no hand evidence (hands.evidence)"])
+    )
+    label_arrays, label_problems = labels_for
+    for problem in label_problems:
+        report.add(
+            "evidence.missing", f"hand visibility and confidence: {problem}", evidence="hand_visibility_and_confidence"
+        )
+    occurrences, columns, problems = subtasks.build(
+        delivery.subtasks.get(episode_id), plan.times, plan.origin, plan.fps
+    )
+    for problem in problems:
+        report.add("subtask.invalid", problem)
+    if not report.ok:
+        return report, None
+    report.streams["head_camera_extrinsics"] = head_source
+    report.streams["subtasks"] = {"tier": "T1_T2" if occurrences else "T1", "occurrences": len(occurrences)}
+    inputs = rows.Inputs(head, glove, basis, label_arrays)  # type: ignore[arg-type]
+    prepared = Prepared(
+        take, report, episode_id, reference, cameras, views, plan, inputs, metadata, calibration, features, extrinsics, sizes,
+        occurrences, columns,
+    )  # fmt: skip
+    prepared.geometry = (
+        plan.fps,
+        tuple(sorted((views[c], *sizes[c]) for c in cameras)),
+        tuple(sorted(columns.items())),
+    )
+    if fields:
+        stats: dict[str, int] = {}
+        try:
+            for _ in rows.iter_fields(take, delivery, plan, inputs, stats=stats):
+                pass
+        except rows.MissingEvidence as error:
+            report.add("evidence.missing", str(error), evidence=error.what)
+            return report, None
+        for key, count in stats.items():
+            report.add(
+                "hand.tracking_failed",
+                f"{key}: {count} rows delivered with zero confidence",
+                "warning",
+                rows=count,
+                side=key,
+            )
+        report.streams["row_stats"] = stats
+    report.source_hashes.update({f"session:{p}": h for p, h in sorted(take.session_reads.items())})
+    return report, prepared

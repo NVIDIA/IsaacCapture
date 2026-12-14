@@ -11,130 +11,33 @@ import shutil
 import threading
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-import numpy as np
-
+from . import hands, rows, video
 from . import metadata as meta
-from . import rows, video
-from .native import Take, discover, fingerprint
-from .reports import Report, TakeReport
+from .native import discover, sha256_file
+from .prepare import Prepared, prepare_take
+from .reports import Report
 
 DELIVERY_FILE = "delivery.json"
 MAX_SHARD_HOURS = 50.0
 _RETRY_S = 0.002
+_FINDING_WAIT_S = 2.0
+_IMAGE_BATCH = 16
 
 
-@dataclass
-class Prepared:
-    """A take that passed inventory, evidence and alignment, ready for writing."""
-
-    take: Take
-    report: TakeReport
-    episode_id: str
-    reference: str
-    views: dict[str, str]
-    plan: rows.Plan
-    head_T_camera: np.ndarray
-    controller_T_glove: dict[str, np.ndarray]
-    joint_basis: np.ndarray
-    metadata: dict[str, Any]
-    calibration: dict[str, Any]
-    frame_sizes: dict[str, tuple[int, int]]
-    geometry: tuple[Any, ...] = field(default=())
-
-    @property
-    def video_ids(self) -> list[str]:
-        return [self.views[c] for c in self.take.cameras]
-
-
-def _evaluate(path: Path, delivery: meta.Delivery, *, fields: bool) -> tuple[TakeReport, Prepared | None]:
-    """Inventory, evidence and alignment of one take; with ``fields`` also a full pass over the row math."""
-    report = TakeReport(source=str(path))
-    try:
-        take = Take(path)
-    except Exception as error:  # noqa: BLE001 - an unreadable take is reported, not raised
-        report.add("source.unreadable", f"{type(error).__name__}: {error}")
-        return report, None
-    episode_id, recorded = take.episode_id()
-    report.episode_id = episode_id
-    report.streams = {
-        "cameras": {c: take.rows(c) for c in take.cameras},
-        "tracking": {n: take.rows(n) for n in take.numeric},
-    }
-    report.source_hashes, tree = fingerprint(path)
-    report.source_hashes["tree"] = tree
-    if not recorded:
-        report.add("episode_id.derived", "no recorded episode ID; a stable one was derived", "warning")
-    if take.aligned:
-        report.add("source.aligned", "an aligned copy is not a raw take; convert the raw recording")
-    if take.quarantined:
-        report.add("source.quarantined", "the take was marked bad or quarantined by capture checks")
-    if not take.cameras:
-        report.add("source.no_video", "the take has no camera with an MP4")
-    for name in (delivery.pico, delivery.glove):
-        if name not in take.numeric:
-            report.add("source.missing", f"the take has no {name} stream", source=name)
-    reference, views, problems = meta.resolve_views(delivery, take)
-    for problem in problems:
-        report.add("evidence.missing", problem)
-    sizes: dict[str, tuple[int, int]] = {}
-    for camera in take.cameras:
-        width, height, count = video.size_and_count(take.video_path(camera))
-        sizes[camera] = (width, height)
-        if width <= 0 or height <= 0:
-            report.add("source.video", f"{camera}.mp4 cannot be read", camera=camera)
-        elif count and count != take.rows(camera):
-            report.add(
-                "source.frame_count",
-                f"{camera}.mp4 has {count} frames but {take.rows(camera)} recorded rows",
-                camera=camera,
-            )
-    head, head_source = meta.head_T_camera(delivery, take)
-    glove = meta.controller_T_glove(delivery)
-    basis = meta.joint_basis(delivery)
-    for value, what in (
-        (head, "head_camera_extrinsics"),
-        (glove, "controller_to_glove_offsets"),
-        (basis, "joint_basis"),
-        (delivery.confidence_when_tracked, "hand_visibility_and_confidence"),
-    ):
-        if value is None:
-            report.add("evidence.missing", f"required evidence is missing: {what}", evidence=what)
-    calibration, unavailable = meta.calibration(delivery, take, views) if take.cameras else ({}, [])
-    for video_id in unavailable:
-        report.add("backfill.calibration", f"{video_id} calibration unavailable; delivered as null", "warning")
-    metadata = {key: None for key in meta.REQUIRED_METADATA}
-    metadata.update({"task": take.attrs.get("task_description")}, **delivery.episode_metadata)
-    metadata["episode_id"] = episode_id
-    for key in meta.REQUIRED_METADATA:
-        if metadata.get(key) is None:
-            report.add("backfill.metadata", f"{key} is not supplied; delivered as null", "warning", key=key)
-    if not report.ok or reference is None:
-        return report, None
-    plan = rows.plan_take(take, delivery, reference)
-    for code, message, detail in plan.problems:
-        report.add(code, message, **detail)
-    report.frames, report.omissions = plan.frames, plan.omissions
-    report.streams["ledger"] = plan.ledger
-    if not report.ok:
-        return report, None
-    prepared = Prepared(
-        take, report, episode_id, reference, views, plan, head, glove, basis,  # type: ignore[arg-type]
-        metadata, calibration, sizes,
-    )  # fmt: skip
-    prepared.geometry = (plan.fps, tuple(sorted((views[c], *sizes[c]) for c in take.cameras)))
-    report.streams["head_camera_extrinsics"] = head_source
-    if fields:
-        try:
-            for _ in rows.iter_fields(take, delivery, plan, head, glove, basis):  # type: ignore[arg-type]
-                pass
-        except rows.MissingEvidence as error:
-            report.add("evidence.missing", str(error), evidence=error.what)
-            return report, None
-    return report, prepared
+def _labels(delivery: meta.Delivery, report: Report) -> dict[str, hands.Labels] | None:
+    if not delivery.hand_evidence:
+        return None
+    path = Path(delivery.hand_evidence)
+    if not path.is_absolute() and delivery.base is not None:
+        path = delivery.base / path
+    labels, problem = hands.load(path)
+    if problem:
+        report.add("evidence.hand_labels", problem)
+        return None
+    return labels
 
 
 def inspect(
@@ -143,8 +46,9 @@ def inspect(
     """Inventory finalized takes: streams, counts, missing evidence and possible backfills. Writes nothing."""
     delivery = meta.load(metadata)
     report = Report("inspect", policy=delivery.policy())
+    labels = _labels(delivery, report)
     for path in discover(source):
-        take_report, _ = _evaluate(path, delivery, fields=False)
+        take_report, _ = prepare_take(path, delivery, labels, fields=False)
         report.takes.append(take_report)
     if not report.takes:
         report.add("source.empty", "no finalized takes were found")
@@ -152,7 +56,7 @@ def inspect(
 
 
 def _group(prepared: Sequence[Prepared], limit: int | None) -> list[list[Prepared]]:
-    """Consecutive takes with one geometry, split by the episode limit and the format's hour limit."""
+    """Consecutive takes with one geometry and declaration, split by the episode and hour limits."""
     shards: list[list[Prepared]] = []
     for item in prepared:
         if shards:
@@ -183,6 +87,16 @@ class _Collector:
         with self._lock:
             return list(self.findings)
 
+    def rejections(self, wait_s: float = _FINDING_WAIT_S) -> str:
+        """The refusal findings, waiting up to ``wait_s`` for the asynchronous delivery of the first."""
+        deadline = time.monotonic() + wait_s
+        while time.monotonic() < deadline:
+            found = [f for f in self.snapshot() if f.effect == "input_rejected"]
+            if found:
+                return "; ".join(f"{f.code}: {f.message}" for f in found)
+            time.sleep(0.01)
+        return "no finding was delivered"
+
 
 def convert(
     source: str | Path | Sequence[str | Path], output: str | Path, *, metadata: str | Path | Mapping[str, Any]
@@ -200,14 +114,21 @@ def convert(
     video.tool("ffmpeg"), video.tool("ffprobe")
     delivery = meta.load(metadata)
     report = Report("convert", output=str(output), policy=delivery.policy())
+    labels = _labels(delivery, report)
     prepared: list[Prepared] = []
     for path in discover(source):
-        take_report, item = _evaluate(path, delivery, fields=True)
+        take_report, item = prepare_take(path, delivery, labels, fields=True)
         report.takes.append(take_report)
         if item is not None:
             prepared.append(item)
     if not report.takes:
         report.add("source.empty", "no finalized takes were found")
+    seen: dict[str, Prepared] = {}
+    for item in prepared:
+        if item.episode_id in seen:
+            for each in (item, seen[item.episode_id]):
+                each.report.add("episode_id.duplicate", f"episode ID {item.episode_id} occurs in more than one take")
+        seen.setdefault(item.episode_id, item)
     if not report.ok:
         return report
     staging = output.parent / f".{output.name}.partial"
@@ -216,37 +137,45 @@ def convert(
     staging.mkdir()
     published = False
     try:
-        expected = []
+        written = []
         for number, group in enumerate(_group(prepared, delivery.max_episodes_per_shard)):
             shard_dir = staging / f"shard-{number:04d}"
             _write_shard(group, shard_dir, delivery, report)
             if not report.ok:
                 return report
-            expected.append((shard_dir, group))
-        for shard_dir, group in expected:
+            written.append((shard_dir, group))
+        for shard_dir, group in written:
             verify.verify_shard(shard_dir, group, delivery, report)
         if not report.ok:
             return report
-        report.shards = [f"shard-{i:04d}" for i in range(len(expected))]
-        _write_delivery_record(staging, report, delivery, expected)
+        _write_delivery_record(staging, report, delivery, written)
         os.rename(staging, output)
         published = True
-        report.shards = [str(output / s) for s in report.shards]
+        report.shards = [str(output / d.name) for d, _ in written]
         return report
     finally:
         if not published:
             shutil.rmtree(staging, ignore_errors=True)
 
 
-def _write_delivery_record(staging: Path, report: Report, delivery: meta.Delivery, expected: list) -> None:
+def _write_delivery_record(staging: Path, report: Report, delivery: meta.Delivery, written: list) -> None:
     episodes = {}
-    for shard_dir, group in expected:
+    for shard_dir, group in written:
         for index, item in enumerate(group):
             episodes[item.episode_id] = {"source": str(item.take.path), "shard": shard_dir.name, "index": index}
     for take in report.takes:
         take.output = episodes.get(take.episode_id or "", {})
+    report.shards = [d.name for d, _ in written]
+    outputs = {p.relative_to(staging).as_posix(): sha256_file(p) for p in sorted(staging.rglob("*")) if p.is_file()}
     record = report.to_dict()
-    record.update(delivery_metadata=delivery.raw, episodes=episodes)
+    metadata = json.loads(json.dumps(delivery.raw, default=str))
+    inputs: dict[str, str] = {}
+    if delivery.hand_evidence:
+        evidence = Path(delivery.hand_evidence)
+        evidence = evidence if evidence.is_absolute() or delivery.base is None else delivery.base / evidence
+        metadata.setdefault("hands", {})["evidence"] = str(evidence)
+        inputs[str(evidence)] = sha256_file(evidence)
+    record.update(delivery_metadata=metadata, episodes=episodes, outputs=outputs, external_inputs=inputs)
     path = staging / DELIVERY_FILE
     path.write_text(json.dumps(record, indent=2, sort_keys=True, default=str))
     with path.open("rb") as handle:
@@ -258,11 +187,19 @@ def _write_shard(group: Sequence[Prepared], shard_dir: Path, delivery: meta.Deli
     from data_quality_toolkit.human1m.writer import begin_shard
 
     collector = _Collector()
-    fps = group[0].plan.fps
-    views = [group[0].views[c] for c in group[0].take.cameras]
-    shard = begin_shard(shard_dir, {"layout": "collection", "fps": fps, "views": views}, on_validation=collector)
+    first = group[0]
+    columns = {n: {"type": t, "description": n} for p in group for n, t in p.subtask_columns.items()}
+    features = {n: f for p in group for n, f in p.features.items()}
+    config = {
+        "layout": "collection",
+        "fps": first.plan.fps,
+        "views": [first.views[c] for c in first.cameras],
+        "subtask_columns": columns,
+        "calibration_features": features,
+    }
+    shard = begin_shard(shard_dir, config, validation_level="audit", on_validation=collector)
     if shard is None:
-        raise RuntimeError(f"the writer refused to open {shard_dir}: {_reasons(collector)}")
+        raise RuntimeError(f"the writer refused to open {shard_dir}: {collector.rejections()}")
     encoders: dict[str, video.Encoder] = {}
     current: Prepared | None = None
     try:
@@ -275,7 +212,7 @@ def _write_shard(group: Sequence[Prepared], shard_dir: Path, delivery: meta.Deli
             report.add("writer.not_published", "the writer did not publish the shard as verified")
     except _Refused as error:
         assert current is not None
-        current.report.add("writer.refused", str(error), reasons=_reasons(collector))
+        current.report.add("writer.refused", str(error), reasons=collector.rejections())
         _cleanup(shard, encoders, shard_dir, report)
     except BaseException:
         _cleanup(shard, encoders, shard_dir, report)
@@ -284,16 +221,10 @@ def _write_shard(group: Sequence[Prepared], shard_dir: Path, delivery: meta.Deli
 
 def _attribute(findings: Sequence[Any], group: Sequence[Prepared], report: Report) -> None:
     for finding in findings:
-        text = f"{finding.code}: {finding.message}"
         severity = "error" if finding.effect in ("input_rejected", "publication_blocked") else "warning"
         index = getattr(finding, "episode_index", None)
-        target = group[index].report if isinstance(index, int) and 0 <= index < len(group) else None
-        (target or report).add("writer." + finding.code, finding.message, severity, text=text)
-
-
-def _reasons(collector: _Collector) -> str:
-    time.sleep(0.05)
-    return "; ".join(f"{f.code}: {f.message}" for f in collector.snapshot() if f.effect == "input_rejected") or "none"
+        target = group[index].report if isinstance(index, int) and 0 <= index < len(group) else report
+        target.add("writer." + finding.code, finding.message, severity)
 
 
 def _cleanup(shard: Any, encoders: dict[str, video.Encoder], shard_dir: Path, report: Report) -> None:
@@ -301,53 +232,50 @@ def _cleanup(shard: Any, encoders: dict[str, video.Encoder], shard_dir: Path, re
         encoder.abandon()
     encoders.clear()
     if not shard.discard():
-        report.add(
-            "cleanup.failed",
-            f"the shard staging could not be removed: {shard_dir}.partial",
-            location=f"{shard_dir}.partial",
-        )
+        location = f"{shard_dir}.partial"
+        report.add("cleanup.failed", f"the shard staging could not be removed: {location}", location=location)
 
 
 def _write_take(shard: Any, item: Prepared, delivery: meta.Delivery, encoders: dict[str, video.Encoder]) -> None:
     plan, take = item.plan, item.take
-    calibration = {
-        "views": {
-            v: ({k: e[k] for k in ("model", "parameter_names", "intrinsics")} if e else None)
-            for v, e in item.calibration.items()
-        },
-        "extrinsics": {},
-    }
+    calibration = {"views": item.calibration, "extrinsics": item.extrinsics}
     episode = shard.begin_episode(item.metadata, calibration)
     if episode is None:
         raise _Refused("the writer refused the episode")
-    paths: dict[str, Path] = {}
     readers: dict[str, video.Selection] = {}
     try:
-        for camera in take.cameras:
-            video_id = item.views[camera]
-            paths[camera] = Path(episode.reserve_video_path(video_id))
+        for camera in item.cameras:
+            path = Path(episode.reserve_video_path(item.views[camera]))
             width, height = item.frame_sizes[camera]
-            encoders[camera] = video.Encoder(paths[camera], width, height, plan.fps)
+            encoders[camera] = video.Encoder(path, width, height, plan.fps)
             readers[camera] = video.Selection(take.video_path(camera), plan.index[camera])
-        for start, fields in rows.iter_fields(
-            take, delivery, plan, item.head_T_camera, item.controller_T_glove, item.joint_basis, batch=16
-        ):
+        for start, fields in rows.iter_fields(take, delivery, plan, item.inputs, batch=_IMAGE_BATCH):
             count = next(iter(fields.values())).shape[0]
-            images = {camera: list(readers[camera].take(count)) for camera in take.cameras}
+            images = {camera: list(readers[camera].take(count)) for camera in item.cameras}
             for n in range(count):
                 _write_row(episode, start + n, float(plan.times[start + n]), {k: v[n] for k, v in fields.items()})
-                for camera in take.cameras:
+                for camera in item.cameras:
                     encoders[camera].write(images[camera][n])
     finally:
         for reader in readers.values():
             reader.close()
-    for camera in take.cameras:
+    for occurrence in item.occurrences:
+        if not episode.write_subtask(
+            occurrence.label,
+            start=occurrence.start,
+            end=occurrence.end,
+            source_id=occurrence.source_id,
+            attributes=occurrence.attributes or None,
+        ):
+            raise _Refused(f"the writer refused the subtask {occurrence.label!r}")
+    for camera in item.cameras:
         if not encoders[camera].release():
             raise _Refused(f"the encoder of {camera} did not finish")
         if not episode.submit_video_file(item.views[camera], encoders[camera].frames):
             raise _Refused(f"the writer refused the video of {camera}")
     encoders.clear()
-    episode.end_episode()
+    if not episode.end_episode():
+        raise _Refused("the writer refused to close the episode")
 
 
 def _write_row(episode: Any, index: int, timestamp: float, values: Mapping[str, Any]) -> None:

@@ -55,7 +55,11 @@ def discover(source: str | Path | Sequence[str | Path]) -> list[Path]:
 
 
 def _is_take(path: Path) -> bool:
-    return path.is_dir() and (path / "zarr.json").is_file() and not path.name.endswith(".pending")
+    return (
+        path.is_dir()
+        and ((path / "zarr.json").is_file() or (path / ".zgroup").is_file())
+        and not path.name.endswith(".pending")
+    )
 
 
 def sha256_file(path: Path) -> str:
@@ -94,20 +98,28 @@ def load_yaml(path: Path) -> dict[str, Any]:
     return data
 
 
+class UnsupportedFormat(ValueError):
+    """The take is not a Zarr v3 group, the only native format this converter reads."""
+
+
 class Take:
     """One finalized native take opened read-only."""
 
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
+        if (self.path / ".zgroup").exists() or not (self.path / "zarr.json").is_file():
+            raise UnsupportedFormat(f"{self.path} is not a Zarr v3 group; only native Zarr v3 takes are read")
+        self.session_reads: dict[str, str] = {}
         with warnings.catch_warnings():
             # The MP4s sit beside the Zarr metadata, which zarr reports as unrecognized objects.
             warnings.simplefilter("ignore")
             self.group = zarr.open_group(str(self.path), mode="r")
         self.attrs: dict[str, Any] = dict(self.group.attrs)
         self.session = self.path.parent
-        names = sorted(k for k, _ in self.group.groups())
-        self.cameras = [n for n in names if (self.path / f"{n}.mp4").is_file()]
-        self.numeric = [n for n in names if n not in self.cameras]
+        self.groups = sorted(k for k, _ in self.group.groups())
+        self.mp4 = sorted(p.stem for p in self.path.glob("*.mp4"))
+        self.cameras = [n for n in self.groups if n in self.mp4]
+        self.numeric = [n for n in self.groups if n not in self.cameras]
 
     @property
     def aligned(self) -> bool:
@@ -136,10 +148,37 @@ class Take:
         return self.path / f"{camera}.mp4"
 
     def session_json(self, name: str) -> dict[str, Any] | None:
+        """A session file, recording its hash so a report can name every external input that was read."""
         for folder in (self.session, self.session.parent):
-            data = load_json(folder / name)
+            path = folder / name
+            data = load_json(path)
             if data is not None:
+                self.session_reads[str(path)] = sha256_file(path)
                 return data
+        return None
+
+    def timing(self) -> dict[str, Any]:
+        """``timing.event_time`` of the take: per source, whether its saved time is a qualified event time."""
+        timing = self.attrs.get("timing")
+        entries = timing.get("event_time") if isinstance(timing, dict) else None
+        return entries if isinstance(entries, dict) else {}
+
+    def qualified(self, source: str) -> bool:
+        """Only a literal True counts; an absent attribute, entry or key is unqualified."""
+        entry = self.timing().get(source)
+        return isinstance(entry, dict) and entry.get("qualified") is True
+
+    def continuity(self) -> dict[str, Any] | None:
+        """The per-source continuity evidence stored in the session's episode manifest, or None if absent.
+
+        The manifest is found by the recorded episode ID, because the routed slot is not the recording index."""
+        recorded = self.attrs.get("recording_episode_id")
+        for path in sorted((self.session / ".recording").glob("episode_*.json")):
+            data = load_json(path)
+            if data is not None and recorded is not None and data.get("episode_id") == recorded:
+                self.session_reads[str(path)] = sha256_file(path)
+                found = data.get("continuity")
+                return found if isinstance(found, dict) else None
         return None
 
     def rows(self, source: str) -> int:
