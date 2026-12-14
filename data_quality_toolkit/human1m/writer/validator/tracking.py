@@ -69,6 +69,12 @@ def _hand_fields(side: str) -> tuple[str, str]:
     return f"observation.state.hand_{side}_cam", f"observation.state.hand_{side}_cam_rotation"
 
 
+def _unit(quaternion: np.ndarray) -> np.ndarray:
+    """``quaternion`` scaled to unit length; a zero quaternion stays zero."""
+    norm = float(np.linalg.norm(quaternion))
+    return quaternion / norm if norm > 0.0 else quaternion
+
+
 class _Run:
     """A stretch of values that stay within a tolerance of its first value."""
 
@@ -178,7 +184,8 @@ class EpisodeTracking:
         if held > self.policy.freeze_s and self._once("tracking.freeze", "camera"):
             self._emit(
                 "tracking.freeze",
-                f"the camera pose has not changed for {held:.3g} s",
+                f"the camera pose has not changed for {held:.3g} s (comparison version "
+                f"{int(self.policy.freeze_version)})",
                 phase="observation", frame_index=index, source_id="camera", field=CAMERA[0],
                 observed=held, expected=self.policy.freeze_s, unit="s",
             )  # fmt: skip
@@ -199,10 +206,9 @@ class EpisodeTracking:
                 self.policy.freeze_tolerance
             )
         else:
-            norm = float(np.linalg.norm(rotation)) * float(np.linalg.norm(ref[1]))
-            sign = 1.0 if norm == 0.0 or float(rotation @ ref[1]) >= 0.0 else -1.0
-            half = min(1.0, float(np.linalg.norm(rotation - sign * ref[1])) / 2.0)
-            angle = 4.0 * math.asin(half)
+            a, b = (_unit(q) for q in (rotation, ref[1]))
+            sign = 1.0 if float(a @ b) >= 0.0 else -1.0
+            angle = 4.0 * math.asin(min(1.0, float(np.linalg.norm(a - sign * b)) / 2.0))
             moved = (
                 float(np.linalg.norm(position - ref[0])) > self.policy.freeze_tolerance
                 or angle > self.policy.freeze_angle_rad

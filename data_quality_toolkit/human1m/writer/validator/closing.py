@@ -72,35 +72,44 @@ def _coverage(shard, episode, stamps, decoded, captures, p, fps) -> None:
 def _reference(shard, episode, stamps, captures, p) -> None:
     """Offset of each fully mapped video's exposure times from the stored row times, matched by position.
 
-    The whole-take, first-third and last-third medians are compared, so a constant shift, a drift and a clock
-    change each show. A mapping of unknown uncertainty is reported as skipped, and a video without a capture
-    clock (a generated playback clock) cannot establish an offset, so it is not judged."""
+    Every row is judged against ``reference_offset_s`` plus the mapping's stated uncertainty; the video is
+    reported when more than ``reference_offset_fraction`` of rows exceed it, so a constant shift, a drift or a
+    shift confined to one stretch each show. Positional matching is only evidence when the image count equals
+    the row count, and a mapping of unknown uncertainty gives no verdict: both are reported as skipped. A video
+    without a capture clock (a generated playback clock) cannot establish an offset and is not judged."""
     for video_id, capture in captures.items():
         if not capture.mapped:
             continue
+        reason = None
         if capture.uncertainty is None:
+            reason = "its clock mapping states no uncertainty"
+        elif len(capture.times) != len(stamps):
+            reason = (
+                f"it has {len(capture.times)} images for {len(stamps)} rows, so rows cannot be matched by position"
+            )
+        if reason:
             shard.emit(
                 "validation.skipped",
-                f"timing.reference_offset was not evaluated for {video_id}: its clock mapping states "
-                "no uncertainty",
+                f"timing.reference_offset was not evaluated for {video_id}: {reason}",
                 phase="episode_close", severity="info", episode=episode,
-                video_id=video_id, field="clock mapping uncertainty", expected="timing.reference_offset",
+                video_id=video_id, field="reference exposures", expected="timing.reference_offset",
             )  # fmt: skip
             continue
-        m = min(len(capture.times), len(stamps))
-        if m == 0:
+        if len(stamps) == 0:
             continue
-        offset = capture.times[:m] - np.asarray(stamps[:m], dtype=np.float64)
-        third = max(m // 3, 1)
-        medians = [float(np.median(part)) for part in (offset, offset[:third], offset[-third:])]
-        worst = max(medians, key=abs)
+        offset = capture.times - np.asarray(stamps, dtype=np.float64)
         allowed = p.reference_offset_s + capture.uncertainty
-        if abs(worst) > allowed:
+        beyond = np.abs(offset) > allowed
+        fraction = float(beyond.mean())
+        if fraction > p.reference_offset_fraction:
+            worst = int(np.argmax(np.abs(offset)))
             _warn(
                 shard, episode, "timing.reference_offset",
-                f"{video_id} exposures are {worst:+.3g} s from the stored row times "
+                f"{video_id} exposures are {offset[worst]:+.3g} s from the stored row times at row {worst}; "
+                f"{int(beyond.sum())} of {len(offset)} rows ({fraction:.0%}) differ by more than {allowed:.3g} s "
                 f"(mapping uncertainty {capture.uncertainty:.3g} s)",
-                video_id=video_id, observed=worst, expected=allowed, unit="s",
+                video_id=video_id, frame_index=worst,
+                observed=float(offset[worst]), expected=allowed, unit="s",
             )  # fmt: skip
 
 

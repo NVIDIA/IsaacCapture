@@ -640,9 +640,9 @@ _r(
     "A hand reports a measured confidence above 0 while all 21 joint positions are exactly zero. Reported once "
     "per episode and side.",
     "Hand positions and confidence of each stored frame.",
-    "No threshold. Unknown confidence, a measured 0 (the sentinel) and a single zero joint are not reported; "
-    "the visibility mask is not consulted.",
-    _TRACK,
+    "No threshold. Unknown confidence (reported as ``validation.skipped``), a measured 0 (the sentinel) and a "
+    "single zero joint are not reported; the visibility mask is not consulted.",
+    "Episode, first offending frame, ``source_id`` (the hand) and ``field``.",
     "observed all zero; expected measured joint positions.",
     why="The tracker reported a hand but the geometry was never filled in.",
 )
@@ -711,13 +711,13 @@ _r(
     _W,
     "ep:warn",
     "A fully mapped video's exposure times, matched to the stored rows by position, are offset from the row "
-    "times by more than ``reference_offset_s`` plus the mapping's stated uncertainty. The whole-take, first-third "
-    "and last-third medians are judged, so a shift, a drift and a clock change each show, even when all cameras "
-    "agree with one another.",
-    "Mapped capture-basis image times and the stored row timestamps.",
-    "``reference_offset_s`` (default 0.100 s) plus the stated mapping uncertainty. Unknown uncertainty is "
-    "reported as ``validation.skipped``; a video with no capture clock is not judged.",
-    _VID,
+    "times by more than ``reference_offset_s`` plus the mapping's stated uncertainty on more than "
+    "``reference_offset_fraction`` of rows, even when all cameras agree with one another.",
+    "Mapped capture-basis image times and the stored row timestamps, matched by position.",
+    "``reference_offset_s`` (default 0.100 s) plus the stated mapping uncertainty; ``reference_offset_fraction`` "
+    "(default 0.10). Unknown uncertainty, or an image count different from the row count, is reported as "
+    "``validation.skipped``; a video with no capture clock is not judged.",
+    "Episode, ``video_id`` and the worst row; the message gives the affected count and fraction.",
     "observed +0.2 s; expected within 0.1 s.",
     why="Cameras that agree with each other can still all be late or early against the rows they sit beside.",
 )

@@ -459,6 +459,8 @@ class ShardWriter:
         episode = EpisodeWriter(self, len(self.episodes), dict(metadata), calibration, unavailable)
         self.validator.episode_started(episode)
         for side, code, check, missing in checks.skipped_checks(unavailable):
+            if not self.validator.enabled(code):
+                continue
             self.emit(
                 "validation.skipped",
                 f"{check} was not evaluated for the {side} hand: {missing} is unavailable for this episode",

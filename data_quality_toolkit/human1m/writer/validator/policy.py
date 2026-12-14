@@ -22,19 +22,15 @@ class CapturePolicy:
     monitor_interval_s: float = 0.25
     freeze_s: float = 1.0
     freeze_tolerance: float = 1e-6
-    freeze_angle_rad: float = 1e-6
-    freeze_version: float = 2.0
     stale_age_s: float = 0.050
     interpolation_gap_s: float = 0.050
     hand_liveness_s: float = 2.0
-    observation_gap_s: float = 0.25
     hand_motion_tolerance: float = 1e-6
     flat_s: float = 2.0
     flat_tolerance: float = 1e-3
     mapping_age_s: float = 5.0
     mapping_uncertainty_s: float = 0.005
     alignment_tolerance_s: float = 0.010
-    reference_offset_s: float = 0.100
     tracking_alignment_tolerance_s: float = 0.050
     rate_span_s: float = 1.0
     rate_ratio: float = 0.86
@@ -44,6 +40,11 @@ class CapturePolicy:
     rate_deviation: float = 0.10
     min_duration_s: float = 1.0
     max_duration_s: float = 600.0
+    freeze_angle_rad: float = 1e-6
+    freeze_version: float = 2.0  # exactly 1 (legacy) or 2
+    reference_offset_s: float = 0.100
+    reference_offset_fraction: float = 0.10
+    observation_gap_s: float = 0.25
 
     @classmethod
     def units(cls) -> dict[str, str]:
@@ -60,7 +61,7 @@ class CapturePolicy:
                 out[f.name] = "radians"
             elif f.name.endswith("_drops"):
                 out[f.name] = "estimated dropped images"
-            elif f.name.endswith("ratio") or f.name == "rate_deviation":
+            elif f.name.endswith(("ratio", "_fraction")) or f.name == "rate_deviation":
                 out[f.name] = "fraction"
             else:
                 out[f.name] = "value of the checked field (pose units)"
@@ -84,4 +85,6 @@ class CapturePolicy:
                 or value <= 0
             ):
                 raise ValueError(f"capture_policy {key} must be a positive finite number")
+        if "freeze_version" in overrides and overrides["freeze_version"] not in (1, 2):
+            raise ValueError("capture_policy freeze_version must be 1 or 2")
         return cls(**{k: float(v) for k, v in overrides.items()})

@@ -80,6 +80,16 @@ def _numbers(value: Any) -> list[float] | None:
     return [float(v) for v in items]
 
 
+def _listed(names: Any) -> list[Any] | None:
+    """``names`` as a list, or None when it is absent or not a sequence of names (a string or mapping is not)."""
+    if names is None or isinstance(names, (str, bytes, Mapping)):
+        return None
+    try:
+        return list(names)
+    except TypeError:
+        return None
+
+
 _SUBTASK_TYPES = ("string", "int64", "float64", "bool", "list<string>")
 _STANDARD_SUBTASK = frozenset(
     ("subtask_index", "episode_index", "timestamp_start", "timestamp_end", "source_id", "subtask")
@@ -194,13 +204,7 @@ def check_calibration(calibration: Any, config: ShardConfig) -> tuple[list[Issue
         if not isinstance(entry, Mapping):
             errors.append(f"{video_id} calibration must be a mapping or an explicit null")
             continue
-        names, values = entry.get("parameter_names"), _numbers(entry.get("intrinsics"))
-        listed = None
-        if names is not None and not isinstance(names, (str, bytes, Mapping)):
-            try:
-                listed = list(names)
-            except TypeError:
-                listed = None
+        listed, values = _listed(entry.get("parameter_names")), _numbers(entry.get("intrinsics"))
         if not isinstance(entry.get("model"), str) or not entry.get("model"):
             errors.append(f"{video_id} calibration needs a model name")
         elif not listed or not all(isinstance(n, str) and n for n in listed):
@@ -243,15 +247,15 @@ def check_calibration(calibration: Any, config: ShardConfig) -> tuple[list[Issue
 
 
 #: Parameter names that carry a pinhole focal length; each must be positive.
-_FOCAL_NAMES = ("fx", "fy")
+_FOCAL_NAMES = frozenset({"fx", "fy"})
 
 
 def check_calibration_consistency(calibration: Any, config: ShardConfig) -> tuple[list[str], dict[str, Any]]:
     """Messages and the first one's evidence for intrinsics that are well formed but cannot describe a camera.
 
     Runs on a calibration that already passed ``check_calibration``. Every model is checked for repeated
-    parameter names; the ``pinhole`` model also needs positive ``fx`` and ``fy``. Other models receive only
-    the checks whose meaning does not depend on the model."""
+    parameter names; the ``pinhole`` model also needs positive ``fx`` and ``fy``. Names are never reordered or
+    matched against a canonical order, and other models receive only the model-independent check."""
     problems: list[str] = []
     where: dict[str, Any] = {}
     views = calibration.get("views", {}) if isinstance(calibration, Mapping) else {}
@@ -259,30 +263,24 @@ def check_calibration_consistency(calibration: Any, config: ShardConfig) -> tupl
         entry = views.get(video_id) if isinstance(views, Mapping) else None
         if not isinstance(entry, Mapping):
             continue
-        names, values = list(entry.get("parameter_names") or ()), _numbers(entry.get("intrinsics"))
+        listed, values = _listed(entry.get("parameter_names")), _numbers(entry.get("intrinsics"))
+        if not listed or not values:
+            continue
         field = f"calibration.views.{video_id}.intrinsics"
-        repeated = sorted({n for n in names if names.count(n) > 1})
-        found: list[tuple[str, dict[str, Any]]] = []
-        if repeated:
-            found.append(
-                (
-                    f"{video_id} repeats parameter name {', '.join(map(repr, repeated))}",
-                    {"observed": repeated, "expected": "each name once", "field": field},
-                )
-            )
-        if values and str(entry.get("model")).lower() == "pinhole":
-            for name in _FOCAL_NAMES:
-                if name in names and not values[names.index(name)] > 0.0:
-                    found.append(
-                        (
-                            f"{video_id} {name} must be positive, got {values[names.index(name)]:g}",
-                            {"observed": values[names.index(name)], "expected": "> 0", "field": field},
-                        )
-                    )
-        for message, evidence in found:
-            problems.append(message)
+        pinhole = str(entry.get("model")).lower() == "pinhole"
+        seen: set[Any] = set()
+        for name, value in zip(listed, values, strict=False):
+            if name in seen:
+                found = (f"{video_id} repeats parameter name {name!r}", name, "each name once")
+            elif pinhole and name in _FOCAL_NAMES and not value > 0.0:
+                found = (f"{video_id} {name} must be positive, got {value:g}", value, "> 0")
+            else:
+                seen.add(name)
+                continue
+            seen.add(name)
+            problems.append(found[0])
             if not where:
-                where.update(evidence, video_id=video_id)
+                where.update(video_id=video_id, field=field, observed=found[1], expected=found[2])
     return problems, where
 
 
