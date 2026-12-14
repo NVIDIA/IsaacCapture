@@ -46,3 +46,7 @@ endif()
 if(BUILD_EXAMPLE_MEDIA_BRIDGE)
     add_subdirectory(examples/media_bridge)
 endif()
+
+if(BUILD_TRANSPORT_LIVEKIT_NATIVE)
+    add_subdirectory(plugins/transport_livekit)
+endif()

@@ -164,3 +164,151 @@ both sites send identical test payloads. Run `--help` for delivery and duration 
 `media_bridge_streams --help` demonstrates bounded continuous binary blocks for
 synthetic audio/tactile-shaped data. It is a transport exercise, not microphone or
 robot hardware integration. Applications supply schemas and safety policy.
+
+## Optional LiveKit provider
+
+TCP remains the default. This alternative substitutes the provider while retaining
+CameraReader, encoding and the receiver command's track selection. The stock SDK
+returns CPU RGBA; it does not expose complete PP2P timing. No SDK patches are used.
+LiveKit currently accepts H.264 only in this plugin, even though TCP also supports
+HEVC and AV1.
+
+On **each site**, extract the [LiveKit C++ SDK 1.13.1](https://github.com/livekit/client-sdk-cpp/releases/tag/v1.13.1)
+archive matching its OS and architecture outside the checkout. Set `LIVEKIT_CPP_DIR`
+to that directory. Install OpenSSL development headers (`libssl-dev`); the host
+also needs Docker Engine with Compose. After the site's TCP build above, enable
+the provider in the same build tree:
+
+```bash
+export IC_DIR="$HOME/IsaacCapture"
+cd "$IC_DIR"
+: "${LIVEKIT_CPP_DIR:?Set this to your extracted SDK directory}"
+cmake -S . -B build-media-bridge -DBUILD_TRANSPORT_LIVEKIT_NATIVE=ON \
+  -DLiveKit_DIR="$LIVEKIT_CPP_DIR/lib/cmake/LiveKit"
+cmake --build build-media-bridge --parallel 4 --target \
+  isaac_transport_livekit_native media_bridge_setup_network
+```
+
+### LiveKit — host
+
+**Generate matched credentials.**
+
+Stop existing sender/receiver/message processes before replacing credentials.
+Use your reachable LAN/VPN addresses; these are direct-Ethernet examples:
+
+```bash
+export HOST_IP=192.168.90.1     # Replace with the host's IP
+export CLIENT_IP=192.168.90.2   # Replace with the client's IP
+export CLIENT_USER="[username]" # Replace with the client's login
+
+export TRANSPORT=livekit
+export BUNDLE="$HOME/media-bridge-$TRANSPORT"
+
+export IC_DIR="$HOME/IsaacCapture"
+cd $IC_DIR
+
+if [[ -f "$BUNDLE/host/compose.yaml" ]]; then
+  docker compose -f "$BUNDLE/host/compose.yaml" down
+fi &&
+"$IC_DIR/build-media-bridge/src/plugins/transport_livekit/setup/media_bridge_setup_network" \
+  --host-ip "$HOST_IP" --output "$BUNDLE" --replace
+```
+
+`--replace` stages new credentials, replaces only a recognized bundle, and keeps
+no archive after success. Tokens last 24 hours (`--hours` allows 1–168); certificates
+last seven days. Every regeneration requires retransferring the client bundle and
+restarting both sites. Never transfer the host's server secrets. The room is created
+on first join. This is a LAN/VPN test deployment, without TURN or public DNS setup.
+
+**Start LiveKit and check TLS.** Stop any older server using its own Compose
+file first; servers cannot share ports.
+
+```bash
+docker compose -f "$BUNDLE/host/compose.yaml" up -d
+curl --fail --silent --show-error --noproxy '*' --connect-timeout 5 \
+  --cacert "$BUNDLE/host/ca.crt" --write-out '\nLiveKit HTTP status: %{http_code}\n' \
+  "https://$HOST_IP:8443/"
+```
+
+Expect `OK` and status `200`; retry if the server is still starting.
+
+**Transfer only client credentials** after stopping client processes:
+
+```bash
+export CLIENT_BUNDLE_NAME="media-bridge-$TRANSPORT-client"
+ssh "$CLIENT_USER@$CLIENT_IP" "umask 077; mkdir -p \"\$HOME/$CLIENT_BUNDLE_NAME\"" &&
+scp -r "$BUNDLE/client/." "$CLIENT_USER@$CLIENT_IP:$CLIENT_BUNDLE_NAME/"
+```
+
+Do not restart clients until transfer succeeds. Reuse these stable directories;
+keep recordings and logs elsewhere.
+
+### Firewall rules
+
+Use your site addresses in each terminal. These commands add UFW rules without
+enabling or disabling UFW; they assume outgoing traffic is allowed. Use equivalent
+rules if your machines use another firewall.
+
+**TCP — client:** allow the host to reach the video listener. The optional messaging
+listener uses a different port; no additional host inbound rule is needed for
+these client-listener examples.
+
+```bash
+export HOST_IP=192.168.90.1
+export CLIENT_IP=192.168.90.2
+sudo ufw allow from "$HOST_IP" to "$CLIENT_IP" port 17600 proto tcp
+sudo ufw allow from "$HOST_IP" to "$CLIENT_IP" port 17601 proto tcp
+```
+
+**LiveKit — host:**
+
+```bash
+export CLIENT_IP=192.168.90.2
+sudo ufw allow from "$CLIENT_IP" to any port 8443 proto tcp
+sudo ufw allow from "$CLIENT_IP" to any port 7881 proto tcp
+sudo ufw allow from "$CLIENT_IP" to any port 7882 proto udp
+```
+
+**LiveKit — client:** client UDP ports are dynamic; permit UDP from the host.
+
+```bash
+export HOST_IP=192.168.90.1
+sudo ufw allow from "$HOST_IP" proto udp
+```
+
+LiveKit port 7880 stays loopback-only. To remove a rule you added, repeat it with
+`ufw delete allow`; preserve pre-existing rules.
+
+
+### LiveKit sender — client terminal
+
+Leave the camera plugin running. This replaces the TCP sender command:
+
+```bash
+export IC_DIR="$HOME/IsaacCapture"
+export CLIENT_BUNDLE="$HOME/media-bridge-livekit-client"
+source "$CLIENT_BUNDLE/connection.env"
+export SSL_CERT_FILE="$CLIENT_BUNDLE/ca.crt"
+"$IC_DIR/build-media-bridge/examples/media_bridge/sender/media_bridge_sender" \
+  --transport-plugin "$IC_DIR/build-media-bridge/src/plugins/transport_livekit/cpp/libisaac_transport_livekit_native.so" \
+  --url "$LIVEKIT_URL" --token-file "$CLIENT_BUNDLE/video.token" \
+  --group head --all-streams --codec h264 --bitrate 4000000 \
+  --camera-timeout 15 --seconds 3600
+```
+
+### LiveKit viewer — host terminal
+
+```bash
+export IC_DIR="$HOME/IsaacCapture"
+export HOST_BUNDLE="$HOME/media-bridge-livekit/host"
+source "$HOST_BUNDLE/connection.env"
+export SSL_CERT_FILE="$HOST_BUNDLE/ca.crt"
+"$IC_DIR/build-media-bridge/examples/media_bridge/receiver/media_bridge_receiver" \
+  --transport-plugin "$IC_DIR/build-media-bridge/src/plugins/transport_livekit/cpp/libisaac_transport_livekit_native.so" \
+  --url "$LIVEKIT_URL" --token-file "$HOST_BUNDLE/video.token" \
+  --publisher client-camera --track head/left --track head/right \
+  --stereo head/left,head/right --display window --seconds 3600
+```
+
+For three OAK streams, add `--group face` on the sender and `--track face/color`
+on the receiver. These are the same stream selections as TCP.

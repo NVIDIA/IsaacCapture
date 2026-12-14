@@ -48,6 +48,9 @@ stereo matching, display and robot-control policy remain outside the provider.
 is one API handle, not necessarily one SDK connection: multiple track handles may
 need to share a connection or participant identity. Keep shared SDK state alive
 until its last user finishes. Do not let closing one track disconnect its siblings.
+The LiveKit provider shares video and message handles created by one `Plugin`
+with identical URL/token settings. This lets an application answer clock requests
+as its video publisher without opening a second connection with that identity.
 Clock protocols and timestamp qualification remain application responsibilities.
 
 Factories may block and throw. Applications call a session from one thread;
@@ -103,7 +106,9 @@ extern "C" const mt::PluginApi* isaac_media_transport_plugin_v5()
 ```
 
 The C symbol permits lookup; the objects crossing it are still C++. This is an
-experimental same-toolchain ABI, not a stable binary extension API. The [mock provider](../../../tests/cpp/core/media_transport/mock/plugin.cpp)
+experimental same-toolchain ABI, not a stable binary extension API. The existing
+LiveKit implementation under `src/plugins/transport_livekit/cpp/` demonstrates a
+real provider. The [mock provider](../../../tests/cpp/core/media_transport/mock/plugin.cpp)
 demonstrates loader/lifetime testing only; it is not a complete transport template.
 
 ## Ownership, recovery and timestamps
@@ -201,6 +206,10 @@ known-unsupported factory requests before opening a connection. Capabilities
 report compiled support; factories still validate devices, credentials and runtime
 resources. The codec field requires the v5 transport entry point; rebuild providers against matching headers.
 
+The stock LiveKit provider declares publishing, host reception and messaging.
+No audio or tactile streaming capability is implied by opaque messaging;
+the LiveKit provider does not currently implement the continuous-stream extension.
+
 ## Online profiling
 
 `media_profiling::video` exposes the existing frame timing wire format and shared
@@ -292,4 +301,5 @@ set the `ContinuousPublish`/`ContinuousReceive` capability bits as appropriate.
 The loader retains the provider for session lifetimes. The continuous-stream extension does not change the transport
 vtable; missing extensions reject stream factories rather than
 silently tunneling large blocks through opaque messages. The same-toolchain C++
-ABI requirements still apply. TCP implements this extension.
+ABI requirements still apply. TCP implements this extension; the current LiveKit
+provider does not.
