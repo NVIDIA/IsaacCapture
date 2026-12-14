@@ -12,7 +12,7 @@ does not cover). Its product is the total sample count scaled by ``gain`` plus t
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +40,8 @@ class OffsetProcessor(Processor):
     def __init__(self) -> None:
         self.builds: list[str] = []
         self.failures: list[BaseException] = []
+        #: Called at the start of each build, to change files while a run is in progress.
+        self.during_build: Callable[[], None] | None = None
 
     def parse(self, settings: Mapping[str, Any]) -> dict[str, Any]:
         unknown = sorted(set(settings) - {"model", "gain"})
@@ -70,6 +72,8 @@ class OffsetProcessor(Processor):
         if self.failures:
             raise self.failures.pop(0)
         self.builds.append(request.episode.episode_id)
+        if self.during_build is not None:
+            self.during_build()
         data = READERS[request.episode.reader].open(request.episode)
         table = json.loads(self._table(Path(request.settings["model"])).read_text())
         bias = 0.0

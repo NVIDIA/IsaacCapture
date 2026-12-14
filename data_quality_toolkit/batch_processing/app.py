@@ -79,15 +79,12 @@ def start_run(
     progress: Progress | None = None,
     profile: Mapping[str, Any] | None = None,
     configuration: Configuration | None = None,
-    bind: Callable[[Configuration], Registry] | None = None,
 ) -> tuple[int, str]:
     """Scan ``source``, freeze the plan under a new run id and run it. Returns ``(exit status, message)``.
 
-    ``profile`` is the legacy quality profile (its JSON form) the registry was built with. ``configuration`` is a
-    resolved per-gate configuration; once the source and ``work_dir`` pass their checks its assets are copied into
-    ``work_dir``, and ``bind`` (when given) builds the registry that reads those copies. Either is stored in the
-    run manifest so a resume rebuilds the same registry without the original files. Nothing is written to
-    ``work_dir`` before the checks pass.
+    ``profile`` is the legacy quality profile (its JSON form) the registry was built with. ``configuration`` is the
+    per-gate benchmark the registry was built from; the run records where it was loaded from and its digest, so a
+    resume can check it is unchanged. Nothing is written to ``work_dir`` before the source checks pass.
     """
     progress = progress or Progress()
     settings = settings or RunSettings()
@@ -117,21 +114,14 @@ def start_run(
             f"  {e.path}" for e in overlapping
         )
     work_dir.mkdir(parents=True, exist_ok=True)
-    if configuration is not None:
-        try:
-            configuration = freeze_configuration(configuration, work_dir)
-        except (ValidationError, OSError) as exc:
-            return EXIT_USAGE, str(exc)
-        if bind is not None:
-            registry = bind(configuration)
     run_id = run_id or new_run_id()
     directory = run_dir(work_dir, run_id)
     plan = build_plan(found.episodes, registry, targets, overrides)
     manifest = _manifest(run_id, source, registry, plan, found, overrides or {})
     if profile is not None:
         manifest["profile"] = dict(profile)
-    if configuration is not None:
-        manifest["configuration"] = _snapshot(configuration, work_dir)
+    if configuration is not None and configuration.root is not None:
+        manifest["configuration"] = {"path": str(configuration.root), "digest": configuration.digest}
     try:
         with run_lock(directory):
             # Checked under the lock so two starts of one id cannot both pass it before either writes the manifest.
@@ -162,7 +152,8 @@ def resume_run(
 ) -> tuple[int, str]:
     """Reopen a saved run, verify its sources and finish whatever is outstanding.
 
-    Without a ``registry``, ``bind`` builds one from the run's saved configuration or profile.
+    A per-gate run's benchmark is reloaded from where it was started and must still have the digest it had then.
+    Without a ``registry``, ``bind`` builds one from the reloaded configuration or the saved profile.
     """
     progress = progress or Progress()
     settings = settings or RunSettings()
@@ -175,16 +166,14 @@ def resume_run(
     except (OSError, ValueError, KeyError, TypeError) as exc:
         return EXIT_USAGE, f"run {run_id} cannot be resumed: {exc}"
     try:
-        # A run's frozen assets are checked here, so a caller that supplies its own registry cannot skip them
-        # even when every job is already cached.
-        frozen = saved_configuration(run_id, work_dir)
+        loaded = _reload_configuration(manifest.get("configuration"))
     except ValidationError as exc:
         return EXIT_USAGE, f"run {run_id} cannot be resumed: {exc}"
     if registry is None:
         if bind is None:
             return EXIT_USAGE, f"run {run_id} cannot be resumed: no registry"
         saved = saved_profile(run_id, work_dir)
-        registry = bind(frozen or (Profile.from_json(saved) if saved else None))
+        registry = bind(loaded or (Profile.from_json(saved) if saved else None))
     changed = [
         n for n in manifest["process_revisions"] if _revision_of(registry, n) != manifest["process_revisions"][n]
     ]
@@ -217,48 +206,20 @@ def saved_profile(run_id: str, work_dir: Path) -> dict[str, Any] | None:
     return profile if isinstance(profile, dict) else None
 
 
-def _staged_dir(work_dir: Path, configuration: Configuration) -> Path:
-    """Where a configuration's assets are kept, named by its digest."""
-    return work_dir / "configs" / configuration.digest
+def _reload_configuration(saved: Any) -> Configuration | None:
+    """The benchmark a run was started with, reloaded once and checked against its recorded digest.
 
-
-def freeze_configuration(configuration: Configuration, work_dir: Path) -> Configuration:
-    """The configuration with its assets copied into ``work_dir``, which is what a run must then use.
-
-    Nothing is read from the original files afterwards, so editing them cannot change a run's scoring.
-    Raises ``ValidationError`` if an asset changed while it was being copied.
+    Returns None for a run that has none. Raises ``ValidationError`` if the files are missing, invalid or changed.
     """
-    work_dir = Path(os.path.abspath(work_dir))
-    if configuration.legacy is not None:
-        return configuration
-    return configuration.stage(_staged_dir(work_dir, configuration))
-
-
-def _snapshot(configuration: Configuration, work_dir: Path) -> dict[str, Any]:
-    """The manifest record of a frozen configuration: its content and where its assets are staged."""
-    return {
-        **configuration.to_snapshot(),
-        "root": _staged_dir(work_dir, configuration).relative_to(work_dir).as_posix(),
-    }
-
-
-def saved_configuration(run_id: str, work_dir: Path) -> Configuration | None:
-    """The per-gate configuration a saved run was started with, or None if it was not started with one.
-
-    Raises ``ValidationError`` if the frozen configuration is malformed or any staged asset is missing or changed.
-    """
-    work_dir = Path(os.path.abspath(work_dir))
-    try:
-        manifest = json.loads((run_dir(work_dir, run_id) / RUN_MANIFEST).read_text())
-    except (OSError, ValueError):
+    if not isinstance(saved, dict):
         return None
-    snapshot = manifest.get("configuration") if isinstance(manifest, dict) else None
-    if not isinstance(snapshot, dict):
-        return None
-    root = snapshot.get("root")
-    if not isinstance(root, str):
-        raise ValidationError(f"run {run_id}: the frozen configuration has no asset directory")
-    return Configuration.from_snapshot(snapshot, work_dir / root)
+    path, digest = saved.get("path"), saved.get("digest")
+    if not isinstance(path, str) or not isinstance(digest, str):
+        raise ValidationError("the run's configuration record is malformed")
+    configuration = Configuration.load(path)
+    if configuration.digest != digest:
+        raise ValidationError(f"the benchmark at {path} changed since the run started")
+    return configuration
 
 
 def _revision_of(registry: Registry, name: str) -> str | None:

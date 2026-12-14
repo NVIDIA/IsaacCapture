@@ -18,11 +18,8 @@ file leaves other gates' results reusable.
 from __future__ import annotations
 
 import dataclasses
-import errno
 import hashlib
 import json
-import shutil
-import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -110,20 +107,6 @@ class GateConfig:
     digest: str
     preprocessing_digest: str
     source: str | None = None
-
-    def to_json(self) -> dict[str, Any]:
-        """The frozen form stored in a run manifest."""
-        return {
-            "gate_id": self.gate_id,
-            "settings": dict(self.settings),
-            "minimum_levels": dict(self.minimum_levels),
-            "processor": self.processor,
-            "preprocessing": dict(self.preprocessing),
-            "assets": dict(self.assets),
-            "preprocessing_assets": list(self.preprocessing_assets),
-            "digest": self.digest,
-            "source": self.source,
-        }
 
 
 def _fail(where: str, message: str) -> ValidationError:
@@ -406,122 +389,6 @@ class Configuration:
         return Preparation(
             gate_id, processor, config.preprocessing, self.root or Path(), assets, config.preprocessing_digest
         )
-
-    def to_snapshot(self) -> dict[str, Any]:
-        """The frozen form a run stores, so a resume never reads the live files."""
-        return {
-            "schema_version": SCHEMA_VERSION,
-            "profile_id": self.profile_id,
-            "digest": self.digest,
-            "gates": {g: c.to_json() for g, c in sorted(self.gates.items())},
-        }
-
-    @classmethod
-    def from_snapshot(cls, snapshot: Mapping[str, Any], root: Path) -> Configuration:
-        """Restore a frozen configuration whose assets live under ``root``.
-
-        Raises ``ValidationError`` if the snapshot is malformed or any asset is missing or has changed.
-        """
-        if not isinstance(snapshot, Mapping) or snapshot.get("schema_version") != SCHEMA_VERSION:
-            raise ValidationError(f"the frozen configuration must have schema_version {SCHEMA_VERSION}")
-        try:
-            gates = {}
-            for gate_id, data in snapshot["gates"].items():
-                gates[gate_id] = cls._restore_gate(gate_id, data, root)
-            config = cls(snapshot["profile_id"], gates, root)
-            if snapshot.get("digest") != config.digest:
-                raise ValidationError("the frozen configuration does not match its recorded digest")
-        except (KeyError, TypeError, AttributeError, StopIteration) as exc:
-            raise ValidationError(f"the frozen configuration is malformed: {exc!r}") from exc
-        return config
-
-    @staticmethod
-    def _restore_gate(gate_id: str, data: Mapping[str, Any], root: Path) -> GateConfig:
-        """Rebuild one gate from its snapshot and re-verify its assets under ``root``."""
-        from .gates import GATES
-
-        if gate_id not in GATES:
-            raise ValidationError(f"the frozen configuration names gate {gate_id!r}, which is not installed")
-        spec = GATE_SETTINGS.get(gate_id, GateSettings())
-        processor = next(p for p in spec.processors if p.id == data["processor"])
-        references = [*data["assets"], *data["preprocessing_assets"]]
-        references += [
-            v for k, v in data["preprocessing"].items() if k in processor.path_settings and v is not None
-        ]
-        references += [v for k, v in data["settings"].items() if k in spec.path_settings and v is not None]
-        for logical in references:
-            _contained(root, logical, f"gate {gate_id}")
-        for logical, digest in data["assets"].items():
-            try:
-                actual = file_digest(root / logical)
-            except OSError as exc:
-                raise ValidationError(f"frozen asset {logical} is missing: {exc}") from exc
-            if actual != digest:
-                raise ValidationError(f"frozen asset {logical} has changed")
-        config = _finish(
-            gate_id,
-            data["settings"],
-            data["minimum_levels"],
-            processor,
-            data["preprocessing"],
-            data["assets"],
-            tuple(data["preprocessing_assets"]),
-            data.get("source"),
-        )
-        if config.digest != data["digest"]:
-            raise ValidationError(f"gate {gate_id}: the frozen configuration no longer matches its digest")
-        return config
-
-    def stage(self, directory: Path) -> Configuration:
-        """Copy every referenced file into ``directory`` and return this configuration anchored there.
-
-        The copy keeps each file's logical path, so references between files still resolve. Nothing is read from
-        the original location afterwards. An existing directory is reused only if every asset still verifies.
-        """
-        if self.legacy is not None or self.root is None:
-            return self
-        wanted = {logical: digest for c in self.gates.values() for logical, digest in c.assets.items()}
-        if not wanted:
-            return dataclasses.replace(self, root=directory)
-        if not directory.exists():
-            temporary = directory.parent / f".{directory.name}.{uuid.uuid4().hex}"
-            try:
-                for logical, digest in wanted.items():
-                    source, target = self.root / logical, temporary / logical
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(source, target)
-                    if file_digest(target) != digest:
-                        raise ValidationError(f"asset {logical} changed while the configuration was staged")
-                temporary.mkdir(parents=True, exist_ok=True)
-                try:
-                    temporary.rename(directory)
-                except (FileExistsError, NotADirectoryError):
-                    pass  # another writer published first; its files are verified below
-                except OSError as exc:
-                    if exc.errno not in (errno.ENOTEMPTY, errno.EEXIST):
-                        raise
-            finally:
-                shutil.rmtree(temporary, ignore_errors=True)
-        _verify_staged(directory, wanted)
-        return dataclasses.replace(self, root=directory)
-
-
-def _verify_staged(directory: Path, wanted: Mapping[str, str]) -> None:
-    """Raise ``ValidationError`` unless ``directory`` holds every asset with its pinned content."""
-    try:
-        for logical, digest in wanted.items():
-            if file_digest(directory / logical) != digest:
-                raise ValidationError(f"staged asset {logical} differs from the configuration")
-    except OSError as exc:
-        raise ValidationError(f"staged configuration is incomplete: {exc}") from exc
-
-
-def _contained(root: Path, logical: Any, where: str) -> None:
-    """Raise ``ValidationError`` unless ``logical`` is a relative path that stays inside ``root``."""
-    if not isinstance(logical, str) or not logical or Path(logical).is_absolute():
-        raise ValidationError(f"{where}: {logical!r} is not a relative asset path")
-    if not (root / logical).resolve().is_relative_to(root.resolve()):
-        raise ValidationError(f"{where}: {logical!r} resolves outside the benchmark directory")
 
 
 def _read_json(path: Path) -> Any:
