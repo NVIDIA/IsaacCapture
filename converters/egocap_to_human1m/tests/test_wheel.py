@@ -1,17 +1,20 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The built wheel runs from a fresh environment without the converter source tree on the path.
+"""The documented checkout workflow: build the wheel, install it with its dependencies into a fresh venv, run it.
 
-``data_quality_toolkit`` is not an installable distribution (its project sets ``package = false``), so the
-wheel's declared dependency on it cannot be satisfied from an index. The environment therefore installs the
-wheel without dependencies, installs the third-party requirements, and supplies ``data_quality_toolkit`` the way
-the README documents: the repository root on ``PYTHONPATH``."""
+The shard writer is ``data_quality_toolkit`` in the repository, imported from a checkout, so the environment runs
+the installed command with the repository root as the only ``PYTHONPATH`` entry. The dependencies come from the
+package index, so these tests need the network; they skip only when ``uv`` or the index is unavailable, and a build
+or install failure is a test failure."""
 
 import json
 import os
 import shutil
 import subprocess
+import sys
+import urllib.error
+import urllib.request
 import zipfile
 from pathlib import Path
 
@@ -20,13 +23,21 @@ import synth
 import yaml
 
 CONVERTER = Path(__file__).resolve().parents[1]
-REQUIREMENTS = ["numpy", "scipy", "zarr>=3", "pyyaml", "pyarrow", "opencv-python-headless", "jsonschema"]
+INDEX = "https://pypi.org/simple/"
 
 pytestmark = pytest.mark.skipif(shutil.which("uv") is None, reason="uv is needed to build and install the wheel")
 
 
 def _run(*args, **kwargs):
     return subprocess.run([str(a) for a in args], capture_output=True, text=True, check=False, **kwargs)
+
+
+def _index_reachable() -> bool:
+    try:
+        urllib.request.urlopen(INDEX, timeout=10).close()
+    except (urllib.error.URLError, OSError):
+        return False
+    return True
 
 
 @pytest.fixture(scope="module")
@@ -36,39 +47,32 @@ def wheel(tmp_path_factory):
     shutil.copytree(
         CONVERTER, source, ignore=shutil.ignore_patterns("__pycache__", ".ruff_cache", "build", "*.egg-info", "tests")
     )
+    if not _index_reachable():
+        pytest.skip("the package index is unreachable: the build backend and dependencies cannot be fetched")
     built = _run("uv", "build", "--wheel", "--out-dir", work / "dist", source)
-    if built.returncode != 0:
-        pytest.skip(f"cannot build the wheel here: {built.stderr[-300:]}")
+    assert built.returncode == 0, built.stderr
     return next((work / "dist").glob("*.whl"))
 
 
 @pytest.fixture(scope="module")
 def env_python(wheel, tmp_path_factory):
-    repo = CONVERTER.parents[1]
-    if repo.parent.name == "worktrees" and repo.parents[1].name.endswith(".repodata"):
-        venv = repo.parents[1] / "venv" / "egocap-h1m-wheel"
-    else:
-        venv = tmp_path_factory.mktemp("venv") / "wheel-env"
+    venv = tmp_path_factory.mktemp("venv") / "converter-env"
+    version = f"{sys.version_info.major}.{sys.version_info.minor}"
+    made = _run("uv", "venv", "--python", version, venv)
+    assert made.returncode == 0, made.stderr
     python = venv / "bin" / "python"
-    if not python.exists():
-        made = _run("uv", "venv", "--python", "3.12", venv)
-        if made.returncode != 0:
-            pytest.skip(f"cannot create the environment: {made.stderr[-300:]}")
-    deps = _run("uv", "pip", "install", "--python", python, *REQUIREMENTS)
-    if deps.returncode != 0:
-        pytest.skip(f"cannot install third-party requirements (offline?): {deps.stderr[-300:]}")
-    ours = _run("uv", "pip", "install", "--python", python, "--no-deps", "--reinstall", wheel)
-    assert ours.returncode == 0, ours.stderr
+    installed = _run("uv", "pip", "install", "--python", python, wheel)
+    assert installed.returncode == 0, installed.stderr
     return python
 
 
 def _env(repo_root):
     env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
-    env["PYTHONPATH"] = str(repo_root)  # data_quality_toolkit only; the converter must come from the wheel
+    env["PYTHONPATH"] = str(repo_root)  # data_quality_toolkit from the checkout; the converter must come from the wheel
     return env
 
 
-def test_wheel_contents_and_declared_dependency(wheel):
+def test_wheel_contents_and_declared_dependencies(wheel):
     with zipfile.ZipFile(wheel) as z:
         names = z.namelist()
         meta = z.read(next(n for n in names if n.endswith("METADATA"))).decode()
@@ -76,21 +80,25 @@ def test_wheel_contents_and_declared_dependency(wheel):
     modules = {Path(n).name for n in names if n.startswith("egocap_to_human1m/") and n.endswith(".py")}
     assert {"convert.py", "verify.py", "prepare.py", "hands.py", "subtasks.py", "rows.py", "native.py"} <= modules
     assert not [n for n in names if "tests" in Path(n).parts or n.startswith("egocap/")]
-    assert "Requires-Dist: isaaccapture-data-quality-toolkit[human1m]" in meta
+    requires = [line.split(":", 1)[1].strip() for line in meta.splitlines() if line.startswith("Requires-Dist:")]
+    names_required = {r.split(";")[0].split(">")[0].split("[")[0].strip() for r in requires}
+    assert {"numpy", "scipy", "zarr", "pyyaml", "jsonschema", "pyarrow", "opencv-python-headless"} <= names_required
+    assert not [r for r in requires if "data-quality-toolkit" in r]
     assert "egocap-to-human1m = egocap_to_human1m.cli:main" in entry
 
 
-def test_installed_command_runs_without_the_converter_source(env_python, repo_root, tmp_path):
+def test_installed_command_imports_from_site_packages(env_python, repo_root, tmp_path):
     cli = env_python.parent / "egocap-to-human1m"
     helped = _run(cli, "--help", cwd=tmp_path, env=_env(repo_root))
     assert helped.returncode == 0 and "inspect" in helped.stdout
     where = _run(
         env_python, "-c", "import egocap_to_human1m as m; print(m.__file__)", cwd=tmp_path, env=_env(repo_root)
     )
+    assert where.returncode == 0, where.stderr
     assert "site-packages" in where.stdout and str(CONVERTER) not in where.stdout
 
 
-def test_installed_package_converts_and_validates(env_python, repo_root, tmp_path):
+def test_installed_package_inspects_converts_and_validates(env_python, repo_root, tmp_path):
     archive = tmp_path / "archive"
     archive.mkdir()
     spec = synth.Spec()
@@ -107,9 +115,4 @@ def test_installed_package_converts_and_validates(env_python, repo_root, tmp_pat
     assert json.loads(converted.stdout)["ok"] is True
     checked = _run(cli, "validate", out, "--source", take, cwd=tmp_path, env=_env(repo_root))
     assert checked.returncode == 0, checked.stderr
-
-
-def test_installed_package_cannot_find_the_writer_without_the_repository_root(env_python, tmp_path):
-    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
-    out = _run(env_python, "-c", "import data_quality_toolkit", cwd=tmp_path, env=env)
-    assert out.returncode != 0
+    assert json.loads(checked.stdout)["ok"] is True
