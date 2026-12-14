@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+if(NOT MEDIA_BRIDGE_V4L2 AND NOT MEDIA_BRIDGE_SOFTWARE_ENCODER)
+    message(FATAL_ERROR "Enable MEDIA_BRIDGE_V4L2 or MEDIA_BRIDGE_SOFTWARE_ENCODER")
+endif()
+if(NOT TARGET media_codec::encoder)
+    add_subdirectory("${PROJECT_SOURCE_DIR}/src/core/media_codec/encoder" "${CMAKE_CURRENT_BINARY_DIR}/shared_encoder")
+endif()
+add_executable(media_bridge_sender main.cpp)
+target_compile_features(media_bridge_sender PRIVATE cxx_std_20)
+target_link_libraries(media_bridge_sender PRIVATE media_codec::encoder camera::camera media_transport::providers log_bridge::log_bridge_core)
+if(MEDIA_BRIDGE_V4L2)
+    target_compile_definitions(media_bridge_sender PRIVATE MEDIA_BRIDGE_V4L2=1)
+endif()
+if(MEDIA_BRIDGE_SOFTWARE_ENCODER)
+    target_compile_definitions(media_bridge_sender PRIVATE MEDIA_BRIDGE_SOFTWARE_ENCODER=1)
+endif()

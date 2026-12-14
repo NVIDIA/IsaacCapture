@@ -42,3 +42,7 @@ endif()
 if(BUILD_EXAMPLES AND BUILD_PYTHON_BINDINGS)
     add_subdirectory(examples/teleop_keyboard)
 endif()
+
+if(BUILD_EXAMPLE_MEDIA_BRIDGE)
+    add_subdirectory(examples/media_bridge)
+endif()

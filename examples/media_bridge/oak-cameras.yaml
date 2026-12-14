@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+cameras:
+  head:
+    backend: oak
+    sensor: color
+    width: 1280
+    height: 720
+    fps: 30
+    memory: host

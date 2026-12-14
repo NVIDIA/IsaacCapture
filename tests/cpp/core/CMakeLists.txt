@@ -34,3 +34,7 @@ endif()
 if(TARGET media_transport_native)
     add_subdirectory(media_transport)
 endif()
+
+if(TARGET media_codec::encoder AND TARGET media_codec::decoder AND MEDIA_BRIDGE_SOFTWARE_ENCODER)
+    add_subdirectory(media_codec)
+endif()
