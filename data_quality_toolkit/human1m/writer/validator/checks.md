@@ -418,7 +418,7 @@ The default level checks every input and stored result the writer needs to produ
 #### validation.skipped
 
 - **Failure condition:** An episode declares a field unavailable, or a clock mapping states no uncertainty, so a check that needs it is not evaluated. Reported once per episode, side and check, or per video; checks whose inputs are present still run.
-- **Inputs:** ``unavailable_fields`` of ``begin_episode``.
+- **Inputs:** ``unavailable_fields`` of ``begin_episode``, and the clock mappings and image counts of submitted videos.
 - **Policy:** None.
 - **Callback parameters:** `code` `validation.skipped`; severity `info`; `rule_version` 1; phase / effect `declaration` / `continues`; `episode_close` / `continues`. Location: Episode; ``field`` is the unavailable input, ``source_id`` the hand (or ``video_id`` the video) and ``expected`` the code of the rule whose check was not evaluated.
 - **Example evidence:** field left_hand_confidence; source_id left_hand; expected observation.invalid.
@@ -700,7 +700,7 @@ Adds a readback of the written files to confirm the delivered shard holds what t
 
 #### audit.reference_mismatch
 
-- **Failure condition:** A reference in the written files points at the wrong place: an episode table bound, length, episode number, data or video file reference that disagrees with the data file and the writer's one-file-per-episode-and-view layout, a video interval that is not finite with ``from_timestamp < to_timestamp``, a task, environment or scene index that no written dictionary defines, or a stored ``subtask_index`` that differs from the occurrence whose interval holds the row's stored timestamp (the sentinel when the episode has none).
+- **Failure condition:** A reference in the written files points at the wrong place: an episode table bound, length, episode number, data or video file reference that disagrees with the data file and the writer's one-file-per-episode-and-view layout, a video interval that is not finite with ``from_timestamp < to_timestamp``, a task, environment or scene index that no written dictionary defines, or a stored ``subtask_index`` that differs from the occurrence whose interval holds the row's stored timestamp (the sentinel when the episode has none, or a row outside every interval), or an ``annotation_tier`` that disagrees with whether the episode has occurrences. Null or unusable keys, intervals and subtask rows are reported at their location.
 - **Why it matters:** A wrong bound or reference makes a reader load another episode's rows or a missing file.
 - **Inputs:** The episode table, the dictionaries, the subtask table and the data file as serialized.
 - **Policy:** Observed bounds, counts and file existence against the stored values; a null dictionary index (-1) is allowed for task, environment and scene.

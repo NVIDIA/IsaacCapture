@@ -212,6 +212,11 @@ def _bad_rows(column) -> np.ndarray:
     return ~np.isfinite(values.to_numpy(zero_copy_only=False))
 
 
+def _is_int(value: Any) -> bool:
+    """True for an integer (not a bool or None)."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 #: Stand-in for a null in an integer index column, distinct from every valid index and sentinel.
 _NULL_INDEX = -9
 
@@ -397,6 +402,8 @@ class _Layout:
         self.count = [0] * self.episodes
         self.bad_dictionary: set[str] = set()
         self.reported = 0
+        self.damaged: list[tuple[Any, ...]] = []
+        self.annotated: set[int] = set()
 
     @classmethod
     def open(cls, shard, root: Path, data: str) -> _Layout | None:
@@ -409,23 +416,32 @@ class _Layout:
             eps = pq.read_table(root / rel).to_pydict()
             allowed = {}
             for name, column in _DICTIONARIES:
-                table = pq.read_table(root / schema.DICTIONARY_DIR / f"{name}.parquet", columns=[column])
-                allowed[column] = np.array([*table.column(column).to_pylist(), schema.NO_SUBTASK])
-            sub = pq.read_table(
-                root / schema.DICTIONARY_DIR / "subtasks.parquet",
-                columns=["episode_index", "timestamp_start", "timestamp_end", "subtask_index"],
+                rel = f"{schema.DICTIONARY_DIR}/{name}.parquet"
+                table = pq.read_table(root / rel, columns=[column])
+                allowed[column] = np.array([i for i in table.column(column).to_pylist() if i is not None] + [-1])
+            rel = f"{schema.DICTIONARY_DIR}/subtasks.parquet"
+            stored = pq.read_table(
+                root / rel, columns=["episode_index", "timestamp_start", "timestamp_end", "subtask_index"]
             ).to_pydict()
-            grouped: dict[int, list[tuple[float, float, int]]] = {}
-            for row in zip(*sub.values(), strict=True):
-                grouped.setdefault(row[0], []).append(row[1:])
-            intervals = {
-                owner: tuple(np.array(column) for column in zip(*sorted(rows), strict=True))
-                for owner, rows in grouped.items()
-            }
         except (OSError, pa.ArrowException, KeyError) as error:
             _read_failed(shard, None, rel, "shard_close", error)
             return None
-        return cls(shard, root, data, eps, allowed, intervals)
+        grouped: dict[int, list[tuple[float, float, int]]] = {}
+        damaged: list[tuple[Any, ...]] = []
+        for row in zip(*stored.values(), strict=True):
+            owner, start, end, label = row
+            if None in row or not (math.isfinite(start) and math.isfinite(end) and start < end):
+                damaged.append(row)
+            else:
+                grouped.setdefault(owner, []).append((start, end, label))
+        intervals = {
+            owner: tuple(np.array(column) for column in zip(*sorted(rows), strict=True))
+            for owner, rows in grouped.items()
+        }
+        layout = cls(shard, root, data, eps, allowed, intervals)
+        layout.damaged = damaged
+        layout.annotated = {r[0] for r in damaged if r[0] is not None} | set(intervals)
+        return layout
 
     def _block(self, code: str, owner: int | None, message: str, **where: Any) -> None:
         if self.reported < MAX_STRUCTURE_FINDINGS:
@@ -503,22 +519,29 @@ class _Layout:
         # The stored annotation of every row: the occurrence whose [start, end) holds the stored timestamp, or
         # the sentinel for an episode with no occurrences.
         want = np.full(len(at), schema.NO_SUBTASK)
+        outside = np.zeros(len(at), dtype=bool)
         if owner in self.intervals:
             starts, ends, labels = self.intervals[owner]
             stamp = col["timestamp"][at].astype(np.float64)
             which = np.searchsorted(starts, stamp, side="right") - 1
             inside = (which >= 0) & (stamp < ends[np.maximum(which, 0)])
-            want = np.where(inside, labels[np.maximum(which, 0)], -2)
-        wrong = np.flatnonzero(col["subtask_index"][at] != want)
+            want = labels[np.maximum(which, 0)]
+            outside = ~inside
+        wrong = np.flatnonzero(outside | (col["subtask_index"][at] != want))
         if len(wrong):
             w = int(wrong[0])
             self._block(
                 "audit.reference_mismatch", owner,
                 f"episode {owner} frame {int(frames[at][w])} stores subtask_index "
                 f"{int(col['subtask_index'][at][w])}, "
-                f"but the subtask table assigns {int(want[w])}",
+                + (
+                    "but no occurrence holds its timestamp"
+                    if outside[w]
+                    else f"but the subtask table assigns {int(want[w])}"
+                ),
                 path=self.data, field="subtask_index", frame_index=int(frames[at][w]),
-                observed=int(col["subtask_index"][at][w]), expected=int(want[w]),
+                observed=int(col["subtask_index"][at][w]),
+                expected="an occurrence holding the timestamp" if outside[w] else int(want[w]),
             )  # fmt: skip
 
     def finish(self) -> None:
@@ -539,15 +562,15 @@ class _Layout:
             for view in views:
                 expected[f"videos/{view}/chunk_index"] = 0
                 expected[f"videos/{view}/file_index"] = i  # one file per episode and view
+            expected["annotation_tier"] = "T1_T2" if i in self.annotated else "T1"
             problems = [(name, eps[name][i], want) for name, want in expected.items() if eps[name][i] != want]
             for view in views:
-                path = self.root / schema.VIDEO_PATH.format(
-                    video_key=view, chunk_index=eps[f"videos/{view}/chunk_index"][i],
-                    file_index=eps[f"videos/{view}/file_index"][i],
-                )  # fmt: skip
+                chunk, file = eps[f"videos/{view}/chunk_index"][i], eps[f"videos/{view}/file_index"][i]
                 lo, hi = eps[f"videos/{view}/from_timestamp"][i], eps[f"videos/{view}/to_timestamp"][i]
-                if not path.is_file():
-                    problems.append((f"videos/{view}", path.name, "an existing file"))
+                if _is_int(chunk) and _is_int(file):  # a null or wrong key was reported above
+                    path = self.root / schema.VIDEO_PATH.format(video_key=view, chunk_index=chunk, file_index=file)
+                    if not path.is_file():
+                        problems.append((f"videos/{view}", path.name, "an existing file"))
                 if not (lo is not None and hi is not None and math.isfinite(lo) and math.isfinite(hi) and lo < hi):
                     problems.append((f"videos/{view}/to_timestamp", [lo, hi], "finite, from < to"))
             for name, observed, want in problems:
@@ -555,3 +578,11 @@ class _Layout:
                     "audit.reference_mismatch", i, f"episode table row {i}: {name} is {observed}, expected {want}",
                     path=rel, field=name, observed=observed, expected=want,
                 )  # fmt: skip
+        sub_rel = f"{schema.DICTIONARY_DIR}/subtasks.parquet"
+        for owner, start, end, label in self.damaged:
+            self._block(
+                "audit.reference_mismatch", owner if isinstance(owner, int) else None,
+                f"a subtask row (episode {owner}, {start} to {end}, subtask {label}) has a null or unusable value",
+                path=sub_rel, field="subtasks", observed=[owner, start, end, label],
+                expected="finite start < end, with an episode and a subtask index",
+            )  # fmt: skip
