@@ -42,6 +42,14 @@ def _info(shard: Path, report: Report) -> dict[str, Any] | None:
     return info
 
 
+class _SourceChanged(Exception):
+    """The source stopped supporting an episode that was prepared from it."""
+
+    def __init__(self, episode: int, error: Exception) -> None:
+        super().__init__(f"episode {episode}: {error}")
+        self.episode = episode
+
+
 class _Expected:
     """The rows the source implies, produced in order and consumed in arbitrary chunk sizes."""
 
@@ -52,13 +60,16 @@ class _Expected:
     @staticmethod
     def _rows(group: Sequence[Prepared], delivery: meta.Delivery) -> Iterator[dict[str, np.ndarray]]:
         for e, item in enumerate(group):
-            for start, fields in rows.iter_fields(item.take, delivery, item.plan, item.inputs, batch=BATCH):
-                count = next(iter(fields.values())).shape[0]
-                yield {
-                    **fields,
-                    "timestamp": item.plan.times[start : start + count],
-                    "episode_index": np.full(count, e),
-                }
+            try:
+                for start, fields in rows.iter_fields(item.take, delivery, item.plan, item.inputs, batch=BATCH):
+                    count = next(iter(fields.values())).shape[0]
+                    yield {
+                        **fields,
+                        "timestamp": item.plan.times[start : start + count],
+                        "episode_index": np.full(count, e),
+                    }
+            except (rows.MissingEvidence, KeyError, IndexError, ValueError) as error:
+                raise _SourceChanged(e, error) from error
 
     def take(self, count: int) -> dict[str, np.ndarray] | None:
         pieces: list[dict[str, np.ndarray]] = []
@@ -122,12 +133,12 @@ def _scan_data(
                     continue
                 try:
                     want = expected.take(index.size)
-                except (rows.MissingEvidence, KeyError, IndexError, ValueError) as error:
+                except _SourceChanged as error:
                     report.add(
                         "verify.source_evidence",
                         f"the source no longer supports the delivered rows: {error}",
                         shard=shard.name,
-                        episode=int(index[0]),
+                        episode=error.episode,
                     )
                     return None
                 if want is None or not np.array_equal(want["episode_index"], index):

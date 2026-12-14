@@ -42,6 +42,11 @@ class Prepared:
         return [self.views[c] for c in self.cameras]
 
 
+def _shape_ok(take: Take, source: str, array: str, tail: tuple[int, ...]) -> bool:
+    shape = take.shape(source, array)
+    return shape[1:] == tail and shape[0] == take.rows(source)
+
+
 def prepare_take(
     path: Path,
     delivery: meta.Delivery,
@@ -87,31 +92,24 @@ def prepare_take(
     for name in (delivery.pico, delivery.glove):
         if name not in take.numeric:
             report.add("source.missing", f"the take has no {name} stream", source=name)
-    required = [(c, "capture_time") for c in cameras if c in take.cameras]
-    required += [(delivery.pico, a) for a in ("capture_time", "head_pose", "left_pose", "right_pose")]
-    required += [(delivery.glove, a) for a in ("capture_time", "left_hand_pose", "right_hand_pose")]
-    for source, array in required:
-        if source in take.groups and not take.has(source, array):
+    # One definition of the arrays each source must hold and the per-row shape of each.
+    required: dict[tuple[str, str], tuple[int, ...]] = {(c, "capture_time"): () for c in cameras if c in take.cameras}
+    required[(delivery.pico, "capture_time")] = ()
+    required[(delivery.glove, "capture_time")] = ()
+    required.update({(delivery.pico, f"{n}_pose"): (4, 4) for n in ("head", "left", "right")})
+    required.update({(delivery.glove, f"{s}_hand_pose"): (25, 4, 4) for s in meta.SIDES})
+    for (source, array), tail in required.items():
+        if source not in take.groups:
+            continue
+        if not take.has(source, array):
             report.add("source.array_missing", f"{source} has no {array} array", source=source, array=array)
-    shapes = {
-        (delivery.pico, "head_pose"): (4, 4),
-        (delivery.pico, "left_pose"): (4, 4),
-        (delivery.pico, "right_pose"): (4, 4),
-        (delivery.glove, "left_hand_pose"): (25, 4, 4),
-        (delivery.glove, "right_hand_pose"): (25, 4, 4),
-        (delivery.glove, "left_hand_joint_valid"): (25,),
-        (delivery.glove, "right_hand_joint_valid"): (25,),
-    }
-    for (source, array), tail in shapes.items():
-        if source in take.groups and take.has(source, array):
-            got, rows_ = take.shape(source, array), take.rows(source)
-            if got[1:] != tail or got[0] != rows_:
-                report.add(
-                    "source.array_shape",
-                    f"{source}.{array} has shape {got}, expected ({rows_}, {', '.join(map(str, tail))})",
-                    source=source,
-                    array=array,
-                )
+        elif not _shape_ok(take, source, array, tail):
+            report.add(
+                "source.array_shape",
+                f"{source}.{array} has shape {take.shape(source, array)}, expected (rows, {', '.join(map(str, tail))})",
+                source=source,
+                array=array,
+            )
     if delivery.glove in take.groups:
         for side in meta.SIDES:
             if not take.has(delivery.glove, f"{side}_hand_joint_valid"):

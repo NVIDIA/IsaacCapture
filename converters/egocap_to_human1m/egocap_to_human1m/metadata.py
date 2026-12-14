@@ -158,14 +158,32 @@ def rigid(value: Any, shape: tuple[int, ...] = (4, 4)) -> np.ndarray | None:
     return array
 
 
-def camera_roles(delivery: Delivery, take: Take) -> tuple[dict[str, str], dict[str, str]]:
-    """``({role: camera}, {camera: role})`` from the delivery's ``cameras.roles``, else the session's record."""
-    if delivery.roles:
-        by_camera = {str(c): str(r) for c, r in delivery.roles.items()}
-        return {r: c for c, r in by_camera.items()}, by_camera
-    roles = (take.session_json("camera_roles.json") or {}).get("camera_roles") or {}
-    roles = {r: c for r, c in roles.items() if isinstance(c, str)}
-    return roles, {c: r for r, c in roles.items()}
+def camera_roles(delivery: Delivery, take: Take) -> tuple[dict[str, str], dict[str, str], list[str]]:
+    """``({role: camera}, {camera: role}, problems)``.
+
+    The session's recorded roles are authoritative. The delivery's ``cameras.roles`` (camera -> role) may only
+    name a role the session does not record for a camera it does not record; anything that contradicts the
+    record, names an unsupported role or binds one role to two cameras is a problem and is not applied."""
+    recorded = (take.session_json("camera_roles.json") or {}).get("camera_roles") or {}
+    roles = {r: c for r, c in recorded.items() if isinstance(r, str) and isinstance(c, str)}
+    problems: list[str] = []
+    for camera, role in delivery.roles.items():
+        if role not in ROLE_VIEWS:
+            problems.append(
+                f"cameras.roles: {camera!r} names unsupported role {role!r}; supported: {sorted(ROLE_VIEWS)}"
+            )
+        elif camera in roles.values() and roles.get(role) != camera:
+            problems.append(f"cameras.roles: {camera!r} is recorded as another role, not {role!r}")
+        elif role in roles and roles[role] != camera:
+            problems.append(f"cameras.roles: {role!r} is recorded on {roles[role]!r}, not {camera!r}")
+        elif role in roles:
+            continue
+        else:
+            roles[role] = camera
+    by_camera = {c: r for r, c in roles.items()}
+    if len(by_camera) != len(roles):
+        problems.append("cameras.roles: one camera is bound to two roles")
+    return roles, by_camera, problems
 
 
 def expected_cameras(delivery: Delivery, take: Take) -> tuple[list[str], str | None, list[str]]:
@@ -174,8 +192,7 @@ def expected_cameras(delivery: Delivery, take: Take) -> tuple[list[str], str | N
     Expected cameras come from ``cameras.views`` when given, else from the take's ``camera_roles.json``. The
     files the take happens to contain never decide it. A camera whose role the session records must be delivered
     as that role's view, and the session's ego camera is the reference."""
-    problems: list[str] = []
-    roles, by_camera = camera_roles(delivery, take)
+    roles, by_camera, problems = camera_roles(delivery, take)
     if delivery.views:
         cameras = list(delivery.views)
         for camera in cameras:
@@ -203,7 +220,7 @@ def expected_cameras(delivery: Delivery, take: Take) -> tuple[list[str], str | N
 def view_ids(
     delivery: Delivery, cameras: list[str], reference: str | None, take: Take
 ) -> tuple[dict[str, str], list[str]]:
-    _roles, by_camera = camera_roles(delivery, take)
+    _roles, by_camera, _ = camera_roles(delivery, take)
     views: dict[str, str] = {}
     for camera in cameras:
         suffix = delivery.views.get(camera) or (
@@ -261,7 +278,7 @@ def calibration(
     ``calibration_features`` that bind each intrinsics vector to its decoded frame size, the video IDs whose
     calibration is unavailable (delivered as explicit nulls) and the reasons a calibration is unusable."""
     explicit = delivery.calibration if isinstance(delivery.calibration, Mapping) else None
-    _, role_of = camera_roles(delivery, take)
+    _, role_of, _ = camera_roles(delivery, take)
     out: dict[str, Any] = {}
     features: dict[str, Any] = {}
     unavailable: list[str] = []
@@ -278,7 +295,9 @@ def calibration(
                 else None
             )
         else:
-            data = take.session_json(ROLE_INTRINSICS[role_of[camera]]) if camera in role_of else None
+            data = (
+                take.session_json(ROLE_INTRINSICS[role_of[camera]]) if role_of.get(camera) in ROLE_INTRINSICS else None
+            )
             entry, frame, why = _session_entry(data)
             out[video_id] = entry
             if why:
@@ -306,10 +325,8 @@ def _session_entry(data: dict[str, Any] | None) -> tuple[dict[str, Any] | None, 
         return None, None, None
     k = rigid_free(data.get("K"), (3, 3))
     model = data.get("model")
-    if k is None or model not in DISTORTION:
+    if k is None or not isinstance(model, str) or model not in DISTORTION:
         return None, None, "needs a 3x3 K and a pinhole or fisheye model"
-    if not isinstance(model, str):
-        return None, None, "the model is not a name"
     try:
         coeffs = np.asarray(data.get("dist_coeffs") or [], dtype=np.float64).ravel()
     except (TypeError, ValueError):
