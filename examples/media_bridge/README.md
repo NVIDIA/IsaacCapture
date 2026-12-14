@@ -228,7 +228,7 @@ cmake -S . -B build-media-bridge -DCMAKE_BUILD_TYPE=Release \
   -DENABLE_CLOUDXR_BUNDLE_CHECK=OFF -DISAAC_TELEOP_PYTHON_VERSION=3.12 \
   -DLiveKit_DIR="$LIVEKIT_CPP_DIR/lib/cmake/LiveKit"
 cmake --build build-media-bridge --parallel 4 \
-  --target media_bridge_sender media_bridge_messages isaac_transport_livekit_native
+  --target media_bridge_sender media_bridge_run media_bridge_messages isaac_transport_livekit_native
 ```
 
 **Without NVENC:** install `libavcodec-dev libavutil-dev libswscale-dev` and an
@@ -1061,6 +1061,180 @@ HEVC/AV1 bitrate is fixed for the session; dynamic bitrate changes are rejected.
 **Rebuild both sites and any transport plugins after updating.** The codec field
 requires plugin ABI v5 and TCP wire version 2. Older binaries are intentionally
 incompatible; rebuild the LiveKit plugins as well even when continuing to use H.264.
+
+## Sender profiles, recovery and deployment
+
+The deployment commands below use the LiveKit credential bundles from network
+setup. TCP startup above requires no bundle or SFU.
+
+Use [sender-profile.yaml](sender-profile.yaml) to keep stream selection, published
+track names, URL, token path, encoder settings, clock peers and GPU steps together.
+The sender reads YAML in C++; no Python process is added to the video path. Unknown
+or duplicate keys are rejected. Paths are relative to the YAML file; `${NAME}`
+requires an environment variable. An explicit CLI option replaces that YAML key,
+including the whole sequence for repeated options. `track-map` maps CameraReader
+stream IDs to published names; it does not change camera discovery or GPU-step
+selectors. Set `clock-peer` to the recorder's actual LiveKit identity if needed.
+
+**Choose one sender launch method below:** run locally on the client, or deploy
+from the host over SSH. Both start the sender on the client; neither starts a
+receiver. Running both with the same LiveKit identity makes them disconnect each
+other repeatedly. Start the host receiver separately using **Host Site Processes**.
+
+Before either option, build the launcher on the client:
+
+```bash
+cmake --build "$IC_DIR/build-media-bridge" \
+  --target media_bridge_sender media_bridge_run --parallel 4
+```
+
+### Option A: Run the sender on the client
+
+On a **prepared client**, keep the camera plugin running. Copy the template once,
+then edit this copy; repeating the copy would overwrite your settings:
+
+```bash
+export IC_DIR="$HOME/IsaacCapture"
+export TRANSPORT=livekit
+export CLIENT_BUNDLE="$HOME/media-bridge-$TRANSPORT-client"
+source "$CLIENT_BUNDLE/connection.env"
+cp -n "$IC_DIR/examples/media_bridge/sender-profile.yaml" "$CLIENT_BUNDLE/sender.yaml"
+export MEDIA_BRIDGE_SENDER="$IC_DIR/build-media-bridge/examples/media_bridge/sender/media_bridge_sender"
+export MEDIA_BRIDGE_RUN="$IC_DIR/build-media-bridge/examples/media_bridge/supervisor/media_bridge_run"
+"$MEDIA_BRIDGE_SENDER" --config "$CLIENT_BUNDLE/sender.yaml" --check-config
+"$MEDIA_BRIDGE_RUN" --sender "$MEDIA_BRIDGE_SENDER" \
+  --config "$CLIENT_BUNDLE/sender.yaml" \
+  --restart-attempts 5 --restart-delay 1 --seconds 3600
+```
+
+`--check-config` checks parsing and basic option constraints, not camera discovery,
+calibration files, credentials or network readiness. The default profile preserves
+the two `head` stereo track names, with processing disabled. For another camera,
+use the IDs from `--list`; the receiver/recorder must subscribe to the published
+names you choose.
+
+The supervisor retries failed sender processes with delays of 1, 2, 4, 8, 16 seconds
+by default, capped at 30 seconds. Five retries means at most six sender sessions.
+Each session rereads the profile/token, reopens CameraReader, rebuilds its encoders,
+and starts with a keyframe. It cannot repair an expired token or an unresponsive
+camera driver. The SDK handles transient network reconnection; a terminal room
+failure is reported by the plugin so a new sender can join. Restart gaps are real
+missing data, not continuous recording; recorders must reset/requalify their clock
+mapping and track sessions. The desktop example exits when a selected track ends;
+restart that receiver after a sender restart. A recorder must handle republished
+tracks through its subscription callbacks.
+
+When the profile sets a single-stream `output`, each supervised session writes a
+new file named `<output>.<unique suffix>` and logs its path. Partial recordings are
+preserved across retries. Direct sender runs keep the exact output filename and
+refuse to overwrite it; `--segment-output` opts into separate files.
+
+Normal sender completion does not restart. Ctrl+C/SSH hangup stops the supervisor
+and its sender, with a three-second grace period before forced termination. The
+supervisor's `--seconds` bounds the whole run, including retry delays, while the
+profile's `seconds` bounds each sender session. Its lock prevents two supervisors
+from using the same profile; it does not stop separately launched manual senders.
+Stop your manual sender before starting this launcher. Camera plugins remain
+under the camera framework/operator's control.
+
+### Option B: Deploy and run the sender from the host
+
+Stop Option A before using this alternative. For **host-initiated deployment**, create a directory containing only the client
+bundle and profile, plus any per-eye remap tables. This uses the existing matched
+client credentials; it does not create or replace the LiveKit server:
+
+```bash
+export PROFILE_DIR="$HOME/media-bridge-client-profile"
+mkdir -p "$PROFILE_DIR"
+chmod 700 "$PROFILE_DIR"
+cp "$BUNDLE/client/video.token" "$BUNDLE/client/ca.crt" \
+  "$BUNDLE/client/connection.env" "$PROFILE_DIR/"
+cp -n "$IC_DIR/examples/media_bridge/sender-profile.yaml" "$PROFILE_DIR/sender.yaml"
+# Edit sender.yaml here; keep remap paths relative to this directory.
+bash "$IC_DIR/examples/media_bridge/tools/deploy_and_run.sh" \
+  --client "$CLIENT_USER@$CLIENT_IP" --profile-dir "$PROFILE_DIR" \
+  --client-checkout IsaacCapture --seconds 3600 --restart-attempts 5
+```
+
+The script uploads into a private temporary directory on the client, runs the
+native supervisor over SSH, and removes uploaded files from the client on normal
+exit or a handled hangup. Recordings created there are retained, and the client
+prints their directory; prefer an absolute persistent `output` path. A failed
+upload or an interrupted connection before launch may leave credentials behind;
+the script reports the staging path for inspection/removal after reconnecting. Your original
+client bundle is unchanged. Both sites need `ssh` and `rsync`; the client needs the
+matching built sender, supervisor, transport plugin and SDK from one-time setup.
+The client camera plugin and the host LiveKit server/receiver (or egocap recorder)
+must already be running. Only one deployed supervisor per client user is allowed.
+Logs stay in the terminal unless you explicitly redirect them.
+
+For egocap integration, its launcher can invoke this script with the recorder's
+room credentials, track mapping, clock peer and remap tables in the profile. Keep
+the egocap backend/recorder and remove its legacy camera-streamer/receiver/bridge
+processes for this route. This branch provides that launch boundary; it does not
+silently change `examples/egocap/tools/start_system.py` or its station definitions.
+Validate an actual recorded take before replacing an existing capture deployment.
+
+## Recorder compatibility
+
+The sender can answer egocap's `isaaccapture.clock-sync` protocol on the same
+LiveKit participant that publishes video. Add `--clock-peer RECORDER_ID`, using
+the **identity in the recorder's join token**, not its track name or room name.
+Repeat this option for distinct recorder identities (up to eight). The publisher
+needs permission to publish data as well as video. A dedicated worker services
+clock requests without waiting for capture or encoding. The recorder must still
+qualify the resulting clock mapping and refuse stale or uncertain mappings;
+clock replies alone do not establish accurate synchronization.
+
+For a prepared client, after starting its camera plugin and sourcing the client
+bundle as above:
+
+```bash
+"$MEDIA_BRIDGE_SENDER" --group head --all-streams \
+  --bitrate 15000000 --idr-frames 30 --camera-timeout 15 --seconds 3600 \
+  --color-range limited --color-matrix bt601 --timestamp sdk-ready \
+  --clock-peer "$RECORDER_ID" \
+  --transport-plugin "$TRANSPORT_PLUGIN" --url "$LIVEKIT_URL" \
+  --token-file "$CLIENT_BUNDLE/video.token"
+```
+
+Set `RECORDER_ID` to the identity provisioned by your egocap deployment first.
+Colour settings in this command retain the example's defaults: select the values
+that actually describe your camera's NV12 output. For SIPL output known to be
+full-range BT.709, use `--color-range full --color-matrix bt709`. NV12 input is
+not recoloured: these flags describe its samples and control H.264 VUI signalling.
+On V4L2, a compressed-bitstream filter ensures those flags are present even when
+the JetPack driver accepts a colour control but emits different flags. This adds
+compressed-packet processing, not a decoded-frame CPU copy; its high-resolution
+performance still needs validation.
+For RGB/BGRA/gray input they also select the conversion into encoded YUV. Camera
+exposure, gain and white balance remain camera-plugin settings.
+
+`--idr-frames N` sets the encoder's keyframe interval in frames (1–36000);
+omitting it retains one second at the camera frame rate. Transport keyframe
+requests and encoder reconfiguration can create additional keyframes. Bitrate is
+per track and remains subject to transport feedback. The one-frame V4L2
+rate-control buffer and direct NV12 DMA-BUF path remain enabled.
+
+| Sender option | Frame metadata time | egocap `timestamp_basis` |
+| --- | --- | --- |
+| `--timestamp sdk-ready` (default) | CameraReader `sdk_ready_ns`, converted to microseconds | `PUBLISHER_MONOTONIC_US` |
+| `--timestamp capture` | CameraReader `capture_ns`, converted to microseconds | `SENSOR_CAPTURE_MONOTONIC_US` |
+
+Both times use the **sender machine's monotonic clock**. Capture mode rejects
+unknown, invalid or non-advancing times; it never silently substitutes SDK-ready
+time. The camera plugin defines which exposure moment `capture_ns` represents;
+this mode does not establish hardware stereo synchronization or add a camera
+clock-accuracy guarantee. Configure egocap's stream basis to match the sender;
+this selection is not automatically advertised to the recorder. Frame ID and time
+remain shared by all eyes of one CameraReader frame set. The recorder must map
+these timestamps using clock replies from the same publisher identity.
+
+This adds recorder protocol compatibility. GPU processing and sender supervision
+are described above; egocap station/launcher integration and recorded-take validation remain
+separate work. Test the recorder's actual SDK metadata support before recording a
+take. No additional LiveKit SDK patches are required for these options.
+
 
 ## Continuous streams without extra hardware
 
