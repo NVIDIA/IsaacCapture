@@ -43,8 +43,7 @@ class Prepared:
 
 
 def _shape_ok(take: Take, source: str, array: str, tail: tuple[int, ...]) -> bool:
-    shape = take.shape(source, array)
-    return shape[1:] == tail and shape[0] == take.rows(source)
+    return take.shape(source, array) == (take.rows(source), *tail)
 
 
 def prepare_take(
@@ -98,11 +97,14 @@ def prepare_take(
     required[(delivery.glove, "capture_time")] = ()
     required.update({(delivery.pico, f"{n}_pose"): (4, 4) for n in ("head", "left", "right")})
     required.update({(delivery.glove, f"{s}_hand_pose"): (25, 4, 4) for s in meta.SIDES})
-    for (source, array), tail in required.items():
+    # Validity may be absent (legacy takes, reported below) but must be well formed when present.
+    optional = {(delivery.glove, f"{s}_hand_joint_valid"): (25,) for s in meta.SIDES}
+    for (source, array), tail in {**required, **optional}.items():
         if source not in take.groups:
             continue
         if not take.has(source, array):
-            report.add("source.array_missing", f"{source} has no {array} array", source=source, array=array)
+            if (source, array) in required:
+                report.add("source.array_missing", f"{source} has no {array} array", source=source, array=array)
         elif not _shape_ok(take, source, array, tail):
             report.add(
                 "source.array_shape",

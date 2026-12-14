@@ -95,9 +95,9 @@ class Spec:
     reverse_wrist_at: int | None = None
     zarr_format: int = 3
     no_mp4: tuple[str, ...] = ()
-    model: str = "pinhole"
-    dist_coeffs: tuple[float, ...] = (0.0,) * 5
-    intrinsics_size: tuple[int, int] | None = None
+    model: Any = "pinhole"
+    dist_coeffs: Any = (0.0,) * 5
+    intrinsics_size: Any = None
     left_mask: int = 1
     right_mask: int = 1
     left_confidence: float = 0.9
@@ -108,6 +108,9 @@ class Spec:
     legacy_glove: bool = False
     drop_arrays: tuple[tuple[str, str], ...] = ()
     static_cameras: tuple[str, ...] = ()
+    session_root: bool = True
+    role_map: dict[str, Any] | None = None
+    invalid_samples: tuple[tuple[str, int, int, tuple[int, ...] | None], ...] = ()
 
 
 def _write_video(path: Path, frames: int, size: tuple[int, int], seed: int = 0, static: bool = False) -> None:
@@ -230,6 +233,9 @@ def build_session(
             valid = np.ones((t.size, 25), bool)
             if spec.invalid_hand_side == side:
                 valid[:] = False
+            for who, lo, hi, slots in spec.invalid_samples:
+                if who == side:
+                    valid[lo : hi + 1, list(range(25)) if slots is None else list(slots)] = False
             if spec.partial_hand_row is not None and side == "left":
                 rows = np.abs(t - (spec.t0 + spec.partial_hand_row * CAM_DT)) < 0.05
                 valid[rows, SELECTED_SLOT] = False
@@ -238,7 +244,12 @@ def build_session(
     if spec.roles:
         _json(
             session_dir / "camera_roles.json",
-            {"version": 1, "camera_roles": {"ego": "head_camera", "wrist_left": "left_cam"}},
+            {
+                "version": 1,
+                "camera_roles": spec.role_map
+                if spec.role_map is not None
+                else {"ego": "head_camera", "wrist_left": "left_cam"},
+            },
         )
     if spec.extrinsics:
         _json(session_dir / "head_camera_extrinsics.json", {"T_headset_camera_openxr": HEAD_T_CAMERA.tolist()})
@@ -249,13 +260,15 @@ def build_session(
                 session_dir / f"{name}_intrinsics.json",
                 {
                     "K": [[50.0, 0, size[0] / 2], [0, 51.0, size[1] / 2], [0, 0, 1]],
-                    "dist_coeffs": list(spec.dist_coeffs),
+                    "dist_coeffs": list(spec.dist_coeffs)
+                    if isinstance(spec.dist_coeffs, (tuple, list))
+                    else spec.dist_coeffs,
                     "model": spec.model,
-                    "image_size_wh": list(shown),
+                    "image_size_wh": list(shown) if isinstance(shown, (tuple, list)) else shown,
                 },
             )
     if spec.episode_id is not None and spec.continuity != "missing":
-        number = int(episode.split("_")[1])
+        number = episode.split("_")[-1] if episode.split("_")[-1].isdigit() else episode
         entry = {"known": spec.continuity != "unknown", "scope": "host_clock", "identity": "x"}
         manifest = {
             "episode_id": spec.episode_id,
@@ -265,6 +278,12 @@ def build_session(
         }
         (session_dir / ".recording").mkdir(exist_ok=True)
         _json(session_dir / ".recording" / f"episode_{number}.json", manifest)
+    if spec.session_root:
+        root = zarr.open_group(str(session_dir), mode="a", zarr_format=3)
+        children = [p for p in session_dir.iterdir() if p.is_dir() and p.name.startswith("episode_")]
+        root.attrs.update(
+            {"num_episodes": len(children), "episode_lengths": [spec.frames] * len(children), "recording_route_id": "r"}
+        )
     return take
 
 
