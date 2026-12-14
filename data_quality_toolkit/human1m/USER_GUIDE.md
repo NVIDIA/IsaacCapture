@@ -147,7 +147,7 @@ By default the writer checks what you hand it and what it publishes. To add reco
 
 ## A complete caller
 
-This function records one shard with one camera and shows the control flow around each result: it gates publication on a successful waiting close and discards the shard on any failure, including an exception.
+This function records one shard with one camera and shows the control flow around each result: it gates publication on a successful waiting close and discards the shard on any failure, including an exception, and reports a failed cleanup.
 
 ```python
 def record_shard(destination, camera, episodes, findings) -> bool:
@@ -172,8 +172,8 @@ def record_shard(destination, camera, episodes, findings) -> bool:
                 return False
         return shard.end_shard()
     finally:
-        if not destination.exists():
-            shard.discard()
+        if not shard.published and not shard.discard():
+            logging.error("could not remove %s.partial; discard again once the cause is fixed", destination)
 ```
 
-`record_shard` returns `True` only when the shard was published as verified. The `finally` block removes an unpublished shard, so a failed or interrupted run leaves no `.partial` directory behind and the destination can be reused.
+`record_shard` returns `True` only when the shard was published as verified. The `finally` block tests `shard.published`, not whether the destination exists, because the destination can pre-exist. It removes an unpublished shard, so a failed or interrupted run normally leaves no `.partial` directory behind. `discard()` returns `False` if the cleanup failed; the staging directory is then still there, so fix the cause and call it again before reusing the destination. A shard whose findings could not all be delivered is never published, and `end_shard()` returns `False`.

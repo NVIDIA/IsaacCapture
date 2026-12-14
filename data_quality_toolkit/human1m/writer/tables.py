@@ -601,6 +601,14 @@ class ShardSink:
             if problem:
                 block("shard.verify", problem)
                 return
+            if shard._findings.lost:
+                shard.emit(
+                    "writer.io_failed",
+                    "validation findings were lost before delivery; nothing is published",
+                    phase="shard_close",
+                    effect="publication_blocked",
+                )
+                return
             shutil.rmtree(shard.staging / ".rows", ignore_errors=True)
             _publish(shard.staging, shard.destination)
         except OSError as error:

@@ -487,7 +487,7 @@ The default level checks every input and stored result the writer needs to produ
    * - ``writer.io_failed``
      - error
      - ``publication_blocked``
-     - The writer failed to write, read or publish a file.
+     - The writer failed to write, read or publish a file, or could not queue a finding for delivery.
 
 **Frame sequence and observation validity**
 
