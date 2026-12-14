@@ -157,9 +157,8 @@ def _write_delivery_record(staging: Path, report: Report, delivery: meta.Deliver
     record = report.to_dict()
     metadata = json.loads(json.dumps(delivery.raw, default=str))
     inputs: dict[str, str] = {}
-    if delivery.hand_evidence:
-        evidence = Path(delivery.hand_evidence)
-        evidence = evidence if evidence.is_absolute() or delivery.base is None else delivery.base / evidence
+    evidence = hands.label_path(delivery)
+    if evidence is not None:
         metadata.setdefault("hands", {})["evidence"] = str(evidence)
         inputs[str(evidence)] = sha256_file(evidence)
     record.update(delivery_metadata=metadata, episodes=episodes, outputs=outputs, external_inputs=inputs)
@@ -211,7 +210,9 @@ def _attribute(findings: Sequence[Any], group: Sequence[Prepared], report: Repor
         severity = (
             "error"
             if finding.effect in ("input_rejected", "publication_blocked")
-            else finding.severity if finding.severity in ("info", "warning") else "warning"
+            else finding.severity
+            if finding.severity in ("info", "warning")
+            else "warning"
         )
         index = getattr(finding, "episode_index", None)
         target = group[index].report if isinstance(index, int) and 0 <= index < len(group) else report

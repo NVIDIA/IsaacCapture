@@ -86,13 +86,20 @@ def load(path: Path) -> tuple[dict[str, Labels], str | None]:
     return out, None
 
 
-def load_for(delivery: Any, report: Any) -> dict[str, Labels] | None:
-    """The labels the delivery names, relative paths resolved against the delivery file; findings on failure."""
+def label_path(delivery: Any) -> Path | None:
+    """The label file the delivery names, resolved against the delivery file; None when there is none (absent, or
+    declared ``unavailable``)."""
     if not delivery.hand_evidence or delivery.hand_evidence == "unavailable":
         return None
     path = Path(delivery.hand_evidence)
-    if not path.is_absolute() and delivery.base is not None:
-        path = delivery.base / path
+    return path if path.is_absolute() or delivery.base is None else delivery.base / path
+
+
+def load_for(delivery: Any, report: Any) -> dict[str, Labels] | None:
+    """The labels the delivery names, relative paths resolved against the delivery file; findings on failure."""
+    path = label_path(delivery)
+    if path is None:
+        return None
     labels, problem = load(path)
     if problem:
         report.add("evidence.hand_labels", problem)

@@ -249,11 +249,31 @@ class _Tracking:
         self.legacy = delivery.convention == LEGACY_CONVENTION
 
 
+def _is_rigid(mats: np.ndarray) -> np.ndarray:
+    """Per matrix: finite, orthonormal right-handed rotation block and a ``[0, 0, 0, 1]`` last row."""
+    finite = np.isfinite(mats).all(axis=(-2, -1))
+    clean = np.where(finite[..., None, None], mats, 0.0)
+    rot = clean[..., :3, :3]
+    ortho = np.abs(rot @ np.swapaxes(rot, -1, -2) - np.eye(3)).max(axis=(-2, -1)) < 1e-3
+    right = np.abs(np.linalg.det(rot) - 1.0) < 1e-3
+    last = np.abs(clean[..., 3, :] - [0.0, 0.0, 0.0, 1.0]).max(axis=-1) < 1e-6
+    return finite & ortho & right & last
+
+
 def _legacy_valid(poses: np.ndarray) -> np.ndarray:
-    """Per-joint ``(rows, 25)``: a finite pose whose rotation block is a rotation. Known failures only."""
+    """Per-joint ``(rows, 25)`` validity from the native matrices, as known failure only.
+
+    The recorder wrote an all-zero matrix for a sensor that was not tracking: that is the known failure. A proper
+    rigid pose is not known to have failed (its quality is unknown, not proven). Any other matrix is malformed and
+    blocks rather than being taken for either."""
     mats = np.asarray(poses, dtype=np.float64).reshape(len(poses), -1, 4, 4)
-    det = np.linalg.det(np.where(np.isfinite(mats), mats, 0.0)[..., :3, :3])
-    return np.isfinite(mats).all(axis=(2, 3)) & (det > 0.5)
+    zero = ~mats.any(axis=(-2, -1))
+    rigid = _is_rigid(mats)
+    if (~(zero | rigid)).any():
+        raise MissingEvidence(
+            "glove_pose", "a native matrix is neither a rigid pose nor the all-zero not-tracking marker"
+        )
+    return rigid
 
 
 def _to_world_axes(matrix: np.ndarray) -> np.ndarray:
@@ -271,10 +291,10 @@ def _pose(arrays: np.ndarray, plan_b: tuple[np.ndarray, np.ndarray, np.ndarray],
     for matrix in (a, b):
         if np.array_equal(matrix, np.eye(4)):
             raise MissingEvidence(name, "untracked (identity placeholder)")
-        if not np.isfinite(matrix).all() or np.linalg.det(matrix[:3, :3]) <= 0.5:
-            raise MissingEvidence(
-                name, "unusable: the native matrix is not a rotation (a sensor that was not tracking)"
-            )
+        if not matrix.any():
+            raise MissingEvidence(name, "unusable: the all-zero not-tracking marker")
+        if not _is_rigid(matrix):
+            raise MissingEvidence(name, "unusable: the native matrix is not a rigid pose")
     return a if i0 == i1 else _interp(a, b, w)
 
 

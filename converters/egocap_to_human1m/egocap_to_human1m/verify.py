@@ -165,6 +165,55 @@ def _scan_data(
     return ([counts.get(i, 0) for i in range(max(counts) + 1)] if counts else []), assigned
 
 
+def _verify_availability(
+    shard: Path, info: dict[str, Any], table: Any, lengths: list[int], delivery: meta.Delivery | None, report: Report
+) -> None:
+    """The persisted availability (extension marker and per-episode ``unavailable_fields``) against the null
+    pattern of the four omittable columns in the data table, independently of the writer."""
+    import pyarrow.parquet as pq
+
+    marker = info.get(meta.EXTENSION_KEY)
+    has_column = meta.UNAVAILABLE_COLUMN in table.column_names
+    if (marker is not None) != has_column:
+        report.add("verify.availability", "the availability marker and the episode column disagree", shard=shard.name)
+    if marker is not None and marker != {meta.UNAVAILABLE_COLUMN: meta.EXTENSION_VERSION}:
+        report.add("verify.availability", f"unsupported availability marker {marker!r}", shard=shard.name)
+    declared = (
+        [set(v or []) for v in table.column(meta.UNAVAILABLE_COLUMN).to_pylist()]
+        if has_column
+        else [set() for _ in lengths]
+    )
+    if any(not d <= meta.OMITTABLE_FIELDS for d in declared):
+        report.add("verify.availability", "an episode declares a field that cannot be unavailable", shard=shard.name)
+        return
+    if delivery is not None and any(d != set(meta.unavailable_fields(delivery)) for d in declared):
+        report.add("verify.availability", "the declared fields differ from the delivery file", shard=shard.name)
+    nulls = [dict.fromkeys(meta.OMITTABLE_FIELDS, 0) for _ in lengths]
+    try:
+        for file in sorted((shard / "data").glob("chunk-*/file-*.parquet")):
+            parquet = pq.ParquetFile(file)
+            names = [n for n in meta.OMITTABLE_FIELDS if n in parquet.schema_arrow.names]
+            for batch in parquet.iter_batches(batch_size=BATCH, columns=["episode_index", *names]):
+                owners = np.asarray(batch.column("episode_index").to_pylist(), dtype=np.int64)
+                for name in names:
+                    isnull = np.asarray(batch.column(name).is_null().to_pylist(), dtype=bool)
+                    for e in np.unique(owners[isnull]):
+                        nulls[int(e)][name] += int((isnull & (owners == e)).sum())
+    except (ValueError, OSError, KeyError) as error:
+        report.add("verify.parquet", f"the data table cannot be read: {error}", shard=shard.name)
+        return
+    for e, length in enumerate(lengths):
+        for name in sorted(meta.OMITTABLE_FIELDS):
+            want = length if name in declared[e] else 0
+            if nulls[e][name] != want:
+                report.add(
+                    "verify.availability",
+                    f"episode {e}: {name} has {nulls[e][name]} nulls, expected {want}",
+                    shard=shard.name,
+                    episode=e,
+                )
+
+
 def rows_fields() -> list[str]:
     names = ["observation.state.camera_position", "observation.state.camera_rotation"]
     for side in meta.SIDES:
@@ -201,6 +250,7 @@ def verify_shard(shard: Path, group: Sequence[Prepared] | None, delivery: meta.D
     if scanned is None:
         return
     counts, assigned = scanned
+    _verify_availability(shard, info, table, lengths, delivery, report)
     if counts != lengths:
         report.add(
             "verify.rows", f"data rows per episode {counts} differ from episode lengths {lengths}", shard=shard.name

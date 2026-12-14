@@ -31,6 +31,10 @@ R_HEADSET_TO_WORLD = np.array([[0.0, 0.0, -1.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.
 #: (all-zero) matrix as a known failure and everything else as unknown quality, never as proof of tracking.
 LEGACY_VALIDITY = "legacy_zero_matrix"
 UNAVAILABLE = "unavailable"
+#: The persisted availability extension, as the converter's independent verification reads it.
+EXTENSION_KEY = "isaac_capture_extensions"
+UNAVAILABLE_COLUMN = "unavailable_fields"
+EXTENSION_VERSION = 1
 REQUIRED_METADATA = (
     "rig_id",
     "collector_id",
@@ -261,6 +265,9 @@ def head_T_camera(delivery: Delivery, take: Take) -> tuple[np.ndarray | None, st
         why = f"explicit transforms must declare transforms.convention: one of {CONVENTIONS}"
         matrix = None
     return matrix, "delivery", why
+
+
+OMITTABLE_FIELDS = frozenset(f"{side}_hand_{kind}" for side in ("left", "right") for kind in ("mask", "confidence"))
 
 
 def unavailable_fields(delivery: Delivery) -> frozenset[str]:
