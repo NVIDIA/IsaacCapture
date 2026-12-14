@@ -80,6 +80,7 @@ class Shard:
         self._lock = threading.RLock()
         self._files: dict[Path, Any] = {}
         self._bounds: dict[Path, tuple[list[int], int]] = {}
+        self._media: dict[Path, Any] = {}  # packet timing per video file, filled by the optional video module
         self._tables: dict[str, Any] = {}
         self._episode_files = sorted((self.path / "meta" / "episodes").glob("chunk-*/file-*.parquet"))
         if not self._episode_files:
@@ -111,6 +112,7 @@ class Shard:
             self._files.clear()
             self._tables.clear()
             self._bounds.clear()
+            self._media.clear()
             self._subtasks = None
 
     # -- open ------------------------------------------------------------------------------------------------
