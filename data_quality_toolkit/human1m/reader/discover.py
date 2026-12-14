@@ -62,3 +62,25 @@ def discover_shards(delivery_path: str | Path, version: str | None = None) -> It
             if not root.is_dir():
                 raise ReaderError(f"the delivery has no version {version!r}", path=delivery_path)
     return _search(root, MAX_DEPTH)
+
+
+def discover_episodes(delivery_path: str | Path, version: str | None = None) -> list:
+    """Every episode reference of a delivery, from metadata only.
+
+    Raises ``AmbiguousIdentityError`` when two shards of the delivery hold the same ``episode_id``."""
+    from .errors import AmbiguousIdentityError
+    from .shard import open_shard
+
+    refs, seen = [], {}
+    for path in discover_shards(delivery_path, version):
+        with open_shard(path) as shard:
+            for ref in shard.episodes():
+                if ref.episode_id is not None:
+                    if ref.episode_id in seen:
+                        raise AmbiguousIdentityError(
+                            f"episode_id {ref.episode_id!r} appears in {seen[ref.episode_id]} and {path}",
+                            shard=path,
+                        )
+                    seen[ref.episode_id] = path
+                refs.append(ref)
+    return refs
