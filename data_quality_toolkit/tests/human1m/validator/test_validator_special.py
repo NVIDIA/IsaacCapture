@@ -67,7 +67,9 @@ def test_a_mapping_without_synced_at_or_uncertainty_leaves_those_rules_unknown(t
     episode = clean_episode(world, timing={MAIN: capture()})  # a bare segment: no synced_at, no uncertainty
     assert finish(world, episode) is not None
     assert only(world, "timing.mapping_age") == [] and only(world, "timing.mapping_uncertainty") == []
-    assert world.settle() == []
+    # without a stated uncertainty the reference-offset check cannot judge, and says so at capture and above
+    skipped = [(f.code, f.expected) for f in world.settle()]
+    assert skipped == ([] if level == "integrity" else [("validation.skipped", "timing.reference_offset")])
 
 
 @pytest.mark.parametrize("level", LEVELS)

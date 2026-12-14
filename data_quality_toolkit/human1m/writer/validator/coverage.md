@@ -175,6 +175,36 @@ Section: Observation.
   - `data_quality_toolkit/tests/human1m/validator/test_validator_rules_capture.py::test_tracking_freeze_tolerates_jitter_within_the_policy_tolerance[integrity]`
   - `data_quality_toolkit/tests/human1m/validator/test_validator_rules_capture.py::test_tracking_freeze_tolerates_jitter_within_the_policy_tolerance[capture]`
   - `data_quality_toolkit/tests/human1m/validator/test_validator_rules_capture.py::test_tracking_freeze_tolerates_jitter_within_the_policy_tolerance[audit]`
+  - `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_tracking_freeze_v2_static_pose_with_a_different_encoding_is_frozen[alternating_sign-integrity]`
+  - `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_tracking_freeze_v2_static_pose_with_a_different_encoding_is_frozen[alternating_sign-capture]`
+  - `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_tracking_freeze_v2_static_pose_with_a_different_encoding_is_frozen[alternating_sign-audit]`
+  - `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_tracking_freeze_v2_static_pose_with_a_different_encoding_is_frozen[changing_norm-integrity]`
+  - `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_tracking_freeze_v2_static_pose_with_a_different_encoding_is_frozen[changing_norm-capture]`
+  - `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_tracking_freeze_v2_static_pose_with_a_different_encoding_is_frozen[changing_norm-audit]`
+  - `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_tracking_freeze_v2_static_pose_with_a_different_encoding_is_frozen[sign_and_norm-integrity]`
+  - `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_tracking_freeze_v2_static_pose_with_a_different_encoding_is_frozen[sign_and_norm-capture]`
+  - `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_tracking_freeze_v2_static_pose_with_a_different_encoding_is_frozen[sign_and_norm-audit]`
+  - `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_tracking_freeze_v1_compares_components_so_an_alternating_sign_is_movement[integrity]`
+  - `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_tracking_freeze_v1_compares_components_so_an_alternating_sign_is_movement[capture]`
+  - `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_tracking_freeze_v1_compares_components_so_an_alternating_sign_is_movement[audit]`
+  - `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_tracking_freeze_v1_still_reports_a_constant_pose_and_names_version_1[integrity]`
+  - `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_tracking_freeze_v1_still_reports_a_constant_pose_and_names_version_1[capture]`
+  - `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_tracking_freeze_v1_still_reports_a_constant_pose_and_names_version_1[audit]`
+  - `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_tracking_freeze_v2_position_is_compared_in_metres_against_the_tolerance[inside_tolerance-integrity]`
+  - `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_tracking_freeze_v2_position_is_compared_in_metres_against_the_tolerance[inside_tolerance-capture]`
+  - `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_tracking_freeze_v2_position_is_compared_in_metres_against_the_tolerance[inside_tolerance-audit]`
+  - `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_tracking_freeze_v2_position_is_compared_in_metres_against_the_tolerance[outside_tolerance-integrity]`
+  - `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_tracking_freeze_v2_position_is_compared_in_metres_against_the_tolerance[outside_tolerance-capture]`
+  - `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_tracking_freeze_v2_position_is_compared_in_metres_against_the_tolerance[outside_tolerance-audit]`
+  - `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_tracking_freeze_v2_orientation_is_an_angle_against_freeze_angle_rad[inside_tolerance-integrity]`
+  - `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_tracking_freeze_v2_orientation_is_an_angle_against_freeze_angle_rad[inside_tolerance-capture]`
+  - `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_tracking_freeze_v2_orientation_is_an_angle_against_freeze_angle_rad[inside_tolerance-audit]`
+  - `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_tracking_freeze_v2_orientation_is_an_angle_against_freeze_angle_rad[outside_tolerance-integrity]`
+  - `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_tracking_freeze_v2_orientation_is_an_angle_against_freeze_angle_rad[outside_tolerance-capture]`
+  - `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_tracking_freeze_v2_orientation_is_an_angle_against_freeze_angle_rad[outside_tolerance-audit]`
+  - `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_tracking_freeze_startup_hold_is_reported_from_the_first_row[integrity]`
+  - `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_tracking_freeze_startup_hold_is_reported_from_the_first_row[capture]`
+  - `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_tracking_freeze_startup_hold_is_reported_from_the_first_row[audit]`
 
 ## Row 10: Stale measurement or wide interpolation
 
@@ -379,6 +409,7 @@ Section: Stored.
   - `data_quality_toolkit/tests/human1m/validator/test_validator_rules_audit.py::test_reopened_table_lacks_a_declared_column[integrity]`
   - `data_quality_toolkit/tests/human1m/validator/test_validator_rules_audit.py::test_reopened_table_lacks_a_declared_column[capture]`
   - `data_quality_toolkit/tests/human1m/validator/test_validator_rules_audit.py::test_reopened_table_lacks_a_declared_column[audit]`
+  - `data_quality_toolkit/tests/human1m/validator/test_validator_rules_structure.py::test_audit_schema_mismatch_returns_before_the_structure_checks`
 
 ## Row 20: Required source has no delivered data
 
@@ -483,6 +514,13 @@ Section: Stored.
 
 ## Other codes the tests assert
 
+### `audit.index_mismatch` (minimum level `audit`)
+
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_structure.py::test_audit_global_index_value_is_located[False]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_structure.py::test_audit_global_index_value_is_located[True]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_structure.py::test_audit_local_frame_index_is_located_in_its_episode`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_structure.py::test_audit_episode_owner_returning_to_an_earlier_episode`
+
 ### `audit.read_failed` (minimum level `audit`)
 
 - `data_quality_toolkit/tests/human1m/validator/test_validator_rules_audit.py::test_unreadable_staged_rows_fail_the_readback_with_the_path_and_episode[integrity]`
@@ -494,6 +532,89 @@ Section: Stored.
 - `data_quality_toolkit/tests/human1m/validator/test_validator_rules_audit.py::test_unreadable_episodes_table_fails_the_readback_with_the_path[integrity]`
 - `data_quality_toolkit/tests/human1m/validator/test_validator_rules_audit.py::test_unreadable_episodes_table_fails_the_readback_with_the_path[capture]`
 - `data_quality_toolkit/tests/human1m/validator/test_validator_rules_audit.py::test_unreadable_episodes_table_fails_the_readback_with_the_path[audit]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_structure.py::test_audit_unreadable_dictionary_names_its_file`
+
+### `audit.reference_mismatch` (minimum level `audit`)
+
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_structure.py::test_audit_owner_outside_the_episode_table_is_located[-3]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_structure.py::test_audit_owner_outside_the_episode_table_is_located[99]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_structure.py::test_audit_episode_bounds_are_located[dataset_from_index-1]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_structure.py::test_audit_episode_bounds_are_located[dataset_to_index--1]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_structure.py::test_audit_swapped_video_file_references_with_unchanged_counts`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_structure.py::test_audit_video_file_that_does_not_exist`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_structure.py::test_audit_video_interval_must_be_finite_and_increasing[nan_from]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_structure.py::test_audit_video_interval_must_be_finite_and_increasing[nan_to]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_structure.py::test_audit_video_interval_must_be_finite_and_increasing[empty]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_structure.py::test_audit_video_interval_must_be_finite_and_increasing[reversed]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_structure.py::test_audit_null_chunk_or_file_key_is_located[videos/observation.images.main/chunk_index]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_structure.py::test_audit_null_chunk_or_file_key_is_located[videos/observation.images.main/file_index]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_structure.py::test_audit_null_chunk_or_file_key_is_located[data/chunk_index]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_structure.py::test_audit_null_chunk_or_file_key_is_located[data/file_index]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_structure.py::test_audit_null_chunk_or_file_key_is_located[meta/episodes/chunk_index]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_structure.py::test_audit_null_chunk_or_file_key_is_located[meta/episodes/file_index]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_structure.py::test_audit_changed_annotation_tier_with_unchanged_counts`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_structure.py::test_audit_task_index_outside_the_dictionary`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_structure.py::test_audit_subtask_replaced_by_a_valid_unrelated_label`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_structure.py::test_audit_t1_episode_row_must_hold_the_sentinel`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_structure.py::test_audit_row_outside_every_occurrence_is_not_hidden_by_its_stored_index[None]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_structure.py::test_audit_row_outside_every_occurrence_is_not_hidden_by_its_stored_index[-2]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_structure.py::test_audit_row_outside_every_occurrence_is_not_hidden_by_its_stored_index[0]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_structure.py::test_audit_damaged_subtask_table_is_located[null_start]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_structure.py::test_audit_damaged_subtask_table_is_located[null_end]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_structure.py::test_audit_damaged_subtask_table_is_located[null_label]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_structure.py::test_audit_damaged_subtask_table_is_located[null_episode]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_structure.py::test_audit_damaged_subtask_table_is_located[nan_start]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_structure.py::test_audit_damaged_subtask_table_is_located[infinite_end]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_structure.py::test_audit_damaged_subtask_table_is_located[start_after_end]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_structure.py::test_audit_damaged_subtask_table_is_located[start_equals_end]`
+
+### `calibration.inconsistent` (minimum level `integrity`)
+
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_calibration_inconsistent_refuses_the_declaration[negative_fx-integrity]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_calibration_inconsistent_refuses_the_declaration[negative_fx-capture]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_calibration_inconsistent_refuses_the_declaration[negative_fx-audit]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_calibration_inconsistent_refuses_the_declaration[negative_fy-integrity]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_calibration_inconsistent_refuses_the_declaration[negative_fy-capture]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_calibration_inconsistent_refuses_the_declaration[negative_fy-audit]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_calibration_inconsistent_refuses_the_declaration[repeated_in_custom-integrity]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_calibration_inconsistent_refuses_the_declaration[repeated_in_custom-capture]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_calibration_inconsistent_refuses_the_declaration[repeated_in_custom-audit]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_calibration_inconsistent_refuses_the_declaration[repeated_name-integrity]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_calibration_inconsistent_refuses_the_declaration[repeated_name-capture]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_calibration_inconsistent_refuses_the_declaration[repeated_name-audit]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_calibration_inconsistent_refuses_the_declaration[zero_fx-integrity]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_calibration_inconsistent_refuses_the_declaration[zero_fx-capture]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_calibration_inconsistent_refuses_the_declaration[zero_fx-audit]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_calibration_inconsistent_refuses_the_declaration[zero_fy-integrity]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_calibration_inconsistent_refuses_the_declaration[zero_fy-capture]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_calibration_inconsistent_refuses_the_declaration[zero_fy-audit]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_calibration_inconsistent_names_the_view_that_is_wrong[integrity]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_calibration_inconsistent_names_the_view_that_is_wrong[capture]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_calibration_inconsistent_names_the_view_that_is_wrong[audit]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_calibration_inconsistent_refusal_writes_nothing[integrity]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_calibration_inconsistent_refusal_writes_nothing[capture]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_calibration_inconsistent_refusal_writes_nothing[audit]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_calibration_numpy_repeated_parameter_name_is_refused[integrity]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_calibration_numpy_repeated_parameter_name_is_refused[capture]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_calibration_numpy_repeated_parameter_name_is_refused[audit]`
+
+### `hand.geometry_missing` (minimum level `capture`)
+
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_hand_geometry_missing_warns_once_per_episode_and_side[integrity-left]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_hand_geometry_missing_warns_once_per_episode_and_side[integrity-right]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_hand_geometry_missing_warns_once_per_episode_and_side[capture-left]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_hand_geometry_missing_warns_once_per_episode_and_side[capture-right]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_hand_geometry_missing_warns_once_per_episode_and_side[audit-left]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_hand_geometry_missing_warns_once_per_episode_and_side[audit-right]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_hand_geometry_missing_reports_each_side_once[integrity]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_hand_geometry_missing_reports_each_side_once[capture]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_hand_geometry_missing_reports_each_side_once[audit]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_hand_geometry_missing_is_reported_again_in_the_next_episode[integrity]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_hand_geometry_missing_is_reported_again_in_the_next_episode[capture]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_hand_geometry_missing_is_reported_again_in_the_next_episode[audit]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_hand_geometry_missing_mask_false_with_zero_positions_still_warns[integrity]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_hand_geometry_missing_mask_false_with_zero_positions_still_warns[capture]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_hand_geometry_missing_mask_false_with_zero_positions_still_warns[audit]`
 
 ### `shard.publish` (minimum level `integrity`)
 
@@ -504,8 +625,71 @@ Section: Stored.
 - `data_quality_toolkit/tests/human1m/validator/test_validator_rules_integrity.py::test_shard_publish_metadata_write_failure[capture]`
 - `data_quality_toolkit/tests/human1m/validator/test_validator_rules_integrity.py::test_shard_publish_metadata_write_failure[audit]`
 
+### `subtask.no_observations` (minimum level `capture`)
+
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_subtask_no_observations_warns_for_an_interval_shorter_than_a_frame[integrity]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_subtask_no_observations_warns_for_an_interval_shorter_than_a_frame[capture]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_subtask_no_observations_warns_for_an_interval_shorter_than_a_frame[audit]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_subtask_no_observations_repeated_labels_are_judged_by_occurrence[integrity]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_subtask_no_observations_repeated_labels_are_judged_by_occurrence[capture]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_subtask_no_observations_repeated_labels_are_judged_by_occurrence[audit]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_subtask_no_observations_reports_at_most_five_per_episode[integrity]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_subtask_no_observations_reports_at_most_five_per_episode[capture]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_subtask_no_observations_reports_at_most_five_per_episode[audit]`
+
 ### `timing.invalid` (minimum level `integrity`)
 
 - `data_quality_toolkit/tests/human1m/validator/test_validator_special.py::test_malformed_timing_is_refused_at_every_level[integrity]`
 - `data_quality_toolkit/tests/human1m/validator/test_validator_special.py::test_malformed_timing_is_refused_at_every_level[capture]`
 - `data_quality_toolkit/tests/human1m/validator/test_validator_special.py::test_malformed_timing_is_refused_at_every_level[audit]`
+
+### `timing.observation_gap` (minimum level `capture`)
+
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_timing_observation_gap_warns_with_both_rows_and_the_interval[integrity-False]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_timing_observation_gap_warns_with_both_rows_and_the_interval[integrity-True]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_timing_observation_gap_warns_with_both_rows_and_the_interval[capture-False]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_timing_observation_gap_warns_with_both_rows_and_the_interval[capture-True]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_timing_observation_gap_warns_with_both_rows_and_the_interval[audit-False]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_timing_observation_gap_warns_with_both_rows_and_the_interval[audit-True]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_timing_observation_gap_just_above_the_threshold_warns[integrity]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_timing_observation_gap_just_above_the_threshold_warns[capture]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_timing_observation_gap_just_above_the_threshold_warns[audit]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_timing_observation_gap_threshold_is_a_policy_override[integrity]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_timing_observation_gap_threshold_is_a_policy_override[capture]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_timing_observation_gap_threshold_is_a_policy_override[audit]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_timing_observation_gap_reports_at_most_five_per_episode[integrity-False]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_timing_observation_gap_reports_at_most_five_per_episode[integrity-True]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_timing_observation_gap_reports_at_most_five_per_episode[capture-False]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_timing_observation_gap_reports_at_most_five_per_episode[capture-True]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_timing_observation_gap_reports_at_most_five_per_episode[audit-False]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_timing_observation_gap_reports_at_most_five_per_episode[audit-True]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_timing_observation_gap_budget_is_per_episode[integrity]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_timing_observation_gap_budget_is_per_episode[capture]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_consistency.py::test_timing_observation_gap_budget_is_per_episode[audit]`
+
+### `timing.reference_offset` (minimum level `capture`)
+
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_reference_offset_single_shifted_camera_warns_with_worst_row_and_fraction[integrity]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_reference_offset_single_shifted_camera_warns_with_worst_row_and_fraction[capture]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_reference_offset_single_shifted_camera_warns_with_worst_row_and_fraction[audit]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_reference_offset_every_camera_shifted_equally_still_warns_though_they_agree[integrity]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_reference_offset_every_camera_shifted_equally_still_warns_though_they_agree[capture]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_reference_offset_every_camera_shifted_equally_still_warns_though_they_agree[audit]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_reference_offset_nonzero_mp4_origin[integrity]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_reference_offset_nonzero_mp4_origin[capture]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_reference_offset_nonzero_mp4_origin[audit]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_reference_offset_drift_warns_at_the_end_and_small_drift_does_not[integrity]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_reference_offset_drift_warns_at_the_end_and_small_drift_does_not[capture]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_reference_offset_drift_warns_at_the_end_and_small_drift_does_not[audit]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_reference_offset_middle_third_shift_warns_with_count_and_fraction[integrity]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_reference_offset_middle_third_shift_warns_with_count_and_fraction[capture]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_reference_offset_middle_third_shift_warns_with_count_and_fraction[audit]`
+
+### `validation.skipped` (minimum level `integrity`)
+
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_reference_offset_unknown_uncertainty_is_reported_as_skipped[integrity]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_reference_offset_unknown_uncertainty_is_reported_as_skipped[capture]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_reference_offset_unknown_uncertainty_is_reported_as_skipped[audit]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_reference_offset_image_count_unlike_row_count_is_reported_as_skipped[integrity]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_reference_offset_image_count_unlike_row_count_is_reported_as_skipped[capture]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_freeze_reference.py::test_reference_offset_image_count_unlike_row_count_is_reported_as_skipped[audit]`

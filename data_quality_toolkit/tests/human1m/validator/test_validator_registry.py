@@ -45,7 +45,13 @@ def emitted_codes() -> tuple[dict[str, set[str]], set[str]]:
         if path.name in ("rules.py", "__main__.py"):
             continue
         for node in ast.walk(ast.parse(path.read_text())):
-            if isinstance(node, ast.Tuple) and node.elts and _is_code(node.elts[0]):  # ("code", problem) pairs
+            is_check_input = (  # ("check ID", "confidence") names a skipped check, not a finding
+                isinstance(node, ast.Tuple)
+                and len(node.elts) == 2
+                and isinstance(node.elts[1], ast.Constant)
+                and node.elts[1].value in ("confidence", "mask")
+            )
+            if isinstance(node, ast.Tuple) and node.elts and _is_code(node.elts[0]) and not is_check_input:
                 found.setdefault(node.elts[0].value, set()).add(path.name)
             if not isinstance(node, ast.Call) or _callee(node) not in EMITTERS:
                 continue
@@ -241,6 +247,15 @@ def test_every_other_writer_rule_is_integrity_except_the_readback_failure():
     others = {c: r.level for c, r in RULES.items() if c not in PLAN_LEVELS}
     read_failed_level = others.pop("audit.read_failed")
     assert read_failed_level == "audit"
+    later = {  # rules added after the plan, each with its minimum level
+        "hand.geometry_missing": "capture",
+        "timing.observation_gap": "capture",
+        "timing.reference_offset": "capture",
+        "subtask.no_observations": "capture",
+        "audit.index_mismatch": "audit",
+        "audit.reference_mismatch": "audit",
+    }
+    assert {c: others.pop(c) for c in later} == later
     assert others and set(others.values()) == {"integrity"}
 
 

@@ -474,7 +474,8 @@ class _Layout:
                 self._block(
                     "audit.index_mismatch", int(owners[at]),
                     f"row {self.row + at} returns to episode {int(owners[at])} after a later one",
-                    path=self.data, field="episode_index", observed=int(owners[at]), expected=self.previous,
+                    path=self.data, field="episode_index", observed=int(owners[at]),
+                    expected=int(owners[at - 1]) if at else self.previous,
                     unit="index",
                 )  # fmt: skip
             self.previous = int(owners[-1])
