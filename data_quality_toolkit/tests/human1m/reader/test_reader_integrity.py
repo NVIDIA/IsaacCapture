@@ -203,17 +203,21 @@ def test_a_vector_stored_as_a_scalar_is_an_error(tmp_path):
         assert_located(caught.value, path, episode=0, field=rs.HAND_L)
 
 
-def test_a_scalar_stored_as_a_longer_list_is_an_error(tmp_path):
+@pytest.mark.parametrize("width", [1, 2])
+@pytest.mark.parametrize("ordinary", [False, True])
+def test_a_scalar_stored_as_a_list_is_an_error(tmp_path, width, ordinary):
+    kind = pa.list_(pa.float32()) if ordinary else pa.list_(pa.float32(), width)
+
     def edit(table):
-        return rs.replace_column(
-            table, rs.RIGHT_CONF, pa.array([[0.5, 0.5]] * table.num_rows, pa.list_(pa.float32(), 2))
-        )
+        return rs.replace_column(table, rs.RIGHT_CONF, pa.array([[0.5] * width] * table.num_rows, kind))
 
     path = two_episodes(tmp_path, edit=edit)
     with reader.open_shard(path) as shard, shard.open_episode(first_ref(shard)) as episode:
-        with pytest.raises(reader.ShardFormatError, match="2 values per row, expected 1") as caught:
+        with pytest.raises(reader.ShardFormatError, match="declares a scalar") as caught:
             episode.read(observations=[rs.RIGHT_CONF])
         assert_located(caught.value, path, episode=0, field=rs.RIGHT_CONF)
+        with pytest.raises(reader.ShardFormatError, match="declares a scalar"):
+            list(episode.scan(batch_size=2, observations=[rs.RIGHT_CONF]))
 
 
 # -- (B3) unavailable fields that store values --------------------------------------------------------------
