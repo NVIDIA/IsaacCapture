@@ -203,8 +203,30 @@ def test_measured_gravity_levels_a_tilted_start_and_the_base_offset_is_added(tmp
     assert abs(raw.wrist["left"][0][2, 3] - raw.wrist["right"][0][2, 3]) == pytest.approx(math.sin(roll), abs=1e-9)
 
 
+def test_saved_wrist_correction_finishes_the_wrist_frame(tmp_path):
+    """The file's ``corr_<side>_deg`` turns the offset controller frame into the recorder's wrist frame."""
+    targets, _ = targets_for(tmp_path, controller=pose((0, 0, 0)), corr=(0, -90, 0))
+    expected = euler_xyz_pose((0, -90, 0))[:3, :3]
+    for side in SIDES:
+        assert targets.wrist[side][0][:3, :3] == pytest.approx(expected, abs=1e-12)
+    assert expected != pytest.approx(np.eye(3))
+
+
+def test_a_file_without_a_stated_correction_is_read_with_the_recorders_standard_one(tmp_path):
+    """Older calibration files carry no ``corr_*_deg``; they were made with the recorder's (0, -90, 0)."""
+    import json
+
+    ep = write_world(tmp_path, n=2)
+    path = tmp_path / "wrist_calibration_offsets.json"
+    record = json.loads(path.read_text())
+    record.pop("corr_left_deg"), record.pop("corr_right_deg")
+    path.write_text(json.dumps(record))
+    take = read_take(ep)
+    assert take.wrist_correction_deg["left"].tolist() == [0.0, -90.0, 0.0]
+
+
 def test_wrist_offset_translation_is_undone_in_the_controller_frame(tmp_path):
-    """The target is controller @ inverse(offset), with no further flange rotation."""
+    """The target is controller @ inverse(offset) @ correction; a zero correction adds no rotation."""
     targets, _ = targets_for(tmp_path, controller=pose((0, 0, -1)), translation=(0.1, 0, 0))
     wrist = targets.wrist["left"][0]
     assert wrist[:3, 3] == pytest.approx([0.9, 0.0, 0.0], abs=1e-12)
