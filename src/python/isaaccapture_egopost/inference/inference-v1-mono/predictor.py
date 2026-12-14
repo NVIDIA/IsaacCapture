@@ -63,6 +63,10 @@ log = logging.getLogger(__name__)
 _VALID_TARGETS = ("egohand.EgoHand",)
 _ALLOWED_NESTED_TARGET_PREFIXES = ("egohand.", "isaaccapture_egopost.egohand.")
 
+# Dynamo can reset process-wide defaults between traces. Fix the reduction
+# order on every compiled graph, including concurrent cold starts.
+DETERMINISTIC_INDUCTOR_OPTIONS = {"dynamic_scale_rblock": False, "deterministic": True}
+
 
 def _validate_nested_targets(node: Any, path: str = "cfg") -> None:
     """Ensure every Hydra ``_target_`` inside ``cfg`` stays within the EgoHand package."""
@@ -110,6 +114,7 @@ def load_egohand_model(
     device: str | torch.device = "cpu",
     *,
     ignore_unexpected_keys: bool = False,
+    load_backbone: bool = True,
 ) -> tuple[Any, str]:
     """Load an EgoHand eval model from a ``.ckpt`` file, export folder, or ``CheckpointSource``.
 
@@ -122,6 +127,11 @@ def load_egohand_model(
         else read_checkpoint(checkpoint_path)
     )
     cfg, target = _validated_cfg(source, soma_hand_data_folder)
+    if not load_backbone:
+        # P3 consumes P2's head outputs. Hydra skips a null target; P2 still
+        # builds and validates the full model before the queue can start.
+        cfg.backbone = None
+        cfg.freeze_backbone = False
     backbone_cfg = cfg.get("backbone", None)
     meta_backbone = backbone_cfg is not None and str(
         backbone_cfg.get("_target_", "")
@@ -137,7 +147,9 @@ def load_egohand_model(
         model.backbone.encoder.to_empty(device=device)
     model = model.to(device)
 
-    state_dict = source.load_state_dict()
+    state_dict = (
+        source.load_state_dict() if load_backbone else source.load_without_backbone()
+    )
     if meta_backbone:
         # to_empty() leaves memory uninitialized: every encoder tensor must come
         # from the checkpoint, independently of the allowlist below.
@@ -305,7 +317,6 @@ class EgoHandPredictor:
         device: str = "cuda",
         dtype: torch.dtype = torch.float32,
         smooth: bool = False,
-        dino_compile: bool = False,
         **from_checkpoint_kwargs,
     ) -> "PendingEgoHandPredictor":
         """Start ``from_checkpoint`` on a worker thread and return immediately.
@@ -316,8 +327,7 @@ class EgoHandPredictor:
         typically video decoding and 2D detection. The worker first checks the
         checkpoint's key set (``wait_until_validated``).
 
-        Takes the arguments of ``from_checkpoint`` (every keyword not listed
-        here is passed on unchanged) plus ``dino_compile``.
+        Extra keywords are passed to ``from_checkpoint`` unchanged.
         """
         source = read_checkpoint(egohand_ckpt_path)
         cfg, _ = _validated_cfg(source, soma_hand_data_folder)
@@ -344,7 +354,7 @@ class EgoHandPredictor:
             check_checkpoint_keys(source, cfg)
 
         def load():
-            predictor = cls.from_checkpoint(
+            return cls.from_checkpoint(
                 egohand_ckpt_path=source,
                 soma_hand_data_folder=soma_hand_data_folder,
                 batch_size=batch_size,
@@ -353,9 +363,6 @@ class EgoHandPredictor:
                 smooth=smooth,
                 **from_checkpoint_kwargs,
             )
-            if dino_compile:
-                predictor.enable_dino_compile()
-            return predictor
 
         return PendingEgoHandPredictor(
             load,
@@ -368,27 +375,10 @@ class EgoHandPredictor:
             soma_batch_size=soma_batch_size,
         )
 
-    def enable_dino_compile(self) -> None:
-        """Compile full-batch DINO blocks for inference on this predictor."""
-        backbone = getattr(self.model, "backbone", None)
-        enable_compile = getattr(backbone, "enable_full_batch_compile", None)
-        if enable_compile is None:
-            raise RuntimeError(
-                "DINO compilation requires a DINOv3 backbone with compile support"
-            )
-        enable_compile(self.batch_size)
-
     def enable_backbone_compile(
         self, scope: str = "block", options: dict | None = None
     ) -> None:
-        """Compile the DINO backbone for full batches: per block or as one graph.
-
-        ``scope="block"`` with ``options=None`` is ``enable_dino_compile``.
-        ``options`` are Inductor options used instead of ``mode="default"``.
-        """
-        if scope == "block" and options is None:
-            self.enable_dino_compile()
-            return
+        """Compile full inference batches per transformer block or as one graph."""
         backbone = getattr(self.model, "backbone", None)
         enable_compile = getattr(backbone, "enable_full_batch_compile", None)
         if enable_compile is None:
@@ -396,6 +386,33 @@ class EgoHandPredictor:
                 "DINO compilation requires a DINOv3 backbone with compile support"
             )
         enable_compile(self.batch_size, scope=scope, options=options)
+
+    def _configure_backbone(self, scope: str, bf16_weights: bool) -> dict:
+        """Prepare weights before enabling lazy compilation on either load path."""
+        info = {"compile": scope, "bf16_weights": bf16_weights}
+        if scope == "off" and not bf16_weights:
+            return info
+        t = time.perf_counter()
+        if bf16_weights:
+            if self.dtype != torch.bfloat16:
+                raise ValueError(
+                    f"backbone_bf16_weights needs the bfloat16 inference dtype, got {self.dtype}"
+                )
+            cast = getattr(self.model.backbone, "cast_matmul_weights_bf16", None)
+            if cast is None:
+                raise RuntimeError(
+                    "backbone_bf16_weights requires a backbone with cast_matmul_weights_bf16()"
+                )
+            info["bf16_modules"] = cast()
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        info["weights_s"] = time.perf_counter() - t
+        if scope != "off":
+            options = dict(DETERMINISTIC_INDUCTOR_OPTIONS)
+            self.enable_backbone_compile(scope, options=options)
+            info["compile_options"] = options
+            info["full_batch_size"] = self.batch_size
+        return info
 
     @classmethod
     def from_checkpoint(
@@ -409,6 +426,10 @@ class EgoHandPredictor:
         use_perspective_cropping: bool = False,
         soma_batch_size: int = 0,
         mhr_presorted_sparse: bool = True,
+        *,
+        backbone_compile: str = "off",
+        backbone_bf16_weights: bool = False,
+        load_backbone: bool = True,
     ) -> "EgoHandPredictor":
         """Load a checkpoint and return a ready-to-use predictor.
 
@@ -432,12 +453,20 @@ class EgoHandPredictor:
                 sort can fault with the CCCL bundled in PyTorch builds for
                 CUDA 13.0 (``mhr_presort.py``). Same
                 results. Default on; ``False`` keeps the TorchScript forward.
+            backbone_compile: Full-batch compilation: ``off``, ``block`` or ``whole``.
+            backbone_bf16_weights: Cast backbone matrix weights once for BF16 inference.
+            load_backbone: Disable only for a SOMA worker consuming precomputed heads.
 
         Returns:
             Predictor owning the loaded checkpoint and inference configuration.
         """
+        if not load_backbone and (backbone_compile != "off" or backbone_bf16_weights):
+            raise ValueError("Backbone options require load_backbone=True")
         model, target = load_egohand_model(
-            egohand_ckpt_path, soma_hand_data_folder, device=device
+            egohand_ckpt_path,
+            soma_hand_data_folder,
+            device=device,
+            load_backbone=load_backbone,
         )
         log.warning("[EgoHand] Model: %s (dtype=%s)", target, dtype)
         predictor = cls(
@@ -458,6 +487,9 @@ class EgoHandPredictor:
                     "[EgoHand] MHR sparse layer coalesced at load: %d model(s)",
                     len(predictor.mhr_presort["patched"]),
                 )
+        predictor.backbone_setup = predictor._configure_backbone(
+            backbone_compile, backbone_bf16_weights
+        )
         return predictor
 
     @torch.no_grad()

@@ -1911,14 +1911,16 @@ def unpack_head_batch(data: bytes, records: list, device) -> HeadBatch:
 
 
 def claim_requests(
-    requests: list[ClipRequest], claim_dir: str | None
+    requests: list[ClipRequest], claim_dir: str | None, *, stop=None
 ) -> Iterator[ClipRequest]:
     """Yield the requests this worker claims (all of them without ``claim_dir``).
 
-    Several workers sharing ``claim_dir`` take the queue in order, each item
-    once: a claim is an exclusively created file ``<index>.claim``.
+    Claims mark ownership by queue index, not completion. Workers share a
+    directory for one run only; failed and aborted claims also persist.
     """
     for request in requests:
+        if stop is not None and stop.is_set():
+            raise _Stopped()
         if claim_dir:
             path = os.path.join(claim_dir, f"{request.index:05d}.claim")
             try:
@@ -1943,14 +1945,7 @@ _DTYPES = {
 
 
 def load_predictor(settings: dict):
-    """``EgoHandPredictor.from_checkpoint`` (+ backbone options) from driver settings.
-
-    ``settings["mhr_presorted_sparse"]`` (default True) is passed on:
-    ``from_checkpoint`` coalesces the MHR sparse matrix once
-    (``mhr_presort.py``); ``predictor.mhr_presort`` records what it patched.
-    The backbone options (``configure_backbone``) are applied here, so the load
-    time includes them; their setup facts are on ``predictor.backbone_setup``.
-    """
+    """Load time includes MHR presort and backbone setup, but not warmup."""
     from .predictor import EgoHandPredictor
 
     t = time.perf_counter()
@@ -1964,87 +1959,25 @@ def load_predictor(settings: dict):
         use_perspective_cropping=settings["use_perspective_cropping"],
         soma_batch_size=settings["soma_batch_size"],
         mhr_presorted_sparse=settings.get("mhr_presorted_sparse", True),
+        backbone_compile=settings.get("backbone_compile", "off"),
+        backbone_bf16_weights=settings.get("backbone_bf16_weights", False),
+        load_backbone=settings.get("load_backbone", True),
     )
-    predictor.backbone_setup = configure_backbone(predictor, settings)
     return predictor, (time.perf_counter() - t) * 1000.0
 
 
 # --------------------------------------------------------------------------- backbone options
 
-BACKBONE_COMPILE_SCOPES = ("off", "block", "whole")
-# Fix Inductor reduction configs so concurrent cold compiles pick identical
-# block sizes and reduction orders. Passed via torch.compile(options=...)
-# because PyTorch Dynamo resets the process-global deterministic flag after
-# each traced frame (convert_frame -> use_deterministic_algorithms).
-DETERMINISTIC_INDUCTOR_OPTIONS = {"dynamic_scale_rblock": False, "deterministic": True}
 
-
-def backbone_compile_scope(settings: dict) -> str:
-    """``backbone_compile`` if set, else ``"block"`` for the legacy ``dino_compile``."""
-    scope = settings.get("backbone_compile")
-    if scope in (None, ""):
-        scope = "block" if settings.get("dino_compile") else "off"
-    if scope not in BACKBONE_COMPILE_SCOPES:
-        raise ValueError(f"backbone_compile must be one of {BACKBONE_COMPILE_SCOPES}")
-    return scope
-
-
-def backbone_options_active(settings: dict) -> bool:
-    return backbone_compile_scope(settings) != "off" or bool(
-        settings.get("backbone_bf16_weights")
-    )
-
-
-def without_backbone_options(settings: dict) -> dict:
-    """Settings for a process that never runs the backbone (proc mode P3)."""
+def soma_worker_settings(settings: dict) -> dict:
+    """P3 never runs the backbone. Retain the full model only with --no-trim_models."""
     return {
         **settings,
-        "dino_compile": False,
+        "load_backbone": not settings.get("trim_models", True),
         "backbone_compile": "off",
         "backbone_bf16_weights": False,
+        "backbone_warmup": False,
     }
-
-
-def configure_backbone(predictor, settings: dict) -> dict:
-    """Apply the backbone options of ``settings`` to a loaded predictor.
-
-    Order: weights first (``backbone_bf16_weights`` stores the Linear / Conv2d
-    weights in bf16), then the compile settings (lazy: the compile itself
-    happens on the first full batch, see ``warm_backbone``).
-    All options off: nothing is touched.
-    """
-    scope = backbone_compile_scope(settings)
-    bf16 = bool(settings.get("backbone_bf16_weights"))
-    info: dict = {"compile": scope, "bf16_weights": bf16}
-    if scope == "off" and not bf16:
-        return info
-    if bf16 and getattr(predictor, "dtype", None) != torch.bfloat16:
-        # The weights only give the same values when the backbone runs under
-        # bf16 autocast; float32 (no autocast) fails on the dtype mismatch and
-        # float16 autocast would round the bf16 weights again.
-        raise ValueError(
-            "backbone_bf16_weights needs the bfloat16 inference dtype, got "
-            f"{getattr(predictor, 'dtype', None)}"
-        )
-    backbone = getattr(predictor.model, "backbone", None)
-    t = time.perf_counter()
-    if bf16:
-        cast = getattr(backbone, "cast_matmul_weights_bf16", None)
-        if cast is None:
-            raise RuntimeError(
-                "backbone_bf16_weights requires a backbone with cast_matmul_weights_bf16()"
-            )
-        info["bf16_modules"] = cast()
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
-    info["weights_s"] = time.perf_counter() - t
-    if scope != "off":
-        predictor.enable_backbone_compile(
-            scope, options=dict(DETERMINISTIC_INDUCTOR_OPTIONS)
-        )
-        info["compile_options"] = dict(DETERMINISTIC_INDUCTOR_OPTIONS)
-        info["full_batch_size"] = predictor.batch_size
-    return info
 
 
 def dynamo_counters() -> dict:
@@ -2219,6 +2152,8 @@ def _mp_get(q, stop, poll_s=0.2):
 
 
 def _mp_put(q, item, stop, poll_s=0.2):
+    if stop.is_set():
+        raise _Stopped()
     # Pickled here, not in the queue's feeder thread, so a pickling error
     # raises in the sender instead of silently dropping the message.
     data = pickle.dumps(item, protocol=pickle.HIGHEST_PROTOCOL)
@@ -2315,7 +2250,11 @@ def _p1_main(settings, requests, camera_mode, q12, taken, ctrl, stop):
         )
         to_shm = partial(_write_shared_crops, settings["shm_dir"])
         claimed = 0
-        for request in claim_requests(requests, settings.get("claim_dir")):
+        for request in claim_requests(requests, settings.get("claim_dir"), stop=stop):
+            # A stop can race the exclusive create. Leave that claim for the
+            # parent's PID-based abort report without decoding the video.
+            if stop.is_set():
+                raise _Stopped()
             claimed += 1
             clip = prepare.run(request, crops_out=to_shm)
             _mp_put(q12, clip.without_pixels(), stop)
@@ -2435,10 +2374,7 @@ def _p3_main(settings, q23, slots, ctrl, stop):
     _proc_setup(settings)
     try:
         make = _factory(settings, "predictor")
-        # P3 drops the backbone: do not prepare or compile it here.
-        predictor, load_ms = (make or load_predictor)(
-            without_backbone_options(settings)
-        )
+        predictor, load_ms = (make or load_predictor)(soma_worker_settings(settings))
         if settings.get("trim_models", True):
             trim_for_stage(predictor, "soma")
         camera_mode = getattr(predictor.model, "camera_mode", "weak_perspective")

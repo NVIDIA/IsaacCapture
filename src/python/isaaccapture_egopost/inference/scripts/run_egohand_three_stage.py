@@ -43,7 +43,7 @@ from inference.hand_detector_2d.configs import validate_detector_config
 from inference.media.runtime_profile import get_runtime_profile
 from inference.perf.collector import write_json_atomic
 from inference.pipeline import pipeline_three_stage as ts
-from inference.pipeline.cli import QUEUE_SCOPE
+from inference.pipeline.cli import QUEUE_SCOPE, add_backbone_compile_arg
 from inference.scripts import run_egohand_inference_pipeline as cli
 
 #: Exit status when the queue ran to the end but some items failed.
@@ -67,12 +67,14 @@ def parse_driver_args(argv):
         "--mode",
         choices=("thr", "proc", "serial"),
         default="thr",
-        help="Execution mode: thr (threads), proc (3 spawned processes), or serial.",
+        help="Use thr (default) to share one model across threads, proc for "
+        "separate stage processes with extra data transfers, or serial for debugging.",
     )
     ap.add_argument(
         "--claim_dir",
         default=None,
-        help="Shared directory for multi-worker exclusive item claiming.",
+        help="Share a fresh directory among workers running the same ordered "
+        "queue. Claims persist even on failure; use a new directory for retries.",
     )
     ap.add_argument(
         "--soma_videos",
@@ -126,14 +128,7 @@ def parse_driver_args(argv):
         default="/dev/shm",
         help="Directory root for proc-mode crop transfer files.",
     )
-    ap.add_argument(
-        "--backbone_compile",
-        choices=ts.BACKBONE_COMPILE_SCOPES if profile.compilation else ("off",),
-        default=None,
-        help="Compile the DINOv3 backbone with deterministic Inductor options."
-        if profile.compilation
-        else "This runtime profile does not support compilation.",
-    )
+    add_backbone_compile_arg(ap, profile)
     ap.add_argument(
         "--backbone_bf16_weights",
         action="store_true",
@@ -312,18 +307,6 @@ def exit_status(run_status: str, records: list) -> int:
     return 0
 
 
-def resolve_backbone_compile(opt, args) -> str:
-    """--backbone_compile, or block for the pipeline's --dino_compile."""
-    if args.dino_compile and opt.backbone_compile not in (None, "block"):
-        cli.reject_input(
-            f"--dino_compile (= --backbone_compile block) conflicts with "
-            f"--backbone_compile {opt.backbone_compile}"
-        )
-    if opt.backbone_compile is not None:
-        return opt.backbone_compile
-    return "block" if args.dino_compile else "off"
-
-
 def check_bf16_weights_dtype(opt, args) -> None:
     """--backbone_bf16_weights gives the same values only under bf16 autocast."""
     if opt.backbone_bf16_weights and args.dtype != "bfloat16":
@@ -331,17 +314,6 @@ def check_bf16_weights_dtype(opt, args) -> None:
             "--backbone_bf16_weights needs --dtype bfloat16 (got --dtype "
             f"{args.dtype}): the weights only keep their values when the "
             "backbone runs under bf16 autocast"
-        )
-
-
-def check_backbone_compile_supported(scope: str) -> None:
-    """Reject a compiled backbone where the runtime profile has no torch.compile
-    (the release profile; ``--dino_compile`` is rejected there the same way)."""
-    profile = get_runtime_profile()
-    if scope != "off" and not profile.compilation:
-        cli.reject_input(
-            f"--backbone_compile {scope} is unsupported in the {profile.name} "
-            "runtime profile"
         )
 
 
@@ -368,7 +340,7 @@ def code_version() -> dict:
 
 
 # Environment variable -> (value, torch._inductor.config attribute, attribute
-# value) for a compiled backbone; why: pipeline_three_stage.DETERMINISTIC_INDUCTOR_OPTIONS.
+# value) for a compiled backbone; see predictor.DETERMINISTIC_INDUCTOR_OPTIONS.
 COMPILE_ENV = {
     "TORCHINDUCTOR_DYNAMIC_SCALE_RBLOCK": ("0", "dynamic_scale_rblock", False),
     "TORCHINDUCTOR_DETERMINISTIC": ("1", "deterministic", True),
@@ -428,7 +400,7 @@ def setup_compile_env(opt, scope: str) -> dict:
     COMPILE_ENV (also applied to an already imported Inductor config) and a
     TORCHINDUCTOR_CACHE_DIR per code version. Dynamo resets the global
     ``deterministic`` after each traced frame; the backbone compiles get it from
-    their options (pipeline_three_stage.DETERMINISTIC_INDUCTOR_OPTIONS).
+    their options (predictor.DETERMINISTIC_INDUCTOR_OPTIONS).
     """
     config = sys.modules.get("torch._inductor.config")
     config_was_imported = config is not None
@@ -495,8 +467,7 @@ def main():
     opt, pipeline_cli = parse_driver_args(sys.argv[1:])
     args = cli.parse_pipeline_args(pipeline_cli, epilog=__doc__, require_io=False)
     check_supported(args)
-    compile_scope = resolve_backbone_compile(opt, args)
-    check_backbone_compile_supported(compile_scope)
+    compile_scope = opt.backbone_compile
     check_bf16_weights_dtype(opt, args)
     if not args.bbox_detector_config:
         cli.reject_input("--bbox_detector_config is required.")
@@ -559,7 +530,6 @@ def main():
         "use_perspective_cropping": args.perspective_cropping,
         "soma_batch_size": args.soma_batch_size,
         "mhr_presorted_sparse": args.mhr_presorted_sparse,
-        "dino_compile": args.dino_compile,
         "backbone_compile": compile_scope,
         "backbone_bf16_weights": opt.backbone_bf16_weights,
         "backbone_warmup": opt.backbone_warmup,
@@ -585,7 +555,6 @@ def main():
             "batch_size": args.batch_size,
             "soma_batch_size": args.soma_batch_size,
             "dtype": args.dtype,
-            "dino_compile": args.dino_compile,
             "backbone_compile": compile_scope,
             "backbone_bf16_weights": opt.backbone_bf16_weights,
             "perspective_cropping": args.perspective_cropping,

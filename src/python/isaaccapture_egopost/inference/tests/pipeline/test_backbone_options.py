@@ -22,7 +22,10 @@ pytest.importorskip("dinov3")
 
 from egohand.models.backbones.dinov3 import DinoV3Backbone  # noqa: E402
 from inference.pipeline import pipeline_three_stage as ts  # noqa: E402
-from inference.pipeline.predictor import EgoHandPredictor  # noqa: E402
+from inference.pipeline.predictor import (  # noqa: E402
+    DETERMINISTIC_INDUCTOR_OPTIONS,
+    EgoHandPredictor,
+)
 
 _TINY = dict(
     img_size=32,
@@ -169,26 +172,32 @@ def test_bf16_weights_give_the_autocast_result_bitwise(tiny):
 # ----------------------------------------------------------------- settings / configure
 
 
-def test_compile_scope_from_settings():
-    assert ts.backbone_compile_scope({}) == "off"
-    assert ts.backbone_compile_scope({"dino_compile": True}) == "block"
-    assert ts.backbone_compile_scope({"backbone_compile": "whole"}) == "whole"
-    assert (
-        ts.backbone_compile_scope({"dino_compile": True, "backbone_compile": "off"})
-        == "off"
-    )
-    with pytest.raises(ValueError):
-        ts.backbone_compile_scope({"backbone_compile": "graph"})
-    stripped = ts.without_backbone_options(
-        {
-            "dino_compile": True,
-            "backbone_compile": "whole",
-            "backbone_bf16_weights": True,
-            "batch_size": 32,
-        }
-    )
-    assert not ts.backbone_options_active(stripped)
-    assert stripped["batch_size"] == 32
+@pytest.mark.parametrize("trim", [True, False])
+def test_soma_worker_does_not_change_head_settings(monkeypatch, trim):
+    settings = {
+        "egohand_ckpt": "model.ckpt",
+        "soma_hand_assets": "assets",
+        "batch_size": 32,
+        "device": "cpu",
+        "dtype": "bfloat16",
+        "smooth": True,
+        "soma_batch_size": 512,
+        "use_perspective_cropping": True,
+        "backbone_compile": "whole",
+        "backbone_bf16_weights": True,
+        "backbone_warmup": True,
+        "trim_models": trim,
+    }
+    monkeypatch.setattr(EgoHandPredictor, "from_checkpoint", lambda **kw: kw)
+    soma_settings = ts.soma_worker_settings(settings)
+    soma, _ = ts.load_predictor(soma_settings)
+    head, _ = ts.load_predictor(settings)
+    assert not soma_settings["backbone_warmup"] and settings["backbone_warmup"]
+    assert soma["load_backbone"] is not trim
+    assert soma["backbone_compile"] == "off" and not soma["backbone_bf16_weights"]
+    assert head["load_backbone"] and head["backbone_bf16_weights"]
+    assert head["backbone_compile"] == "whole"
+    assert soma["soma_batch_size"] == head["soma_batch_size"] == 512
 
 
 class _RecordingBackbone:
@@ -213,7 +222,7 @@ def _fake_predictor(backbone, batch_size=32, dtype=torch.bfloat16):
 
 def test_configure_backbone_all_off_touches_nothing():
     backbone = _RecordingBackbone()
-    info = ts.configure_backbone(_fake_predictor(backbone), {})
+    info = _fake_predictor(backbone)._configure_backbone("off", False)
     assert backbone.calls == []
     assert info == {"compile": "off", "bf16_weights": False}
 
@@ -222,27 +231,29 @@ _DET = {"dynamic_scale_rblock": False, "deterministic": True}
 
 
 @pytest.mark.parametrize(
-    "settings, calls",
+    "scope, bf16, calls",
     [
         (
-            {"dino_compile": True},
+            "block",
+            False,
             [("compile", 32, {"scope": "block", "options": _DET})],
         ),
         (
-            {"backbone_compile": "whole", "backbone_bf16_weights": True},
+            "whole",
+            True,
             [
                 ("bf16",),
                 ("compile", 32, {"scope": "whole", "options": _DET}),
             ],
         ),
-        ({"backbone_bf16_weights": True}, [("bf16",)]),
+        ("off", True, [("bf16",)]),
     ],
 )
-def test_configure_backbone_order(settings, calls):
+def test_configure_backbone_order(scope, bf16, calls):
     backbone = _RecordingBackbone()
-    info = ts.configure_backbone(_fake_predictor(backbone), settings)
+    info = _fake_predictor(backbone)._configure_backbone(scope, bf16)
     assert backbone.calls == calls
-    assert info["compile"] == ts.backbone_compile_scope(settings)
+    assert info["compile"] == scope
     if info["compile"] != "off":
         assert info["compile_options"] == _DET
 
@@ -251,9 +262,7 @@ def test_configure_backbone_order(settings, calls):
 def test_bf16_weights_need_the_bfloat16_dtype(dtype):
     backbone = _RecordingBackbone()
     with pytest.raises(ValueError, match="bfloat16"):
-        ts.configure_backbone(
-            _fake_predictor(backbone, dtype=dtype), {"backbone_bf16_weights": True}
-        )
+        _fake_predictor(backbone, dtype=dtype)._configure_backbone("off", True)
     assert backbone.calls == []
 
 
@@ -338,13 +347,11 @@ def _cli_args(monkeypatch, drv, *extra):
     return drv.cli.parse_args()
 
 
-def test_driver_flags_and_dino_compile_alias(monkeypatch, driver):
-    opt, rest = driver.parse_driver_args(["--queue", "q.json", "--", "--dino_compile"])
-    assert opt.backbone_compile is None
+def test_driver_backbone_flags(driver):
+    opt, _ = driver.parse_driver_args(["--queue", "q.json", "--"])
+    assert opt.backbone_compile == "off"
     assert opt.backbone_bf16_weights is False
     assert opt.backbone_warmup is True
-    args = _cli_args(monkeypatch, driver, *rest)
-    assert driver.resolve_backbone_compile(opt, args) == "block"
 
     opt, rest = driver.parse_driver_args(
         [
@@ -357,26 +364,9 @@ def test_driver_flags_and_dino_compile_alias(monkeypatch, driver):
             "--",
         ]
     )
-    args = _cli_args(monkeypatch, driver, *rest)
-    assert driver.resolve_backbone_compile(opt, args) == "whole"
+    assert rest == []
+    assert opt.backbone_compile == "whole"
     assert (opt.backbone_bf16_weights, opt.backbone_warmup) == (True, False)
-    args = _cli_args(monkeypatch, driver, "--dino_compile")
-    with pytest.raises(SystemExit):
-        driver.resolve_backbone_compile(opt, args)
-
-    opt, rest = driver.parse_driver_args(["--queue", "q.json", "--"])
-    args = _cli_args(monkeypatch, driver, *rest)
-    assert driver.resolve_backbone_compile(opt, args) == "off"
-
-
-def test_release_profile_rejects_a_compiled_backbone(monkeypatch, driver):
-    monkeypatch.setenv("EGOHAND_RUNTIME_PROFILE", "release")
-    driver.check_backbone_compile_supported("off")
-    for scope in ("block", "whole"):
-        with pytest.raises(SystemExit):
-            driver.check_backbone_compile_supported(scope)
-    monkeypatch.setenv("EGOHAND_RUNTIME_PROFILE", "full")
-    driver.check_backbone_compile_supported("whole")
 
 
 def test_code_version_follows_the_sources(monkeypatch, tmp_path, driver):
@@ -470,9 +460,9 @@ def test_compile_env_maps_to_inductor_config(driver):
     import torch._inductor.config as config
 
     known = config.get_config_copy()
-    assert set(ts.DETERMINISTIC_INDUCTOR_OPTIONS) <= set(known)
+    assert set(DETERMINISTIC_INDUCTOR_OPTIONS) <= set(known)
     for var, (value, attr, attr_value) in driver.COMPILE_ENV.items():
-        assert ts.DETERMINISTIC_INDUCTOR_OPTIONS[attr] == attr_value
+        assert DETERMINISTIC_INDUCTOR_OPTIONS[attr] == attr_value
         out = subprocess.run(
             [
                 sys.executable,
@@ -533,7 +523,7 @@ def test_compiled_backbone_kernels_are_deterministic(monkeypatch, scope):
     _fresh_dynamo()
     backbone = _build_tiny(monkeypatch).cuda()
     backbone.enable_full_batch_compile(
-        2, scope=scope, options=dict(ts.DETERMINISTIC_INDUCTOR_OPTIONS)
+        2, scope=scope, options=dict(DETERMINISTIC_INDUCTOR_OPTIONS)
     )
     x = _x(2).cuda()
     y = torch.randn(64, 256, device="cuda")

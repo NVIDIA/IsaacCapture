@@ -41,11 +41,58 @@ def _cli_args(monkeypatch, drv, *extra):
     return drv.cli.parse_args()
 
 
+def _parse_queue_args(driver, *argv):
+    opt, rest = driver.parse_driver_args(["--queue", "q.json", *argv])
+    args = driver.cli.parse_pipeline_args(rest, require_io=False)
+    driver.check_supported(args)
+    return opt, args
+
+
 def test_supported_arguments_pass(monkeypatch, driver):
     driver.check_supported(_cli_args(monkeypatch, driver))
-    # --dino_compile is --backbone_compile block (compiled and warmed up
-    # before the queue starts).
-    driver.check_supported(_cli_args(monkeypatch, driver, "--dino_compile"))
+
+
+@pytest.mark.parametrize(
+    ("profile", "extra", "expected"),
+    [
+        ("full", [], "off"),
+        ("full", ["--backbone_compile", "off"], "off"),
+        ("full", ["--backbone_compile", "block"], "block"),
+        ("full", ["--backbone_compile", "whole"], "whole"),
+        ("release", [], "off"),
+        ("release", ["--backbone_compile", "off"], "off"),
+    ],
+)
+def test_backbone_compile_is_a_driver_option(
+    monkeypatch, driver, profile, extra, expected
+):
+    monkeypatch.setenv("EGOHAND_RUNTIME_PROFILE", profile)
+    opt, args = _parse_queue_args(driver, *extra, "--", "--batch_size", "640")
+    assert opt.backbone_compile == expected
+    assert args.batch_size == 640
+
+
+@pytest.mark.parametrize(
+    ("profile", "argv"),
+    [
+        ("full", ["--backbone_compile", "--"]),
+        ("full", ["--backbone_compile", "graph", "--"]),
+        ("full", ["--dino_compile", "--"]),
+        ("full", ["--", "--dino_compile"]),
+        ("full", ["--", "--backbone_compile", "block"]),
+        ("release", ["--backbone_compile", "block", "--"]),
+        ("release", ["--backbone_compile", "whole", "--"]),
+    ],
+)
+def test_driver_rejects_invalid_compile_options(
+    monkeypatch, capsys, driver, profile, argv
+):
+    monkeypatch.setenv("EGOHAND_RUNTIME_PROFILE", profile)
+    with pytest.raises(SystemExit) as exc:
+        _parse_queue_args(driver, *argv)
+    assert exc.value.code == driver.cli.EXIT_INVALID_INPUT
+    option = argv[1] if argv[0] == "--" else argv[0]
+    assert option in capsys.readouterr().err
 
 
 def test_queue_arguments_and_per_item_calibration(tmp_path, driver):

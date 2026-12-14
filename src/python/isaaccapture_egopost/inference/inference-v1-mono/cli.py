@@ -7,6 +7,7 @@ import argparse
 import os
 
 from inference.media.runtime_profile import (
+    RuntimeProfile,
     configure_parser,
     get_runtime_profile,
     validate_args,
@@ -33,6 +34,25 @@ def _bundled_default(env_var: str, *, allow_dir: bool = False) -> str | None:
     return None
 
 
+def add_backbone_compile_arg(
+    parser: argparse.ArgumentParser, profile: RuntimeProfile
+) -> None:
+    """Register once: on the queue driver before ``--`` or the single-video CLI."""
+    parser.add_argument(
+        "--backbone_compile",
+        choices=("off", "block", "whole") if profile.compilation else ("off",),
+        default="off",
+        help=(
+            "Compile full inference batches with deterministic Inductor options: "
+            "off (default), block (each transformer block), or whole (one backbone "
+            "graph). Partial batches stay eager. Compilation can outweigh the "
+            "savings on short runs."
+        )
+        if profile.compilation
+        else argparse.SUPPRESS,
+    )
+
+
 def parse_args(argv=None, *, epilog: str | None = None, require_io: bool = True):
     p = argparse.ArgumentParser(
         description=(
@@ -43,6 +63,10 @@ def parse_args(argv=None, *, epilog: str | None = None, require_io: bool = True)
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=epilog,
     )
+    try:
+        profile = get_runtime_profile()
+    except ValueError as exc:
+        p.error(str(exc))
     p.add_argument(
         "--input",
         required=require_io,
@@ -123,20 +147,8 @@ def parse_args(argv=None, *, epilog: str | None = None, require_io: bool = True)
         help="Batch size for EgoHand (default: 32). RT-DETR takes its own "
         "via the batch_size: key in the rtdetr_config YAML mapping.",
     )
-    p.add_argument(
-        "--dino_compile",
-        action="store_true",
-        help="Compile each DINO block for eval/no-grad full batches of "
-        "--batch_size. Training, grad-enabled calls, and partial batches use "
-        "the eager path. Use for throughput-sensitive batch inference where "
-        "most batches are full-size (e.g. long videos); skip it for small "
-        "one-off runs, since torch.compile warm-up cost may exceed the "
-        "savings. Off by default, so it has no effect unless passed. Compiles "
-        'with mode="default": Inductor picks some reduction block sizes by '
-        "timing, so processes cold-compiling at the same time on one GPU can "
-        "give slightly different outputs (run_egohand_three_stage.py "
-        "--backbone_compile compiles deterministically).",
-    )
+    if require_io:
+        add_backbone_compile_arg(p, profile)
     p.add_argument(
         "--soma_batch_size",
         type=int,
@@ -277,10 +289,6 @@ def parse_args(argv=None, *, epilog: str | None = None, require_io: bool = True)
         help="Limit decoded-image memory by processing this many frames at a time. "
         "Disables video/image saving. Recommended for long videos (default: disabled).",
     )
-    try:
-        profile = get_runtime_profile()
-    except ValueError as exc:
-        p.error(str(exc))
     if not require_io and profile.rendering:
         videos.add_argument(
             "--save_videos",

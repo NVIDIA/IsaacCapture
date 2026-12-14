@@ -116,15 +116,25 @@ python inference/scripts/run_egohand_three_stage.py \
     --perspective_cropping --dtype bfloat16 --postprocessing_qc
 ```
 
-`thr` uses worker threads, `serial` runs the same stages in sequence, and
-`proc` starts separate processes and transfers crops through `--shm_root`
-(default `/dev/shm`). Each item writes to `<out_root>/<video_stem>/`.
+- Start with `--mode thr` (default). Threads share one model and pass head
+  tensors directly between CUDA streams. Use `serial` to debug without overlap.
+- `--mode proc` runs each stage in a separate process on the selected device.
+  It can help when Python work in different stages competes for the interpreter,
+  but adds startup and transfers: crops go through `--shm_root` (default
+  `/dev/shm`) and head outputs go through host memory. Benchmark your queue
+  before switching. CUDA MPS may help concurrent processes; the driver does
+  not start MPS. With the default `--trim_models`, the SOMA process skips
+  the backbone at load time.
+
+Each item writes to `<out_root>/<video_stem>/`.
 The summary lists item status and stage timings. Exit codes are `0` for
 success, `3` for a completed queue with failed items, `2` for invalid arguments
 or configuration, and `1` for an aborted run.
 
 | Option | Queue behavior |
 | --- | --- |
+| `--backbone_compile` | `off` (default), `block` or `whole`, as in the original pipeline. Put this and the other `--backbone_*` options **before** `--`. The release profile only supports `off`. |
+| `--backbone_bf16_weights`, `--backbone_warmup` | Optionally cast matrix weights once (requires `--dtype bfloat16`). Compiled backbones warm up before the queue starts unless `--no-backbone_warmup` is set. |
 | `--input`, `--output_dir`, `--intrinsics_json` | The queue supplies `video` and `out_root`. A per-item `intrinsics` overrides shared `--intrinsics_json`. Perspective crops and QC require calibration for each video. |
 | `--background_model_load` | Applies only to the original pipeline. Queue workers load and warm models once before taking requests. |
 | `--bbox_detector_config` | Use live RT-DETR or [saved boxes](../hand_detector_2d/README.md#use-your-own-detector-or-ground-truth-boxes). Set `BBOX_DIR` and select `inference/hand_detector_2d/configs/saved_bboxes.yaml` to skip detection. Different videos cannot share a stem under one saved-box root. |
@@ -140,9 +150,20 @@ or configuration, and `1` for an aborted run.
 Use distinct output directories per video. Choose a fresh `out_root` when
 switching to per-frame results or rerunning after frame exports or overlays.
 The queue rejects these conflicts to avoid mixing old frames with a shorter
-or sparser run. With `--claim_dir`, workers claim items from the same ordered
-queue. Let each worker generate its summary name or give it a unique, unused
-`--summary` path.
+or sparser run.
+
+### Sharing a queue between workers
+
+Omit `--claim_dir` for a single driver, even in `proc` mode. To split work
+across several driver instances, give them the same ordered queue and the
+same fresh `--claim_dir` for that run. Each worker needs a unique, unused
+`--summary` path, or let the driver generate one.
+
+A `.claim` file records a queue index **when claimed**, not when completed.
+Reusing the directory skips all previously claimed indices, including failed
+and aborted items. Use a new directory for every rerun, even with the same
+videos. To retry failures only, build a new queue from the worker summaries
+and check for missing items. Never clear claims while workers are running.
 
 ### Three-stage memory limits
 
@@ -216,7 +237,7 @@ source annotations easy to distinguish.
 | `--background_model_load` / `--no-background_model_load` | on | Load the EgoHand model on a worker thread while frames are decoded and 2D boxes detected; the first forward waits for it. Pass `--no-background_model_load` to load synchronously before detection |
 | `--egohand_ckpt_hf_path` | `egohand_s060000.ckpt` | Filename within `nvidia/EgoHand-v1` to fetch for `--egohand_ckpt`'s default. Only consulted when `--egohand_ckpt` is not given -- lets you pick a different HF-hosted checkpoint without a local copy or a code change |
 | `--batch_size` | `32` | Batch size for EgoHand inference. RT-DETR takes its own batch size via the `rtdetr_config.batch_size` key in the detector YAML |
-| `--dino_compile` | off | Compile each DINOv3 block (`torch.compile`, inductor, fullgraph) for eval/no-grad calls at the exact `--batch_size`; training, grad-enabled calls, and partial/tail batches keep the unmodified eager path automatically. Opt-in speedup for throughput-sensitive batch inference (e.g. long videos) where most batches are full-size -- skip it for small one-off runs, since `torch.compile` warm-up cost can exceed the savings. Compiled output can differ from eager by up to ~1e-2 on final joints/vertices (bf16/inductor numerics); validate once against an eager baseline before relying on it downstream |
+| `--backbone_compile` | `off` | `block` compiles each DINOv3 transformer block; `whole` compiles the backbone as one graph. Both use deterministic Inductor options for full inference batches only. Training, gradient-enabled calls and partial batches stay eager. Compilation may cost more than it saves on short runs. Validate compiled results against eager before relying on them downstream. The release profile only supports `off`. |
 | `--soma_batch_size` | `0` | Run the SOMA hand layer once per this many crops instead of once per `--batch_size` batch (padded to this size). Must be `0` or at least `--batch_size` (e.g. `512`). Changes only float32 batched-product reduction order |
 | `--device` | `cuda` | Torch device |
 | `--dtype` | `float32` | `float32`, `float16`, or `bfloat16` |

@@ -129,8 +129,6 @@ one perturbs the prediction as well; those get an explicit warning when
 def configure_parser(parser: argparse.ArgumentParser, profile: RuntimeProfile) -> None:
     parser.description += f" (runtime profile: {profile.name})"
     unavailable = set()
-    if not profile.compilation:
-        unavailable.add("dino_compile")
     if not profile.rendering:
         unavailable.update(("save_images", "save_crop_overlays", "draw_skeleton"))
     release_help = _RELEASE_HELP if profile.name == "release" else {}
@@ -152,8 +150,6 @@ def configure_parser(parser: argparse.ArgumentParser, profile: RuntimeProfile) -
 def validate_args(
     parser: argparse.ArgumentParser, args: argparse.Namespace, profile: RuntimeProfile
 ) -> None:
-    if not profile.compilation and args.dino_compile:
-        parser.error("--dino_compile is unsupported")
     if not profile.rendering:
         for option in ("save_images", "save_crop_overlays", "draw_skeleton"):
             if getattr(args, option):

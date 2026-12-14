@@ -661,6 +661,7 @@ def main():
         use_perspective_cropping=use_perspective_cropping,
         soma_batch_size=args.soma_batch_size,
         mhr_presorted_sparse=args.mhr_presorted_sparse,
+        backbone_compile=args.backbone_compile,
     )
     if args.background_model_load:
         print(
@@ -669,9 +670,7 @@ def main():
         )
         # The cfg is read here (fail fast); model construction and tensor
         # reads overlap decoding and 2D detection.
-        predictor = EgoHandPredictor.load_in_background(
-            **load_kwargs, dino_compile=args.dino_compile
-        )
+        predictor = EgoHandPredictor.load_in_background(**load_kwargs)
         model_load_ms = None  # known once the worker finishes
     else:
         print(
@@ -679,12 +678,10 @@ def main():
         )
         t0 = time.perf_counter()
         predictor = EgoHandPredictor.from_checkpoint(**load_kwargs)
-        if args.dino_compile:
-            predictor.enable_dino_compile()
         model_load_ms = (time.perf_counter() - t0) * 1000
-    if args.dino_compile:
+    if args.backbone_compile != "off":
         print(
-            "[infer_video] DINO per-block compilation enabled: "
+            f"[infer_video] Backbone compilation ({args.backbone_compile}): "
             f"full batch {args.batch_size}; training, gradients, and partial "
             "batches use eager"
         )
@@ -739,7 +736,7 @@ def main():
                     "batch_size": args.batch_size,
                     "soma_batch_size": args.soma_batch_size,
                     "dtype": args.dtype,
-                    "dino_compile": args.dino_compile,
+                    "backbone_compile": args.backbone_compile,
                     "perspective_cropping": use_perspective_cropping,
                 },
             )
