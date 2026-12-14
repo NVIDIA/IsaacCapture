@@ -264,6 +264,11 @@ def _staging_schema(shard: ShardWriter):
     return shard.staging_schema
 
 
+def _scalar(fields: dict[str, Any], name: str) -> float | int:
+    value = float(fields[name])
+    return int(value) if name.endswith("_hand_mask") else value
+
+
 def _vector(values: list[np.ndarray], length: int, typ) -> Any:
     pa = _pa()
     flat = np.concatenate([np.asarray(v).reshape(-1) for v in values]) if values else np.empty(0)
@@ -286,10 +291,12 @@ def append_rows(episode: EpisodeWriter, rows: list[dict[str, Any]]) -> Any:
             arrays.append(_pa().array([r["frame_index"] for r in rows], f.type))
         elif f.name == "timestamp":
             arrays.append(_pa().array([r["timestamp"] for r in rows], f.type))
+        elif f.name in episode.unavailable:
+            arrays.append(_pa().nulls(len(rows), f.type))
         elif _pa().types.is_fixed_size_list(f.type):
             arrays.append(_vector([r["fields"][f.name] for r in rows], f.type.list_size, f.type.value_type))
         else:
-            arrays.append(_pa().array([float(r["fields"][f.name]) for r in rows], f.type))
+            arrays.append(_pa().array([_scalar(r["fields"], f.name) for r in rows], f.type))
     episode.rows_file.write_table(_pa().Table.from_arrays(arrays, schema=sch))
     episode.rows_handle.flush()
     return episode.rows_file
@@ -562,6 +569,7 @@ class ShardSink:
         record = {
             "index": episode.index, "length": offset, "from": start, "to": start + offset, "tier": tier,
             "metadata": m, "calibration": episode.calibration, "videos": {},
+            "unavailable": sorted(episode.unavailable),
         }  # fmt: skip
         for video_id, entry in episode.videos.items():
             info = entry["info"]
@@ -654,6 +662,8 @@ class ShardSink:
             "data_path": schema.DATA_PATH, "video_path": schema.VIDEO_PATH, "delivery_layout": shard.config.layout,
             "features": schema.features(self.views, shard.config.fps, shard.extra, shard.declared),
         }  # fmt: skip
+        if any(r["unavailable"] for r in self.records):
+            info[schema.EXTENSION_KEY] = {schema.UNAVAILABLE_COLUMN: schema.EXTENSION_VERSION}
         (root / "meta").mkdir(exist_ok=True)
         (root / "meta" / "info.json").write_text(json.dumps(info, indent=2, sort_keys=True))
 
@@ -743,6 +753,8 @@ class ShardSink:
             else:
                 put("task_diversity_id", pa.large_string(), m.get("task_diversity_id"))
             put("tasks", pa.list_(pa.string()), [m["task"]] if m.get("task") else [])
+            if any(rec["unavailable"] for rec in self.records):
+                put(schema.UNAVAILABLE_COLUMN, pa.list_(pa.large_string()), r["unavailable"])
         table = pa.table({k: pa.array(v, t) for k, (t, v) in cols.items()})
         self.episodes_schema = table.schema
         path = self.shard.staging / schema.EPISODES_PATH.format(chunk_index=0, file_index=0)

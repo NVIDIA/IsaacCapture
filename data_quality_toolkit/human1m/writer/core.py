@@ -25,7 +25,7 @@ import re
 import shutil
 import threading
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -375,7 +375,13 @@ class ShardWriter:
     # -- handles ----------------------------------------------------------------------------------------------
     @_refusable(None)
     @_admitted
-    def begin_episode(self, metadata: Mapping[str, Any], calibration: Mapping[str, Any]) -> EpisodeWriter | None:
+    def begin_episode(
+        self,
+        metadata: Mapping[str, Any],
+        calibration: Mapping[str, Any],
+        *,
+        unavailable_fields: Iterable[str] = (),
+    ) -> EpisodeWriter | None:
         """Open the next episode and return its handle, or ``None`` if the values were refused.
 
         Parameters
@@ -390,6 +396,11 @@ class ShardWriter:
         calibration : mapping
             ``views``: for each declared view ``{"model", "parameter_names", "intrinsics"}`` (or ``None``), and
             ``extrinsics``: ``{"T_<i>_<j>": 4x4 rigid row-major matrix or None}``.
+        unavailable_fields : iterable of str, keyword-only
+            Fields this episode has no source for, from ``left_hand_mask``, ``right_hand_mask``,
+            ``left_hand_confidence`` and ``right_hand_confidence``. They are omitted from every frame and
+            stored as nulls, and the episode's availability is persisted. Declaring is the only way to omit
+            a field: an undeclared omission is refused and a declared field cannot be written. Empty by default.
 
         Returns
         -------
@@ -400,10 +411,15 @@ class ShardWriter:
         Raises
         ------
         UsageError
-            The shard is closed or discarded, or another episode is still open.
+            The shard is closed or discarded, another episode is still open, or ``unavailable_fields`` names a
+            field that is unknown or cannot be omitted.
         """
         if self._closed or self._cancelled:
             raise UsageError("the shard is closed")
+        unavailable = frozenset(unavailable_fields) if not isinstance(unavailable_fields, (str, bytes)) else None
+        why = checks.check_unavailable(unavailable_fields if unavailable is None else unavailable)
+        if why:
+            raise UsageError(why)
         if self._open is not None:
             raise UsageError("end the open episode before beginning another")
         if not isinstance(metadata, Mapping):
@@ -430,7 +446,7 @@ class ShardWriter:
                 phase="declaration",
                 episode_id=eid,
             )
-        episode = EpisodeWriter(self, len(self.episodes), dict(metadata), calibration)
+        episode = EpisodeWriter(self, len(self.episodes), dict(metadata), calibration, unavailable)
         self.validator.episode_started(episode)
         for issue in (*issues, *cal_issues):
             self.emit_issue(issue, episode)
@@ -779,8 +795,16 @@ class ShardWriter:
 class EpisodeWriter:
     """One take: its observation rows, camera MP4 reservations and subtask annotations."""
 
-    def __init__(self, shard: ShardWriter, index: int, metadata: dict[str, Any], calibration: Mapping[str, Any]):
+    def __init__(
+        self,
+        shard: ShardWriter,
+        index: int,
+        metadata: dict[str, Any],
+        calibration: Mapping[str, Any],
+        unavailable: frozenset[str] = frozenset(),
+    ):
         self.shard = shard
+        self.unavailable = unavailable
         self.index = index
         self.metadata = metadata
         self.episode_id: str = metadata["episode_id"]
@@ -1146,6 +1170,8 @@ class FrameWriter:
             raise UsageError("the frame is finished or its shard was discarded")
         if not isinstance(field, str) or checks.field_spec(field, self.episode.shard.declared) is None:
             raise UsageError(f"unknown observation field {field!r}")
+        if field in self.episode.unavailable:
+            raise UsageError(f"{field} was declared unavailable for this episode and cannot be written")
         if field in self.fields:
             raise UsageError(f"{field} was already written")
         checked = checks.check_value(field, value, self.episode.shard.declared)
@@ -1194,7 +1220,7 @@ class FrameWriter:
     def _end(self, on_complete: Callable[[], None] | None, track: bool) -> _Waiter | None:
         if self._finished or self.episode.shard._cancelled:
             raise UsageError("the frame is finished or its shard was discarded")
-        needed = {c.name for c in schema.SUPPLIED_COLUMNS} | {
+        needed = {c.name for c in schema.SUPPLIED_COLUMNS if c.name not in self.episode.unavailable} | {
             n for n, d in self.episode.shard.declared.items() if d.get("per_frame")
         }
         missing = sorted(needed - set(self.fields))

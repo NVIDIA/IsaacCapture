@@ -130,11 +130,24 @@ def check_value(name: str, value: Any, declared: Mapping[str, Any]) -> np.ndarra
     return arr
 
 
+def check_unavailable(names: Any) -> str | None:
+    """Why ``names`` cannot be declared unavailable, or None."""
+    if isinstance(names, (str, bytes)) or not hasattr(names, "__iter__"):
+        return "unavailable_fields must be a collection of field names"
+    bad = sorted({str(n) for n in names if n not in schema.OMITTABLE_FIELDS}, key=str)
+    if bad:
+        return f"cannot declare {', '.join(bad)} unavailable; omittable fields: {sorted(schema.OMITTABLE_FIELDS)}"
+    return None
+
+
 def check_hand(side: str, row: Mapping[str, np.ndarray]) -> tuple[str | None, bool]:
-    """``(error, far_joint)`` for one hand of a complete row: the zero-confidence sentinel and unit rotations."""
+    """``(error, far_joint)`` for one hand of a complete row: the zero-confidence sentinel and unit rotations.
+
+    A hand whose confidence is unavailable keeps its real geometry: only a measured zero confidence implies the
+    zero sentinel."""
     pos = row[f"observation.state.hand_{side}_cam"]
     rot = row[f"observation.state.hand_{side}_cam_rotation"]
-    conf = float(row[f"{side}_hand_confidence"])
+    conf = float(row[f"{side}_hand_confidence"]) if f"{side}_hand_confidence" in row else None
     if conf == 0.0:
         if np.any(pos != 0) or np.any(rot != 0):
             return f"{side} hand has confidence 0 but nonzero positions or rotations", False
