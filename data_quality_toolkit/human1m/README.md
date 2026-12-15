@@ -11,7 +11,7 @@ Parquet tables, verifies the closed videos and publishes the shard atomically. I
 `opencv-python-headless` (`uv sync --extra human1m`) and `ffprobe` on `PATH`, which supplies each video's
 presentation interval and the keyframe-spacing check.
 
-A shard may also carry an optional per-camera timing summary; see [ACQUISITION.md](ACQUISITION.md).
+See [Human-1M extensions](extensions.md) for hand-label availability and camera timing, including the on-disk schemas, examples and compatibility rules.
 
 - [User guide](USER_GUIDE.md): a step-by-step walkthrough of one recording.
 - [Reference](../../docs/source/references/human1m_writer.rst): parameters, units, exceptions and the

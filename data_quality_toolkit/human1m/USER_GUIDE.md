@@ -124,7 +124,7 @@ A refused `frame.end()` leaves the frame open. If a field was only missing, writ
 
 ## Declare an unavailable field
 
-Some sources never delivered a hand mask or confidence. Pass those names to `begin_episode(..., unavailable_fields=[...])` (only `left_hand_mask`, `right_hand_mask`, `left_hand_confidence` and `right_hand_confidence` are accepted) and omit them from every frame of that episode. The writer stores nulls in those columns, records the names in an `unavailable_fields` column of the episode table and the `isaac_capture_extensions` marker in `info.json`, and sends one `validation.skipped` finding (severity `info`) per check it therefore cannot run. This is an Isaac Capture extension: the shard still declares `v1.7.1`, which does not define nulls, so a strict v1.7.1 reader must treat these columns as absent for those episodes rather than as measurements.
+If a hand mask or confidence is missing throughout an episode, declare it in `begin_episode(..., unavailable_fields=[...])` and omit it from every frame. See [Hand-label availability](extensions.md#hand-label-availability) for the supported fields, validation rules and compatibility requirements.
 
 ## Close the video and publish
 
