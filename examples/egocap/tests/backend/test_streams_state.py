@@ -387,7 +387,7 @@ def test_a_lens_copy_that_fails_half_way_leaves_nothing_under_its_name_or_beside
 
 def monitor() -> SimpleNamespace:
     """A capture monitor with no camera, which is all the recorder's configuration asks of it here."""
-    return SimpleNamespace(camera_descriptors=(), native=SimpleNamespace(started=SimpleNamespace(streams=[])))
+    return SimpleNamespace(native=SimpleNamespace(started=SimpleNamespace(streams=[])))
 
 
 def test_the_recorder_is_told_to_copy_the_runs_files_into_every_session_and_to_require_them(tmp_path, monkeypatch):
@@ -469,7 +469,7 @@ async def test_a_look_at_earlier_sessions_during_a_take_does_not_hold_the_take_f
     monkeypatch.setattr(app_module, "calibration_dir", lambda: directory)
     files, run = SessionFiles(state, lambda: directory), state.path.parent
     assert files.ensure() is None
-    recorded = SimpleNamespace(camera_descriptors=(qc_takes.CAMERA,), native=SimpleNamespace(started=None))
+    recorded = qc_takes.monitor_offering()
 
     def configuration(opens_sessions: bool):
         return app_module._recording_config_factory(
@@ -538,7 +538,7 @@ async def test_a_take_left_by_a_run_that_corrected_nothing_is_resolved_only_by_a
     monkeypatch.setattr(app_module, "calibration_dir", lambda: directory)
     files = SessionFiles(state, lambda: directory)
     assert files.ensure() is None
-    recorded = SimpleNamespace(camera_descriptors=(qc_takes.CAMERA,), native=SimpleNamespace(started=None))
+    recorded = qc_takes.monitor_offering()
 
     def configuration(opens_sessions: bool):
         return app_module._recording_config_factory(

@@ -82,7 +82,7 @@ function validSnapshotBody(overrides: Record<string, unknown> = {}): string {
       error_message: null,
       binary_generation: null,
     },
-    samples: { tracking: null, cameras: [] },
+    samples: { tracking: null },
     ...overrides,
   });
 }
@@ -167,7 +167,7 @@ function runningSnapshotWithTrackingAge(generation: number, revision: number, ag
       error_message: null,
       binary_generation: generation,
     },
-    samples: { tracking: { sequence: "1", age_ms: ageMs, diagnostic: null }, cameras: [] },
+    samples: { tracking: { sequence: "1", age_ms: ageMs, diagnostic: null } },
   });
 }
 

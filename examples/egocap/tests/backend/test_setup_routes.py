@@ -14,17 +14,19 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from capture_server.server import ServerConfig
 from egocap_web import setup_routes
 from egocap_web.app import app as real_app
 from egocap_web.host_addresses import HostAddress
 from egocap_web.livekit_sightings import LiveKitSightings
 from egocap_web.recording_command import handle_recording_command, parse_recording_command
-from egocap_web.setup_checks import GLOVE_ITEM, CameraFact, CaptureFacts, DeviceFact, GloveFact
+from egocap_web.setup_checks import GLOVE_ITEM, CaptureFacts, DeviceFact, GloveFact
 from egocap_web.setup_service import SetupService
 from egocap_web.station_routes import router as station_router
 from egocap_web.station_service import StationService, session_adapter
 from egocap_web.station_uptime import READY, RECORDING, UptimeLog
 from egocap_web.stations import StationStore
+from tests.backend.real_room import HEAD_STREAM, feed_the_room, livekit_room  # noqa: F401
 from tests.backend.test_preview_routes import _poll_until_sync, _ServerThread
 
 TOKEN = "t" * 43
@@ -45,7 +47,7 @@ class _World:
     headset_connected = True
     tracking_fresh = True
     #: The cameras the session offers over LiveKit, by name.
-    livekit_cameras: frozenset[str] = frozenset()
+    livekit_cameras: frozenset[str] = frozenset({"cam_head"})
     #: What the glove service says for the checklist, which is read without a token; None without gloves.
     glove_fact: GloveFact | None = None
     #: What it says to a request that holds the token, and how often it was asked.
@@ -74,7 +76,6 @@ def _client(tmp_path, world: _World | None = None, ready: bool = True) -> TestCl
             mock=True,
             tracking_fresh=world.tracking_fresh,
             devices=(DeviceFact("Headset", world.headset_connected, "disconnected", headset=True),),
-            cameras={"cam_head": CameraFact(True, True)},
             livekit_cameras=world.livekit_cameras,
             livekit_seen=world.sightings.seen(),
         )
@@ -148,6 +149,8 @@ def test_the_flow_and_the_live_checklist_are_read_openly(tmp_path, monkeypatch):
     world = _World()
     client = _client(tmp_path, world)
     _use_bench(client)
+    report = {"page": "page-a", "streams": {"cam_head": "receiving"}}
+    client.post("/api/setup/livekit-preview", json=report, headers=AUTH)
     body = client.get("/api/setup").json()
     assert body["enforced"] is True and body["blocked_reason"] is None
     assert _steps(body) == {
@@ -455,20 +458,19 @@ def test_a_station_with_a_missing_device_cannot_record_and_says_why(monkeypatch,
     from egocap_web import app as app_module
 
     station_file = tmp_path / "station.yaml"
-    station_file.write_text("video_sources:\n- type: oak_camera\n  name: head_human_camera\n", encoding="utf-8")
+    station_file.write_text("{}\n", encoding="utf-8")
     monkeypatch.setenv("EGOCAP_STATION_CONFIG", str(station_file))
     monkeypatch.setenv("EGOCAP_CAPTURE_SERVER_URL", f"ws://127.0.0.1:{unused_tcp_port}")
     monkeypatch.delenv("EGOCAP_OPERATOR_SETTINGS_FILE", raising=False)
     monkeypatch.setattr(app_module, "_recording_output_root", lambda data_dir: tmp_path)
-    server = _ServerThread(unused_tcp_port)
+    server = _ServerThread(unused_tcp_port, config=ServerConfig(livekit_streams=(HEAD_STREAM,)))
     try:
         with TestClient(real_app) as client:
             context = client.app.state.recording_context
             auth = {"X-Control-Token": context.control_token}
             monitor = client.app.state.monitor
-            _poll_until_sync(
-                lambda: monitor.snapshot().running and monitor.preview.camera("head_human_camera") is not None
-            )
+            _poll_until_sync(lambda: monitor.snapshot().running and monitor.preview.tracking() is not None)
+            feed_the_room(client)
             context.coordinator.set_task("Pour water.")
 
             def add(name: str, ego: str) -> str:
@@ -496,8 +498,13 @@ def test_a_station_with_a_missing_device_cannot_record_and_says_why(monkeypatch,
             client.post("/api/stations/select", json={"id": bench}, headers=auth)
             _poll_until_sync(lambda: client.get("/api/setup").json()["blocked_reason"] is None)
             ready = client.get("/api/setup").json()
-            assert _steps(ready)["devices"] == ("done", "all checks pass")
-            assert {item["status"] for item in ready["checks"] if item["group"] != "system"} <= {"pass", "skip"}
+            # No page watches the camera here; the recorder checks it when a take starts.
+            assert _steps(ready)["devices"][0] == "done"
+            assert {item["status"] for item in ready["checks"] if item["group"] != "system"} <= {
+                "pass",
+                "skip",
+                "warn",
+            }
             _poll_until_sync(lambda: context.snapshot()["ready_to_record"] is True)
     finally:
         server.stop()
@@ -534,21 +541,20 @@ def test_a_station_that_requires_a_tracking_device_the_session_does_not_have_can
     from egocap_web import app as app_module
 
     station_file = tmp_path / "station.yaml"
-    station_file.write_text("video_sources:\n- type: oak_camera\n  name: head_human_camera\n", encoding="utf-8")
+    station_file.write_text("{}\n", encoding="utf-8")
     monkeypatch.setenv("EGOCAP_STATION_CONFIG", str(station_file))
     monkeypatch.setenv("EGOCAP_CAPTURE_SERVER_URL", f"ws://127.0.0.1:{unused_tcp_port}")
     monkeypatch.delenv("EGOCAP_OPERATOR_SETTINGS_FILE", raising=False)
     monkeypatch.delenv("EGOCAP_CAPTURE_PLUGINS", raising=False)
     monkeypatch.setattr(app_module, "_recording_output_root", lambda data_dir: tmp_path)
-    server = _ServerThread(unused_tcp_port)
+    server = _ServerThread(unused_tcp_port, config=ServerConfig(livekit_streams=(HEAD_STREAM,)))
     try:
         with TestClient(real_app) as client:
             context = client.app.state.recording_context
             auth = {"X-Control-Token": context.control_token}
             monitor = client.app.state.monitor
-            _poll_until_sync(
-                lambda: monitor.snapshot().running and monitor.preview.camera("head_human_camera") is not None
-            )
+            _poll_until_sync(lambda: monitor.snapshot().running and monitor.preview.tracking() is not None)
+            feed_the_room(client)
             context.coordinator.set_task("Pour water.")
             fields = {"name": "Bench A", "camera_roles": {"ego": "head_human_camera"}}
             bench = client.post("/api/stations", json=fields, headers=auth).json()["stations"][-1]["id"]
@@ -618,21 +624,20 @@ def test_a_required_glove_that_is_there_and_delivers_nothing_cannot_record(monke
     from egocap_web.setup_service import capture_facts
 
     station_file = tmp_path / "station.yaml"
-    station_file.write_text("video_sources:\n- type: oak_camera\n  name: head_human_camera\n", encoding="utf-8")
+    station_file.write_text("{}\n", encoding="utf-8")
     monkeypatch.setenv("EGOCAP_STATION_CONFIG", str(station_file))
     monkeypatch.setenv("EGOCAP_CAPTURE_SERVER_URL", f"ws://127.0.0.1:{unused_tcp_port}")
     monkeypatch.delenv("EGOCAP_OPERATOR_SETTINGS_FILE", raising=False)
     monkeypatch.setenv("EGOCAP_CAPTURE_PLUGINS", "manus")
     monkeypatch.setattr(app_module, "_recording_output_root", lambda data_dir: tmp_path)
-    server = _ServerThread(unused_tcp_port)
+    server = _ServerThread(unused_tcp_port, config=ServerConfig(livekit_streams=(HEAD_STREAM,)))
     try:
         with TestClient(real_app) as client:
             context = client.app.state.recording_context
             auth = {"X-Control-Token": context.control_token}
             monitor = client.app.state.monitor
-            _poll_until_sync(
-                lambda: monitor.snapshot().running and monitor.preview.camera("head_human_camera") is not None
-            )
+            _poll_until_sync(lambda: monitor.snapshot().running and monitor.preview.tracking() is not None)
+            feed_the_room(client)
             context.coordinator.set_task("Pour water.")
             fields = {
                 "name": "Bench A",

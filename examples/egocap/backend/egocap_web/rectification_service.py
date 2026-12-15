@@ -85,7 +85,6 @@ from .calibration_common import (
     ROLE_PHRASES,
     CalibrationRefusal,
     bounded,
-    decoded_jpeg,
     finite,
     jpeg_text,
     other_camera_problem,
@@ -107,9 +106,8 @@ RECTIFIED_UNKNOWN = (
     "streams could not be read; start the capture stack again to calibrate its lens"
 )
 NO_PICTURE = (
-    "there is no live picture of this camera as it is received, and no recorded take holds its picture "
-    "uncorrected at the size its calibration was solved at; record a take with the capture stack started without "
-    "rectification"
+    "no recorded take holds this camera's picture uncorrected at the size its calibration was solved at; "
+    "record a take with the capture stack started without rectification"
 )
 PLAN_NOT_WRITTEN = "the rectification choices could not be saved"
 ENABLED_NOT_STATED = "whether the camera's picture is corrected must be true or false"
@@ -797,7 +795,6 @@ def newest_uncorrected_takes(output_root: Path, cameras: Mapping[str, tuple[int,
     the take one promises is the take the other uses. File work."""
     # A name that is not one path component would look outside the episode it is joined to.
     plain = [name for name in cameras if name and name == os.path.basename(name) and "\x00" not in name]
-    # Asked at every listing, and with every camera live there is none to look for: the output is not walked.
     if not plain:
         return {}
     found: dict[str, list[tuple[float, str]]] = {name: [] for name in plain}
@@ -842,25 +839,9 @@ def _take_picture(episode: Path, camera: str) -> np.ndarray:
     return frame
 
 
-def _picture(
-    camera: str, live_jpeg: bytes | None, output_root: Path, solved_wh: tuple[int, int]
-) -> tuple[np.ndarray, str]:
-    """A picture of ``camera`` as it is received, and where it came from: the live picture when the capture
-    server delivers the camera, else a frame of the newest take that holds it uncorrected at the size its
-    calibration was solved at. Refused (409) without either."""
-    if live_jpeg is not None:
-        picture = decoded_jpeg(live_jpeg)
-        if picture is None:
-            raise CalibrationRefusal(409, "the live picture could not be decoded")
-        shown = size_wh(picture)
-        # Any other size is another picture, and how it relates to the calibrated one would be a guess.
-        if shown != solved_wh:
-            raise CalibrationRefusal(
-                409,
-                f"the live picture is {shown[0]}x{shown[1]}, and the calibration was solved at "
-                f"{solved_wh[0]}x{solved_wh[1]}",
-            )
-        return picture, "live"
+def _picture(camera: str, output_root: Path, solved_wh: tuple[int, int]) -> tuple[np.ndarray, str]:
+    """A picture of ``camera`` as it is received, and where it came from: a frame of the newest take that
+    holds it uncorrected at the size its calibration was solved at. Refused (409) when no take does."""
     episode = newest_uncorrected_takes(output_root, {camera: solved_wh}).get(camera)
     if episode is None:
         raise CalibrationRefusal(409, NO_PICTURE)
@@ -887,14 +868,13 @@ def _preview(
     camera: str,
     stream: CameraStream | None,
     geometry: OutputGeometry,
-    live_jpeg: bytes | None,
     output_root: Path,
 ) -> dict[str, Any]:
     """Plan one role's rectification for ``geometry`` and show it on a picture of its camera; for the planning
     worker."""
     intrinsics = _usable_calibration(directory, role, camera)
     # The picture is what a calibration take holds: the published stream, at the calibration's own size.
-    picture, source = _picture(camera, live_jpeg, output_root, intrinsics.image_size_wh)
+    picture, source = _picture(camera, output_root, intrinsics.image_size_wh)
     plan = _planned(intrinsics, stream, geometry)
     if plan.source_size_wh != size_wh(picture):
         # The bridge corrects the picture it receives, which the published one is a box downscale of.
@@ -987,31 +967,28 @@ def _listing(
     directory: Path,
     roles: Sequence[tuple[str, str | None]],
     streams: StreamsState,
-    live: Mapping[str, bool],
     output_root: Path,
 ) -> dict[str, Any]:
-    """The listing with where each role's preview picture would come from: the live picture where the backend
-    holds one of the camera as it is received (``live``), else the take a preview would use; for the planning
-    worker."""
+    """The listing with the take each role's preview picture would come from; for the planning worker."""
     states, unusable = _roles(directory, roles, streams)
     listing = _summary(states, unusable, roles, streams)
     # The take a preview would be made on: of the size the role's calibration was solved at, where there is one.
     wanted = {
         state.camera: None if state.intrinsics is None else state.intrinsics.image_size_wh
         for state in states
-        if state.camera is not None and not live.get(state.camera, False)
+        if state.camera is not None
     }
     recorded = newest_uncorrected_takes(output_root, wanted)
     for row in listing["cameras"]:
         camera = row["camera"]
-        row["preview_source"] = "live" if live.get(camera, False) else "take" if camera in recorded else None
+        row["preview_source"] = "take" if camera in recorded else None
     return listing
 
 
 class RectificationHost(TakeHost, CopyHost, Protocol):
     """What the rectification tool asks of the calibration service: what is here for the listing, the preview
     and the save, and what looking through a take and copying one ask (``TakeHost``, ``CopyHost``). All of it
-    but resolving a take answers on the event loop, where the station in use and the live pictures are kept."""
+    but resolving a take answers on the event loop, where the station in use is kept."""
 
     def calibration_dir(self) -> Path:
         """The calibration directory, resolved now."""
@@ -1026,17 +1003,12 @@ class RectificationHost(TakeHost, CopyHost, Protocol):
         from memory."""
         ...
 
-    def live_picture(self, camera: str | None) -> Any | None:
-        """The newest picture the backend holds of a camera, with its JPEG as ``jpeg``; None when the capture
-        server does not deliver that camera, or its last picture is too old to call live."""
-        ...
-
 
 class RectificationService:
     """One station's rectification tool: the listing, a preview of a choice, and saving the choices.
 
     It asks the calibration service (``RectificationHost``) where the calibration directory is, which camera
-    the station assigns a role and for a camera's live picture, on the event loop; everything else is file
+    the station assigns a role, on the event loop; everything else is file
     work and planning, on the planning worker.
     """
 
@@ -1070,25 +1042,13 @@ class RectificationService:
         await self._host.refresh_roles()
         return [(role, self._host.camera_for(role)) for role in ROLE_INTRINSICS]
 
-    def _live_picture(self, camera: str | None) -> Any | None:
-        """The live picture a preview of ``camera`` may be made on: the host's, unless this run corrects the
-        camera's video or cannot say whether it does. A corrected picture corrected again would be shown as
-        what the camera sends."""
-        corrected = self._streams.rectified(camera) or streams_unknown(self._streams)
-        return None if corrected else self._host.live_picture(camera)
-
     async def listing(self) -> dict[str, Any]:
         """For each camera role: the calibration its correction rests on, what is saved with the planner's
         refusal or warnings for it, what this run applies and where a preview's picture would come from;
         whether anything saved waits for a restart; and the notes on the plan file, on the launcher's report
         and on a role the launcher and the station fill differently."""
         roles = await self._roles()
-        cameras = [
-            role_camera(self._streams, role, assigned, _elsewhere(roles, role))[0] for role, assigned in roles
-        ]
-        # Asked here: the live pictures belong to the event loop.
-        live = {camera: self._live_picture(camera) is not None for camera in cameras if camera is not None}
-        return await planned(_listing, self._host.calibration_dir(), roles, self._streams, live, self._output_root)
+        return await planned(_listing, self._host.calibration_dir(), roles, self._streams, self._output_root)
 
     async def preview(self, body: Mapping[str, Any]) -> dict[str, Any]:
         """Plan one role's rectification for the geometry sent and answer with a picture of its camera before
@@ -1098,7 +1058,6 @@ class RectificationService:
         camera, stream = role_camera(self._streams, role, dict(roles)[role], _elsewhere(roles, role))
         if camera is None:
             raise CalibrationRefusal(409, f"no camera is assigned to the {ROLE_PHRASES[role]} role")
-        slot = self._live_picture(camera)
         return await planned(
             _preview,
             self._host.calibration_dir(),
@@ -1106,7 +1065,6 @@ class RectificationService:
             camera,
             stream,
             geometry,
-            None if slot is None else slot.jpeg,
             self._output_root,
         )
 

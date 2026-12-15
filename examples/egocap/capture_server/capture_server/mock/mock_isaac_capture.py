@@ -946,10 +946,8 @@ class TeleopSession:
         return group
 
     def get_status(self) -> StatusSnapshot:
-        """Return IC-shaped provider/device status. Camera status is not
-        part of this SDK's status surface -- the production DepthAI
-        adapter reports that independently; the shared mapper merges both
-        into one protocol ``StatusSnapshot``."""
+        """Return IC-shaped provider/device status. The shared mapper turns it
+        into the protocol ``StatusSnapshot``."""
         active = self._faults
         openxr_state, openxr_reason = ProviderState.AVAILABLE, StatusReason.NONE
         manus_state, manus_reason = ProviderState.AVAILABLE, StatusReason.NONE

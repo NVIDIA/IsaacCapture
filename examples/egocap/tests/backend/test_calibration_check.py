@@ -33,6 +33,7 @@ from egocap_web.calibration_check import (
     READS_ONLY,
     LiveCheckService,
 )
+from egocap_web.calibration_check_pictures import Picture
 from egocap_web.calibration_common import CalibrationRefusal
 from egocap_web.calibration_service import NO_LIVE_PICTURE, capture_protocol
 from egocap_web.capture_preview import LatestPreviewCache
@@ -85,6 +86,47 @@ def replaced_after_its_first_read(monkeypatch, path: Path, replacement: dict) ->
     monkeypatch.setattr(files, "_file_bytes", reading)
 
 
+class _Pictures:
+    """The pictures of one check: whatever the test last delivered, already in the form the check reads."""
+
+    leased = False
+    in_room = False
+
+    def __init__(self) -> None:
+        self.latest: Picture | None = None
+
+    def open(self) -> None:
+        """Nothing to join."""
+
+    def newest(self) -> Picture | None:
+        return self.latest
+
+    def waiting(self) -> str | None:
+        return None
+
+    def failure(self) -> str | None:
+        return None
+
+    async def close(self) -> None:
+        """Nothing was held."""
+
+
+class _Room:
+    """The video room of a station whose head camera is a LiveKit stream: one set of pictures, shared."""
+
+    def __init__(self, pictures: _Pictures) -> None:
+        self._pictures = pictures
+
+    def stream(self, camera: str):
+        return object() if camera == HEAD else None
+
+    def refusal(self, stream) -> None:
+        return None
+
+    def pictures(self, stream) -> _Pictures:
+        return self._pictures
+
+
 class World:
     """One station as the check sees it: the capture monitor's cache, the calibration directory, the run."""
 
@@ -96,6 +138,7 @@ class World:
         self.install(HEAD_EXTRINSICS, {**POSITION, "camera_latency_s": lag_s})
         self.preview = LatestPreviewCache(lambda: self.now)
         self.camera: str | None = HEAD
+        self.room_pictures = _Pictures()
         self.pictures = self.samples = 0
         self.fed = 0.0
         self.lag_s = lag_s
@@ -105,6 +148,7 @@ class World:
             streams=streams,
             camera_for=lambda role: self.camera if role == "ego" else None,
             monotonic=lambda: self.now,
+            video_room=_Room(self.room_pictures),
         )
 
     def install(self, name: str, record: object) -> None:
@@ -137,16 +181,15 @@ class World:
             self.track(float(moment))
         self.fed = seconds + self.lag_s + 3 * POSE_S
         picture = synthetic.render(board_at(seconds)) if image is None else image
-        self.pictures += 1
-        self.preview.set_camera(
-            HEAD,
-            sequence=self.pictures,
-            capture_time_ns=round((seconds + self.lag_s) * 1e9),
-            receive_time_ns=round(seconds * 1e9),
-            jpeg=cv2.imencode(".jpg", picture, [cv2.IMWRITE_JPEG_QUALITY, 95])[1].tobytes()
-            if raw is None
-            else raw,
+        self.deliver(
+            round((seconds + self.lag_s) * 1e9),
+            cv2.imencode(".jpg", picture, [cv2.IMWRITE_JPEG_QUALITY, 95])[1].tobytes() if raw is None else raw,
         )
+
+    def deliver(self, capture_time_ns: int, jpeg: bytes) -> None:
+        """Hand the check a picture, received now."""
+        self.pictures += 1
+        self.room_pictures.latest = Picture(("test", self.pictures), capture_time_ns, self.now, jpeg)
 
     async def sweep(self, looks: int, start: float = 0.5) -> dict:
         """Show the board from a moving head ``looks`` times, polling after each; the last status."""
@@ -182,7 +225,7 @@ async def test_a_true_calibration_is_followed_live_in_pixels_to_a_verdict_and_no
         "elapsed_s": 0.0,
         "available": True,
         "unavailable_reason": None,
-        # A camera the capture server delivers: no video room is joined for it, and nothing is waited for.
+        # The pictures here are handed over directly: no video room is joined, and nothing is waited for.
         "video_room": False,
         "waiting": None,
         "check": None,
@@ -254,9 +297,13 @@ async def test_a_check_is_refused_with_the_reason_when_the_calibration_cannot_be
     start = {"board": BOARD}
     nobody = after(lambda made: setattr(made, "camera", None))
     assert await refused(nobody.service.start(start), 409) == "no camera is assigned to the head camera role"
-    # A camera the capture server should deliver and has sent no picture of.
+    # A camera that is no LiveKit stream has no live picture, whether the session offers a room or none.
     unseen = World(tmp_path / "unseen")
-    assert await refused(unseen.service.start(start), 409) == "there is no live picture from this camera"
+    unseen.camera = "not_a_livekit_camera"
+    assert await refused(unseen.service.start(start), 409) == NO_LIVE_PICTURE
+    unseen.service._room = None
+    assert await refused(unseen.service.start(start), 409) == NO_LIVE_PICTURE
+    assert NO_LIVE_PICTURE == "there is no live picture from this camera"
     missing = after(lambda made: (made.directory / HEAD_EXTRINSICS).unlink())
     assert await refused(missing.service.start(start), 409) == (
         "calibrate the headset first: head_camera_extrinsics.json could not be read"
@@ -390,14 +437,7 @@ async def test_head_poses_that_are_not_valid_are_not_handed_over_and_a_picture_w
 
 def picture_alone(world: World, seconds: float) -> None:
     """Deliver the picture of a moment and no tracking with it."""
-    world.pictures += 1
-    world.preview.set_camera(
-        HEAD,
-        sequence=world.pictures,
-        capture_time_ns=round(seconds * 1e9),
-        receive_time_ns=round(seconds * 1e9),
-        jpeg=cv2.imencode(".jpg", synthetic.render(board_at(seconds)))[1].tobytes(),
-    )
+    world.deliver(round(seconds * 1e9), cv2.imencode(".jpg", synthetic.render(board_at(seconds)))[1].tobytes())
 
 
 async def test_a_picture_newer_than_the_tracking_that_has_arrived_waits_for_it_and_is_judged_with_its_own_pose(
@@ -423,7 +463,7 @@ async def test_a_picture_newer_than_the_tracking_that_has_arrived_waits_for_it_a
 async def test_a_picture_the_tracking_never_reaches_is_looked_at_after_a_wait_and_not_judged(tmp_path):
     world = World(tmp_path)
     picture = cv2.imencode(".jpg", synthetic.render(synthetic.sweep_pose(0.0)))[1].tobytes()
-    world.preview.set_camera(HEAD, sequence=1, capture_time_ns=5_000_000_000, receive_time_ns=1, jpeg=picture)
+    world.deliver(5_000_000_000, picture)
     await world.service.start({"board": BOARD})
     held = await world.service.poll()
     assert (held["available"], held["check"]) == (True, None)
@@ -538,7 +578,7 @@ async def test_head_poses_are_not_kept_while_no_picture_is_judged(tmp_path):
     assert len(world.service._check.poses) <= 5 / POSE_S
 
 
-async def test_a_check_of_a_camera_the_capture_server_delivers_has_the_same_longest_length(tmp_path):
+async def test_a_check_has_the_same_longest_length_whatever_feeds_its_pictures(tmp_path):
     world = World(tmp_path)
     world.service._watch_seconds = 0.01
     world.show(0.25)

@@ -332,9 +332,9 @@ class _FailsToComeUp:
         self._good = build_mock_source_factory(scenario="demo", seed=1)
         self._bad = build_mock_source_factory(scenario="demo", seed=1, ic_faults={fault})
 
-    def __call__(self, begin, cameras):
+    def __call__(self, begin):
         self.started += 1
-        return (self._bad if self.failing else self._good)(begin, cameras)
+        return (self._bad if self.failing else self._good)(begin)
 
 
 class _FailsWith:
@@ -348,10 +348,10 @@ class _FailsWith:
         self._good = build_mock_source_factory(scenario="demo", seed=1)
         self._bad = build_mock_source_factory(scenario="demo", seed=1, ic_faults={NEVER_RUNS})
 
-    def __call__(self, begin, cameras):
+    def __call__(self, begin):
         self.started += 1
         given = any(getattr(plugin, "left_calibration", None) == self.left for plugin in begin.plugins)
-        return (self._bad if given else self._good)(begin, cameras)
+        return (self._bad if given else self._good)(begin)
 
 
 # --- the pair capture starts with -------------------------------------------------------------------------------
@@ -1280,15 +1280,17 @@ async def test_files_the_capture_server_refuses_at_the_start_are_dropped_and_no_
     assert rig.gloves.problem() == refused
 
 
+def _refuses_to_build(begin):
+    """An acquisition source that cannot be built, as a capture stack with a missing device cannot."""
+    raise RuntimeError("no such device")
+
+
 async def test_a_start_refused_for_another_reason_than_the_files_is_reported_as_it_is(make_rig):
-    rig = await make_rig(
-        config=ServerConfig(known_cameras=("ego",)),
-        cameras=(p.CameraSelection(name="not-a-camera", type=p.CameraType.OAK_D_COLOR),),
-    )
+    rig = await make_rig(source_factory=_refuses_to_build)
     await rig.gloves.start_capture("Alex")
     await poll_until(lambda: rig.monitor.snapshot().connecting is False)
     # No file was chosen, so there is nothing for the glove service to take back: the refusal stands.
-    assert "unknown camera" in rig.monitor.snapshot().error_message
+    assert "could not construct an acquisition source" in rig.monitor.snapshot().error_message
     assert rig.gloves.state()["problem"] == pairs.NO_PAIR.format(operator="Alex")
 
 
@@ -1522,8 +1524,7 @@ async def test_a_start_refused_for_anything_but_the_files_keeps_the_pair_and_bla
     # Reasons the capture server gives with the same code for faults that have nothing to do with the files.
     for reason in (
         "session_id was already used by a completed session",
-        "could not construct an acquisition source: no such camera",
-        "unknown camera 'cam_9'",
+        "could not construct an acquisition source: no such device",
     ):
         assert rig.monitor.on_begin_refused(reason) is False
     state = rig.gloves.state()

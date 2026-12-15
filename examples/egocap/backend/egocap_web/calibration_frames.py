@@ -5,10 +5,9 @@
 """The newest decoded picture of each camera whose video reaches the recorder over LiveKit, for the calibration
 tools' live guide.
 
-The capture server delivers some cameras as JPEGs, which the backend keeps for its previews; the guide looks at
-those. A camera that arrives over LiveKit has no picture in the backend until a take records: the recorder then
-joins the room and is fed decoded frames. This module notes each of those frames on its way into the take, so a
-calibration take of such a camera is guided by the same pictures it records.
+A camera has no picture in the backend until a take records: the recorder then joins the room and is fed decoded
+frames. This module notes each of those frames on its way into the take, so a calibration take of a camera is
+guided by the same pictures it records.
 
 Nothing here changes what is recorded: a frame is noted and then offered on as it came. A look at such a camera
 that records nothing (the live check of an installed calibration) is fed the same way, through an ingress that
@@ -152,9 +151,14 @@ class WatchedLiveKitSource:
             await self._before_join()
         await self._source.prepare()
 
-    def start(self, ingress: Any, on_failure: Callable[[str], None]) -> None:
+    def start(
+        self,
+        ingress: Any,
+        on_failure: Callable[[str], None],
+        on_frame: Callable[[], None] | None = None,
+    ) -> None:
         """Begin feeding the take, through an ingress that notes each frame."""
-        self._source.start(_WatchedIngress(ingress, self._frames), on_failure)
+        self._source.start(_WatchedIngress(ingress, self._frames), on_failure, on_frame)
 
     def timing_evidence(self) -> dict[str, Any] | None:
         """The clock mappings the take's video was placed with, as the source reports them."""

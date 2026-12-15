@@ -11,11 +11,6 @@
  * the token-gated calls below persist operator settings and manage imported catalogs.
  */
 
-export interface CameraSelectionSetting {
-  name: string;
-  type: string;
-}
-
 /** The thresholds takes are judged by after they stop, as far as the page shows them. The backend sends the
  * whole documented defaults file's shape; a value it leaves out is shown as a dash. */
 export interface CaptureCheckThresholds {
@@ -75,9 +70,8 @@ export interface EffectiveSettings {
     profile_label: string;
     sources: string[];
     plugins: string[];
-    cameras: CameraSelectionSetting[];
   };
-  preview: { camera_sample_hz: number; tracking_sample_hz: number };
+  preview: { tracking_sample_hz: number };
   station: {
     path: string | null;
     error: string | null;
@@ -186,7 +180,6 @@ export interface OperatorSettings {
 /** Operator-facing names for the camera types the backend accepts; an unknown value shows its raw name. */
 export const CAMERA_TYPE_LABELS: Record<string, string> = {
   sensing_gmsl: "SENSING GMSL cameras",
-  oak_d: "OAK-D cameras — USB, read by CaptureServer",
 };
 
 /** One entry of `GET /api/tools`: an operator tool this build knows about and whether it can launch it. */

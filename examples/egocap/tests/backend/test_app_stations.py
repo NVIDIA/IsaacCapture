@@ -110,28 +110,12 @@ async def test_a_change_that_would_start_a_new_batch_is_refused_while_an_interru
 
 
 def test_a_session_is_labelled_with_the_station_in_use_when_it_opens(tmp_path):
-    monitor = SimpleNamespace(camera_descriptors=(), native=SimpleNamespace(started=None))
+    monitor = SimpleNamespace(native=SimpleNamespace(started=None))
     label = ["Bench A"]
     factory = app_module._recording_config_factory(monitor, lambda: label[0], tmp_path)
     assert factory().station_label == "Bench A"
     label[0] = "Cart B"  # the operator changed stations; the next session to open carries the new name
     assert factory().station_label == "Cart B"
-
-
-def _camera(name: str) -> p.CameraStream:
-    return p.CameraStream(
-        stream_id=1,
-        kind=p.StreamKind.IMAGE,
-        name=name,
-        type=p.CameraType.OAK_D_COLOR,
-        required=True,
-        width=8,
-        height=4,
-        fps=30.0,
-        codec=p.ImageCodec.JPEG,
-        jpeg_quality=80,
-        orientation=p.ImageOrientation(),
-    )
 
 
 def _livekit(name: str) -> p.LiveKitCameraStream:
@@ -149,14 +133,12 @@ def _livekit(name: str) -> p.LiveKitCameraStream:
     )
 
 
-def test_the_monitor_offers_every_camera_of_the_accepted_session_by_name():
+def test_the_monitor_offers_every_livekit_camera_of_the_accepted_session_by_name():
     monitor = CaptureStatusMonitor(CaptureStatusConfig(), backend_instance_id="b1")
     assert monitor.offered_camera_names() is None  # nothing accepted yet: what is offered is unknown
     tracking = SimpleNamespace(name="tracking")
-    monitor.native = SimpleNamespace(
-        started=SimpleNamespace(streams=(tracking, _camera("cam_head"), _livekit("cam_wrist")))
-    )
-    assert monitor.offered_camera_names() == frozenset({"cam_head", "cam_wrist"})
+    monitor.native = SimpleNamespace(started=SimpleNamespace(streams=(tracking, _livekit("cam_wrist"))))
+    assert monitor.offered_camera_names() == frozenset({"cam_wrist"})
 
 
 def test_the_monitor_says_the_size_of_the_picture_each_offered_camera_sends():
@@ -164,12 +146,12 @@ def test_the_monitor_says_the_size_of_the_picture_each_offered_camera_sends():
 
     monitor = CaptureStatusMonitor(CaptureStatusConfig(), backend_instance_id="b1")
     assert monitor.camera_size("cam_head") is None  # nothing accepted yet
-    tracking = SimpleNamespace(name="cam_head")
+    tracking = SimpleNamespace(name="cam_head", width=8, height=4)
     unsized = dataclasses.replace(_livekit("cam_preview"), width=None, height=None)
-    streams = (tracking, _camera("cam_head"), dataclasses.replace(_livekit("cam_wrist"), width=16), unsized)
+    streams = (tracking, dataclasses.replace(_livekit("cam_wrist"), width=16), unsized)
     monitor.native = SimpleNamespace(started=SimpleNamespace(streams=streams))
-    # A CaptureServer camera and a LiveKit stream alike, by name; a stream of another kind is no camera.
-    assert monitor.camera_size("cam_head") == (8, 4)
+    # A LiveKit stream by name; a stream of another kind is no camera, whatever size it states.
+    assert monitor.camera_size("cam_head") is None
     assert monitor.camera_size("cam_wrist") == (16, 4)
     # A stream that states no size, a camera the session does not offer, and no camera at all.
     assert monitor.camera_size("cam_preview") is None
@@ -180,10 +162,9 @@ def test_the_monitor_names_the_livekit_stream_a_camera_arrives_as():
     monitor = CaptureStatusMonitor(CaptureStatusConfig(), backend_instance_id="b1")
     assert monitor.livekit_stream("cam_wrist") is None  # nothing accepted yet
     wrist = _livekit("cam_wrist")
-    monitor.native = SimpleNamespace(started=SimpleNamespace(streams=(_camera("cam_head"), wrist)))
+    monitor.native = SimpleNamespace(started=SimpleNamespace(streams=(wrist,)))
     assert monitor.livekit_stream("cam_wrist") is wrist
-    # A camera the capture server delivers, one the session does not offer, and no camera at all.
-    assert monitor.livekit_stream("cam_head") is None
+    # One the session does not offer, and no camera at all.
     assert monitor.livekit_stream("cam_gone") is None and monitor.livekit_stream(None) is None
 
 

@@ -40,7 +40,6 @@ from .setup_checks import (
     FAIL,
     HELD_AT_THE_TAKE,
     SYSTEM,
-    CameraFact,
     CaptureFacts,
     CheckItem,
     DeviceFact,
@@ -82,14 +81,6 @@ def capture_facts(
     status = native.latest_status
     running = native.stopped is None and native.status is not None and native.status.running
     tracking = monitor.preview.tracking()
-    cameras: dict[str, CameraFact] = {}
-    for camera in status.cameras if status is not None else ():
-        slot = monitor.preview.camera(camera.name)
-        cameras[camera.name] = CameraFact(
-            connected=camera.status is p.DeviceState.CONNECTED,
-            fresh=slot is not None and now - slot.received_monotonic <= _FRESH_SECONDS,
-            detail=camera.error or camera.status.name.lower(),
-        )
     started = native.started
     livekit = [s for s in started.streams if isinstance(s, p.LiveKitCameraStream)] if started is not None else []
     devices = status.devices if status is not None else ()
@@ -119,7 +110,6 @@ def capture_facts(
             if device.status is p.DeviceState.DISABLED
             and (kind := tracking_device_kind(device.type, device.path)) is not None
         ),
-        cameras=cameras,
         livekit_cameras=frozenset(stream.name for stream in livekit),
         livekit_blocked=unrecordable_reason(started, config.capture_server_url) if livekit else None,
         livekit_seen=dict(livekit_seen or {}),

@@ -50,14 +50,9 @@ rectify_helpers = importlib.util.module_from_spec(_helpers)
 _helpers.loader.exec_module(rectify_helpers)
 
 EXAMPLE_STATION = ss.DEFAULT_STATION_CONFIG
-EXAMPLE_CAMERAS = [
-    source["name"]
-    for source in next(iter(yaml.safe_load(EXAMPLE_STATION.read_text())["stations"].values()))["video_sources"]
-]
 TIMESYNC_STUB = (
     "def lan_address_toward(host):\n    return '192.0.2.2'\n\n\ndef reference_id_for(host):\n    return 'REFID'\n"
 )
-CAMERA_ARGS = [arg for name in EXAMPLE_CAMERAS for arg in ("--capture-camera", f"{name}=dev0")]
 
 
 @pytest.fixture(autouse=True)
@@ -145,7 +140,6 @@ def test_main_rejects_a_hostname_orin(monkeypatch, capsys, tmp_path: Path):
         "b",
         "--livekit-server",
         "l",
-        *CAMERA_ARGS,
     ]
     assert ss.main(argv) == 1
     assert "IPv4 address" in capsys.readouterr().err
@@ -171,7 +165,6 @@ def test_main_refuses_to_start_without_a_built_frontend(monkeypatch, capsys, tmp
         "b",
         "--livekit-server",
         "l",
-        *CAMERA_ARGS,
     ]
     assert ss.main(argv) == 1
     assert "frontend is not built" in capsys.readouterr().err
@@ -213,7 +206,7 @@ def test_descriptor_declares_the_bridge_downscaled_size_and_the_receiver_the_sen
         "--livekit-server",
         "l",
     ]
-    argv += ["--timesync-tool", str(timesync), "--host-lan-ip", "192.0.2.2", *CAMERA_ARGS]
+    argv += ["--timesync-tool", str(timesync), "--host-lan-ip", "192.0.2.2"]
     assert ss.main(argv) == 1
     assert "stop after the bridge" in capsys.readouterr().err
 
@@ -257,7 +250,7 @@ def test_s56c_shf3l_profile_launches_every_stream_with_only_explicit_roles(recor
     profile = ss.EGOCAP_ROOT / "configs/s56c-shf3l-camera-settings.yaml"
     roles = {"head_left": "ego", "wrist_left": "wrist_left", "wrist_right": "wrist_right"} if assign_roles else {}
     role_args = [arg for name, role in roles.items() for arg in ("--stream-role", f"{name}={role}")]
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, "--sender-config", str(profile), "--no-rectify", *role_args]) == 0
+    assert ss.main([*ORIN_ARGV, "--sender-config", str(profile), "--no-rectify", *role_args]) == 0
     received = yaml.safe_load((recorded_main.workdir / "receiver.yaml").read_text())["streams"]
     assert [(stream["name"], stream["width"], stream["height"]) for stream in received] == [
         ("head_left", 2560, 1984),
@@ -380,16 +373,41 @@ def test_start_of_a_missing_executable_is_a_startup_error_with_no_child(tmp_path
     assert stack.children == []
 
 
-def test_check_station_cameras_with_the_example_station():
-    ss.check_station_cameras(EXAMPLE_STATION, [f"{name}=dev0" for name in EXAMPLE_CAMERAS])
-    with pytest.raises(ss.StartupError, match=EXAMPLE_CAMERAS[0]):
-        ss.check_station_cameras(EXAMPLE_STATION, ["other=dev1"])
+def test_check_station_cameras_accepts_the_example_station():
+    ss.check_station_cameras(EXAMPLE_STATION)
 
 
 def test_check_station_cameras_accepts_a_station_without_video_sources(tmp_path: Path):
     station = tmp_path / "station.yaml"
     station.write_text("stations:\n  one:\n    meta: {}\n")
-    ss.check_station_cameras(station, [])
+    ss.check_station_cameras(station)
+
+
+def test_check_station_cameras_accepts_an_empty_video_sources_list(tmp_path: Path):
+    station = tmp_path / "station.yaml"
+    station.write_text("stations:\n  one:\n    video_sources: []\n")
+    ss.check_station_cameras(station)
+
+
+def test_check_station_cameras_refuses_a_station_that_lists_video_sources(tmp_path: Path):
+    station = tmp_path / "station.yaml"
+    station.write_text("stations:\n  one:\n    video_sources:\n      - {name: front, device_id: ABC}\n")
+    with pytest.raises(ss.StartupError, match=r"video_sources \['front'\].*leave video_sources out"):
+        ss.check_station_cameras(station)
+
+
+@pytest.mark.parametrize("video_sources", ["", "video_sources: []\n"])
+def test_check_station_cameras_accepts_a_flat_station(tmp_path: Path, video_sources: str):
+    station = tmp_path / "station.yaml"
+    station.write_text("meta: {egocap_station_name: bench}\n" + video_sources)
+    ss.check_station_cameras(station)
+
+
+def test_check_station_cameras_refuses_flat_video_sources(tmp_path: Path):
+    station = tmp_path / "station.yaml"
+    station.write_text("video_sources:\n  - {name: front, device_id: ABC}\n")
+    with pytest.raises(ss.StartupError, match=r"video_sources \['front'\].*leave video_sources out"):
+        ss.check_station_cameras(station)
 
 
 def test_stack_stop_all_terminates_child(tmp_path: Path):
@@ -591,12 +609,21 @@ def test_default_tool_paths_are_tracked_repo_files():
     assert args.timesync_tool == ss.TIMESYNC_TOOL and args.timesync_tool.is_file()
 
 
-def test_main_refuses_a_station_that_requests_cameras_not_given(monkeypatch, capsys, tmp_path: Path):
+def test_capture_camera_is_an_unknown_option(capsys):
+    with pytest.raises(SystemExit) as excinfo:
+        ss.parse_args(["--capture-camera", "front=ABC"])
+    assert excinfo.value.code == 2
+    assert "unrecognized arguments: --capture-camera" in capsys.readouterr().err
+
+
+def test_main_refuses_a_station_file_that_lists_video_sources(monkeypatch, capsys, tmp_path: Path):
     installed: list[tuple] = []
     monkeypatch.setattr(signal, "signal", lambda *args: installed.append(args))
     monkeypatch.setattr(ss.tempfile, "mkdtemp", lambda **_: str(tmp_path))
-    assert ss.main(["--capture-camera", "other=dev1"]) == 1
-    assert EXAMPLE_CAMERAS[0] in capsys.readouterr().err
+    station = tmp_path / "station.yaml"
+    station.write_text("stations:\n  one:\n    video_sources:\n      - {name: front, device_id: ABC}\n")
+    assert ss.main(["--station-config", str(station)]) == 1
+    assert "video_sources ['front']" in capsys.readouterr().err
 
 
 @pytest.fixture
@@ -675,7 +702,7 @@ def test_a_start_with_real_capture_looks_for_a_cloudxr_service_first_and_a_mock_
         "--livekit-server",
         "l",
     ]
-    assert ss.main([*argv, *CAMERA_ARGS]) == 0
+    assert ss.main([*argv]) == 0
     # Once, before any program is started.
     assert looked == [[]]
     assert "capture-server" in [c.name for c in recorded_main.children]
@@ -706,11 +733,11 @@ def test_a_station_that_says_it_does_not_use_cloudxr_gets_no_look_and_no_line_ab
         "--livekit-server",
         "l",
     ]
-    assert ss.main([*argv, *CAMERA_ARGS, "--no-cloudxr"]) == 0
+    assert ss.main([*argv, "--no-cloudxr"]) == 0
     assert looked == [] and "CloudXR" not in capsys.readouterr().out
     assert "capture-server" in [c.name for c in recorded_main.children]
     # Without the option the same start looks, and says the line.
-    assert ss.main([*argv, *CAMERA_ARGS]) == 0
+    assert ss.main([*argv]) == 0
     assert looked == ["looked"]
     assert "CloudXR service: not running. Tracking will not start without it." in capsys.readouterr().out
 
@@ -726,10 +753,10 @@ def test_sender_verbose_is_passed_to_the_deploy_run_only_when_asked(recorded_mai
         "--livekit-server",
         "l",
     ]
-    assert ss.main([*argv, *CAMERA_ARGS]) == 0
+    assert ss.main([*argv]) == 0
     assert "--verbose" not in _command(recorded_main, "sender")
     recorded_main.children.clear()
-    assert ss.main([*argv, *CAMERA_ARGS, "--sender-verbose"]) == 0
+    assert ss.main([*argv, "--sender-verbose"]) == 0
     assert "--verbose" in _command(recorded_main, "sender").split()
 
 
@@ -744,12 +771,11 @@ def test_main_starts_the_orin_chain_in_order(recorded_main):
         "--livekit-server",
         "l",
     ]
-    assert ss.main([*argv, *CAMERA_ARGS, "--bridge-bitrate-mbps", "50", "--bridge-scale-div", "1"]) == 0
+    assert ss.main([*argv, "--bridge-bitrate-mbps", "50", "--bridge-scale-div", "1"]) == 0
     names = [c.name for c in recorded_main.children]
     assert names == ["sender", "livekit", "capture-server", "backend", "receiver", "bridge", "timesync-follower"]
     capture = _command(recorded_main, "capture-server")
-    assert "--camera" in capture
-    assert all(f"{name}=dev0" in capture for name in EXAMPLE_CAMERAS)
+    assert "--camera" not in capture
     assert "--livekit-streams" in capture
     assert "--mock" not in capture
     bridge = _command(recorded_main, "bridge")
@@ -778,7 +804,7 @@ def test_mock_tracking_mocks_only_the_capture_server(recorded_main):
         "--livekit-server",
         "l",
     ]
-    assert ss.main([*argv, *CAMERA_ARGS, "--mock-tracking"]) == 0
+    assert ss.main([*argv, "--mock-tracking"]) == 0
     assert [c.name for c in recorded_main.children] == [
         "sender",
         "livekit",
@@ -795,10 +821,10 @@ def test_mock_tracking_mocks_only_the_capture_server(recorded_main):
 
 
 def test_bridge_nvenc_preset_defaults_to_4_and_follows_the_flag(recorded_main):
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 0
+    assert ss.main([*ORIN_ARGV]) == 0
     assert "--nvenc-preset 4" in _command(recorded_main, "bridge")
     recorded_main.children.clear()
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, "--bridge-nvenc-preset", "1"]) == 0
+    assert ss.main([*ORIN_ARGV, "--bridge-nvenc-preset", "1"]) == 0
     assert "--nvenc-preset 1" in _command(recorded_main, "bridge")
 
 
@@ -809,7 +835,7 @@ def test_bridge_nvenc_preset_rejects_other_values(capsys):
 
 
 def test_main_wires_chrony_into_the_bridge_and_starts_the_follower_after_it(recorded_main):
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 0
+    assert ss.main([*ORIN_ARGV]) == 0
     names = [c.name for c in recorded_main.children]
     assert names.index("timesync-follower") > names.index("bridge")
     bridge = _command(recorded_main, "bridge")
@@ -817,7 +843,7 @@ def test_main_wires_chrony_into_the_bridge_and_starts_the_follower_after_it(reco
 
 
 def test_the_timing_follower_is_optional_unless_chrony_is_required(recorded_main):
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 0
+    assert ss.main([*ORIN_ARGV]) == 0
     follower = next(c for c in recorded_main.children if c.name == "timesync-follower")
     assert follower.optional
     others = [c for c in recorded_main.children if c.name != "timesync-follower"]
@@ -825,7 +851,7 @@ def test_the_timing_follower_is_optional_unless_chrony_is_required(recorded_main
 
 
 def test_the_timing_follower_is_required_with_require_chrony(recorded_main):
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, "--require-chrony"]) == 0
+    assert ss.main([*ORIN_ARGV, "--require-chrony"]) == 0
     follower = next(c for c in recorded_main.children if c.name == "timesync-follower")
     assert not follower.optional
 
@@ -867,11 +893,11 @@ def test_watch_returns_a_required_child_that_exits(tmp_path: Path):
 
 
 def test_the_deploy_always_replaces_the_release_and_reboots_only_on_request(recorded_main):
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 0
+    assert ss.main([*ORIN_ARGV]) == 0
     assert all("--replace" in d for d in recorded_main.deploys if "deploy" in d)
     assert not any(d[-1] == "reboot" for d in recorded_main.deploys)
     recorded_main.deploys.clear()
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, "--reboot-orin"]) == 0
+    assert ss.main([*ORIN_ARGV, "--reboot-orin"]) == 0
     commands = [d[3] for d in recorded_main.deploys if len(d) > 3]
     assert commands.index("reboot") < commands.index("deploy")
 
@@ -882,13 +908,13 @@ def test_the_required_follower_exit_stops_the_stack(tmp_path: Path):
 
 
 def test_stop_daemon_runs_only_for_the_sipl_backend(recorded_main, tmp_path: Path):
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 0
+    assert ss.main([*ORIN_ARGV]) == 0
     assert any(d[-1] == "stop-daemon" for d in recorded_main.deploys)
     recorded_main.deploys.clear()
     argus = {**ss.load_sender_config(ss.DEFAULT_SENDER_CONFIG), "capture_backend": "argus"}
     config = tmp_path / "argus.yaml"
     config.write_text(yaml.safe_dump(argus))
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, "--sender-config", str(config)]) == 0
+    assert ss.main([*ORIN_ARGV, "--sender-config", str(config)]) == 0
     assert not any(d[-1] == "stop-daemon" for d in recorded_main.deploys)
     colour = yaml.safe_load((recorded_main.workdir / "receiver.yaml").read_text())["streams"][0]
     assert (colour["full_range"], colour["color_matrix"]) == (False, "bt601")
@@ -913,7 +939,7 @@ def test_every_timesync_command_the_launcher_issues_is_accepted_by_the_real_time
     # without installing or configuring anything.
     for name in ("cmd_ensure_local", "cmd_follow", "cmd_configure_remote", "cmd_status"):
         monkeypatch.setattr(tool, name, lambda args, _name=name: dispatched.append(_name) or 0)
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, "--timesync-tool", str(TIMESYNC_TOOL)]) == 0
+    assert ss.main([*ORIN_ARGV, "--timesync-tool", str(TIMESYNC_TOOL)]) == 0
     issued = [d[2:] for d in recorded_main.deploys if d[1] == str(TIMESYNC_TOOL)]
     issued += [c.command[2:] for c in recorded_main.children if c.command[1] == str(TIMESYNC_TOOL)]
     assert {command[0] for command in issued} == {"ensure-local", "follow", "configure-remote", "status"}
@@ -923,7 +949,7 @@ def test_every_timesync_command_the_launcher_issues_is_accepted_by_the_real_time
 
 
 def test_the_page_address_is_printed_before_time_sync_starts(recorded_main, capsys):
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 0
+    assert ss.main([*ORIN_ARGV]) == 0
     out = capsys.readouterr().out
     assert out.index("Ego Capture is up") < out.index("setting up time sync")
     assert "time sync: settled" in out
@@ -943,7 +969,7 @@ def test_a_child_that_dies_during_time_sync_stops_startup(recorded_main, monkeyp
         return managed
 
     monkeypatch.setattr(ss.Stack, "start", start)
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 1
+    assert ss.main([*ORIN_ARGV]) == 1
     captured = capsys.readouterr()
     assert "bridge exited with 3" in captured.err
     # The banner was printed first: the preview is up while time sync runs.
@@ -968,7 +994,7 @@ def test_the_receiver_python_follows_the_receivers_own_environment_variables(mon
 
 def test_the_remote_stop_on_exit_is_skipped_when_the_orin_was_never_contacted(recorded_main, monkeypatch):
     monkeypatch.setattr(ss, "FRONTEND_INDEX", Path("/nonexistent/index.html"))
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 1
+    assert ss.main([*ORIN_ARGV]) == 1
     assert not any(d[-1] == "stop" for d in recorded_main.deploys)
 
 
@@ -985,7 +1011,7 @@ def test_a_remote_stop_that_times_out_on_exit_does_not_raise(recorded_main, monk
 
     monkeypatch.setattr(ss.subprocess, "run", run)
     # Nothing is raised, and the run is not called a clean one: its sender may still hold the cameras.
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 1
+    assert ss.main([*ORIN_ARGV]) == 1
     assert "could not confirm that the Orin sender stopped" in capsys.readouterr().err
 
 
@@ -995,7 +1021,7 @@ DEPLOY_TOOL = ss.DEPLOY_SCRIPT
 def test_a_missing_deploy_script_fails_before_anything_starts(recorded_main, tmp_path: Path, capsys):
     missing = tmp_path / "no_deploy.py"
     argv = ["--orin", "user@192.0.2.10", "--deploy-script", str(missing), "--bridge", "b", "--livekit-server", "l"]
-    assert ss.main([*argv, *CAMERA_ARGS]) == 1
+    assert ss.main([*argv]) == 1
     assert f"--orin needs the sender deploy script; {missing} is not a file" in capsys.readouterr().err
     assert recorded_main.children == [] and recorded_main.deploys == []
 
@@ -1008,7 +1034,7 @@ def test_every_deploy_command_the_launcher_issues_is_accepted_by_the_real_deploy
     for name in dir(tool):
         if name.startswith("cmd_"):
             monkeypatch.setattr(tool, name, lambda *a, _name=name, **k: dispatched.append(_name))
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 0
+    assert ss.main([*ORIN_ARGV]) == 0
     issued = [d[2:] for d in recorded_main.deploys if str(d[1]) == str(ss.DEPLOY_SCRIPT)]
     issued += [c.command[2:] for c in recorded_main.children if str(c.command[1]) == str(ss.DEPLOY_SCRIPT)]
     assert any(command[1] == "stop-daemon" for command in issued)
@@ -1062,7 +1088,7 @@ def test_main_returns_zero_when_the_sender_finishes_its_run(recorded_main, monke
         return managed
 
     monkeypatch.setattr(ss.Stack, "start", start)
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 0
+    assert ss.main([*ORIN_ARGV]) == 0
     captured = capsys.readouterr()
     assert "finished" in captured.out
     assert "error" not in captured.err
@@ -1079,7 +1105,7 @@ def test_main_fails_when_the_sender_errors_or_another_child_exits(recorded_main,
         return managed
 
     monkeypatch.setattr(ss.Stack, "start", start)
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 1
+    assert ss.main([*ORIN_ARGV]) == 1
     assert f"{name} exited with {code}" in capsys.readouterr().err
 
 
@@ -1293,7 +1319,7 @@ def _run_main_with_stub_children(monkeypatch, tmp_path: Path, extra_argv: list[s
         "--livekit-server",
         "l",
     ]
-    argv += ["--timesync-tool", str(timesync), "--host-lan-ip", "192.0.2.2", *CAMERA_ARGS, *extra_argv]
+    argv += ["--timesync-tool", str(timesync), "--host-lan-ip", "192.0.2.2", *extra_argv]
     return ss.main(argv), started, runs, receiver_dir
 
 
@@ -1372,7 +1398,7 @@ def test_frame_size_refuses_a_profile_that_sets_only_one_dimension(tmp_path: Pat
 
 def test_main_writes_the_profile_output_size_into_the_receiver_and_the_descriptor(recorded_main, tmp_path: Path):
     profile = _profile_with(tmp_path, _sized(1280, 960))
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, "--sender-config", str(profile)]) == 0
+    assert ss.main([*ORIN_ARGV, "--sender-config", str(profile)]) == 0
     declared = yaml.safe_load((recorded_main.workdir / "streams.yaml").read_text())["livekit"]["streams"][0]
     received = yaml.safe_load((recorded_main.workdir / "receiver.yaml").read_text())["streams"][0]
     assert (received["width"], received["height"]) == (1280, 960)
@@ -1381,7 +1407,7 @@ def test_main_writes_the_profile_output_size_into_the_receiver_and_the_descripto
 
 def test_main_refuses_a_width_that_contradicts_the_profile(recorded_main, capsys, tmp_path: Path):
     profile = _profile_with(tmp_path, _sized(1280, 960))
-    argv = [*ORIN_ARGV, *CAMERA_ARGS, "--sender-config", str(profile), "--width", "2560"]
+    argv = [*ORIN_ARGV, "--sender-config", str(profile), "--width", "2560"]
     assert ss.main(argv) == 1
     assert "contradicts" in capsys.readouterr().err
 
@@ -1457,7 +1483,7 @@ def test_a_rectified_head_stream_reaches_the_bridge_as_its_own_rectify_step_and_
 ):
     _calibrate(station_calibration)
     _save_plan(station_calibration, {"ego": _entry()})
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, *FISHEYE_SENSOR]) == 0
+    assert ss.main([*ORIN_ARGV, *FISHEYE_SENSOR]) == 0
     workdir = recorded_main.workdir
     assert _child(recorded_main, "bridge").command == [
         "b",
@@ -1495,7 +1521,7 @@ def test_the_scale_divisor_sizes_a_stream_published_as_received_and_a_rectified_
     recorded_main, station_calibration
 ):
     # Published as received: the divisor asked for is the bridge's, the descriptor's and the streams state's.
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, *FISHEYE_SENSOR, "--bridge-scale-div", "1"]) == 0
+    assert ss.main([*ORIN_ARGV, *FISHEYE_SENSOR, "--bridge-scale-div", "1"]) == 0
     workdir = recorded_main.workdir
     assert "--stream head=sensing-head:1 --fps" in " ".join(_child(recorded_main, "bridge").command)
     declared = yaml.safe_load((workdir / "streams.yaml").read_text())["livekit"]["streams"][0]
@@ -1506,7 +1532,7 @@ def test_the_scale_divisor_sizes_a_stream_published_as_received_and_a_rectified_
     _calibrate(station_calibration)
     _save_plan(station_calibration, {"ego": _entry()})
     for asked in ("1", "2"):
-        assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, *FISHEYE_SENSOR, "--bridge-scale-div", asked]) == 0
+        assert ss.main([*ORIN_ARGV, *FISHEYE_SENSOR, "--bridge-scale-div", asked]) == 0
         workdir = recorded_main.workdir
         # The bridge of this run: the recorder keeps the children of the runs before it.
         command = " ".join([child for child in recorded_main.children if child.name == "bridge"][-1].command)
@@ -1522,7 +1548,7 @@ def test_the_descriptor_declares_the_rectified_size_and_the_receiver_still_expec
 ):
     _calibrate(station_calibration)
     _save_plan(station_calibration, {"ego": _entry()})
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, *FISHEYE_SENSOR]) == 0
+    assert ss.main([*ORIN_ARGV, *FISHEYE_SENSOR]) == 0
     declared = yaml.safe_load((recorded_main.workdir / "streams.yaml").read_text())["livekit"]["streams"][0]
     received = yaml.safe_load((recorded_main.workdir / "receiver.yaml").read_text())["streams"][0]
     assert (declared["name"], declared["width"], declared["height"]) == ("head", 480, 360)
@@ -1534,7 +1560,7 @@ def test_the_table_handed_to_the_bridge_is_the_plan_of_the_installed_calibration
 ):
     calibration = _calibrate(station_calibration)
     _save_plan(station_calibration, {"ego": _entry()})
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, *FISHEYE_SENSOR]) == 0
+    assert ss.main([*ORIN_ARGV, *FISHEYE_SENSOR]) == 0
     table = recorded_main.tables[TABLE]
     plan = plan_rectification(load_intrinsics(calibration), (640, 496), OutputGeometry((480, 360)))
     assert (table.source_size_wh, table.output_size_wh) == ((640, 496), (480, 360))
@@ -1551,7 +1577,7 @@ def test_the_streams_state_says_what_each_bridged_camera_is_published_as_and_the
 ):
     calibration = _calibrate(station_calibration)
     _save_plan(station_calibration, {"ego": _entry(balance=0.2, allow_border=True)})
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, *FISHEYE_SENSOR]) == 0
+    assert ss.main([*ORIN_ARGV, *FISHEYE_SENSOR]) == 0
     assert _child(recorded_main, "backend").env[ss.STREAMS_STATE_ENV] == str(
         recorded_main.workdir / "streams_state.json"
     )
@@ -1582,7 +1608,7 @@ def test_without_a_plan_the_stream_is_shrunk_by_the_bridge_and_the_state_says_it
 ):
     # A calibration alone corrects nothing: the plan is the operator's choice.
     _calibrate(station_calibration)
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 0
+    assert ss.main([*ORIN_ARGV]) == 0
     bridge = _child(recorded_main, "bridge").command
     assert bridge[bridge.index("--stream") + 1] == "head=sensing-head:2" and "--gpu-step" not in bridge
     assert _state(recorded_main)["cameras"] == {
@@ -1606,7 +1632,7 @@ def test_a_role_whose_plan_entry_is_null_or_switched_off_is_not_rectified(
 ):
     _calibrate(station_calibration)
     _save_plan(station_calibration, {"ego": entry})
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, *FISHEYE_SENSOR]) == 0
+    assert ss.main([*ORIN_ARGV, *FISHEYE_SENSOR]) == 0
     assert "--gpu-step" not in _child(recorded_main, "bridge").command
     assert _state(recorded_main)["cameras"]["head"]["rectification"] is None
 
@@ -1616,7 +1642,7 @@ def test_no_rectify_starts_without_reading_the_plan_and_the_state_says_it_was_sw
 ):
     # A plan that could not be built: its calibration is missing. With the switch it is not looked at.
     _save_plan(station_calibration, {"ego": _entry()})
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, *FISHEYE_SENSOR, "--no-rectify"]) == 0
+    assert ss.main([*ORIN_ARGV, *FISHEYE_SENSOR, "--no-rectify"]) == 0
     bridge = _child(recorded_main, "bridge").command
     assert bridge[bridge.index("--stream") + 1] == "head=sensing-head:2" and "--gpu-step" not in bridge
     state = _state(recorded_main)
@@ -1686,7 +1712,7 @@ def test_the_capture_server_and_the_backend_are_given_one_folder_of_glove_calibr
 
 def _refused(recorded, capsys, *argv) -> str:
     """Run a start that rectification must stop; returns what it said, having started nothing."""
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, *FISHEYE_SENSOR, *argv]) == 1
+    assert ss.main([*ORIN_ARGV, *FISHEYE_SENSOR, *argv]) == 1
     assert recorded.children == [] and recorded.deploys == []
     assert list(recorded.workdir.glob("*.icrmap")) == []
     return capsys.readouterr().err
@@ -1732,7 +1758,7 @@ def test_a_calibration_for_another_picture_size_is_refused_and_its_scale_is_neve
 ):
     _calibrate(station_calibration)
     _save_plan(station_calibration, {"ego": _entry()})
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, "--width", "1280", "--height", "992"]) == 1
+    assert ss.main([*ORIN_ARGV, "--width", "1280", "--height", "992"]) == 1
     assert "the calibration was solved at 640x496, which is not the 1280x992 picture" in capsys.readouterr().err
     assert recorded_main.children == []
 
@@ -1751,7 +1777,7 @@ def test_a_calibration_solved_on_the_shrunk_stream_is_scaled_by_the_divisor_its_
     stamp = {"divisor": 2, "source_size_wh": [640, 496]}
     _calibrate(station_calibration, **_solved_on_the_halved_stream(stream=stamp))
     _save_plan(station_calibration, {"ego": _entry()})
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, *FISHEYE_SENSOR]) == 0
+    assert ss.main([*ORIN_ARGV, *FISHEYE_SENSOR]) == 0
     applied = _state(recorded_main)["cameras"]["head"]["rectification"]
     assert applied["calibration_divisor"] == 2 and applied["source_image_size_wh"] == [640, 496]
     assert np.allclose(applied["source_K"], rectify_helpers.FISHEYE_K)
@@ -1784,7 +1810,7 @@ def test_a_large_reduction_is_planned_and_the_planners_warning_is_printed(
 ):
     _calibrate(station_calibration)
     _save_plan(station_calibration, {"ego": _entry(output_size_wh=[160, 120])})
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, *FISHEYE_SENSOR]) == 0
+    assert ss.main([*ORIN_ARGV, *FISHEYE_SENSOR]) == 0
     out = capsys.readouterr().out
     assert "stream 'head': rectified as ego, 640x496 to 160x120, field of view " in out
     assert f"degrees; table {recorded_main.workdir / TABLE}\n" in out
@@ -1809,7 +1835,7 @@ def test_an_oversampled_plan_has_the_table_make_a_larger_picture_and_the_bridge_
 ):
     calibration = _calibrate(station_calibration)
     _save_plan(station_calibration, {"ego": _entry(output_size_wh=[160, 120], oversample=3)})
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, *FISHEYE_SENSOR]) == 0
+    assert ss.main([*ORIN_ARGV, *FISHEYE_SENSOR]) == 0
     workdir = recorded_main.workdir
     plan = plan_rectification(load_intrinsics(calibration), (640, 496), OutputGeometry((160, 120), oversample=3))
 
@@ -1875,7 +1901,7 @@ def test_a_plan_without_an_oversample_is_one_pass_and_says_nothing_of_a_larger_p
     _calibrate(station_calibration)
     # As a plan saved before the key existed.
     _save_plan(station_calibration, {"ego": _entry()})
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, *FISHEYE_SENSOR]) == 0
+    assert ss.main([*ORIN_ARGV, *FISHEYE_SENSOR]) == 0
     applied = _state(recorded_main)["cameras"]["head"]["rectification"]
     assert (applied["oversample"], applied["table_size_wh"]) == (1, [480, 360])
     assert _state(recorded_main)["cameras"]["head"]["divisor"] == 1
@@ -1888,7 +1914,7 @@ def test_the_smallest_oversample_is_already_said_with_the_size_the_table_makes(
 ):
     _calibrate(station_calibration)
     _save_plan(station_calibration, {"ego": _entry(oversample=2)})
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, *FISHEYE_SENSOR]) == 0
+    assert ss.main([*ORIN_ARGV, *FISHEYE_SENSOR]) == 0
     assert "640x496 to 480x360 (corrected at 960x720, then shrunk by 2), field of view " in capsys.readouterr().out
     bridge = _child(recorded_main, "bridge").command
     assert bridge[bridge.index("--stream") + 1] == "head=sensing-head:2" and "--gpu-step" in bridge
@@ -1962,7 +1988,7 @@ def test_a_view_past_where_the_calibration_saw_the_board_is_a_warning_and_the_st
 ):
     _calibrate(station_calibration, max_field_angle_deg=20.0)
     _save_plan(station_calibration, {"ego": _entry()})
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, *FISHEYE_SENSOR]) == 0
+    assert ss.main([*ORIN_ARGV, *FISHEYE_SENSOR]) == 0
     out = capsys.readouterr().out
     assert "WARNING: stream 'head': the corrected picture looks up to " in out
     assert "the calibration saw the board only out to 20 degrees" in out
@@ -1978,7 +2004,7 @@ def test_a_stream_given_a_wrist_role_is_rectified_with_that_roles_calibration_an
     _calibrate(station_calibration, rms_calibrate_camera=0.9)
     _calibrate(station_calibration, LEFT_WRIST_INTRINSICS)
     _save_plan(station_calibration, {"ego": _entry(), "wrist_left": _entry(output_size_wh=[320, 240])})
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, *FISHEYE_SENSOR, "--stream-role", "head=wrist_left"]) == 0
+    assert ss.main([*ORIN_ARGV, *FISHEYE_SENSOR, "--stream-role", "head=wrist_left"]) == 0
     table = recorded_main.workdir / f"rectify_wrist_left{ss.REMAP_TABLE_SUFFIX}"
     bridge = _child(recorded_main, "bridge").command
     assert bridge[bridge.index("--gpu-step") + 1] == f"head:rectify={table}"
@@ -2022,7 +2048,7 @@ def test_a_stream_role_that_is_malformed_unknown_or_given_twice_is_a_startup_err
 
 
 def test_main_refuses_a_stream_role_for_a_stream_the_profile_does_not_have(recorded_main, capsys):
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, "--stream-role", "wrist1=wrist_left"]) == 1
+    assert ss.main([*ORIN_ARGV, "--stream-role", "wrist1=wrist_left"]) == 1
     assert "--stream-role 'wrist1=wrist_left' names a stream that is not bridged (head)" in capsys.readouterr().err
     assert recorded_main.children == []
 
@@ -2223,7 +2249,7 @@ def test_a_calibration_stamped_for_the_streams_own_camera_or_for_none_is_applied
     # The stream is reported to the backend under its name, which is the name a solve stamps.
     _calibrate(station_calibration, camera=stamp)
     _save_plan(station_calibration, {"ego": _entry()})
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, *FISHEYE_SENSOR]) == 0
+    assert ss.main([*ORIN_ARGV, *FISHEYE_SENSOR]) == 0
     assert _state(recorded_main)["cameras"]["head"]["rectification"] is not None
     assert _state(recorded_main)["cameras"]["head"]["role"] == "ego"
     # A file that names no camera, as another tool's does, is applied and said to be unchecked, with what the
@@ -2238,7 +2264,7 @@ def test_a_lens_file_that_names_no_camera_is_said_after_the_planners_own_warning
 ):
     _calibrate(station_calibration, max_field_angle_deg=20.0)
     _save_plan(station_calibration, {"ego": _entry()})
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, *FISHEYE_SENSOR]) == 0
+    assert ss.main([*ORIN_ARGV, *FISHEYE_SENSOR]) == 0
     warnings = [line for line in capsys.readouterr().out.splitlines() if line.startswith("WARNING: stream 'head'")]
     assert len(warnings) == 2 and "the calibration saw the board only out to 20 degrees" in warnings[0]
     assert warnings[1] + "\n" == UNSTAMPED_LENS
@@ -2248,7 +2274,7 @@ def test_a_lens_file_that_names_no_camera_is_said_after_the_planners_own_warning
 
 def test_a_stream_that_is_not_rectified_has_no_lens_file_to_speak_of(recorded_main, station_calibration, capsys):
     _calibrate(station_calibration)
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, *FISHEYE_SENSOR]) == 0
+    assert ss.main([*ORIN_ARGV, *FISHEYE_SENSOR]) == 0
     assert "is not stamped for a camera" not in capsys.readouterr().out
 
 
@@ -2268,7 +2294,7 @@ def test_a_position_or_offsets_file_stamped_for_another_pose_source_is_warned_of
     (station_calibration / name).write_text(
         json.dumps({"T_headset_camera": np.eye(4).tolist(), "pose_source": "another tracker"})
     )
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 0
+    assert ss.main([*ORIN_ARGV]) == 0
     assert _pose_warnings(capsys) == [
         f"WARNING: {name} was made with another tracking source or another tool: calibrate again"
     ]
@@ -2284,7 +2310,7 @@ def test_a_position_or_offsets_file_that_states_no_pose_source_is_a_note_and_not
     every start."""
     station_calibration.mkdir(parents=True)
     (station_calibration / name).write_text(json.dumps({"T_headset_camera": np.eye(4).tolist(), **stamp}))
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 0
+    assert ss.main([*ORIN_ARGV]) == 0
     assert _pose_warnings(capsys) == [f"note: {name} does not state its pose source: calibrate again to stamp it"]
     assert [child.name for child in recorded_main.children][:3] == ["sender", "livekit", "capture-server"]
 
@@ -2292,12 +2318,12 @@ def test_a_position_or_offsets_file_that_states_no_pose_source_is_a_note_and_not
 def test_files_that_say_their_poses_are_the_openxr_ones_and_a_station_without_them_are_not_warned_of(
     recorded_main, station_calibration, capsys
 ):
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 0
+    assert ss.main([*ORIN_ARGV]) == 0
     assert _pose_warnings(capsys) == []
     station_calibration.mkdir(parents=True)
     for name in (HEAD_EXTRINSICS, WRIST_OFFSETS):
         (station_calibration / name).write_text(json.dumps({"pose_source": "openxr"}))
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 0
+    assert ss.main([*ORIN_ARGV]) == 0
     assert _pose_warnings(capsys) == []
 
 
@@ -2352,7 +2378,7 @@ def test_stream_names_the_bridge_parses_as_meant_are_passed_to_it_as_they_are(
     _calibrate(station_calibration, camera=stream_id)
     _save_plan(station_calibration, {"ego": _entry()})
     profile = _profile_with_stream_id(tmp_path, stream_id)
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, *FISHEYE_SENSOR, "--sender-config", str(profile)]) == 0
+    assert ss.main([*ORIN_ARGV, *FISHEYE_SENSOR, "--sender-config", str(profile)]) == 0
     bridge = _child(recorded_main, "bridge").command
     assert bridge[bridge.index("--stream") + 1] == f"{stream_id}=sensing-{stream_id}:1"
     assert bridge[bridge.index("--gpu-step") + 1] == f"{stream_id}:rectify={recorded_main.workdir / TABLE}"
@@ -2372,7 +2398,7 @@ def test_a_calibration_directory_named_by_a_relative_path_is_one_directory_for_t
     _save_plan(started_in / "calib", {"ego": _entry()})
     monkeypatch.chdir(started_in)
     monkeypatch.setenv("EGOCAP_CALIBRATION_DIR", "calib")
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, *FISHEYE_SENSOR]) == 0
+    assert ss.main([*ORIN_ARGV, *FISHEYE_SENSOR]) == 0
     # The launcher planned from the directory under its own working directory.
     assert _state(recorded_main)["cameras"]["head"]["rectification"] is not None
     # The backend is started elsewhere, so it is told the same directory by its whole path.
@@ -2384,7 +2410,7 @@ def test_a_calibration_directory_named_by_a_relative_path_is_one_directory_for_t
 def test_the_backend_is_told_the_calibration_directory_also_when_nothing_is_bridged_or_rectified(
     recorded_main, station_calibration
 ):
-    for argv in (["--mock"], [*ORIN_ARGV, *CAMERA_ARGS, "--no-rectify"]):
+    for argv in (["--mock"], [*ORIN_ARGV, "--no-rectify"]):
         recorded_main.children.clear()
         assert ss.main(argv) == 0
         assert _child(recorded_main, "backend").env["EGOCAP_CALIBRATION_DIR"] == str(station_calibration.resolve())
@@ -2395,7 +2421,7 @@ def test_the_streams_state_has_the_permissions_of_any_new_file_so_a_backend_unde
 ):
     previous = os.umask(0o022)
     try:
-        assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 0
+        assert ss.main([*ORIN_ARGV]) == 0
     finally:
         os.umask(previous)
     state = recorded_main.workdir / ss.STREAMS_STATE_FILE
@@ -2404,7 +2430,7 @@ def test_the_streams_state_has_the_permissions_of_any_new_file_so_a_backend_unde
 
 def test_the_launcher_gives_the_backend_no_word_on_whether_recordings_may_be_browsed(recorded_main):
     # CALIBRATION_TOOLS.md says so where it describes the Recorded takes card, whose list waits on that switch.
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 0
+    assert ss.main([*ORIN_ARGV]) == 0
     assert "EGOCAP_RECORDINGS_ENABLED" not in _child(recorded_main, "backend").env
 
 
@@ -2435,7 +2461,7 @@ def test_the_launcher_reads_the_plan_the_page_saves_and_names_the_state_it_write
     assert ss.STREAMS_STATE_ENV is STREAMS_STATE_ENV
     _calibrate(station_calibration)
     write_plan(station_calibration, {"ego": _entry()})
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, *FISHEYE_SENSOR]) == 0
+    assert ss.main([*ORIN_ARGV, *FISHEYE_SENSOR]) == 0
     environment = _child(recorded_main, "backend").env
     assert environment[STREAMS_STATE_ENV] == str(recorded_main.workdir / ss.STREAMS_STATE_FILE)
     state = read_streams_state(Path(environment[STREAMS_STATE_ENV]))
@@ -2451,7 +2477,7 @@ def test_a_run_started_without_rectification_says_so_to_the_reader_of_its_stream
 ):
     _calibrate(station_calibration)
     write_plan(station_calibration, {"ego": _entry()})
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, *FISHEYE_SENSOR, "--no-rectify"]) == 0
+    assert ss.main([*ORIN_ARGV, *FISHEYE_SENSOR, "--no-rectify"]) == 0
     state = read_streams_state(recorded_main.workdir / ss.STREAMS_STATE_FILE)
     # Told apart from a plan that asked for nothing: started the same way again, the saved choice stays unused.
     assert state.no_rectify is True and not state.rectified("head") and state.camera("head").divisor == 2
@@ -2615,7 +2641,7 @@ def test_the_first_signal_that_means_stop_takes_the_ctrl_c_path_and_one_that_fol
 def test_the_launcher_says_first_where_its_log_is_and_the_log_holds_what_it_and_its_helpers_print(
     recorded_main, capsys
 ):
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 0
+    assert ss.main([*ORIN_ARGV]) == 0
     log = recorded_main.workdir / ss.LAUNCHER_LOG
     printed = capsys.readouterr()
     assert printed.out.splitlines()[0] == f"launcher log: {log} (everything printed here is written there too)"
@@ -2647,7 +2673,7 @@ def test_a_helpers_output_reaches_the_log_and_the_terminal_through_the_launcher(
 def test_the_orin_senders_stop_is_confirmed_and_said_and_a_stop_that_is_not_confirmed_fails_the_run(
     recorded_main, monkeypatch, capsys
 ):
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 0
+    assert ss.main([*ORIN_ARGV]) == 0
     assert "the Orin sender is stopped" in capsys.readouterr().out
     stops: list[int] = []
 
@@ -2659,7 +2685,7 @@ def test_the_orin_senders_stop_is_confirmed_and_said_and_a_stop_that_is_not_conf
         return SimpleNamespace(returncode=1 if command[-1] == "stop" and len(stops) == 2 else 0)
 
     monkeypatch.setattr(ss.subprocess, "run", run)
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 1
+    assert ss.main([*ORIN_ARGV]) == 1
     said = capsys.readouterr()
     assert "the Orin sender is stopped" not in said.out
     assert "could not confirm that the Orin sender stopped" in said.err
@@ -2724,7 +2750,7 @@ def test_a_port_the_stack_needs_that_is_taken_refuses_the_start_before_anything_
     monkeypatch.setattr(
         ss, "port_taken", lambda kind, number, host="": number == port and REAL_PORT_TAKEN(kind, number, host)
     )
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, "--backend-port", str(port)]) == 1
+    assert ss.main([*ORIN_ARGV, "--backend-port", str(port)]) == 1
     said = capsys.readouterr().err
     assert said.startswith(f"error: port {port} (the backend's, TCP) is already in use")
     assert said.endswith(
@@ -2775,7 +2801,7 @@ def _bridge_words(recorded) -> list[str]:
 def test_without_its_flags_the_bridge_is_started_with_no_bitrate_ceiling_or_keyframe_period_of_the_launchers(
     recorded_main,
 ):
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 0
+    assert ss.main([*ORIN_ARGV]) == 0
     bridge = _bridge_words(recorded_main)
     # The bridge's own defaults stand for both: neither flag is on its command line. The encoder preset is
     # another matter: the launcher always names one, 4 unless told otherwise.
@@ -2788,7 +2814,7 @@ def test_without_its_flags_the_bridge_is_started_with_no_bitrate_ceiling_or_keyf
 def test_the_bridges_bitrate_ceiling_and_keyframe_period_are_passed_under_the_bridges_own_flag_names(
     recorded_main,
 ):
-    argv = [*ORIN_ARGV, *CAMERA_ARGS, "--bridge-bitrate-mbps", "6", "--bridge-idr-period", "90"]
+    argv = [*ORIN_ARGV, "--bridge-bitrate-mbps", "6", "--bridge-idr-period", "90"]
     assert ss.main(argv) == 0
     bridge = _bridge_words(recorded_main)
     at = bridge.index("--fps")
@@ -2801,7 +2827,7 @@ def test_the_bridges_bitrate_ceiling_and_keyframe_period_are_passed_under_the_br
 
 
 def test_either_bridge_setting_can_be_given_alone_and_a_fraction_of_a_megabit_is_passed_as_written(recorded_main):
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, "--bridge-idr-period", "60"]) == 0
+    assert ss.main([*ORIN_ARGV, "--bridge-idr-period", "60"]) == 0
     bridge = _bridge_words(recorded_main)
     assert "--bitrate-mbps" not in bridge
     assert bridge[bridge.index("--idr-period") + 1] == "60"
@@ -2947,12 +2973,12 @@ def test_main_asks_for_the_3d_views_port_and_with_the_orin_the_followers_command
         ss, "port_taken", lambda kind, number, host="": asked.append((kind, number, host)) or False
     )
     monkeypatch.setenv("EGOCAP_VISER_PORT", "9001")
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, "--chrony-cmd-port", "12999"]) == 0
+    assert ss.main([*ORIN_ARGV, "--chrony-cmd-port", "12999"]) == 0
     assert ("tcp", 9001, "127.0.0.1") in asked and ("udp", 12999, "127.0.0.1") in asked
     asked.clear()
     # The PC side alone starts no follower, and a 3D view that is switched off has no port.
     monkeypatch.setenv("EGOCAP_VISER_ENABLED", "0")
-    assert ss.main([*CAMERA_ARGS, "--chrony-cmd-port", "12999"]) == 0
+    assert ss.main(["--chrony-cmd-port", "12999"]) == 0
     assert asked == [("tcp", 8010, "127.0.0.1"), ("tcp", 8082, "127.0.0.1")]
 
 
@@ -2963,7 +2989,7 @@ def test_a_taken_3d_view_port_refuses_the_start_and_names_the_setting_that_moves
     monkeypatch.setattr(ss, "port_holder", lambda kind, number: None)
     monkeypatch.delenv("EGOCAP_VISER_PORT", raising=False)
     monkeypatch.delenv("EGOCAP_VISER_ENABLED", raising=False)
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 1
+    assert ss.main([*ORIN_ARGV]) == 1
     assert capsys.readouterr().err == (
         "error: port 8085 (the backend's 3D view's, TCP) is already in use (`ss -ltnp` or `lsof -nP -iTCP:8085` "
         "names the program). An earlier run may still be up: stop that program, or choose another port with "
@@ -3061,14 +3087,14 @@ def test_network_check_flag_defaults_off_and_is_parsed():
 
 @pytest.mark.parametrize("flag", [False, True])
 def test_main_passes_network_check_into_the_streams_file(recorded_main, flag):
-    argv = [*ORIN_ARGV, *CAMERA_ARGS, *(["--network-check"] if flag else [])]
+    argv = [*ORIN_ARGV, *(["--network-check"] if flag else [])]
     assert ss.main(argv) == 0
     streams = next(recorded_main.workdir.glob("*streams*.yaml"))
     assert ("network_check" in yaml.safe_load(streams.read_text())["livekit"]) is flag
 
 
 def test_capture_server_child_gets_the_livekit_credentials(recorded_main):
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, "--network-check"]) == 0
+    assert ss.main([*ORIN_ARGV, "--network-check"]) == 0
     env = next(c.env for c in recorded_main.children if c.name == "capture-server")
     assert env["LIVEKIT_API_KEY"] == ss.LIVEKIT_DEV_KEY
     assert env["LIVEKIT_API_SECRET"] == ss.LIVEKIT_DEV_SECRET
@@ -3085,7 +3111,7 @@ def test_plain_mock_without_the_camera_chain_still_starts(recorded_main):
 
 
 def test_network_check_with_orin_is_accepted(recorded_main):
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, "--network-check"]) == 0
+    assert ss.main([*ORIN_ARGV, "--network-check"]) == 0
 
 
 def test_network_check_with_the_mock_chain_is_accepted(recorded_main, tmp_path: Path):
@@ -3130,7 +3156,7 @@ def test_detect_without_orin_is_refused(recorded_main, capsys):
 
 def test_detect_with_a_non_sipl_profile_is_refused(recorded_main, capsys, tmp_path: Path):
     argus = _profile_with(tmp_path, lambda c: c.update(capture_backend="argus"))
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, "--detect", "--sender-config", str(argus)]) == 1
+    assert ss.main([*ORIN_ARGV, "--detect", "--sender-config", str(argus)]) == 1
     assert "--detect needs a sender profile for the SIPL backend" in capsys.readouterr().err
     assert recorded_main.deploys == [] and recorded_main.children == []
 
@@ -3139,7 +3165,7 @@ def test_detect_deploys_once_with_detection_and_runs_the_detected_profile(
     recorded_main, monkeypatch, tmp_path: Path
 ):
     _stub_orin_commands(monkeypatch, recorded_main, _detected_profile(tmp_path))
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, "--detect"]) == 0
+    assert ss.main([*ORIN_ARGV, "--detect"]) == 0
     verbs = [d[3] for d in recorded_main.deploys if len(d) > 3 and str(d[1]) == str(ss.DEPLOY_SCRIPT)]
     assert verbs[:3] == ["stop", "stop-daemon", "deploy"] and verbs.count("deploy") == 1
     deploy = next(d for d in recorded_main.deploys if "deploy" in d[3:4])
@@ -3155,7 +3181,7 @@ def test_detect_deploys_once_with_detection_and_runs_the_detected_profile(
 def test_detect_deploys_before_the_start_checks_refuse(monkeypatch, tmp_path: Path, recorded_main, capsys):
     _stub_orin_commands(monkeypatch, recorded_main, _detected_profile(tmp_path))
     monkeypatch.setattr(ss, "FRONTEND_INDEX", tmp_path / "dist" / "index.html")
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, "--detect"]) == 1
+    assert ss.main([*ORIN_ARGV, "--detect"]) == 1
     assert "frontend is not built" in capsys.readouterr().err
     assert sum("deploy" in d[3:4] and "--detect-camera-template" in d for d in recorded_main.deploys) == 1
     assert recorded_main.children == []
@@ -3163,7 +3189,7 @@ def test_detect_deploys_before_the_start_checks_refuse(monkeypatch, tmp_path: Pa
 
 def test_detect_with_skip_deploy_reads_the_releases_detected_profile(recorded_main, monkeypatch, tmp_path: Path):
     _stub_orin_commands(monkeypatch, recorded_main, _detected_profile(tmp_path))
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS, "--detect", "--skip-deploy", "--release", "rel1"]) == 0
+    assert ss.main([*ORIN_ARGV, "--detect", "--skip-deploy", "--release", "rel1"]) == 0
     verbs = [d[3] for d in recorded_main.deploys if len(d) > 3 and str(d[1]) == str(ss.DEPLOY_SCRIPT)]
     assert "deploy" not in verbs and "show-detected" in verbs
     shown = next(d for d in recorded_main.deploys if "show-detected" in d)
@@ -3174,7 +3200,7 @@ def test_detect_with_skip_deploy_reads_the_releases_detected_profile(recorded_ma
 
 
 def test_without_detect_the_deploy_carries_no_detection_flags(recorded_main):
-    assert ss.main([*ORIN_ARGV, *CAMERA_ARGS]) == 0
+    assert ss.main([*ORIN_ARGV]) == 0
     deploy = next(d for d in recorded_main.deploys if "deploy" in d[3:4])
     assert "--detect-camera-template" not in deploy and "--detected-out" not in deploy
     assert not any("show-detected" in d for d in recorded_main.deploys)

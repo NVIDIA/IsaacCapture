@@ -168,7 +168,7 @@ def test_roles_saved_by_stream_id_still_choose_each_lens_and_table_and_a_fourth_
     profile = _write(
         tmp_path, [three_cameras._stream(name, n, size) for n, (name, size, _role) in enumerate(SMALL)]
     )
-    argv = [*one_camera.ORIN_ARGV, *one_camera.CAMERA_ARGS, "--sender-config", str(profile)]
+    argv = [*one_camera.ORIN_ARGV, "--sender-config", str(profile)]
     assert ss.main(argv) == 0
     workdir = recorded_main.workdir
     bridge = _child(recorded_main, "bridge").command

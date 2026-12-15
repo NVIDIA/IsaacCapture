@@ -91,7 +91,7 @@ def _calibrate_all(directory: Path, **changes) -> None:
 
 
 def _argv(profile: Path, *more: str, roles=ROLE_ARGS) -> list[str]:
-    return [*one_camera.ORIN_ARGV, *one_camera.CAMERA_ARGS, "--sender-config", str(profile), *roles, *more]
+    return [*one_camera.ORIN_ARGV, "--sender-config", str(profile), *roles, *more]
 
 
 def _save_roles(settings: Path, pairs=ROLE_ARGS) -> None:
@@ -1216,7 +1216,7 @@ def test_a_one_stream_start_is_still_only_warned_of_a_lens_file_that_names_no_ca
 ):
     one_camera._calibrate(station_calibration)
     _save_plan(station_calibration, {"ego": _entry()})
-    assert ss.main([*one_camera.ORIN_ARGV, *one_camera.CAMERA_ARGS, *one_camera.FISHEYE_SENSOR]) == 0
+    assert ss.main([*one_camera.ORIN_ARGV, *one_camera.FISHEYE_SENSOR]) == 0
     assert one_camera.UNSTAMPED_LENS in capsys.readouterr().out
     assert _state(recorded_main)["cameras"]["head"]["rectification"] is not None
 
@@ -1255,7 +1255,7 @@ def test_a_stream_without_exactly_one_camera_is_refused_before_the_deploy(
 
 def test_a_one_stream_profile_without_its_camera_is_refused_too(recorded_main, tmp_path: Path, capsys):
     profile = one_camera._profile_with(tmp_path, lambda config: config["streams"][0].pop("cameras"))
-    argv = [*one_camera.ORIN_ARGV, *one_camera.CAMERA_ARGS, "--sender-config", str(profile)]
+    argv = [*one_camera.ORIN_ARGV, "--sender-config", str(profile)]
     assert "the sender config must give streams[0] exactly one camera" in _refused(recorded_main, capsys, argv)
 
 
@@ -1332,7 +1332,7 @@ def test_whole_numbers_written_as_text_are_taken_as_the_sender_takes_them(record
 
 def test_a_one_stream_profile_with_a_rate_that_is_a_word_gets_the_sentence_too(recorded_main, tmp_path, capsys):
     profile = one_camera._profile_with(tmp_path, lambda config: config["streams"][0]["output"].update(fps="x"))
-    argv = [*one_camera.ORIN_ARGV, *one_camera.CAMERA_ARGS, "--sender-config", str(profile)]
+    argv = [*one_camera.ORIN_ARGV, "--sender-config", str(profile)]
     assert _refused(recorded_main, capsys, argv) == (
         "error: the sender config's streams[0].output.fps must be a whole number of frames a second, got 'x'"
         f"{SENDER_READS}\n"
@@ -1357,9 +1357,7 @@ def test_a_sender_that_has_already_exited_is_reported_in_place_of_the_announceme
         return managed
 
     monkeypatch.setattr(ss.Stack, "start", start)
-    argv = (
-        _argv(_profile(tmp_path), "--no-rectify") if several else [*one_camera.ORIN_ARGV, *one_camera.CAMERA_ARGS]
-    )
+    argv = _argv(_profile(tmp_path), "--no-rectify") if several else [*one_camera.ORIN_ARGV]
     assert ss.main(argv) == 1
     captured = capsys.readouterr()
     assert captured.err == f"error: sender exited with 3; see {recorded_main.workdir / 'sender.log'}\n"
@@ -1376,7 +1374,7 @@ BRIDGED_STATION = ss.EGOCAP_ROOT / "recording" / "egocap" / "stations" / "ego_st
 def test_the_three_camera_command_of_the_guides_starts_with_the_example_station_for_bridged_cameras(
     recorded_main, tmp_path: Path
 ):
-    # As the guides write it: no --capture-camera, the station file named.
+    # As the guides write it: the station file named.
     argv = [*one_camera.ORIN_ARGV, "--sender-config", str(_profile(tmp_path)), *ROLE_ARGS]
     assert ss.main([*argv, "--station-config", str(BRIDGED_STATION), "--no-rectify"]) == 0
     capture = _child(recorded_main, "capture-server").command
@@ -1393,12 +1391,12 @@ def test_the_example_station_for_bridged_cameras_asks_capture_server_for_none_an
     assert station["meta"]["operator_name"] == "" and station["recording"]["data_dir"].startswith("~/")
 
 
-def test_without_a_station_file_the_three_camera_command_is_still_refused_for_the_default_stations_cameras(
-    recorded_main, tmp_path: Path, capsys
+def test_without_a_station_file_the_three_camera_command_starts_with_the_default_station(
+    recorded_main, tmp_path: Path
 ):
-    argv = [*one_camera.ORIN_ARGV, "--sender-config", str(_profile(tmp_path)), *ROLE_ARGS]
-    err = _refused(recorded_main, capsys, argv)
-    assert "requests cameras" in err and "that CaptureServer was not given" in err
+    argv = [*one_camera.ORIN_ARGV, "--sender-config", str(_profile(tmp_path)), *ROLE_ARGS, "--no-rectify"]
+    assert ss.main(argv) == 0
+    assert "--camera" not in _child(recorded_main, "capture-server").command
 
 
 # --- placeholders, and the example profile ---------------------------------------------------------------------
@@ -1702,7 +1700,7 @@ ONE_CAMERA_DESCRIPTOR = """livekit:
 def test_a_one_stream_start_writes_the_files_and_says_the_lines_it_did_before_there_were_three(
     recorded_main, capsys
 ):
-    assert ss.main([*one_camera.ORIN_ARGV, *one_camera.CAMERA_ARGS]) == 0
+    assert ss.main([*one_camera.ORIN_ARGV]) == 0
     workdir = recorded_main.workdir
     assert (workdir / "receiver.yaml").read_text() == ONE_CAMERA_RECEIVER.format(
         socket=workdir / "camera_receiver.sock"
@@ -1724,7 +1722,7 @@ def test_a_one_stream_start_is_on_its_own_streams_track_and_keeps_the_head_role_
     recorded_main, tmp_path: Path
 ):
     profile = one_camera._profile_with_stream_id(tmp_path, "left_wrist")
-    assert ss.main([*one_camera.ORIN_ARGV, *one_camera.CAMERA_ARGS, "--sender-config", str(profile)]) == 0
+    assert ss.main([*one_camera.ORIN_ARGV, "--sender-config", str(profile)]) == 0
     bridge = _child(recorded_main, "bridge").command
     assert bridge[bridge.index("--stream") + 1] == "left_wrist=sensing-left_wrist:2"
     assert _state(recorded_main)["cameras"]["left_wrist"]["role"] == "ego"

@@ -69,7 +69,7 @@ async def test_an_empty_registry_keeps_the_deployment_label_and_blocks_nothing(t
         "stations": [],
         "selected": None,
         "roles": ["ego", "wrist_left", "wrist_right"],
-        "camera_types": ["sensing_gmsl", "oak_d"],
+        "camera_types": ["sensing_gmsl"],
         "tracking_devices": [
             {"id": "headset", "name": "Headset"},
             {"id": "controller_left", "name": "Left controller"},
@@ -116,7 +116,7 @@ async def test_switching_is_blocked_during_a_take_and_allowed_afterwards(tmp_pat
         lambda: service.select(cart_id),
         lambda: service.select(None),
         lambda: service.update(bench_id, {"name": "Bench Z"}),
-        lambda: service.update(bench_id, {"camera_type": "oak_d"}),
+        lambda: service.update(bench_id, {"camera_type": "sensing_gmsl"}),
         lambda: service.remove(bench_id),
     ):
         with pytest.raises(StationError) as refused:

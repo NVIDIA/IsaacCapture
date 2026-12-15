@@ -36,6 +36,7 @@ from .operator_settings import (
     CAMERA_TYPES,
     MAX_CAMERA_LABELS,
     MAX_LABEL_CHARS,
+    STORED_CAMERA_TYPES_READ_AS_UNSET,
     OperatorSettingsError,
     clean_camera_labels,
     parse_camera_roles,
@@ -278,6 +279,13 @@ class Station:
         return found
 
 
+def _stored_camera_type(raw: Any) -> str | None:
+    """A stored camera type. A value from an older file reads as not set, so it cannot reject the registry."""
+    if raw in STORED_CAMERA_TYPES_READ_AS_UNSET:
+        return None
+    return _clean_camera_type(raw)
+
+
 def _parse_station(raw: Any) -> Station:
     """One stored record as a station; a malformed record is an error, never a guess."""
     if not isinstance(raw, dict):
@@ -288,7 +296,7 @@ def _parse_station(raw: Any) -> Station:
     return Station(
         station_id=station_id,
         name=_clean_name(raw.get("name")),
-        camera_type=_clean_camera_type(raw.get("camera_type")),
+        camera_type=_stored_camera_type(raw.get("camera_type")),
         camera_roles=_station_roles(raw.get("camera_roles")),
         camera_labels=_clean_camera_labels(raw.get("camera_labels")),
         headset_address=_clean_headset_address(raw.get("headset_address")),

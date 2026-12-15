@@ -79,17 +79,11 @@ def _network_lines(check: p.NetworkCheckStatus) -> list[str]:
 
 
 def _camera_line(camera: p.ServerCamera) -> str:
-    """One camera: its source, configured geometry, whether the session has it, and its observed state."""
-    if camera.transport == "livekit":
-        source = f"LiveKit room {camera.room}, track {camera.track}"
-    else:
-        source = f"CaptureServer camera {camera.device_id}" if camera.device_id else "CaptureServer camera"
+    """One LiveKit camera: its stream, configured geometry, and whether the session has it."""
     size = f", {camera.width}x{camera.height}" if camera.width and camera.height else ""
     rate = f" @ {camera.fps:g} fps" if camera.fps else ""
-    state = camera.state.name.lower() if camera.state is not None else "not observed"
-    error = f" ({camera.error})" if camera.error else ""
     scope = "in session" if camera.selected else "configured"
-    return f"camera {camera.name}: {source}{size}{rate}; {scope}; {state}{error}"
+    return f"camera {camera.name}: LiveKit room {camera.room}, track {camera.track}{size}{rate}; {scope}"
 
 
 def format_report(reply: p.ServerStatusReply) -> str:

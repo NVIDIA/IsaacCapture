@@ -11,7 +11,7 @@ import type { CameraAssignmentState, LensConfirmation, RolesPreview, StationCame
 /** The operator settings of a site with no camera type or roles chosen, no task file, and calibration not required. */
 export const OPERATOR_SETTINGS_FIXTURE: OperatorSettings = {
   camera_type: null,
-  camera_types: ["sensing_gmsl", "oak_d"],
+  camera_types: ["sensing_gmsl"],
   camera_roles: { ego: null, wrist_left: null, wrist_right: null },
   roles: ["ego", "wrist_left", "wrist_right"],
   task_file: null,
@@ -26,7 +26,7 @@ export const STATIONS_FIXTURE: StationListing = {
   stations: [],
   selected: null,
   roles: ["ego", "wrist_left", "wrist_right"],
-  camera_types: ["sensing_gmsl", "oak_d"],
+  camera_types: ["sensing_gmsl"],
   tracking_devices: [
     { id: "headset", name: "Headset" },
     { id: "controller_left", name: "Left controller" },
@@ -135,9 +135,8 @@ export const SETTINGS_FIXTURE: EffectiveSettings = {
     profile_label: "Headset and hands",
     sources: ["head", "controllers", "hands"],
     plugins: [],
-    cameras: [{ name: "head_human_camera", type: "human" }],
   },
-  preview: { camera_sample_hz: 10, tracking_sample_hz: 10 },
+  preview: { tracking_sample_hz: 10 },
   station: {
     path: null,
     error: null,

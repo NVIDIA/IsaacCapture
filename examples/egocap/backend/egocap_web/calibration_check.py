@@ -46,7 +46,7 @@ from egocap.calibration.files import (
 from egocap.calibration.live_check import LiveCheck
 from egocap.calibration.rectification_files import StreamsState
 
-from .calibration_check_pictures import DeliveredPictures, Picture, Pictures, VideoRoom
+from .calibration_check_pictures import Picture, Pictures, VideoRoom
 from .calibration_common import (
     HEAD_ROLE,
     ROLE_PHRASES,
@@ -234,21 +234,18 @@ class LiveCheckService:
             if streams_unknown(self._streams):
                 raise CalibrationRefusal(409, RECTIFIED_UNKNOWN)
             stream = None if self._room is None else self._room.stream(camera)
-            if stream is not None:
-                # Said before the room is joined: nothing that waiting in it could change.
-                unusable = self._room.refusal(stream)
-                if unusable is not None:
-                    raise CalibrationRefusal(409, bounded(unusable))
-            elif self._monitor.preview.camera(camera) is None:
+            if stream is None:
                 raise CalibrationRefusal(409, NO_LIVE_PICTURE)
+            # Said before the room is joined: nothing that waiting in it could change.
+            unusable = self._room.refusal(stream)
+            if unusable is not None:
+                raise CalibrationRefusal(409, bounded(unusable))
             lens, headset_camera, lag_s, corrected = await asyncio.to_thread(self._installed, camera)
             # A take may have started while the files were read.
             self._refuse_beside_a_take()
             # The check before this one leaves the room before this one joins it.
             await self._end(None)
-            pictures: Pictures = (
-                DeliveredPictures(self._monitor.preview, camera) if stream is None else self._room.pictures(stream)
-            )
+            pictures: Pictures = self._room.pictures(stream)
             pictures.open()
             now = self._monotonic()
             check = _Check(camera, board, lens, headset_camera, corrected, lag_s, now, pictures, now)
@@ -356,8 +353,7 @@ class LiveCheckService:
             now = self._monotonic()
             if now - check.started > MAX_CHECK_SECONDS:
                 reason = ENDED_LONG
-            # The lease is for what a forgotten check would hold: a check of a camera the capture server
-            # delivers holds nothing between two polls.
+            # The lease is for what a forgotten check would hold: the backend's place in the video room.
             elif check.pictures.leased and now - check.asked > LEASE_SECONDS:
                 reason = ENDED_UNASKED
             # Capture that the backend restarts comes back as another session: the check does not carry what
@@ -475,9 +471,10 @@ class LiveCheckService:
         """One picture through the library's check: its record, and the picture with the corners seen and
         the corners predicted drawn on it. For a picture the installed calibration does not describe, the
         reason in words and the picture as it came. None for a picture that does not decode. ``content`` is
-        a JPEG the capture server delivered or a frame the video room's feed decoded. Decoding and detection,
+        a frame the video room's feed decoded (a JPEG only in tests). Decoding and detection,
         for a worker thread; one call at a time."""
         # A decoded frame is the feed's own array, so the check is given a copy in the order OpenCV takes.
+        # TODO(follow-up): no producer supplies JPEG bytes now; drop this branch with the tests' JPEG fake.
         frame = decoded_jpeg(content) if isinstance(content, bytes) else content.bgr()
         if frame is None:
             return None

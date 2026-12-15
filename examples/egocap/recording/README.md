@@ -12,8 +12,8 @@ application — nothing here is launched, it's imported, by the recording servic
 (`recording_service/`) and the backend. See the root [`README.md`](../README.md) for install, and
 [`../DESIGN.md`](../DESIGN.md) for how this fits into the overall architecture.
 
-This package never opens a physical camera or reads a device SDK directly — a camera is a JPEG
-byte stream and tracking is a sample, both arriving over CaptureServer's own WebSocket protocol
+This package never opens a physical camera or reads a device SDK directly — a camera is a video
+stream and tracking is a sample, arriving over LiveKit and CaptureServer's own WebSocket protocol
 (not implemented here). CaptureServer, device SDKs, and any UI toolkit are all out of
 scope for this package.
 
@@ -60,7 +60,7 @@ instead of typed: `tools/measure_camera_latency.py` reads a take in which the ca
 time code and installs `camera_latency.json` into the calibration directory, which every later
 session copies (see [`../CALIBRATION_TOOLS.md`](../CALIBRATION_TOOLS.md#camera-latency)). See
 `egocap/config/data_recording/pico_manus_config.yaml` and
-`egocap/stations/ego_stations.example.yaml` for populated templates.
+`egocap/stations/ego_stations.example.yaml` for templates.
 
 ## Studio / task-library lookups — `egocap/studio/`
 

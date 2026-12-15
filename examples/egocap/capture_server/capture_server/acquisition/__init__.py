@@ -9,14 +9,11 @@ lives here; see :mod:`capture_server.mock` for that."""
 from __future__ import annotations
 
 from .acquisition import Acquisition
-from .depthai import DepthAIAdapter
-from .errors import CameraSourceError, SourceError, SourceExited
+from .errors import SourceError, SourceExited
 from .isaac_capture import IsaacCaptureAdapter, TrackingSelection
 
 __all__ = [
     "Acquisition",
-    "CameraSourceError",
-    "DepthAIAdapter",
     "IsaacCaptureAdapter",
     "SourceError",
     "SourceExited",

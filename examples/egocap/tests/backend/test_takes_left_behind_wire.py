@@ -14,6 +14,7 @@ delete, the whole output is compared file by file before and after.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import errno
 import json
 import logging
@@ -38,7 +39,9 @@ from tests.backend.qc_takes import (
     CAMERA,
     changed,
     config_factory,
+    is_picture,
     make_coordinator,
+    monitor_offering,
     offer,
     take_frames,
     tree,
@@ -46,7 +49,7 @@ from tests.backend.qc_takes import (
 )
 
 TOKEN = "<test-token>"
-OTHER_CAMERA = SimpleNamespace(name="wrist_camera", width=64, height=48, fps=30.0)
+OTHER_CAMERA = dataclasses.replace(CAMERA, stream_id=2, name="wrist_camera")
 NEEDS_SAME_SETUP = (
     "This take can be finished once the station is set up as when it was recorded: the same cameras and settings."
 )
@@ -862,7 +865,7 @@ async def test_an_encoder_program_that_cannot_be_run_is_not_put_on_the_recording
     (programs / "ffmpeg").write_text("#!/bin/sh\nexit 0\n")
     (programs / "ffmpeg").chmod(0o644)
     monkeypatch.setenv("PATH", str(programs))
-    monitor = SimpleNamespace(camera_descriptors=(CAMERA,), native=SimpleNamespace(started=None))
+    monitor = monitor_offering()
     factory = app_module._recording_config_factory(
         monitor, "Bench A", root, video_encoder="ffmpeg_h264", qc_policy=CaptureQcPolicy()
     )
@@ -1140,8 +1143,8 @@ async def test_a_take_rejected_for_integrity_is_a_row_of_the_session_that_record
 async def test_a_take_with_one_camera_frame_is_kept_and_told_why_the_rate_rule_said_nothing(tmp_path):
     root = tmp_path / "out"
     context = _context(make_coordinator(root))
-    frames = [frame for frame in take_frames(seconds=0.2) if getattr(frame, "jpeg", None) is None]
-    frames.insert(1, next(frame for frame in take_frames(seconds=0.2) if getattr(frame, "jpeg", None) is not None))
+    frames = [frame for frame in take_frames(seconds=0.2) if not is_picture(frame)]
+    frames.insert(1, next(frame for frame in take_frames(seconds=0.2) if is_picture(frame)))
     snapshot = await _take(context, frames)
     result = snapshot["last_result"]
     assert (result["outcome"], result["qc_decision"], result["media_removed"]) == ("kept", "PASSED", False)
@@ -1162,8 +1165,8 @@ async def test_a_take_of_ordinary_length_whose_camera_delivered_one_frame_is_rej
     coordinator = make_coordinator(root)
     coordinator.on_episode_kept = kept_takes.append  # what hands a kept take to time alignment
     context = _context(coordinator)
-    frames = [frame for frame in take_frames(seconds=1.5) if getattr(frame, "jpeg", None) is None]
-    frames.insert(1, next(frame for frame in take_frames(seconds=1.5) if getattr(frame, "jpeg", None) is not None))
+    frames = [frame for frame in take_frames(seconds=1.5) if not is_picture(frame)]
+    frames.insert(1, next(frame for frame in take_frames(seconds=1.5) if is_picture(frame)))
     snapshot = await _take(context, frames)
     result = snapshot["last_result"]
     assert (result["outcome"], result["qc_decision"], result["media_removed"]) == (

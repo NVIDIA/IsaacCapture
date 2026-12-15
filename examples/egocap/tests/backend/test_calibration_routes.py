@@ -24,10 +24,16 @@ import zarr
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from capture_server.server import ServerConfig
 from egocap.calibration import files, rectification_files, station_store
 from egocap.calibration.board import BoardSpec
 from egocap.recording.episode_layout import write_episode_attributes
-from egocap_web import calibration_routes, glove_offset_session, rectification_routes, rectification_service
+from egocap_web import (
+    calibration_routes,
+    glove_offset_session,
+    rectification_routes,
+    rectification_service,
+)
 from egocap_web.app import app as real_app
 from egocap_web.calibration_common import CalibrationRefusal
 from egocap_web.calibration_frames import WatchedLiveKitSource
@@ -50,6 +56,13 @@ from egocap_web.streams_state import (
 )
 from recording_service import Disposition
 from tests.backend import test_preview_routes as capture_server_support
+from tests.backend.real_room import (  # noqa: F401
+    HEAD_STREAM,
+    feed_the_room,
+    head_stream_of_size,
+    livekit_room,
+    wait_until_ready,
+)
 from tests.backend.test_calibration_service import (
     BOARD,
     CAMERA_TAKE,
@@ -118,15 +131,9 @@ def station(tmp_path: Path, ready: bool = True, streams: StreamsState | None = N
 
 
 def wait_for_capture(monitor) -> None:
-    """Wait until the mock capture stack delivers what a take is admitted on: a running session, the camera's
-    picture and a tracking sample. The camera's first picture can arrive before the first tracking sample."""
-    _poll_until_sync(
-        lambda: (
-            monitor.snapshot().running
-            and monitor.preview.camera("head_human_camera") is not None
-            and monitor.preview.tracking() is not None
-        )
-    )
+    """Wait until the mock capture stack delivers what a take is admitted on: a running session and a tracking
+    sample. The mock offers no camera."""
+    _poll_until_sync(lambda: monitor.snapshot().running and monitor.preview.tracking() is not None)
 
 
 def call(client: TestClient, method: str, path: str, body, headers=None):
@@ -688,7 +695,7 @@ def test_the_real_recorder_rejects_a_take_without_tracking_and_the_tool_says_why
     from egocap_web import app as app_module
 
     station_file = tmp_path / "station.yaml"
-    station_file.write_text("video_sources:\n- type: oak_camera\n  name: head_human_camera\n", encoding="utf-8")
+    station_file.write_text("video_sources: []\n", encoding="utf-8")
     monkeypatch.setenv("EGOCAP_STATION_CONFIG", str(station_file))
     monkeypatch.setenv("EGOCAP_CAPTURE_SERVER_URL", f"ws://127.0.0.1:{unused_tcp_port}")
     monkeypatch.setenv("EGOCAP_CALIBRATION_DIR", str(tmp_path / "calibration"))
@@ -698,13 +705,15 @@ def test_the_real_recorder_rejects_a_take_without_tracking_and_the_tool_says_why
     start = capture_server_support.start_capture_server
     untracked = functools.partial(start, ic_faults={"controller_left_absent"})
     monkeypatch.setattr(capture_server_support, "start_capture_server", untracked)
-    server = _ServerThread(unused_tcp_port)
+    server = _ServerThread(unused_tcp_port, config=ServerConfig(livekit_streams=(HEAD_STREAM,)))
     try:
         with TestClient(real_app) as client:
             context = client.app.state.recording_context
             auth = {"X-Control-Token": context.control_token}
             monitor = client.app.state.monitor
             wait_for_capture(monitor)
+            feed_the_room(client)
+            wait_until_ready(client)
             context.coordinator.set_task("Pour water.")
             client.put("/api/operator-settings", json={"camera_roles": {"ego": "head_human_camera"}}, headers=auth)
             # A wrist-style intrinsics-only take needs no head pose to solve, and is still not kept without rows.
@@ -756,32 +765,24 @@ def test_the_real_recorder_rejects_a_take_without_tracking_and_the_tool_says_why
         server.stop()
 
 
-#: How long each take of the mock's faults lasts: long enough for the camera rule and the freeze rule to judge it.
+#: How long each take of the mock's faults lasts: long enough for the freeze rule to judge it.
 FAULT_TAKE_SECONDS = 3.5
 
 
-@pytest.mark.parametrize(
-    ("faults", "tool_request", "from_the_page"),
-    [
-        # Every camera delivers for a second, then withholds its frames for a second and a half.
-        (
-            {"camera_faults": {"camera_stall"}},
-            {**CAMERA_TAKE, "mode": "intrinsic"},
-            ("rejected", "REJECTED_CAMERA", True),
-        ),
-        # Every tracking pose stops changing, as hands and a headset held still do.
-        ({"ic_faults": {"sample_freeze"}}, GLOVE_TAKE, ("quarantined", "FLAGGED_BAD", False)),
-    ],
-    ids=["a camera that withholds frames", "tracking that does not change"],
-)
-def test_the_real_application_keeps_a_tools_take_the_capture_checks_reject_or_set_aside_when_record_starts_it(
-    monkeypatch, unused_tcp_port, tmp_path, faults, tool_request, from_the_page
+def test_the_real_application_keeps_a_tools_take_the_capture_checks_set_aside_when_record_starts_it(
+    monkeypatch, unused_tcp_port, tmp_path
 ):
-    """The real application against the real CaptureServer, whose mock runs with one of its capture faults."""
+    """The real application against the real CaptureServer, whose mock stops changing every tracking pose, as
+    hands and a headset held still do."""
+    faults, tool_request, from_the_page = (
+        {"ic_faults": {"sample_freeze"}},
+        GLOVE_TAKE,
+        ("quarantined", "FLAGGED_BAD", False),
+    )
     from egocap_web import app as app_module
 
     station_file = tmp_path / "station.yaml"
-    station_file.write_text("video_sources:\n- type: oak_camera\n  name: head_human_camera\n", encoding="utf-8")
+    station_file.write_text("video_sources: []\n", encoding="utf-8")
     calibration = tmp_path / "calibration"
     calibration.mkdir()
     # The glove tool builds on the head camera's installed calibration.
@@ -795,12 +796,14 @@ def test_the_real_application_keeps_a_tools_take_the_capture_checks_reject_or_se
     monkeypatch.setattr(app_module, "_recording_output_root", lambda data_dir: output)
     start = capture_server_support.start_capture_server
     monkeypatch.setattr(capture_server_support, "start_capture_server", functools.partial(start, **faults))
-    server = _ServerThread(unused_tcp_port)
+    server = _ServerThread(unused_tcp_port, config=ServerConfig(livekit_streams=(HEAD_STREAM,)))
     try:
         with TestClient(real_app) as client:
             context = client.app.state.recording_context
             auth = {"X-Control-Token": context.control_token}
             wait_for_capture(client.app.state.monitor)
+            feed_the_room(client)
+            wait_until_ready(client)
             context.coordinator.set_task("Pour water.")
             client.put("/api/operator-settings", json={"camera_roles": {"ego": "head_human_camera"}}, headers=auth)
 
@@ -850,12 +853,12 @@ def test_the_real_application_keeps_a_tools_take_the_capture_checks_reject_or_se
 def test_the_real_application_holds_a_tools_take_only_for_the_devices_it_records_with_and_keeps_it_unjudged(
     monkeypatch, unused_tcp_port, tmp_path
 ):
-    """The real application against the real CaptureServer in its mock mode, whose cameras withhold frames for a
-    while. The mock reports a headset and two controllers and no glove, and the station in use requires one."""
+    """The real application against the real CaptureServer in its mock mode, whose tracking stops changing. The
+    mock reports a headset and two controllers and no glove, and the station in use requires one."""
     from egocap_web import app as app_module
 
     station_file = tmp_path / "station.yaml"
-    station_file.write_text("video_sources:\n- type: oak_camera\n  name: head_human_camera\n", encoding="utf-8")
+    station_file.write_text("video_sources: []\n", encoding="utf-8")
     calibration = tmp_path / "calibration"
     calibration.mkdir()
     (calibration / "head_camera_intrinsics.json").write_text(json.dumps(good_record()))
@@ -868,14 +871,16 @@ def test_the_real_application_holds_a_tools_take_only_for_the_devices_it_records
     output = tmp_path / "recordings"
     monkeypatch.setattr(app_module, "_recording_output_root", lambda data_dir: output)
     start = capture_server_support.start_capture_server
-    stalled = functools.partial(start, camera_faults={"camera_stall"})
-    monkeypatch.setattr(capture_server_support, "start_capture_server", stalled)
-    server = _ServerThread(unused_tcp_port)
+    frozen = functools.partial(start, ic_faults={"sample_freeze"})
+    monkeypatch.setattr(capture_server_support, "start_capture_server", frozen)
+    server = _ServerThread(unused_tcp_port, config=ServerConfig(livekit_streams=(HEAD_STREAM,)))
     try:
         with TestClient(real_app) as client:
             context = client.app.state.recording_context
             auth = {"X-Control-Token": context.control_token}
             wait_for_capture(client.app.state.monitor)
+            feed_the_room(client)
+            wait_until_ready(client)
             context.coordinator.set_task("Pour water.")
             fields = {
                 "name": "Bench A",
@@ -910,7 +915,7 @@ def test_the_real_application_holds_a_tools_take_only_for_the_devices_it_records
             assert not output.exists() or not any(output.glob("session_*"))
 
             # The headset tool records no glove: its take starts, and it is not judged by the capture checks,
-            # which would have rejected it for the frames its camera withheld.
+            # which would have set it aside for the tracking that did not change.
             started = client.post(f"{ROOT}/recording", json={**CAMERA_TAKE, "mode": "intrinsic"}, headers=auth)
             assert started.status_code == 200, started.json()
             time.sleep(FAULT_TAKE_SECONDS)
@@ -935,9 +940,9 @@ def test_the_real_application_holds_a_tools_take_only_for_the_devices_it_records
             client.portal.call(context.coordinator.verdicts_published)
             result = context.snapshot()["last_result"]
             assert (result["outcome"], result["qc_decision"], result["media_removed"]) == (
-                "rejected",
-                "REJECTED_CAMERA",
-                True,
+                "quarantined",
+                "FLAGGED_BAD",
+                False,
             )
     finally:
         server.stop()
@@ -951,7 +956,7 @@ def test_the_real_application_refuses_every_take_in_the_stations_own_words_while
     from egocap_web import app as app_module
 
     station_file = tmp_path / "station.yaml"
-    station_file.write_text("video_sources:\n- type: oak_camera\n  name: head_human_camera\n", encoding="utf-8")
+    station_file.write_text("video_sources: []\n", encoding="utf-8")
     monkeypatch.setenv("EGOCAP_STATION_CONFIG", str(station_file))
     monkeypatch.setenv("EGOCAP_CAPTURE_SERVER_URL", f"ws://127.0.0.1:{unused_tcp_port}")
     monkeypatch.setenv("EGOCAP_CALIBRATION_DIR", str(tmp_path / "calibration"))
@@ -960,13 +965,14 @@ def test_the_real_application_refuses_every_take_in_the_stations_own_words_while
     monkeypatch.setattr(app_module, "_recording_output_root", lambda data_dir: output)
     (output / ".egocap").mkdir(parents=True)
     (output / ".egocap" / "stations.json").write_text("{ not a registry", encoding="utf-8")
-    server = _ServerThread(unused_tcp_port)
+    server = _ServerThread(unused_tcp_port, config=ServerConfig(livekit_streams=(HEAD_STREAM,)))
     unreadable = "Saved stations are unreadable. Adding a station replaces them"
     try:
         with TestClient(real_app) as client:
             context = client.app.state.recording_context
             auth = {"X-Control-Token": context.control_token}
             wait_for_capture(client.app.state.monitor)
+            feed_the_room(client)
             context.coordinator.set_task("Pour water.")
             client.put("/api/operator-settings", json={"camera_roles": {"ego": "head_human_camera"}}, headers=auth)
             # The page's reason beside Record, the refused command and a tool's refused take say the one sentence.
@@ -1051,14 +1057,14 @@ def test_the_real_application_records_a_calibration_take_and_gives_the_operators
     from egocap_web import app as app_module
 
     station_file = tmp_path / "station.yaml"
-    station_file.write_text("video_sources:\n- type: oak_camera\n  name: head_human_camera\n", encoding="utf-8")
+    station_file.write_text("video_sources: []\n", encoding="utf-8")
     monkeypatch.setenv("EGOCAP_STATION_CONFIG", str(station_file))
     monkeypatch.setenv("EGOCAP_CAPTURE_SERVER_URL", f"ws://127.0.0.1:{unused_tcp_port}")
     monkeypatch.setenv("EGOCAP_CALIBRATION_DIR", str(tmp_path / "calibration"))
     monkeypatch.delenv("EGOCAP_OPERATOR_SETTINGS_FILE", raising=False)
     output = tmp_path / "recordings"
     monkeypatch.setattr(app_module, "_recording_output_root", lambda data_dir: output)
-    server = _ServerThread(unused_tcp_port)
+    server = _ServerThread(unused_tcp_port, config=ServerConfig(livekit_streams=(HEAD_STREAM,)))
     try:
         with TestClient(real_app) as client:
             service = client.app.state.calibration
@@ -1070,6 +1076,8 @@ def test_the_real_application_records_a_calibration_take_and_gives_the_operators
             assert client.get(ROOT).status_code == 403
             monitor = client.app.state.monitor
             wait_for_capture(monitor)
+            feed_the_room(client)
+            wait_until_ready(client)
             context.coordinator.set_task("Pour water.", task_details="left hand")
             take_request = {**CAMERA_TAKE, "mode": "intrinsic"}
             # The recorder's LiveKit feed is watched, so a camera that arrives that way is guided by the frames
@@ -1093,8 +1101,7 @@ def test_the_real_application_records_a_calibration_take_and_gives_the_operators
             assert overview["cameras"][0] == {
                 "role": "ego",
                 "camera": "head_human_camera",
-                "live": True,
-                "video_room": False,
+                "video_room": True,
                 "intrinsics_file": "head_camera_intrinsics.json",
                 "default_model": "pinhole",
                 "rectified": False,
@@ -1241,6 +1248,15 @@ def test_the_real_application_records_a_calibration_take_and_gives_the_operators
         server.stop()
 
 
+def recorded_video_size(path: Path) -> tuple[int, int]:
+    """The (width, height) of a recorded video file."""
+    capture = cv2.VideoCapture(str(path))
+    try:
+        return int(capture.get(cv2.CAP_PROP_FRAME_WIDTH)), int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    finally:
+        capture.release()
+
+
 def test_the_real_application_refuses_the_lens_of_a_corrected_camera_and_records_what_was_done_in_its_sessions(
     monkeypatch, unused_tcp_port, tmp_path
 ):
@@ -1249,7 +1265,7 @@ def test_the_real_application_refuses_the_lens_of_a_corrected_camera_and_records
     from egocap_web import app as app_module
 
     station_file = tmp_path / "station.yaml"
-    station_file.write_text("video_sources:\n- type: oak_camera\n  name: head_human_camera\n", encoding="utf-8")
+    station_file.write_text("video_sources: []\n", encoding="utf-8")
     # What the launcher writes of the stream it corrected: the plan's own record and the table's facts.
     applied = launcher_applied(good_record(), (640, 480), SMALL_CHOICE)
     stream = {
@@ -1278,13 +1294,16 @@ def test_the_real_application_refuses_the_lens_of_a_corrected_camera_and_records
     monkeypatch.delenv("EGOCAP_OPERATOR_SETTINGS_FILE", raising=False)
     output = tmp_path / "recordings"
     monkeypatch.setattr(app_module, "_recording_output_root", lambda data_dir: output)
-    server = _ServerThread(unused_tcp_port)
+    # The camera whose picture the launcher corrected is the size the correction was built for.
+    small_head = head_stream_of_size(640, 480)
+    server = _ServerThread(unused_tcp_port, config=ServerConfig(livekit_streams=(small_head,)))
     try:
         with TestClient(real_app) as client:
             context = client.app.state.recording_context
             auth = {"X-Control-Token": context.control_token}
             monitor = client.app.state.monitor
             wait_for_capture(monitor)
+            feed_the_room(client, small_head)
             context.coordinator.set_task("Pour water.")
             client.put("/api/operator-settings", json={"camera_roles": {"ego": "head_human_camera"}}, headers=auth)
             overview = client.get(ROOT, headers=auth).json()
@@ -1322,6 +1341,7 @@ def test_the_real_application_refuses_the_lens_of_a_corrected_camera_and_records
             later = json.dumps(good_record(calibrated_at="2026-03-05T09:00:00+00:00")).encode()
             (calibration / "head_camera_intrinsics.json").write_bytes(later)
 
+            wait_until_ready(client)
             # A take of the camera's position is recorded, and its session says what was done to its pictures.
             started = client.post(f"{ROOT}/recording", json={**CAMERA_TAKE, "mode": "extrinsic"}, headers=auth)
             assert started.status_code == 200, started.json()
@@ -1338,6 +1358,8 @@ def test_the_real_application_refuses_the_lens_of_a_corrected_camera_and_records
             stopped = client.post(f"{ROOT}/recording/stop", json={}, headers=auth).json()
             assert stopped["phase"] == "saved", stopped
             episode = output / stopped["take"]
+            # The video is the size the correction was built for, which is what its saved intrinsics describe.
+            assert recorded_video_size(episode / "head_human_camera.mp4") == (640, 480)
             carried = episode.parent / "rectification.json"
             assert json.loads(carried.read_text()) == {"version": 1, "cameras": {"head_human_camera": applied}}
             # Copied and hashed like the calibration files, from the one file written when the backend started.
@@ -1392,7 +1414,7 @@ def test_the_real_application_holds_a_take_in_its_own_words_while_a_file_of_the_
     from egocap_web import app as app_module
 
     station_file = tmp_path / "station.yaml"
-    station_file.write_text("video_sources:\n- type: oak_camera\n  name: head_human_camera\n", encoding="utf-8")
+    station_file.write_text("video_sources: []\n", encoding="utf-8")
     applied = launcher_applied(good_record(), (640, 480), SMALL_CHOICE)
     stream = {
         "stream": "head",
@@ -1419,13 +1441,16 @@ def test_the_real_application_holds_a_take_in_its_own_words_while_a_file_of_the_
         "head_camera_intrinsics.json is no longer the lens calibration this run's correction was built from, so "
         "no take can be recorded; start the capture stack again"
     )
-    server = _ServerThread(unused_tcp_port)
+    # The camera whose picture the launcher corrected is the size the correction was built for.
+    small_head = head_stream_of_size(640, 480)
+    server = _ServerThread(unused_tcp_port, config=ServerConfig(livekit_streams=(small_head,)))
     try:
         with TestClient(real_app) as client:
             context = client.app.state.recording_context
             auth = {"X-Control-Token": context.control_token}
             monitor = client.app.state.monitor
             wait_for_capture(monitor)
+            feed_the_room(client, small_head)
             context.coordinator.set_task("Pour water.")
             client.put("/api/operator-settings", json={"camera_roles": {"ego": "head_human_camera"}}, headers=auth)
             # The session could not carry the lens its video passes through: no take, from either page, and
@@ -1449,12 +1474,15 @@ def test_the_real_application_holds_a_take_in_its_own_words_while_a_file_of_the_
             assert not output.exists() or not list(output.rglob("episode_*"))
             # With the lens the launcher read back in its place, the next take finds it and is recorded.
             (calibration / "head_camera_intrinsics.json").write_text(json.dumps(good_record()))
+            assert context.coordinator.before_session_opens() is None
+            wait_until_ready(client)
             again = client.post(f"{ROOT}/recording", json=position, headers=auth)
             assert again.status_code == 200, again.json()
             time.sleep(0.4)
             stopped = client.post(f"{ROOT}/recording/stop", json={}, headers=auth).json()
             assert stopped["phase"] == "saved", stopped
             session = (output / stopped["take"]).parent
+            assert recorded_video_size(output / stopped["take"] / "head_human_camera.mp4") == (640, 480)
             assert (session / "head_camera_lens_intrinsics.json").read_text() == json.dumps(good_record())
             assert (session / "rectification.json").is_file()
     finally:
@@ -1470,7 +1498,7 @@ def test_the_real_application_holds_every_take_while_the_launchers_report_cannot
     from egocap_web import app as app_module
 
     station_file = tmp_path / "station.yaml"
-    station_file.write_text("video_sources:\n- type: oak_camera\n  name: head_human_camera\n", encoding="utf-8")
+    station_file.write_text("video_sources: []\n", encoding="utf-8")
     applied = launcher_applied(good_record(), (640, 480), SMALL_CHOICE)
     stream = {
         "stream": "head",
@@ -1497,13 +1525,14 @@ def test_the_real_application_holds_every_take_while_the_launchers_report_cannot
     monkeypatch.delenv("EGOCAP_OPERATOR_SETTINGS_FILE", raising=False)
     output = tmp_path / "recordings"
     monkeypatch.setattr(app_module, "_recording_output_root", lambda data_dir: output)
-    server = _ServerThread(unused_tcp_port)
+    server = _ServerThread(unused_tcp_port, config=ServerConfig(livekit_streams=(HEAD_STREAM,)))
     try:
         with TestClient(real_app) as client:
             context = client.app.state.recording_context
             auth = {"X-Control-Token": context.control_token}
             monitor = client.app.state.monitor
             wait_for_capture(monitor)
+            feed_the_room(client)
             context.coordinator.set_task("Pour water.")
             client.put("/api/operator-settings", json={"camera_roles": {"ego": "head_human_camera"}}, headers=auth)
             # Not "not corrected", as if it were known: null, and the note that says why and what to do.

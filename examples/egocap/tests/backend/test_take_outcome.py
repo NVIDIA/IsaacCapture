@@ -239,7 +239,7 @@ def test_an_interrupted_take_gives_the_recorders_reason_as_a_fixed_sentence():
         _result(
             Disposition.RECOVERY_REQUIRED,
             issues=(
-                "recording pipeline failed during recording: capture lost: camera 'head_human_camera' is stale "
+                "recording pipeline failed during recording: capture lost: tracking source is stale "
                 "or has no sample yet",
             ),
             pending_path=ROOT / SESSION / "episode_3.pending",
@@ -247,8 +247,7 @@ def test_an_interrupted_take_gives_the_recorders_reason_as_a_fixed_sentence():
     )
     assert (described["outcome"], described["disposition"]) == ("interrupted", "RECOVERY_REQUIRED")
     assert described["reasons"] == [
-        "A capture source stopped while the take was recording: camera 'head_human_camera' is stale or has no "
-        "sample yet."
+        "A capture source stopped while the take was recording: tracking source is stale or has no sample yet."
     ]
     assert described["issues"] == described["reasons"] and described["media_removed"] is False
 
@@ -667,6 +666,7 @@ def test_the_days_summary_gives_a_pending_takes_notes_as_its_reason_and_a_resolv
         "Capture is not running",
         "camera '../../etc' is stale or has no sample yet",
         "camera 'a b' is stale or has no sample yet",
+        "camera 'head_human_camera' is stale or has no sample yet",
     ],
 )
 def test_a_capture_reason_the_backend_did_not_write_is_replaced_by_the_fixed_sentence(detail):
@@ -690,10 +690,6 @@ def test_a_capture_reason_the_backend_did_not_write_is_replaced_by_the_fixed_sen
         ("capture is not running", "capture is not running"),
         ("tracking source is stale or has no sample yet", "tracking source is stale or has no sample yet"),
         ("no camera selected", "no camera selected"),
-        (
-            "camera 'head_human_camera' is stale or has no sample yet",
-            "camera 'head_human_camera' is stale or has no sample yet",
-        ),
         # What follows the sentence was not written for the page and is dropped.
         (
             "tracking descriptor unsupported for recording: field 'head.position' has shape (4,)",
@@ -710,7 +706,7 @@ def test_a_capture_reason_is_passed_on_only_as_the_readiness_sentence_it_begins_
 def test_a_note_about_an_encoder_is_said_as_well_as_the_note_it_was_appended_to():
     """The recorder appends it to whatever note it was writing; it must not be lost behind that note."""
     restart = _UNFINISHED
-    stale = "camera 'head_human_camera' is stale or has no sample yet"
+    stale = "tracking source is stale or has no sample yet"
     assert public_notes(
         [f"recording pipeline failed before stop: capture lost: {stale}; encoder release unconfirmed"]
     ) == [f"A capture source stopped while the take was recording: {stale}.", restart]

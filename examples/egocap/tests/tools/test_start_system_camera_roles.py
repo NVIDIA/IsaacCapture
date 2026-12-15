@@ -311,7 +311,7 @@ def test_stream_role_that_contradicts_the_saved_roles_stops_the_start_and_change
 def test_stream_role_against_roles_that_name_no_bridged_stream_says_so(
     recorded_main, saved_roles_file, tmp_path: Path, capsys
 ):
-    _station_in_use(saved_roles_file, {"ego": "oak"})
+    _station_in_use(saved_roles_file, {"ego": "cam"})
     refused = three._refused(recorded_main, capsys, [*_argv(tmp_path), "--stream-role", "head=ego"])
     assert "--stream-role says 'head' as ego, and station 'Bench A' assigns no stream; " in refused
 
@@ -368,7 +368,7 @@ def test_stream_role_is_refused_while_the_saved_roles_cannot_be_read(
 def test_a_one_stream_start_with_nothing_saved_is_the_head_camera_and_saves_nothing(
     recorded_main, saved_roles_file, capsys
 ):
-    assert ss.main([*one_camera.ORIN_ARGV, *one_camera.CAMERA_ARGS]) == 0
+    assert ss.main([*one_camera.ORIN_ARGV]) == 0
     state = _state(recorded_main)
     ((name, camera),) = state.cameras.items()
     assert (camera.role, state.devices, state.capture_backend) == ("ego", {name: "0"}, "sipl")
@@ -384,7 +384,7 @@ def test_a_one_stream_start_takes_the_role_the_station_gives_its_stream_and_keep
         stream["id"] for stream in one_camera.yaml.safe_load(ss.DEFAULT_SENDER_CONFIG.read_text())["streams"]
     ]
     _station_in_use(saved_roles_file, {"wrist_left": name})
-    assert ss.main([*one_camera.ORIN_ARGV, *one_camera.CAMERA_ARGS]) == 0
+    assert ss.main([*one_camera.ORIN_ARGV]) == 0
     assert _state(recorded_main).cameras[name].role == "wrist_left"
     assert f"--stream {name}=sensing-{name}:" in _bridge(recorded_main)
 
@@ -394,8 +394,8 @@ def test_a_one_stream_start_is_no_head_camera_when_the_station_names_another_cam
 ):
     one_camera._calibrate(station_calibration)
     one_camera._save_plan(station_calibration, {"ego": one_camera._entry()})
-    _station_in_use(saved_roles_file, {"ego": "oak"})
-    assert ss.main([*one_camera.ORIN_ARGV, *one_camera.CAMERA_ARGS]) == 0
+    _station_in_use(saved_roles_file, {"ego": "cam"})
+    assert ss.main([*one_camera.ORIN_ARGV]) == 0
     (camera,) = _state(recorded_main).cameras.values()
     assert camera.role is None and not camera.rectified
     out = capsys.readouterr().out

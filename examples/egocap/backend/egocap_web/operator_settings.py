@@ -46,10 +46,13 @@ _NO_STORE = {"Cache-Control": "no-store"}
 
 OPERATOR_SETTINGS_FILE_ENV = "EGOCAP_OPERATOR_SETTINGS_FILE"
 
-#: The camera types a station can be built with: GMSL cameras, or USB
-#: OAK-D cameras read by CaptureServer. The value is a label for the operator and for tools; it does not itself
-#: open any camera (CaptureServer and the station file own that).
-CAMERA_TYPES = ("sensing_gmsl", "oak_d")
+#: The camera types a station can be built with. The value is a label for the operator and for tools; it does
+#: not itself open any camera (the station's LiveKit tracks own that).
+CAMERA_TYPES = ("sensing_gmsl",)
+
+#: Camera types an older settings file may hold. Reading one gives no camera type; every other setting is kept.
+#: A write that names one is refused.
+STORED_CAMERA_TYPES_READ_AS_UNSET = ("oak_d",)
 
 #: The camera roles a station fills, whatever the camera type: the operator's view and each wrist.
 CAMERA_ROLES = ("ego", "wrist_left", "wrist_right")
@@ -144,7 +147,7 @@ class OperatorSettings:
     """The operator's station setup; every field is optional so a fresh station starts with nothing asserted."""
 
     camera_type: str | None = None
-    #: Which offered camera (a CaptureServer camera name) fills each role; unassigned is
+    #: Which offered camera (a LiveKit stream name) fills each role; unassigned is
     #: ``None``. Every role is always present so the page can show the gaps.
     camera_roles: dict[str, str | None] = field(default_factory=lambda: {role: None for role in CAMERA_ROLES})
     #: The port label stated for a camera, by camera name, for a computer with no station in use; only the
@@ -285,11 +288,14 @@ def _optional_text(raw: dict[str, Any], key: str, *, check=None, what: str = "")
     return value
 
 
-def _parse(raw: Any) -> OperatorSettings:
-    """A stored or submitted object as settings; an unknown value is an error, an unknown key is ignored."""
+def _parse(raw: Any, *, stored: bool = False) -> OperatorSettings:
+    """An object as settings; an unknown value is an error, an unknown key is ignored. A ``stored`` object (read
+    from disk) holding a type in STORED_CAMERA_TYPES_READ_AS_UNSET reads as unset; a submitted one is refused."""
     if not isinstance(raw, dict):
         raise OperatorSettingsError("operator settings must be an object")
     camera_type = raw.get("camera_type")
+    if stored and camera_type in STORED_CAMERA_TYPES_READ_AS_UNSET:
+        camera_type = None
     if camera_type is not None and camera_type not in CAMERA_TYPES:
         raise OperatorSettingsError(f"camera_type must be one of {', '.join(CAMERA_TYPES)} or null")
     # Absent in a file saved before the setting existed, which keeps the default.
@@ -333,7 +339,7 @@ class OperatorSettingsStore:
             raw = json.loads(text)
         except json.JSONDecodeError as exc:
             raise OperatorSettingsError("operator settings are not valid JSON") from exc
-        return _parse(raw)
+        return _parse(raw, stored=True)
 
     def calibration_required(self) -> bool:
         """Whether the deployment holds a station from recording until its calibration files exist. Settings

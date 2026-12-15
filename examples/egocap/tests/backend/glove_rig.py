@@ -48,7 +48,6 @@ class Rig:
         url: str | None = None,
         plugins: tuple[p.PluginType, ...] = GLOVES,
         folder: Path | None | str = "station",
-        cameras: tuple[p.CameraSelection, ...] = (),
         recordings: Path | None = None,
     ) -> None:
         self.url = url if url is not None else station.url
@@ -63,7 +62,7 @@ class Rig:
         #: Seconds added to the clock the service reads, so a test can let time pass.
         self.ahead = 0.0
         self.monitor = CaptureStatusMonitor(
-            CaptureStatusConfig(capture_server_url=self.url, plugins=plugins, cameras=cameras),
+            CaptureStatusConfig(capture_server_url=self.url, plugins=plugins),
             backend_instance_id="b1",
         )
         self.gloves = GloveService(
@@ -163,13 +162,24 @@ class StationThread:
     application under ``TestClient``: the application has its own loop, and the two meet only over the socket.
     """
 
-    def __init__(self, tmp_path: Path, monkeypatch: Any, port: int, *, scenario: dict | None = None) -> None:
+    def __init__(
+        self,
+        tmp_path: Path,
+        monkeypatch: Any,
+        port: int,
+        *,
+        scenario: dict | None = None,
+        livekit_streams: tuple = (),
+    ) -> None:
         """Start CaptureServer with mock acquisition and the stand-in worker, listening on ``port``."""
         # The stand-in reads its script from the environment, which is set here, on the test's own thread.
         worker, self.log = install_fake_worker(tmp_path, monkeypatch, scenario)
         self.directory = tmp_path / "managed-mcal"
         self.url = f"ws://127.0.0.1:{port}"
-        config = ServerConfig(calibration=CalibrationConfig(worker_path=worker, directory=self.directory))
+        config = ServerConfig(
+            calibration=CalibrationConfig(worker_path=worker, directory=self.directory),
+            livekit_streams=livekit_streams,
+        )
         self._loop = asyncio.new_event_loop()
         self._thread = threading.Thread(target=self._loop.run_forever, daemon=True)
         self._thread.start()

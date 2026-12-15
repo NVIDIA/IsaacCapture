@@ -45,7 +45,7 @@ function networkCheck(overrides: Partial<NetworkCheckStatus> = {}): NetworkCheck
 }
 
 function snapshot(check: NetworkCheckStatus | null | "absent"): PreviewSnapshot {
-  const status: StatusSnapshot = { updated_at_ns: "1", providers: [], devices: [], cameras: [], network_check: null };
+  const status: StatusSnapshot = { updated_at_ns: "1", providers: [], devices: [], network_check: null };
   if (check === "absent") delete (status as Partial<StatusSnapshot>).network_check;
   else status.network_check = check;
   return {
@@ -62,7 +62,6 @@ function snapshot(check: NetworkCheckStatus | null | "absent"): PreviewSnapshot 
     error_message: null,
     binary_generation: 1,
     tracking: null,
-    cameras: [],
     visualization: null,
   };
 }

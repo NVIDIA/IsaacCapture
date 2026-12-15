@@ -36,7 +36,7 @@ from egocap_web.calibration_service import (
 )
 from egocap_web.recording_command import RecordingContext, interrupted_take
 from egocap_web.recording_session import SESSION_BEAT_STOPPED
-from tests.backend.qc_takes import CAMERA_NAME, changed, make_coordinator, offer, take_frames, tree
+from tests.backend.qc_takes import CAMERA_NAME, changed, is_picture, make_coordinator, offer, take_frames, tree
 from tests.backend.test_calibration_service import (
     CAMERA_TAKE,
     GLOVE_TAKE,
@@ -299,7 +299,7 @@ async def test_a_calibration_take_without_tracking_is_rejected_with_its_data_kep
     station,
 ):
     world, context = station, station.context
-    pictures = [frame for frame in take_frames() if hasattr(frame, "jpeg")]
+    pictures = [frame for frame in take_frames() if is_picture(frame)]
     status = await _calibration_take(world, CAMERA_TAKE, pictures)
     said = "The recorded data failed an integrity check: pico_controller: required source has no rows."
     assert (status["phase"], status["take"]) == ("failed", None)

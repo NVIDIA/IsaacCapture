@@ -44,7 +44,6 @@ async def test_full_lifecycle_real_client_against_real_server(unused_tcp_port):
         client = CaptureClient(f"ws://127.0.0.1:{unused_tcp_port}")
         await client.start(
             sources=(p.SourceType.HEAD, p.SourceType.CONTROLLERS, p.SourceType.HANDS),
-            cameras=({"name": "camera_left", "type": p.CameraType.OAK_D_COLOR},),
             on_started=lambda e: (started.append(e), events.append(("started", e.running, len(e.streams)))),
             on_status=lambda e: events.append(("status", e.type.name, e.running)),
             on_capture_frame=lambda f: frames.append(f),
@@ -54,7 +53,7 @@ async def test_full_lifecycle_real_client_against_real_server(unused_tcp_port):
         await client.stop()
         await asyncio.wait_for(finished.wait(), timeout=5)
 
-        assert events[0] == ("started", False, 2)
+        assert events[0] == ("started", False, 1)
         assert ("status", "BEGUN", True) in events
         assert len(frames) > 0
         assert all(len(f.payload) == 2277 for f in frames)
@@ -81,10 +80,9 @@ async def test_full_lifecycle_real_client_against_real_server(unused_tcp_port):
         await stop_capture_server(running)
 
 
-async def test_camera_only_capture_has_no_tracking_stream(unused_tcp_port):
-    """Camera-only (no tracking.sources, no plugin request) never enters
-    IC/OpenXR at all -- status must describe only the camera, with NO
-    native provider/device inventory whatsoever."""
+async def test_session_with_no_sources_has_no_tracking_stream_and_no_native_inventory(unused_tcp_port):
+    """No tracking.sources and no plugin request never enters IC/OpenXR at
+    all -- status carries no native provider/device inventory whatsoever."""
     running = await start_capture_server(unused_tcp_port)
     try:
         started = []
@@ -93,18 +91,16 @@ async def test_camera_only_capture_has_no_tracking_stream(unused_tcp_port):
         client = CaptureClient(f"ws://127.0.0.1:{unused_tcp_port}")
         await client.start(
             sources=(),
-            cameras=({"name": "camera_left", "type": p.CameraType.OAK_D_COLOR},),
             on_started=lambda e: started.append(e),
             on_status=lambda e: statuses.append(e),
             on_stopped=lambda r: finished.set(),
         )
-        assert len(started[0].streams) == 1
+        assert started[0].streams == ()
         await asyncio.sleep(0.2)
         begun = next((s for s in statuses if s.status is not None), None)
         assert begun is not None, "expected at least one SessionStatus with a status snapshot"
-        assert not begun.status.providers, "no native provider inventory for a camera-only attempt"
+        assert not begun.status.providers
         assert not begun.status.devices
-        assert len(begun.status.cameras) == 1
         await client.stop()
         await asyncio.wait_for(finished.wait(), timeout=5)
     finally:
@@ -160,13 +156,12 @@ async def test_plugin_request_independent_of_hands_subscription_still_enters_ic(
         client = CaptureClient(f"ws://127.0.0.1:{unused_tcp_port}")
         await client.start(
             sources=(p.SourceType.HEAD,),
-            cameras=({"name": "camera_left", "type": p.CameraType.OAK_D_COLOR},),
             plugins=(p.PluginType.MANUS,),
             on_started=lambda e: started.append(e),
             on_status=lambda e: statuses.append(e),
             on_stopped=lambda r: finished.set(),
         )
-        assert len(started[0].streams) == 2  # tracking + the one camera
+        assert len(started[0].streams) == 1
         await asyncio.sleep(0.2)
         begun = next((s for s in statuses if s.status is not None), None)
         assert begun is not None, "expected at least one SessionStatus with a status snapshot"
@@ -180,7 +175,6 @@ async def test_plugin_request_independent_of_hands_subscription_still_enters_ic(
         # Manus's hand devices appear even though HANDS was never selected.
         assert "device-hand-left" in device_ids
         assert "device-hand-right" in device_ids
-        assert len(begun.status.cameras) == 1
         await client.stop()
         await asyncio.wait_for(finished.wait(), timeout=5)
     finally:
@@ -256,24 +250,17 @@ async def test_second_owner_connection_is_rejected_with_1013(unused_tcp_port):
     ("fault_name", "expected_reason"),
     [
         ("startup_error", p.StopReason.IC_ERROR),
-        ("camera_required_failure", p.StopReason.CAMERA_ERROR),
         ("fatal_acquisition_error", p.StopReason.IC_EXITED),
     ],
 )
 async def test_named_fault_produces_correct_stop_reason(unused_tcp_port, fault_name, expected_reason):
-    running = await start_capture_server(unused_tcp_port, ic_faults={fault_name}, camera_faults={fault_name})
+    running = await start_capture_server(unused_tcp_port, ic_faults={fault_name})
     try:
         stopped = []
         finished = asyncio.Event()
         client = CaptureClient(f"ws://127.0.0.1:{unused_tcp_port}")
-        cameras = (
-            ({"name": "camera_left", "type": p.CameraType.OAK_D_COLOR},)
-            if fault_name == "camera_required_failure"
-            else ()
-        )
         await client.start(
             sources=(p.SourceType.HEAD,),
-            cameras=cameras,
             on_stopped=lambda r: (stopped.append(r), finished.set()),
         )
         await asyncio.wait_for(finished.wait(), timeout=10)
@@ -308,32 +295,6 @@ async def test_provider_failed_fault_emits_session_status(unused_tcp_port):
         assert failed, "expected at least one SessionStatus reflecting the failed provider"
         await client.stop()
         await asyncio.wait_for(finished.wait(), timeout=5)
-    finally:
-        await stop_capture_server(running)
-
-
-async def test_camera_optional_failure_skips_frames_without_ending_session(unused_tcp_port):
-    running = await start_capture_server(
-        unused_tcp_port,
-        camera_faults={"camera_optional_failure"},
-        config=ServerConfig(camera_required=False),
-    )
-    try:
-        images = []
-        stopped = []
-        finished = asyncio.Event()
-        client = CaptureClient(f"ws://127.0.0.1:{unused_tcp_port}")
-        await client.start(
-            sources=(p.SourceType.HEAD,),
-            cameras=({"name": "camera_left", "type": p.CameraType.OAK_D_COLOR},),
-            on_capture_image=lambda i: images.append(i),
-            on_stopped=lambda r: (stopped.append(r), finished.set()),
-        )
-        await asyncio.sleep(0.4)
-        await client.stop()
-        await asyncio.wait_for(finished.wait(), timeout=5)
-        assert len(images) == 0  # every tick failed for this always-on fault
-        assert stopped[0].reason == p.StopReason.REQUESTED  # session was not ended by the fault
     finally:
         await stop_capture_server(running)
 
@@ -466,7 +427,7 @@ async def test_unexpected_message_type_closes_with_1002(unused_tcp_port):
     running = await start_capture_server(unused_tcp_port)
     try:
         async with websockets.connect(f"ws://127.0.0.1:{unused_tcp_port}") as ws:
-            await ws.send(json.dumps({"type": int(p.MessageType.SESSION_INIT), "version": 1}))
+            await ws.send(json.dumps({"type": int(p.MessageType.SESSION_INIT), "version": p.PROTOCOL_VERSION}))
             with pytest.raises(ConnectionClosedError) as excinfo:
                 await asyncio.wait_for(ws.recv(), timeout=2)
             assert excinfo.value.rcvd.code == 1002
@@ -497,6 +458,56 @@ async def test_begin_with_overlong_session_id_closes_with_1002(unused_tcp_port):
             with pytest.raises(ConnectionClosedError) as excinfo:
                 await asyncio.wait_for(ws.recv(), timeout=2)
             assert excinfo.value.rcvd.code == 1002
+    finally:
+        await stop_capture_server(running)
+
+
+def _begin_message(**overrides) -> dict:
+    begin = p.BeginRequest(tracking=p.TrackingConfig(sources=(p.SourceType.HEAD,)))
+    return {
+        "type": int(p.MessageType.BEGIN),
+        "version": p.PROTOCOL_VERSION,
+        "session_id": "s1",
+        **p.effective_config(begin).to_json(),
+        **overrides,
+    }
+
+
+async def test_a_version_1_begin_closes_with_1002_and_names_the_expected_version(unused_tcp_port):
+    running = await start_capture_server(unused_tcp_port)
+    try:
+        async with websockets.connect(f"ws://127.0.0.1:{unused_tcp_port}") as ws:
+            await ws.send(json.dumps(_begin_message(version=1)))
+            with pytest.raises(ConnectionClosedError) as excinfo:
+                await asyncio.wait_for(ws.recv(), timeout=2)
+            assert excinfo.value.rcvd.code == 1002
+            assert excinfo.value.rcvd.reason == "unsupported protocol version 1; expected 2"
+    finally:
+        await stop_capture_server(running)
+
+
+async def test_a_begin_with_a_malformed_envelope_closes_with_1002_and_the_generic_reason(unused_tcp_port):
+    running = await start_capture_server(unused_tcp_port)
+    try:
+        async with websockets.connect(f"ws://127.0.0.1:{unused_tcp_port}") as ws:
+            await ws.send(json.dumps(_begin_message(version="2")))
+            with pytest.raises(ConnectionClosedError) as excinfo:
+                await asyncio.wait_for(ws.recv(), timeout=2)
+            assert excinfo.value.rcvd.code == 1002
+            assert excinfo.value.rcvd.reason == "invalid Begin envelope"
+    finally:
+        await stop_capture_server(running)
+
+
+async def test_a_begin_with_a_cameras_key_is_rejected_as_an_unknown_key(unused_tcp_port):
+    running = await start_capture_server(unused_tcp_port)
+    try:
+        async with websockets.connect(f"ws://127.0.0.1:{unused_tcp_port}") as ws:
+            await ws.send(json.dumps(_begin_message(cameras=[])))
+            rejected = p.parse_server_message(json.loads(await asyncio.wait_for(ws.recv(), timeout=2)))
+        assert isinstance(rejected, p.RequestRejected)
+        assert rejected.reason == p.RejectionReason.INVALID_CONFIG
+        assert "unknown key" in rejected.error_message and "cameras" in rejected.error_message
     finally:
         await stop_capture_server(running)
 
@@ -769,7 +780,7 @@ async def test_blocked_source_entry_still_lets_stop_end_the_session(unused_tcp_p
 
     server = CaptureServer(
         ServerConfig(port=unused_tcp_port),
-        source_factory=lambda begin, cameras: Acquisition(tracking=_BlockedEntryTracking(), cameras=()),
+        source_factory=lambda begin: Acquisition(tracking=_BlockedEntryTracking()),
     )
     asyncio.ensure_future(server.run())
     for _ in range(200):
@@ -925,9 +936,9 @@ async def test_new_owner_cannot_replay_or_stop_a_stale_owners_session(unused_tcp
     shared_session_id = "reused-session-id-across-owners"
     _real_factory = build_mock_source_factory(scenario="demo", seed=1)
 
-    def _failing_close_source_factory(begin: p.BeginRequest, cameras: Any) -> Acquisition:
-        real = _real_factory(begin, cameras)
-        return Acquisition(tracking=_FailingCloseTracking(real.tracking), cameras=real.cameras)
+    def _failing_close_source_factory(begin: p.BeginRequest) -> Acquisition:
+        real = _real_factory(begin)
+        return Acquisition(tracking=_FailingCloseTracking(real.tracking))
 
     server = CaptureServer(
         ServerConfig(port=unused_tcp_port),
@@ -1012,69 +1023,13 @@ async def test_new_owner_cannot_replay_or_stop_a_stale_owners_session(unused_tcp
         await server.close()
 
 
-async def test_mock_acquisition_status_reflects_accepted_cameras():
-    """Status must build its camera inventory from the cameras actually
-    accepted for THIS session, not a fixed default. A
-    camera_optional_failure poll failure degrades whichever camera it
-    actually hits -- the mock has no notion of required/optional (mock
-    camera failure has no knowledge of the protocol's required-camera
-    StopReason); the required/optional distinction is a
-    session-termination CONSEQUENCE decided by Acquisition.enter (see
-    test_named_fault_produces_correct_stop_reason's camera_required_failure
-    case), not a difference in whether a given poll degrades."""
-    cameras = (
-        p.CameraStreamConfig(
-            stream_id=1,
-            name="cam_required",
-            type=p.CameraType.OAK_D_COLOR,
-            required=True,
-            width=1280,
-            height=720,
-            fps=30.0,
-            jpeg_quality=80,
-        ),
-        p.CameraStreamConfig(
-            stream_id=2,
-            name="cam_optional",
-            type=p.CameraType.OAK_D_COLOR,
-            required=False,
-            width=1280,
-            height=720,
-            fps=30.0,
-            jpeg_quality=80,
-        ),
-    )
-    begin = p.BeginRequest(tracking=p.TrackingConfig(sources=()))
-
-    factory = build_mock_source_factory(scenario="demo", seed=1)
-    acq = factory(begin, cameras)
-    await acq.enter()
-    status = await acq.status(1)
-    assert {(c.name, c.stream_id) for c in status.cameras} == {("cam_required", 1), ("cam_optional", 2)}
-    assert all(c.status == p.DeviceState.CONNECTED for c in status.cameras)
-    await acq.close()
-
-    faulty_factory = build_mock_source_factory(scenario="demo", seed=1, camera_faults={"camera_optional_failure"})
-    faulty_acq = faulty_factory(begin, cameras)
-    await faulty_acq.enter()
-    for camera in faulty_acq.cameras:
-        try:
-            await camera.next_camera_jpeg()
-        except Exception:
-            pass
-    by_name = {c.name: c for c in (await faulty_acq.status(1)).cameras}
-    assert by_name["cam_required"].status == p.DeviceState.DEGRADED
-    assert by_name["cam_optional"].status == p.DeviceState.DEGRADED
-    await faulty_acq.close()
-
-
 async def test_mock_acquisition_status_omits_manus_unless_requested():
     """Without a Manus request, the server does not launch Manus merely
     because HANDS was selected -- a missing/unrequested plugin has NO
     inventory entry at all, not a synthesized disconnected one."""
     factory = build_mock_source_factory(scenario="demo", seed=1)
 
-    without_manus = factory(p.BeginRequest(tracking=p.TrackingConfig(sources=(p.SourceType.HANDS,))), ())
+    without_manus = factory(p.BeginRequest(tracking=p.TrackingConfig(sources=(p.SourceType.HANDS,))))
     await without_manus.enter()
     status = await without_manus.status(1)
     assert not any(pr.plugin == p.PluginType.MANUS for pr in status.providers)
@@ -1086,8 +1041,7 @@ async def test_mock_acquisition_status_omits_manus_unless_requested():
         p.BeginRequest(
             tracking=p.TrackingConfig(sources=(p.SourceType.HANDS,)),
             plugins=(p.PluginRequest(plugin=p.PluginType.MANUS, enabled=True),),
-        ),
-        (),
+        )
     )
     await with_manus.enter()
     status_with = await with_manus.status(1)
@@ -1106,7 +1060,7 @@ async def test_mock_source_factory_respects_disabled_manus_request():
     reaching here is equivalent to no HANDS selection at all."""
     factory = build_mock_source_factory(scenario="demo", seed=1)
     begin = p.BeginRequest(tracking=p.TrackingConfig(sources=()))
-    acq = factory(begin, ())
+    acq = factory(begin)
     assert acq.tracking is None
 
 
@@ -1133,7 +1087,7 @@ async def test_terminal_reply_preserves_status_observed_before_a_pre_begun_failu
 
     server = CaptureServer(
         ServerConfig(port=unused_tcp_port),
-        source_factory=lambda begin, cameras: Acquisition(tracking=_FailsFirstTrackingStepTracking(), cameras=()),
+        source_factory=lambda begin: Acquisition(tracking=_FailsFirstTrackingStepTracking()),
     )
     asyncio.ensure_future(server.run())
     for _ in range(200):
@@ -1367,8 +1321,8 @@ async def test_produced_equals_sent_plus_dropped_across_a_genuine_eviction():
     true `dropped := produced - sent` identity on a run that never
     actually overflows -- distinct from an upstream source omission (a
     None poll, which this package's producer loops never even pass to
-    publish_frame/produced in the first place, see _produce_camera's
-    ``if result is None: continue``): only an item that WAS admitted
+    publish_frame/produced in the first place, see the tracking
+    producer's ``if result is None: continue``): only an item that WAS admitted
     (produced incremented, handed to the outbox) and then genuinely
     evicted by the bounded queue counts as dropped."""
     from capture_server.server import _QUEUE_CAPACITY, _Outbox
@@ -1612,7 +1566,7 @@ async def test_source_failure_with_empty_exception_message_still_sends_terminal(
 
     server = CaptureServer(
         ServerConfig(port=unused_tcp_port),
-        source_factory=lambda begin, cameras: Acquisition(tracking=_EmptyMessageFailureTracking(), cameras=()),
+        source_factory=lambda begin: Acquisition(tracking=_EmptyMessageFailureTracking()),
     )
     asyncio.ensure_future(server.run())
     for _ in range(200):

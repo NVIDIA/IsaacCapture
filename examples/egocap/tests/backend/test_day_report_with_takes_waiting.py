@@ -35,7 +35,7 @@ from egocap_web.recording_session import RecordingSessionCoordinator
 from egocap_web.session_locks import SessionLocks
 from egocap_web.station_uptime import UptimeLog
 from recording_service import RoutingConfig
-from tests.backend.qc_takes import ALWAYS_READY, STATION, config_factory, offer, take_frames
+from tests.backend.qc_takes import ALWAYS_READY, STATION, config_factory, is_picture, offer, take_frames
 from tests.backend.test_takes_left_behind_wire import TOKEN, _context, _lose_capture, _rows, _send, _take
 
 AUTH = {"X-Control-Token": TOKEN}
@@ -243,7 +243,7 @@ async def test_a_take_rejected_with_its_data_kept_holds_no_correction_and_a_copi
     kept = await _take(context)
     group = Path(kept["last_result"]["location"]).parent.as_posix()
     # No camera frame: the integrity check rejects the take and leaves its data on disk.
-    tracking_only = [frame for frame in take_frames() if not hasattr(frame, "jpeg")]
+    tracking_only = [frame for frame in take_frames() if not is_picture(frame)]
     rejected = await _take(context, tracking_only)
     assert rejected["last_result"]["outcome"] == "rejected_data_kept"
     session = rejected["last_result"]["episode_id"].split("/")[0]

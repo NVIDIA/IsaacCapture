@@ -73,6 +73,9 @@ def room(monkeypatch):
     FakeReceiver.instances = []
     FakeReceiver.start_error = None
     FakeReceiver.start_gate = FakeReceiver.stop_gate = None
+    FakeReceiver.mapping_ready = True
+    FakeReceiver.tracks = {}
+    FakeReceiver.lost = set()
     Room.sending = ()
     monkeypatch.setattr(lrec, "LiveKitFrameReceiver", Room)
 

@@ -24,7 +24,7 @@ import numpy as np
 import pytest
 
 from capture_server import protocol as capture_protocol
-from capture_server.client import CameraImage, CaptureFrame
+from capture_server.client import CaptureFrame
 from egocap_web.recording_adapter import (
     MANUS_GLOVE_SENSORS_SPEC,
     MANUS_GLOVE_SPEC,
@@ -36,7 +36,6 @@ from egocap_web.recording_adapter import (
     build_manus_glove_fields,
     build_pico_controller_fields,
     button_pressed,
-    convert_camera_image,
     convert_capture_frame,
     convert_controller_aim_pose,
     convert_hand_pose,
@@ -401,52 +400,6 @@ def test_validate_tracking_descriptor_rejects_mismatched_fields():
         validate_tracking_descriptor(_descriptor(fields=bad_fields))
 
 
-# --- camera conversion ---------------------------------------------------------
-
-
-class _FakeCameraImage:
-    def __init__(
-        self,
-        rgb: np.ndarray,
-        capture_time_ns: int,
-        receive_time_ns: int,
-        name: str = "cam",
-        session_id: str = "s",
-        sequence: int = 0,
-    ):
-        self.session_id = session_id
-        self.sequence = sequence
-        self._rgb = rgb
-        self.capture_time_ns = capture_time_ns
-        self.receive_time_ns = receive_time_ns
-        self.name = name
-
-    def decode(self) -> np.ndarray:
-        return self._rgb
-
-
-def test_convert_camera_image_is_rgb8_with_seconds_timestamps():
-    rgb = np.zeros((4, 4, 3), dtype=np.uint8)
-    image = _FakeCameraImage(rgb, capture_time_ns=2_000_000_000, receive_time_ns=3_000_000_000)
-    sample = convert_camera_image(image, "head_human_camera")  # type: ignore[arg-type]
-    assert isinstance(sample, VideoSample)
-    assert sample.pixel_format.value == "rgb8"
-    assert sample.capture_time == pytest.approx(2.0)
-    assert sample.receive_time == pytest.approx(3.0)
-    assert sample.image is rgb
-
-
-def test_convert_camera_image_records_the_transport_session_as_its_continuity():
-    image = _FakeCameraImage(np.zeros((4, 4, 3), dtype=np.uint8), 1, 2, session_id="sess-a")
-    sample = convert_camera_image(image, "head_human_camera")  # type: ignore[arg-type]
-    assert sample.continuity == ("capture_session", "sess-a")
-
-
-def test_convert_camera_image_carries_the_image_sequence():
-    image = _FakeCameraImage(np.zeros((4, 4, 3), dtype=np.uint8), 1, 2, sequence=42)
-    assert convert_camera_image(image, "head_human_camera").source_sequence == 42  # type: ignore[arg-type]
-
-
 # --- bounded ingress -----------------------------------------------------------
 
 
@@ -710,9 +663,6 @@ def test_raw_item_bytes_sizes_a_decoded_frame_by_its_pixels():
 
 
 def test_raw_item_bytes_keeps_sizing_the_existing_types():
-    jpeg = CameraImage(
-        session_id="s", stream_id=1, sequence=0, capture_time_ns=0, receive_time_ns=0, name="c", jpeg=b"j" * 123
-    )
     frame = CaptureFrame(
         session_id="s",
         description=None,
@@ -722,7 +672,6 @@ def test_raw_item_bytes_keeps_sizing_the_existing_types():
         receive_time_ns=0,
         payload=b"x" * 77,
     )
-    assert _raw_item_bytes(jpeg) == 123
     assert _raw_item_bytes(frame) == 77
 
 

@@ -450,8 +450,10 @@ def test_saving_the_camera_setups_roles_moves_the_lens_files_and_the_reply_says_
     )
     assert client.app.state.station_service.block_reason() == ROLES_CHANGED
     # A save that names the roles it already has moves and rotates nothing.
-    again = client.put("/api/operator-settings", json={"camera_roles": SWAP, "camera_type": "oak_d"}, headers=AUTH)
-    assert again.json()["moved"] == [] and again.json()["camera_type"] == "oak_d" and rig.rotations == 1
+    again = client.put(
+        "/api/operator-settings", json={"camera_roles": SWAP, "camera_type": "sensing_gmsl"}, headers=AUTH
+    )
+    assert again.json()["moved"] == [] and again.json()["camera_type"] == "sensing_gmsl" and rig.rotations == 1
     assert _hashes(tmp_path / "recordings") == rig.outside
 
 
@@ -462,7 +464,7 @@ def test_a_camera_setup_the_files_cannot_follow_or_that_is_no_setup_is_refused_w
     before, settings = _hashes(rig.calibration), rig.settings.path.read_bytes()
     refused = client.put(
         "/api/operator-settings",
-        json={"camera_roles": {"wrist_left": None, "wrist_right": "cam_b"}, "camera_type": "oak_d"},
+        json={"camera_roles": {"wrist_left": None, "wrist_right": "cam_b"}, "camera_type": "sensing_gmsl"},
         headers=AUTH,
     )
     assert refused.status_code == 400 and refused.json()["detail"].startswith(
@@ -491,7 +493,7 @@ def test_with_a_station_in_use_the_camera_setup_is_the_stations_and_is_not_saved
     station_id = _station_in_use(client)
     client.put(f"/api/stations/{station_id}", json={"camera_labels": {"cam_a": "J1"}}, headers=AUTH)
     assert client.get("/api/operator-settings").json()["camera_labels"] == {"cam_a": "J1"}
-    for field in ({"camera_roles": SWAP}, {"camera_labels": {"cam_a": "J9"}}, {"camera_type": "oak_d"}):
+    for field in ({"camera_roles": SWAP}, {"camera_labels": {"cam_a": "J9"}}, {"camera_type": "sensing_gmsl"}):
         refused = client.put("/api/operator-settings", json=field, headers=AUTH)
         assert (refused.status_code, refused.json()) == (
             400,
@@ -840,11 +842,11 @@ def test_a_journal_of_the_camera_setup_names_no_station_and_its_roles_are_saved_
     assert journal["roles"] == {"holder": None, "roles": SWAP}
     assert "J1" not in (rig.calibration / cm.JOURNAL_NAME).read_text()
     # A setting saved between the stop and the start is not undone by the start.
-    rig.settings.update({"camera_type": "oak_d"}, None, None)
+    rig.settings.update({"camera_type": "sensing_gmsl"}, None, None)
     assert cm.recover(rig.calibration, journal_saver(rig.stations, rig.settings)) == tuple(SWAPPED)
     saved = rig.settings.load()
     assert (saved.camera_roles, saved.camera_labels) == (SWAP, {"cam_a": "J1"})
-    assert (saved.camera_type, saved.require_calibration) == ("oak_d", True)
+    assert (saved.camera_type, saved.require_calibration) == ("sensing_gmsl", True)
     # No registry is made for a computer that has none.
     assert not rig.stations.path.exists()
 

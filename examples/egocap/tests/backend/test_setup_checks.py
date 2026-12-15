@@ -18,7 +18,6 @@ from egocap_web.setup_checks import (
     PASS,
     SKIP,
     WARN,
-    CameraFact,
     CaptureFacts,
     CheckItem,
     DeviceFact,
@@ -47,7 +46,8 @@ def _facts(**overrides) -> CaptureFacts:
         running=True,
         tracking_fresh=True,
         devices=(HEADSET, LEFT, RIGHT),
-        cameras={"cam_head": CameraFact(True, True), "cam_left": CameraFact(True, True)},
+        livekit_cameras=frozenset({"cam_head", "cam_left"}),
+        livekit_seen={"cam_head": "receiving", "cam_left": "receiving"},
     )
     return CaptureFacts(**{**base, **overrides})
 
@@ -161,8 +161,8 @@ def test_a_device_the_station_requires_fails_when_it_is_not_connected_and_the_ot
         "device:2": (FAIL, "unavailable; this station requires it"),
         # Required and connected: a plain pass.
         "device:3": (PASS, None),
-        "camera:ego": (PASS, None),
-        "camera:wrist_left": (PASS, None),
+        "camera:ego": (PASS, "frames are arriving in the preview"),
+        "camera:wrist_left": (PASS, "frames are arriving in the preview"),
         "camera:wrist_right": (SKIP, "not used by this station"),
         "calibration": None,
         "disk": None,
@@ -355,36 +355,28 @@ def test_connected_devices_that_deliver_nothing_fail(tmp_path):
     assert "tracking:samples" not in _by_id(_items(tmp_path, _facts(tracking_fresh=False, devices=())))
 
 
-@pytest.mark.parametrize(
-    ("camera", "detail"),
-    [
-        (None, "camera 'cam_left' is not offered by the capture session"),
-        (CameraFact(False, False, "unplugged"), "unplugged"),
-        (CameraFact(False, False), "not connected"),
-        (CameraFact(True, False), "no recent frame"),
-    ],
-)
-def test_a_station_camera_fails_with_the_specific_reason(tmp_path, camera, detail):
-    cameras = {"cam_head": CameraFact(True, True)}
-    if camera is not None:
-        cameras["cam_left"] = camera
-    assert _by_id(_items(tmp_path, _facts(cameras=cameras)))["camera:wrist_left"] == (FAIL, detail)
+def test_a_station_camera_the_session_does_not_offer_fails_as_not_offered(tmp_path):
+    facts = _facts(livekit_cameras=frozenset({"cam_head"}), livekit_seen={"cam_head": "receiving"})
+    assert _by_id(_items(tmp_path, facts))["camera:wrist_left"] == (
+        FAIL,
+        "camera 'cam_left' is not offered by the capture session",
+    )
 
 
-def test_a_camera_that_delivers_frames_in_another_state_than_connected_only_warns(tmp_path):
-    cameras = {"cam_head": CameraFact(True, True), "cam_left": CameraFact(False, True, "degraded")}
-    items = _items(tmp_path, _facts(cameras=cameras, mock=True))
-    assert _by_id(items)["camera:wrist_left"] == (WARN, "degraded")
-    assert first_failure(items) is None
-    cameras["cam_left"] = CameraFact(False, True)
-    assert _by_id(_items(tmp_path, _facts(cameras=cameras)))["camera:wrist_left"] == (WARN, "not connected")
+def test_a_camera_name_that_is_not_a_livekit_stream_is_not_offered_even_when_another_is(tmp_path):
+    facts = _facts(livekit_cameras=frozenset({"cam_left"}), livekit_seen={"cam_left": "receiving"})
+    items = _by_id(
+        _items(tmp_path, facts, roles={"ego": "cam_unoffered", "wrist_left": "cam_left", "wrist_right": None})
+    )
+    assert items["camera:ego"] == (FAIL, "camera 'cam_unoffered' is not offered by the capture session")
+    assert items["camera:wrist_left"] == (PASS, "frames are arriving in the preview")
 
 
 def test_a_livekit_camera_passes_only_while_a_page_sees_its_frames_arriving(tmp_path):
     offered = frozenset({"cam_head", "cam_left"})
 
     def camera(role: str, seen: dict[str, str] | None) -> tuple[str, str | None]:
-        facts = _facts(cameras={}, livekit_cameras=offered, livekit_seen=seen)
+        facts = _facts(livekit_cameras=offered, livekit_seen=seen)
         return _by_id(_items(tmp_path, facts))[f"camera:{role}"]
 
     # Offered and recordable is not received: with nothing seen of it the camera warns, and never fails.
@@ -412,9 +404,7 @@ def test_a_livekit_camera_passes_only_while_a_page_sees_its_frames_arriving(tmp_
     # What a page sees of another camera says nothing of this one.
     assert camera("ego", {"cam_left": "receiving"}) == (WARN, unseen)
     # A page's word never holds a take: the recorder joins the room itself and refuses the take then.
-    silent = _items(
-        tmp_path, _facts(cameras={}, livekit_cameras=offered, livekit_seen={"cam_left": "silent"}, mock=True)
-    )
+    silent = _items(tmp_path, _facts(livekit_cameras=offered, livekit_seen={"cam_left": "silent"}, mock=True))
     assert first_failure(silent) is None and first_warning(silent).startswith(
         "Ego (head): cam_head: not checked here"
     )
@@ -422,7 +412,6 @@ def test_a_livekit_camera_passes_only_while_a_page_sees_its_frames_arriving(tmp_
 
 def test_a_livekit_camera_that_cannot_be_recorded_fails_whatever_a_page_sees_of_it(tmp_path):
     blocked = _facts(
-        cameras=None,
         livekit_cameras=frozenset({"cam_head", "cam_left"}),
         livekit_blocked="no capture time",
         livekit_seen={"cam_head": "receiving"},
@@ -434,8 +423,6 @@ def test_without_a_station_every_offered_camera_is_checked_by_name(tmp_path):
     seen = {"lk_cam": "receiving"}
     items = _items(tmp_path, _facts(livekit_cameras=frozenset({"lk_cam"}), livekit_seen=seen), roles=None)
     assert [(item.id, item.status) for item in items if item.group == "cameras"] == [
-        ("camera:cam_head", PASS),
-        ("camera:cam_left", PASS),
         ("camera:lk_cam", PASS),
     ]
     assert _by_id(items)["calibration"] == (SKIP, "no station in use")
@@ -446,7 +433,7 @@ def test_a_bridged_camera_no_role_names_has_an_item_of_its_own_and_is_not_taken_
     roles = {"ego": "head_left", "wrist_left": "left", "wrist_right": None}
     bridged = frozenset({"head_left", "head_right", "left", "wrist_right"})
     seen = {"head_left": "receiving", "head_right": "receiving", "left": "receiving", "wrist_right": "silent"}
-    items = _items(tmp_path, _facts(cameras={}, livekit_cameras=bridged, livekit_seen=seen), roles=roles)
+    items = _items(tmp_path, _facts(livekit_cameras=bridged, livekit_seen=seen), roles=roles)
     cameras = [(item.id, item.label, item.status) for item in items if item.group == "cameras"]
     assert cameras == [
         ("camera:ego", "Ego (head): head_left", PASS),
@@ -460,22 +447,12 @@ def test_a_bridged_camera_no_role_names_has_an_item_of_its_own_and_is_not_taken_
         path = tmp_path / "calibration" / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("{}")
-    assert _by_id(_items(tmp_path, _facts(cameras={}, livekit_cameras=bridged, livekit_seen=seen), roles=roles))[
+    assert _by_id(_items(tmp_path, _facts(livekit_cameras=bridged, livekit_seen=seen), roles=roles))[
         "calibration"
     ][0] in (PASS, WARN)
     # Unable to be recorded at all, it holds a take as a role's camera does.
-    blocked = _facts(cameras={}, livekit_cameras=bridged, livekit_blocked="no capture time")
+    blocked = _facts(livekit_cameras=bridged, livekit_blocked="no capture time")
     assert _by_id(_items(tmp_path, blocked, roles=roles))["camera:stream:head_right"] == (FAIL, "no capture time")
-
-
-def test_with_a_station_a_capture_server_camera_no_role_names_still_has_no_item(tmp_path):
-    facts = _facts(cameras={"cam_head": CameraFact(True, True), "spare": CameraFact(True, True)})
-    items = _items(tmp_path, facts, roles={"ego": "cam_head", "wrist_left": None, "wrist_right": None})
-    assert [item.id for item in items if item.group == "cameras"] == [
-        "camera:ego",
-        "camera:wrist_left",
-        "camera:wrist_right",
-    ]
 
 
 def test_calibration_needs_the_files_of_the_roles_in_use(tmp_path):

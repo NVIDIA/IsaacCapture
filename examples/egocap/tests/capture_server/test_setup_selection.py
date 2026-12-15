@@ -20,7 +20,7 @@ from capture_server.acquisition import SourceError
 from capture_server.launch import build_mock_source_factory, build_real_source_factory, build_source_factory
 from capture_server.server import CaptureServer, ServerConfig
 
-SDK_MODULES = ("isaaccapture", "isaacteleop", "depthai")
+SDK_MODULES = ("isaaccapture", "isaacteleop")
 
 
 def _run_isolated(code: str, env_extra: dict[str, str] | None = None) -> subprocess.CompletedProcess:
@@ -72,18 +72,6 @@ def test_mock_setup_selects_the_mock_factory_and_real_setup_fails_clearly():
     assert build_source_factory(ServerConfig(mock=True)).mock is True
     real = build_source_factory(ServerConfig(mock=False))
     assert real.mock is False and callable(build_real_source_factory(ServerConfig(mock=False)))
-    camera = p.CameraStreamConfig(
-        stream_id=1,
-        name="cam",
-        type=p.CameraType.OAK_D_COLOR,
-        required=True,
-        width=1280,
-        height=720,
-        fps=30.0,
-        jpeg_quality=80,
-    )
-    with pytest.raises(ValueError, match="no station device"):  # real cameras come only from station config
-        real(p.BeginRequest(tracking=p.TrackingConfig(sources=())), (camera,))
 
 
 async def test_unknown_mock_scenario_is_rejected_and_mock_options_reach_only_the_mock():
@@ -94,7 +82,7 @@ async def test_unknown_mock_scenario_is_rejected_and_mock_options_reach_only_the
     faulted = build_source_factory(
         ServerConfig(mock=True), scenario="demo", seed=4, faults=frozenset({"startup_error"})
     )
-    acq = faulted(begin, ())
+    acq = faulted(begin)
     try:
         with pytest.raises(SourceError):  # the forwarded fault actually reached the mock IsaacCapture
             await acq.enter()
@@ -191,7 +179,7 @@ async def test_configured_delays_reach_the_mock_session(monkeypatch):
     monkeypatch.setattr(mock_isaac_capture, "TeleopSession", RecordingSession)
     delays = {"controller_delay_s": 0.12, "glove_delay_s": 0.05, "delay_jitter_s": 0.01}
     begin = p.BeginRequest(tracking=p.TrackingConfig(sources=(p.SourceType.HEAD,)))
-    acq = build_source_factory(ServerConfig(mock=True), delays=delays)(begin, ())
+    acq = build_source_factory(ServerConfig(mock=True), delays=delays)(begin)
     try:
         await acq.enter()
     finally:
