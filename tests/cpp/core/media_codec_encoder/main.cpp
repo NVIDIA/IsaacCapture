@@ -115,6 +115,9 @@ void roundtrip(mc::Codec codec, camera::PixelFormat format, bool gpu, bool full_
     require(rejected, "Encoding without prepared input must fail");
     // Backends may close the device after an encode failure to cancel borrowed input reads.
     encoder = mc::make_encoder(width, height, 30, 2000000, false, options);
+    std::vector<std::uint8_t> bytes;
+    bytes.reserve(1024 * 1024);
+    const auto* storage = bytes.data();
     for (unsigned i = 0; i < 60; ++i)
     {
         if (i == 10)
@@ -127,7 +130,8 @@ void roundtrip(mc::Codec codec, camera::PixelFormat format, bool gpu, bool full_
             // prepare_input owns a completed device copy; a released camera slot may be overwritten.
             cuda_check(cudaMemset(device.data, 0, host.size()));
         }
-        auto bytes = encoder->encode(i * 33333, i == 0 || i == 17);
+        bytes = encoder->encode(i * 33333, i == 0 || i == 17, std::move(bytes));
+        require(bytes.data() == storage, "Encoder discarded reusable output storage");
         if (i == 0 && gpu)
         {
             cuda_check(cudaMemcpy(device.data, host.data(), host.size(), cudaMemcpyHostToDevice));

@@ -401,9 +401,10 @@ VideoMetadata::VideoMetadata(Codec codec, bool full_range, bool bt709)
 
 VideoMetadata::~VideoMetadata() = default;
 
-std::vector<std::uint8_t> VideoMetadata::apply(const std::vector<std::uint8_t>& input)
+std::vector<std::uint8_t> VideoMetadata::apply(const std::vector<std::uint8_t>& input, std::vector<std::uint8_t> output)
 {
-    std::vector<std::uint8_t> output;
+    output.clear();
+    output.reserve(input.size());
     auto start = [&](std::size_t from)
     {
         for (auto i = from; i + 3 < input.size(); ++i)

@@ -34,7 +34,10 @@ class Encoder
 public:
     virtual ~Encoder() = default;
     virtual void prepare_input(const core::camera::ImageView&) = 0;
-    virtual std::vector<std::uint8_t> encode(std::uint64_t timestamp_us, bool force_keyframe) = 0;
+    // Supply completed transport storage to reuse its allocation for the next access unit.
+    virtual std::vector<std::uint8_t> encode(std::uint64_t timestamp_us,
+                                             bool force_keyframe,
+                                             std::vector<std::uint8_t> storage = {}) = 0;
     // Inspect the last encoded access unit for a random-access frame.
     virtual bool keyframe(const std::vector<std::uint8_t>& payload) const;
     virtual void set_bitrate(std::uint32_t bitrate) = 0;

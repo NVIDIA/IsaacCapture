@@ -324,7 +324,9 @@ void V4L2Encoder::prepare_input(const core::camera::ImageView& image)
     prepared = true;
 }
 
-std::vector<std::uint8_t> V4L2Encoder::encode(std::uint64_t timestamp_us, bool force_keyframe)
+std::vector<std::uint8_t> V4L2Encoder::encode(std::uint64_t timestamp_us,
+                                              bool force_keyframe,
+                                              std::vector<std::uint8_t> storage)
 try
 {
     if (!prepared)
@@ -381,7 +383,8 @@ try
         throw std::runtime_error("Invalid encoded frame extent");
     }
 
-    std::vector<std::uint8_t> bytes(
+    auto& bytes = encoded_bytes;
+    bytes.assign(
         returned->planes[0].data + output_planes[0].data_offset, returned->planes[0].data + output_planes[0].bytesused);
     check(encoder->capture_plane.qBuffer(output, nullptr), "return encoded buffer");
     dequeue(encoder->output_plane, input, returned, "reclaim input");
@@ -443,7 +446,7 @@ try
         {
             throw std::runtime_error("IDR frame has no complete cached parameter sets");
         }
-        std::vector<std::uint8_t> complete;
+        complete.clear();
         if (hevc)
         {
             complete.insert(complete.end(), vps.begin(), vps.end());
@@ -451,10 +454,10 @@ try
         complete.insert(complete.end(), sps.begin(), sps.end());
         complete.insert(complete.end(), pps.begin(), pps.end());
         complete.insert(complete.end(), bytes.begin(), bytes.end());
-        return metadata.apply(complete);
+        return metadata.apply(complete, std::move(storage));
     }
 
-    return metadata.apply(bytes);
+    return metadata.apply(bytes, std::move(storage));
 }
 
 catch (...)
