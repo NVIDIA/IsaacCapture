@@ -55,7 +55,8 @@ with reader.open_shard(shard_path) as shard:  # or: for path in reader.discover_
   episode, the number of samples recorded and the capture time of the first and last, with the basis of those times.
   `episode.camera_timing` maps source name to an immutable `CameraTiming`, is `None` without the file and is empty
   for an episode the file has no rows for. The file is part of the revision; it is read once per open shard, only on
-  first access. Damage raises `AcquisitionError` there and nowhere else. It holds no per-frame data, so it cannot
+  first access. Damage (including something other than a regular file at that path) raises `AcquisitionError` there
+  and nowhere else; see [ACQUISITION.md](../ACQUISITION.md) for the format. It holds no per-frame data, so it cannot
   show gaps or jitter, only an average rate over each camera's own span.
 - **Metadata.** `shard.info`, `shard.features` and `shard.tables` (Arrow tables) expose what is stored;
   `episode.metadata`, `calibration`, `annotations` and `capabilities` expose per-episode values. Null calibration
