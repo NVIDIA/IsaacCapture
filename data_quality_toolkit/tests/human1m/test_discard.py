@@ -637,7 +637,7 @@ def test_interrupted_discard_cannot_remove_a_successor_reservation(tmp_path, mon
     sentinel = partial(successor) / "keep.bin"
     sentinel.write_bytes(b"successor recording")
     try:
-        world.shard.discard()
+        assert world.shard.discard() is True
         assert sentinel.read_bytes() == b"successor recording"
         assert successor.shard._thread.is_alive() and successor.shard._verifier.is_alive()
     finally:
@@ -651,8 +651,7 @@ def test_a_retried_discard_leaves_a_later_reservation_of_the_same_path_alone(tmp
         "shutil",
         SimpleNamespace(rmtree=lambda path, onexc=None, **_: onexc(None, str(path), OSError("busy"))),
     )
-    with pytest.raises(WriterError):
-        world.shard.discard()
+    assert world.shard.discard() is False  # reported as a shard.discard finding
     monkeypatch.undo()
     shutil.rmtree(
         partial(world)
@@ -661,7 +660,7 @@ def test_a_retried_discard_leaves_a_later_reservation_of_the_same_path_alone(tmp
     sentinel = partial(successor) / "keep.bin"
     sentinel.write_bytes(b"successor recording")
     try:
-        world.shard.discard()
+        assert world.shard.discard() is True
         assert sentinel.read_bytes() == b"successor recording"
     finally:
         successor.shard.discard()
@@ -674,11 +673,10 @@ def test_a_retried_discard_of_a_tree_that_is_already_gone_succeeds(tmp_path, mon
         "shutil",
         SimpleNamespace(rmtree=lambda path, onexc=None, **_: onexc(None, str(path), OSError("busy"))),
     )
-    with pytest.raises(WriterError):
-        world.shard.discard()
+    assert world.shard.discard() is False  # reported as a shard.discard finding
     monkeypatch.undo()
     shutil.rmtree(partial(world))
-    world.shard.discard()
+    assert world.shard.discard() is True
 
 
 def test_a_destination_created_after_open_is_never_replaced_by_publication(tmp_path):

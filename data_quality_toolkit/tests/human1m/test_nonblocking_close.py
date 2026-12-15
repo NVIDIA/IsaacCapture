@@ -324,7 +324,8 @@ def test_paused_tracking_never_delays_producers_and_completion_waits(tmp_path, m
     assert probe.tracking() == expected  # every finding arrived, in the order of an unpaused run
     assert seen == list(range(BURST))
     assert max(i for i, (kind, _) in enumerate(probe.log) if kind == "finding") < len(probe.log) - 1
-    assert world.shard.validator.peak_backlog >= BURST - 1
+    # The parked tracker holds the first batch (at most one row buffer); everything after it waits in the backlog.
+    assert world.shard.validator.peak_backlog >= BURST - core.MAX_OPEN_ROWS
     assert world.published is not None
 
 
