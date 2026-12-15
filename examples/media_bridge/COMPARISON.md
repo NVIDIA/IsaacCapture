@@ -48,3 +48,21 @@ the viewer completed without restarting.
 
 The existing Argus camera owner was stopped only for the standalone throughput
 check and restored afterward. No driver or daemon configuration was changed.
+
+## Output storage and camera isolation checks — 2026-12-15
+
+After adding bounded transport-buffer recycling, the host hardware encoder sent
+1280×720 stereo through TCP H.264, TCP HEVC and LiveKit/RTP H.264. Each
+20-second viewer run received 602 frame sets without reported skips. The Orin
+S56 runs used the same three paths at 2560×1984 per eye; each 15-second viewer
+run received 452 frame sets without reported skips. These are throughput checks,
+not measurements of latency improvement.
+
+The codec tests on both hosts verify reuse of supplied output storage and decode
+the resulting H.264/HEVC images. The TCP test overwrites returned storage before
+reading the received frame, checking that it cannot corrupt an in-flight payload.
+
+A separate two-camera synthetic GPU test stopped one camera process while the
+other continued streaming, then restarted it. CameraReader read 150 frame sets
+from the healthy group during the outage and 150 from the recovered group. The
+sender and receiver processes remained running throughout.
