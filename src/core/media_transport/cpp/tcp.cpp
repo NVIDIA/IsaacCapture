@@ -274,6 +274,7 @@ struct VideoLane final : Lane
     std::condition_variable cv;
     Socket socket;
     std::deque<EncodedFrame> queue;
+    std::vector<std::vector<std::uint8_t>> recycled;
     VideoConfig config;
     bool key_requested = true;
     bool waiting_key = true;
@@ -282,9 +283,11 @@ struct VideoLane final : Lane
 
     explicit VideoLane(VideoConfig value) : config(std::move(value))
     {
+        recycled.reserve(3);
         writer = std::jthread(
             [this](std::stop_token stop)
             {
+                w::Bytes bytes;
                 while (!stop.stop_requested())
                 {
                     Socket peer;
@@ -306,11 +309,13 @@ struct VideoLane final : Lane
                     }
                     if (!peer)
                     {
+                        std::lock_guard lock(mutex);
+                        recycle(std::move(frame.data));
                         continue;
                     }
                     try
                     {
-                        w::Bytes bytes;
+                        bytes.clear();
                         bytes.reserve(17 + frame.data.size());
                         w::put(bytes, frame.capture_ns, 8);
                         w::put(bytes, frame.sequence, 8);
@@ -325,6 +330,8 @@ struct VideoLane final : Lane
                     {
                         disconnect(peer);
                     }
+                    std::lock_guard lock(mutex);
+                    recycle(std::move(frame.data));
                 }
             });
         feedback_reader = std::jthread(
@@ -361,6 +368,25 @@ struct VideoLane final : Lane
             });
     }
 
+    // Called under mutex, only after all writes using the storage have finished.
+    void recycle(std::vector<std::uint8_t> bytes)
+    {
+        if (recycled.size() < 3)
+        {
+            bytes.clear();
+            recycled.push_back(std::move(bytes));
+        }
+    }
+
+    void discard_queue()
+    {
+        for (auto& frame : queue)
+        {
+            recycle(std::move(frame.data));
+        }
+        queue.clear();
+    }
+
     void disconnect(const Socket& peer)
     {
         peer->shutdown();
@@ -368,7 +394,7 @@ struct VideoLane final : Lane
         if (socket == peer)
         {
             socket.reset();
-            queue.clear();
+            discard_queue();
             waiting_key = true;
             key_requested = true;
         }
@@ -403,7 +429,7 @@ struct VideoLane final : Lane
             socket->shutdown();
         }
         socket = std::move(peer);
-        queue.clear();
+        discard_queue();
         waiting_key = true;
         key_requested = true;
         return true;
@@ -430,7 +456,7 @@ public:
         return { requested, std::nullopt };
     }
 
-    bool publish(EncodedFrame frame) override
+    bool publish(EncodedFrame&& frame) override
     {
         if (frame.data.empty() || frame.data.size() > w::max_frame)
         {
@@ -443,7 +469,7 @@ public:
         }
         if (lane->queue.size() >= 2)
         {
-            lane->queue.clear();
+            lane->discard_queue();
             lane->waiting_key = true;
             lane->key_requested = true;
         }
@@ -453,6 +479,15 @@ public:
         }
         lane->waiting_key = false;
         lane->queue.push_back(std::move(frame));
+        if (!lane->recycled.empty())
+        {
+            frame.data = std::move(lane->recycled.back());
+            lane->recycled.pop_back();
+        }
+        else
+        {
+            frame.data.clear();
+        }
         lane->cv.notify_one();
         return true;
     }
