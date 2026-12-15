@@ -1,0 +1,472 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+#include "v4l2_encoder.hpp"
+
+#include <log_bridge/logger.hpp>
+
+#include <algorithm>
+#include <cerrno>
+#include <chrono>
+#include <cstring>
+#include <fcntl.h>
+#include <nvbufsurface.h>
+#include <stdexcept>
+#include <string>
+#include <thread>
+
+namespace core::media_codec
+{
+namespace
+{
+
+void check(int result, const char* operation)
+{
+    if (result < 0)
+    {
+        throw std::runtime_error(std::string("V4L2 encoder: ") + operation + ": " + std::strerror(errno));
+    }
+}
+
+#ifdef V4L2_CID_MPEG_VIDEO_CUDA_MEM_TYPE
+// Some Orin headers define the control IDs without the Thor MMAPI wrapper methods.
+template <typename EncoderType>
+bool gpu_enabled(EncoderType& encoder)
+{
+    if constexpr (requires { encoder.isGPUEnabled(); })
+    {
+        return encoder.isGPUEnabled();
+    }
+
+    return false;
+}
+
+template <typename EncoderType>
+void configure_input_memory(EncoderType& encoder)
+{
+    if constexpr (requires { encoder.setCudaMemType(V4L2_CUDA_MEM_TYPE_PINNED); })
+    {
+        if (gpu_enabled(encoder))
+        {
+            check(encoder.setCudaMemType(V4L2_CUDA_MEM_TYPE_PINNED), "host-accessible input memory");
+        }
+    }
+}
+
+#endif
+void dequeue(NvV4l2ElementPlane& plane, v4l2_buffer& buffer, NvBuffer*& returned, const char* operation)
+{
+    const auto begin = std::chrono::steady_clock::now();
+    const auto deadline = begin + std::chrono::seconds(2);
+    // MMAPI retries EAGAIN immediately; use a time budget instead of a busy retry count.
+    while (plane.dqBuffer(buffer, &returned, nullptr, 0) < 0)
+    {
+        if (errno != EAGAIN || std::chrono::steady_clock::now() >= deadline)
+        {
+            check(-1, operation);
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+
+    static auto logger = isaaccapture::Logger::get("isaaccapture.media_bridge.encoder");
+    logger->debug("Encoder stage={} elapsed_ms={:.2f}", operation,
+                  std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count());
+}
+
+}
+
+V4L2Encoder::V4L2Encoder(
+    std::uint32_t w, std::uint32_t h, std::uint32_t fps, std::uint32_t bitrate, bool dmabuf, EncoderOptions options)
+    : encoder(NvVideoEncoder::createVideoEncoder("media_bridge_video", O_NONBLOCK)),
+      width(w),
+      height(h),
+      direct_dmabuf(dmabuf),
+      options(options),
+      metadata(options.codec, options.full_range, options.bt709)
+{
+    if (!w || !h || w % 2 || h % 2 || w > 8192 || h > 8192)
+    {
+        throw std::runtime_error("NV12 encoding requires positive even dimensions up to 8192");
+    }
+
+    if (!fps || fps > 240 || bitrate < fps)
+    {
+        throw std::runtime_error("Invalid encoder frame rate or bitrate");
+    }
+
+    if (!encoder)
+    {
+        throw std::runtime_error("Cannot open Jetson hardware encoder");
+    }
+
+    const bool hevc = options.codec == Codec::HEVC;
+    check(encoder->setCapturePlaneFormat(hevc ? V4L2_PIX_FMT_H265 : V4L2_PIX_FMT_H264, w, h, 4 * 1024 * 1024),
+          hevc ? "HEVC format (requires hardware/driver support)" : "H264 format");
+#ifdef V4L2_CID_MPEG_VIDEO_CUDA_MEM_TYPE
+    // Thor's installed MMAPI rejects setCudaMemType after setOutputPlaneFormat,
+    // despite the published ordering guidance; keep this before output format setup.
+    if (!direct_dmabuf)
+    {
+        configure_input_memory(*encoder);
+    }
+#endif
+    check(encoder->setOutputPlaneFormat(
+              V4L2_PIX_FMT_NV12M, w, h, options.bt709 ? V4L2_COLORSPACE_REC709 : V4L2_COLORSPACE_SMPTE170M),
+          "NV12 input");
+    check(encoder->setProfile(hevc ? static_cast<std::uint32_t>(V4L2_MPEG_VIDEO_H265_PROFILE_MAIN) :
+                                     static_cast<std::uint32_t>(V4L2_MPEG_VIDEO_H264_PROFILE_BASELINE)),
+          "8-bit codec profile");
+    check(encoder->setRateControlMode(V4L2_MPEG_VIDEO_BITRATE_MODE_CBR), "CBR");
+    set_bitrate(bitrate);
+    // MMAPI permits VBV sizing only before buffer allocation. Size it to one frame
+    // at the initial bitrate; runtime bitrate feedback must not resize this reservoir.
+    check(encoder->setVirtualBufferSize(bitrate / fps), "one-frame rate-control buffer");
+    check(encoder->setFrameRate(fps, 1), "frame rate");
+    check(encoder->setIDRInterval(options.idr_frames ? options.idr_frames : fps), "IDR interval");
+    check(encoder->setIFrameInterval(options.idr_frames ? options.idr_frames : fps), "I frame interval");
+    check(encoder->setNumBFrames(0), "disable frame reordering");
+    check(encoder->setInsertSpsPpsAtIdrEnabled(true), "SPS/PPS");
+    // JetPack 6.2 accepts the range control but can still emit limited-range VUI.
+    // Normalize the compressed SPS with the bounded SPS metadata writer; verify emitted flags, not ioctl success.
+    check(encoder->setInsertVuiEnabled(true), "insert colour VUI");
+    check(encoder->setExtendedColorFormat(options.full_range), "colour range");
+    check(encoder->output_plane.setupPlane(
+              direct_dmabuf ? V4L2_MEMORY_DMABUF : V4L2_MEMORY_MMAP, 2, !direct_dmabuf, false),
+          "input buffers");
+    check(encoder->capture_plane.setupPlane(V4L2_MEMORY_MMAP, 2, true, false), "encoded buffers");
+    check(encoder->output_plane.setStreamStatus(true), "start input");
+    check(encoder->capture_plane.setStreamStatus(true), "start output");
+    for (std::uint32_t i = 0; i < encoder->capture_plane.getNumBuffers(); ++i)
+    {
+        v4l2_buffer buffer{};
+        v4l2_plane planes[MAX_PLANES]{};
+        buffer.index = i;
+        buffer.m.planes = planes;
+        check(encoder->capture_plane.qBuffer(buffer, nullptr), "queue encoded buffer");
+    }
+}
+
+V4L2Encoder::~V4L2Encoder()
+{
+    cancel();
+}
+
+void V4L2Encoder::set_bitrate(std::uint32_t bitrate)
+{
+    if (!encoder)
+    {
+        throw std::logic_error("Encoder is closed");
+    }
+
+    if (bitrate == current_bitrate)
+    {
+        return;
+    }
+
+    check(encoder->setBitrate(bitrate), "bitrate");
+    current_bitrate = bitrate;
+}
+
+void V4L2Encoder::cancel() noexcept
+{
+    if (encoder)
+    {
+        encoder->abort();
+        // Close the device even if stream-off fails before the caller releases its lease.
+        encoder.reset();
+    }
+
+    prepared = false;
+}
+
+void V4L2Encoder::prepare_input(const core::camera::ImageView& image)
+{
+    if (!encoder)
+    {
+        throw std::logic_error("Encoder is closed");
+    }
+
+    prepared = false;
+    if (!image.stream || image.stream->width != width || image.stream->height != height)
+    {
+        throw std::runtime_error("Camera dimensions changed; restart sender");
+    }
+
+    auto required = options;
+    required.color_range_override = true;
+    required.color_matrix_override = true;
+    encoder_options_for_stream(*image.stream, required);
+    if (direct_dmabuf)
+    {
+        if (image.stream->memory != core::camera::MemoryKind::DMABUF ||
+            image.stream->pixel_format != core::camera::PixelFormat::NV12 || image.dmabuf < 0)
+        {
+            throw std::runtime_error("Direct encoder input requires an NV12 DMA-BUF");
+        }
+        NvBufSurface* surface = nullptr;
+        check(NvBufSurfaceFromFd(image.dmabuf, reinterpret_cast<void**>(&surface)), "resolve camera DMA-BUF");
+        if (!surface || surface->batchSize != 1 || !surface->surfaceList ||
+            surface->surfaceList[0].planeParams.num_planes != 2 || surface->surfaceList[0].width != width ||
+            surface->surfaceList[0].height != height)
+        {
+            throw std::runtime_error("Invalid camera DMA-BUF surface");
+        }
+        input_fd = image.dmabuf;
+        prepared = true;
+        for (unsigned p = 0; p < 2; ++p)
+        {
+            input_sizes[p] = surface->surfaceList[0].planeParams.psize[p];
+        }
+        return;
+    }
+
+    if (image.stream->memory == core::camera::MemoryKind::DMABUF &&
+        image.stream->dmabuf_layout != core::camera::DmabufLayout::ROWS)
+    {
+        throw std::runtime_error("V4L2 sender currently copies CUDA rows; configure the camera plugin with layout: rows");
+    }
+
+    auto* input = encoder->output_plane.getNthBuffer(0);
+    if (!input || input->n_planes != 2)
+    {
+        throw std::runtime_error("Unexpected encoder input plane count");
+    }
+
+    if (image.stream->on_gpu() || image.stream->pixel_format != core::camera::PixelFormat::NV12)
+    {
+        if (image.stream->on_gpu() && image.cuda_device_index != 0)
+        {
+            throw std::runtime_error("Jetson sender currently requires camera buffers on CUDA device 0");
+        }
+        if (!converter)
+        {
+            converter = std::make_unique<PixelConverter>(width, height, options.full_range, options.bt709);
+        }
+        const void* source[2]{};
+        std::size_t pitches[2]{};
+        const auto format = image.stream->pixel_format;
+        const unsigned planes = format == core::camera::PixelFormat::NV12 ? 2 : 1;
+        for (unsigned p = 0; p < planes; ++p)
+        {
+            pitches[p] = image.stream->planes[p].stride_bytes;
+            if (image.stream->on_gpu())
+            {
+                source[p] = reinterpret_cast<const void*>(image.cuda_plane(p));
+            }
+            else
+            {
+                const auto bytes = image.plane(p);
+                const auto row_bytes =
+                    std::size_t(width) *
+                    (format == core::camera::PixelFormat::BGRA8 || format == core::camera::PixelFormat::RGBA8 ? 4 : 1);
+                const auto rows = p == 0 ? height : height / 2;
+                if (pitches[p] < row_bytes || bytes.size() < (rows - 1) * pitches[p] + row_bytes)
+                {
+                    throw std::runtime_error("Invalid camera plane extent");
+                }
+                source[p] = bytes.data();
+            }
+        }
+        for (unsigned p = 0; p < 2; ++p)
+        {
+            auto& dest = input->planes[p];
+            const auto rows = p == 0 ? height : height / 2;
+            if (!dest.data || dest.fmt.stride < width || dest.length < std::size_t(rows) * dest.fmt.stride)
+            {
+                throw std::runtime_error("Invalid encoder plane extent");
+            }
+            std::memset(dest.data, 0, dest.length);
+            dest.bytesused = rows * dest.fmt.stride;
+        }
+        unsigned conversion_format;
+        switch (format)
+        {
+        case core::camera::PixelFormat::BGRA8:
+            conversion_format = PixelConverter::BGRA;
+            break;
+        case core::camera::PixelFormat::RGBA8:
+            conversion_format = PixelConverter::RGBA;
+            break;
+        case core::camera::PixelFormat::GRAY8:
+            conversion_format = PixelConverter::GRAY;
+            break;
+        case core::camera::PixelFormat::NV12:
+            conversion_format = PixelConverter::NV12;
+            break;
+        default:
+            throw std::runtime_error("Unsupported camera pixel format");
+        }
+        converter->copy(source, pitches, conversion_format, image.stream->on_gpu(), input->planes[0].data,
+                        input->planes[0].fmt.stride, input->planes[1].data, input->planes[1].fmt.stride);
+        prepared = true;
+        return;
+    }
+
+    for (std::uint32_t p = 0; p < 2; ++p)
+    {
+        const auto source = image.plane(p);
+        const auto source_stride = image.stream->planes[p].stride_bytes;
+        auto& dest = input->planes[p];
+        const auto rows = p == 0 ? height : height / 2;
+        if (!dest.data || source_stride < width || source.size() < (rows - 1) * source_stride + width ||
+            dest.fmt.stride < width || dest.length < rows * dest.fmt.stride)
+        {
+            throw std::runtime_error("Invalid NV12 plane extent");
+        }
+        std::memset(dest.data, 0, dest.length);
+        for (std::uint32_t y = 0; y < rows; ++y)
+        {
+            std::memcpy(dest.data + y * dest.fmt.stride, source.data() + y * source_stride, width);
+        }
+        dest.bytesused = rows * dest.fmt.stride;
+    }
+
+    prepared = true;
+}
+
+std::vector<std::uint8_t> V4L2Encoder::encode(std::uint64_t timestamp_us, bool force_keyframe)
+try
+{
+    if (!prepared)
+    {
+        throw std::logic_error("Encoder requires prepared input");
+    }
+
+    if (force_keyframe)
+    {
+#ifdef V4L2_CID_MPEG_VIDEO_CUDA_MEM_TYPE
+        if (gpu_enabled(*encoder))
+        {
+            v4l2_ext_control control{};
+            control.id = V4L2_CID_MPEG_VIDEOENC_FORCE_IDR_FRAME;
+            control.value = 1;
+            v4l2_ext_controls controls{};
+            controls.ctrl_class = V4L2_CTRL_CLASS_MPEG;
+            controls.count = 1;
+            controls.controls = &control;
+            check(encoder->setExtControls(controls), "force GPU IDR");
+        }
+        else
+#endif
+            check(encoder->forceIDR(), "force IDR");
+    }
+
+    v4l2_buffer input{};
+    v4l2_plane input_planes[MAX_PLANES]{};
+    input.m.planes = input_planes;
+    input.timestamp.tv_sec = timestamp_us / 1000000;
+    input.timestamp.tv_usec = timestamp_us % 1000000;
+    input.flags = V4L2_BUF_FLAG_TIMESTAMP_COPY;
+    auto* owned = encoder->output_plane.getNthBuffer(0);
+    for (std::uint32_t p = 0; p < owned->n_planes; ++p)
+    {
+        input_planes[p].bytesused = direct_dmabuf ? input_sizes[p] : owned->planes[p].bytesused;
+        if (direct_dmabuf)
+        {
+            input_planes[p].m.fd = input_fd;
+        }
+    }
+
+    check(encoder->output_plane.qBuffer(input, nullptr), "submit input");
+    prepared = false;
+    NvBuffer* returned = nullptr;
+    v4l2_buffer output{};
+    v4l2_plane output_planes[MAX_PLANES]{};
+    output.m.planes = output_planes;
+    output.length = encoder->capture_plane.getNumPlanes();
+    dequeue(encoder->capture_plane, output, returned, "read encoded frame");
+    if (!returned || output_planes[0].data_offset >= output_planes[0].bytesused ||
+        output_planes[0].bytesused > returned->planes[0].length)
+    {
+        throw std::runtime_error("Invalid encoded frame extent");
+    }
+
+    std::vector<std::uint8_t> bytes(
+        returned->planes[0].data + output_planes[0].data_offset, returned->planes[0].data + output_planes[0].bytesused);
+    check(encoder->capture_plane.qBuffer(output, nullptr), "return encoded buffer");
+    dequeue(encoder->output_plane, input, returned, "reclaim input");
+    // Drivers may omit repeated parameter sets despite the control. Late joiners
+    // need an ordered, complete set (VPS/SPS/PPS for HEVC) before their first IDR.
+    const bool hevc = options.codec == Codec::HEVC;
+    bool idr = false;
+    bool has_vps = false;
+    bool has_sps = false;
+    bool has_pps = false;
+    auto start_code = [&bytes](std::size_t i) -> std::size_t
+    {
+        if (i + 3 <= bytes.size() && bytes[i] == 0 && bytes[i + 1] == 0)
+        {
+            if (bytes[i + 2] == 1)
+            {
+                return 3;
+            }
+            if (i + 4 <= bytes.size() && bytes[i + 2] == 0 && bytes[i + 3] == 1)
+            {
+                return 4;
+            }
+        }
+        return 0;
+    };
+    for (std::size_t i = 0; i < bytes.size();)
+    {
+        const auto prefix = start_code(i);
+        if (!prefix || i + prefix == bytes.size())
+        {
+            ++i;
+            continue;
+        }
+        auto end = i + prefix + 1;
+        while (end < bytes.size() && !start_code(end))
+        {
+            ++end;
+        }
+        const auto type = hevc ? (bytes[i + prefix] >> 1) & 63 : bytes[i + prefix] & 31;
+        idr |= hevc ? (type == 19 || type == 20) : type == 5;
+        const bool is_vps = hevc && type == 32;
+        const bool is_sps = type == (hevc ? 33 : 7);
+        const bool is_pps = type == (hevc ? 34 : 8);
+        if (is_vps || is_sps || is_pps)
+        {
+            auto& saved = is_vps ? vps : is_sps ? sps : pps;
+            saved.assign(bytes.begin() + i, bytes.begin() + end);
+            has_vps |= is_vps;
+            has_sps |= is_sps;
+            has_pps |= is_pps;
+        }
+        i = end;
+    }
+
+    last_keyframe = idr;
+    if (idr && (!has_sps || !has_pps || (hevc && !has_vps)))
+    {
+        if (sps.empty() || pps.empty() || (hevc && vps.empty()))
+        {
+            throw std::runtime_error("IDR frame has no complete cached parameter sets");
+        }
+        std::vector<std::uint8_t> complete;
+        if (hevc)
+        {
+            complete.insert(complete.end(), vps.begin(), vps.end());
+        }
+        complete.insert(complete.end(), sps.begin(), sps.end());
+        complete.insert(complete.end(), pps.begin(), pps.end());
+        complete.insert(complete.end(), bytes.begin(), bytes.end());
+        return metadata.apply(complete);
+    }
+
+    return metadata.apply(bytes);
+}
+
+catch (...)
+{
+    // Stop device reads before the caller unwinds and releases borrowed camera memory.
+    cancel();
+    throw;
+}
+
+bool V4L2Encoder::keyframe(const std::vector<std::uint8_t>&) const
+{
+    return last_keyframe;
+}
+
+}

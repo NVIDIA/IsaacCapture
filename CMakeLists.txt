@@ -64,6 +64,10 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 # Options
+option(BUILD_MEDIA_CODEC_ENCODER "Build the NVIDIA hardware video encoder" OFF)
+option(BUILD_MEDIA_CODEC_DECODER "Build the NVIDIA NVDEC decoder" OFF)
+set(MEDIA_CODEC_ENCODER_BACKEND "AUTO" CACHE STRING "Hardware encoder: AUTO, NVENC or V4L2")
+set_property(CACHE MEDIA_CODEC_ENCODER_BACKEND PROPERTY STRINGS AUTO NVENC V4L2)
 option(BUILD_PLUGINS "Build plugins" ON)
 option(BUILD_PYTHON_BINDINGS "Build Python bindings" ON)
 option(BUILD_PLUGIN_OAK_CAMERA "Build OAK camera plugin (requires vcpkg for DepthAI v3.x)" OFF)
