@@ -40,8 +40,7 @@ a run.
   a product is settled as `unavailable` without running. A raising job fails alone and is retried up to
   `--retries` times; retries are not counted in the progress denominator.
 - **Outcomes.** `produced`, `reused`, `unavailable` (required evidence missing: not a failure) and `failed`. The
-  exit status is 0 when the run is complete, 1 for failed or unsettled jobs, incomplete discovery or conflicting
-  episode identities, 2 for a bad request, an empty scan, ambiguous episode ids or a `--work-dir` that overlaps a
+  exit status is 0 when the run is complete, 1 for failed or unsettled jobs or incomplete discovery, 2 for a bad request, an empty scan, ambiguous episode ids or a `--work-dir` that overlaps a
   delivered shard, 130 when interrupted.
 
 ## Storage

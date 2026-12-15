@@ -38,7 +38,7 @@ from .runstate import (
 from .summary import build_summary, scan_record
 
 EXIT_OK = 0
-EXIT_PROBLEMS = 1  # failed jobs, unsettled jobs, incomplete discovery or conflicting episode identities
+EXIT_PROBLEMS = 1  # failed jobs, unsettled jobs, or incomplete discovery
 EXIT_USAGE = 2  # a bad request, an empty scan, ambiguous episode ids, an overlapping work dir or an unusable run
 EXIT_INTERRUPTED = 130
 
@@ -92,6 +92,9 @@ def start_run(
         build_plan([], registry, targets, overrides)
     except (RegistryError, ValueError) as exc:
         return EXIT_USAGE, str(exc)
+    if source.is_relative_to(work_dir):
+        # The scan skips the work directory, so it would find nothing and blame the delivery.
+        return EXIT_USAGE, f"--work-dir {work_dir} is, or contains, the delivery {source}; nothing was written"
     found = scan(source, work_dir, progress.scan, delivery_version)
     progress.scan(found.folders_visited, len(found.episodes), final=True)
     if not found.episodes:
@@ -103,7 +106,10 @@ def start_run(
     if found.conflicts:
         # Two episodes under one id cannot be told apart in jobs, products or the summary: refuse before any work.
         lines = [f"  {c['episode_id']}: " + " and ".join(c["paths"]) for c in found.conflicts]
-        return EXIT_USAGE, "ambiguous episode ids; nothing was run:\n" + "\n".join(lines)
+        return EXIT_USAGE, (
+            "ambiguous episode ids; nothing was run (if the copies are different versions of one delivery, "
+            "select one with --delivery-version):\n" + "\n".join(lines)
+        )
     overlapping = sorted({e.path for e in found.episodes if _overlaps(work_dir, e.path)})
     if overlapping:
         # Derived output must never be written into, or around, a delivered shard.

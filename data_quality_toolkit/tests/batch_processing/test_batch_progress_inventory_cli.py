@@ -86,13 +86,13 @@ def test_inventory_describes_a_packed_episode_without_opening_a_video(tmp_path):
     assert inventory["episode_id"] == "second" and inventory["frame_count"] == 4
     assert inventory["unavailable_fields"] == sorted(hands)
     assert "timestamp" in inventory["observations"] and "left_hand_confidence" in inventory["observations"]
-    assert inventory["delivered_time"] == {"first": 4.0, "last": 5.0, "monotonic": False}
-    assert inventory["duration_seconds"] == 1.0
+    assert inventory["delivered_time"] == {"first": 4.0, "last": 5.0, "min": 2.0, "max": 5.0, "monotonic": False}
+    assert inventory["duration_seconds"] == 3.0
     assert set(inventory["views"]) == {"observation.images.main", "observation.images.wrist_left"}
     view = inventory["views"]["observation.images.main"]
     assert view["frame_count"] == 4 and view["segment_end_s"] > view["segment_start_s"]
     assert isinstance(inventory["metadata"], dict)
-    assert result.coverage == {"duration_seconds": 1.0, "views": 2, "frames": 4}
+    assert result.coverage == {"duration_seconds": 3.0, "views": 2, "frames": 4}
     assert result.payloads[0].path == "inventory.json"
 
 

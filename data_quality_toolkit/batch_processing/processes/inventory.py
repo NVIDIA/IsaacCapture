@@ -60,6 +60,8 @@ def _run(context: JobContext) -> ProcessResult:
                 "delivered_time": {
                     "first": float(finite[0]) if finite.size else None,
                     "last": float(finite[-1]) if finite.size else None,
+                    "min": float(finite.min()) if finite.size else None,
+                    "max": float(finite.max()) if finite.size else None,
                     "monotonic": bool(np.all(np.diff(times) >= 0)) if times.size > 1 else True,
                 },
                 "metadata": _json_safe(episode.metadata),
@@ -67,7 +69,7 @@ def _run(context: JobContext) -> ProcessResult:
     except EvidenceUnavailable as exc:
         raise ProcessUnavailable(str(exc)) from exc
     delivered = inventory["delivered_time"]
-    duration = delivered["last"] - delivered["first"] if delivered["first"] is not None else 0.0
+    duration = delivered["max"] - delivered["min"] if delivered["min"] is not None else 0.0
     inventory["duration_seconds"] = duration
     (context.output_dir / "inventory.json").write_text(json.dumps(inventory, indent=2, sort_keys=True))
     return ProcessResult(
@@ -78,8 +80,8 @@ def _run(context: JobContext) -> ProcessResult:
 
 INVENTORY = ProcessDefinition(
     name="inventory",
-    revision="inventory-2",
-    schema="inventory-v2",
+    revision="inventory-3",
+    schema="inventory-v3",
     run=_run,
     description="Length, delivered time span, observation fields, unavailable fields and video segments of a "
     "Human-1M episode; reads no video.",
