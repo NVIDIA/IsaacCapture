@@ -218,6 +218,31 @@ def test_an_orphan_episode_id_raises_acquisition_error(timed):
         assert_ordinary_reads_work(shard, "ep-b")
 
 
+def assert_only_camera_timing_fails(path, match="not a regular file|cannot be read"):
+    with reader.open_shard(path) as shard:
+        assert_ordinary_reads_work(shard)
+        episode = shard.open_episode(ref_of(shard, "ep-a"))
+        with pytest.raises(reader.AcquisitionError, match=match):
+            _ = episode.camera_timing
+        assert_ordinary_reads_work(shard)
+
+
+def test_a_directory_at_the_path_raises_only_on_camera_timing(timed):
+    (timed / CAMERA_TIMING_PATH).unlink()
+    (timed / CAMERA_TIMING_PATH).mkdir()
+    assert_only_camera_timing_fails(timed)
+
+
+def test_a_broken_symlink_at_the_path_raises_only_on_camera_timing(timed):
+    target = timed / CAMERA_TIMING_PATH
+    target.unlink()
+    try:
+        target.symlink_to(timed / "does-not-exist")
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks are not supported here")
+    assert_only_camera_timing_fails(timed)
+
+
 # -- caching and laziness ------------------------------------------------------------------------------------
 @pytest.fixture
 def loads(monkeypatch):
