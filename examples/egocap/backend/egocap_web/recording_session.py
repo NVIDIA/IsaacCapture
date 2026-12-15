@@ -69,7 +69,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import functools
 import logging
 import os
 import time
@@ -113,16 +112,19 @@ _T = TypeVar("_T")
 logger = logging.getLogger("isaaccapture.egocap.recording_session")
 
 
-@functools.cache
-def _episode_format() -> EpisodeFormat | None:
-    """The episode format chosen at startup, bound once for every recorder and recovery scan; None is native."""
+def _episode_format(inputs_for: Callable[[Any], Any] | None = None) -> EpisodeFormat | None:
+    """A new episode-format instance of the startup choice; None is native.
+
+    One per recording service: the format holds the inputs of the take being admitted, so services must not
+    share one and an interleaved recovery scan cannot hand a take another's calibration read.
+    """
     from egocap_web.operator_settings import EPISODE_WRITER_ENV
 
     if os.environ.get(EPISODE_WRITER_ENV, "egocap") != "human1m":
         return None
     from recording_service.human1m_recorder import Human1MFormat
 
-    return Human1MFormat()
+    return Human1MFormat(inputs_for=inputs_for)
 
 
 #: Overall bound on close()'s own settlement work (joining an in-flight
@@ -371,8 +373,11 @@ class RecordingSessionCoordinator:
         practice_marker: Path | None = None,
         network_gate: Callable[[], str | None] | None = None,
         manus_plugin: bool = False,
+        human1m_inputs: Callable[[Any], Any] | None = None,
     ) -> None:
         self._config_factory = config_factory
+        # Reads one take's Human-1M inputs at admission; each recording service gets its own format around it.
+        self._human1m_inputs = human1m_inputs
         # Sensor fields must match the declaration frozen for this recording session.
         self._manus_plugin = manus_plugin
         # The file that says, across a restart of the backend, that the batch being recorded is a practice
@@ -659,7 +664,7 @@ class RecordingSessionCoordinator:
         if self.before_session_opens is not None:
             await asyncio.to_thread(self.before_session_opens)
         self._status = SessionStatus.OPENING
-        service = _RecordingService(self._config_factory(), episode_format=_episode_format())
+        service = _RecordingService(self._config_factory(), episode_format=_episode_format(self._human1m_inputs))
         # Assigned BEFORE the await below: a failure or cancellation here
         # must not orphan a service instance that may have already
         # acquired real resources -- self._service is the one place close()
@@ -1434,7 +1439,9 @@ class RecordingSessionCoordinator:
             if not await asyncio.to_thread(session_path.is_dir):
                 raise CoordinatorBusyError(SESSION_GONE)
             raise CoordinatorBusyError(SESSION_OPEN_ELSEWHERE)
-        service = _RecordingService(self._scan_config_factory(), episode_format=_episode_format())
+        service = _RecordingService(
+            self._scan_config_factory(), episode_format=_episode_format(self._human1m_inputs)
+        )
         # Whether the beat that stops when this service closes was this process's own. It was not when the
         # session's lock was refused: then another recorder holds it, and its beat goes on.
         own_beat = True
@@ -1549,7 +1556,7 @@ class RecordingSessionCoordinator:
         async with self._scan_lock:
             try:
                 config = self._scan_config_factory()
-                scanner = _RecordingService(config, episode_format=_episode_format())
+                scanner = _RecordingService(config, episode_format=_episode_format(self._human1m_inputs))
                 skip = self.open_session_id()
 
                 def read() -> tuple[PendingEpisode, ...]:

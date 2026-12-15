@@ -8,6 +8,7 @@ Tests marked ``real_writer`` need ``data_quality_toolkit.human1m`` (pyarrow, Ope
 are skipped with the reason when it cannot be imported. The rest drive the recorder through its constructor hooks.
 """
 
+import dataclasses
 import importlib
 import json
 import shutil
@@ -28,7 +29,15 @@ from egocap.recording.episode_layout import (
 from egocap.recording.episode_store import FieldSpec, NumericSourceSpec, VideoSourceSpec
 from recording_service import NumericSample, PixelFormat, VideoSample
 from recording_service import human1m_recorder as rec
-from recording_service.human1m_fields import MANUS, PICO, HandEvidence, Human1MInputs
+from recording_service.human1m_fields import (
+    HAND_LABEL_FIELDS,
+    MANUS,
+    PICO,
+    HandEvidence,
+    Human1MInputs,
+    ViewIntrinsics,
+    source_gaps,
+)
 from recording_service.human1m_recorder import (
     DELIVERY_FILE,
     IDENTITY_FILE,
@@ -116,6 +125,13 @@ def full_inputs() -> Human1MInputs:
     )
 
 
+def declared_sources(*, drop: str | None = None) -> list[dict]:
+    """The manifest's source declarations for the take's own specs, without the source named ``drop``."""
+    declared = [{"kind": "numeric", **dataclasses.asdict(s)} for s in (pico_spec(), glove_spec())]
+    declared += [{"kind": "video", **dataclasses.asdict(s)} for s in video_specs()]
+    return [d for d in declared if d["name"] != drop]
+
+
 def manifest(**overrides) -> EpisodeManifest:
     pending, final = episode_dir_names(INDEX)
     fields = {
@@ -125,7 +141,7 @@ def manifest(**overrides) -> EpisodeManifest:
         "config_digest": "d",
         "task": "wipe",
         "operator": "o",
-        "sources": [],
+        "sources": declared_sources(),
         "pending_path": pending,
         "final_path": final,
     }
@@ -270,8 +286,9 @@ class FakeShard:
         if "silent" not in self.refuse:
             self.on_validation(REFUSALS)
 
-    def begin_episode(self, metadata, calibration):
+    def begin_episode(self, metadata, calibration, unavailable_fields=()):
         self.metadata, self.calibration = metadata, calibration
+        self.unavailable_fields = unavailable_fields
         if "episode" in self.refuse:
             self.reject()
             return None
@@ -631,10 +648,10 @@ def test_full_take_with_the_real_writer_passes_integrity(tmp_path, real_take):
 
 @real_writer
 def test_missing_evidence_with_the_real_writer_publishes_nothing(tmp_path):
-    recorder = Human1MFormat(lambda m: Human1MInputs()).open_recorder(context(tmp_path))
-    with pytest.raises(Human1MError):
-        recorder.start()
-    assert not (recorder.container / SHARD_DIR).exists()
+    ctx = context(tmp_path)
+    with pytest.raises(Human1MError, match="^missing: head_camera_extrinsics"):
+        Human1MFormat(lambda m: Human1MInputs()).open_recorder(ctx)
+    assert not ctx.pending_dir.exists()
 
 
 @real_writer
@@ -1074,3 +1091,346 @@ def test_a_disabled_freeze_gate_does_not_hold_a_human1m_take(tmp_path):
     report = fmt().check_capture(tmp_path, policy)
     assert report.outcome is Outcome.PASSED
     assert decide(report) is QcDecision.PASSED
+
+
+# -- admission and open: one read per take, sources and inputs judged before anything is written --
+def test_inputs_are_prepared_once_across_admission_and_open(tmp_path):
+    calls = []
+
+    def provider(m):
+        calls.append(m.episode_id)
+        return full_inputs()
+
+    format_ = Human1MFormat(provider)
+    assert format_.unavailable(manifest()) == []
+    format_.open_recorder(context(tmp_path))
+    assert calls == [EPISODE_ID]
+
+
+def test_admitted_inputs_survive_a_file_replacement_and_the_next_take_rereads(tmp_path):
+    source = tmp_path / "inputs.txt"
+    source.write_text("head")
+
+    def provider(m):
+        return dataclasses.replace(full_inputs(), reference_view=source.read_text())
+
+    format_ = Human1MFormat(provider)
+    assert format_.unavailable(manifest()) == []
+    source.write_text("side")
+    # Same take: the recorder gets what admission read, not the replaced file.
+    assert format_.open_recorder(context(tmp_path))._inputs.reference_view == "head"
+    next_root = tmp_path / "next"
+    next_root.mkdir()
+    # Next take, a different episode: admission reads the replaced file.
+    assert format_.unavailable(manifest(episode_id="ep-1")) == []
+    assert format_.open_recorder(context(next_root, episode_id="ep-1"))._inputs.reference_view == "side"
+
+
+def test_open_recorder_without_admission_still_prepares_inputs(tmp_path):
+    calls = []
+
+    def provider(m):
+        calls.append(m.episode_id)
+        return full_inputs()
+
+    Human1MFormat(provider).open_recorder(context(tmp_path))
+    assert calls == [EPISODE_ID]
+
+
+def test_an_admission_for_another_episode_is_not_used_to_open_this_one(tmp_path):
+    calls = []
+
+    def provider(m):
+        calls.append(m.episode_id)
+        return full_inputs()
+
+    format_ = Human1MFormat(provider)
+    assert format_.unavailable(manifest(episode_id="ep-other")) == []
+    format_.open_recorder(context(tmp_path))
+    assert calls == ["ep-other", EPISODE_ID]
+
+
+def test_a_refused_admission_leaves_nothing_for_a_retry_to_pick_up(tmp_path):
+    inputs = [Human1MInputs()]
+    calls = []
+
+    def provider(m):
+        calls.append(m.episode_id)
+        return inputs[0]
+
+    format_ = Human1MFormat(provider)
+    assert format_.unavailable(manifest()) != []
+    inputs[0] = full_inputs()
+    # Nothing was admitted, so opening prepares afresh rather than using the refused read.
+    assert isinstance(format_.open_recorder(context(tmp_path)), Human1MDataRecorder)
+    assert calls == [EPISODE_ID, EPISODE_ID]
+
+
+def test_a_failed_preparation_clears_the_previous_admission(tmp_path):
+    outcomes = [full_inputs(), ValueError("calibration unreadable")]
+
+    def provider(m):
+        outcome = outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    format_ = Human1MFormat(provider)
+    assert format_.unavailable(manifest()) == []
+    with pytest.raises(ValueError, match="unreadable"):
+        format_.unavailable(manifest())
+    outcomes.append(dataclasses.replace(full_inputs(), reference_view="side"))
+    # The stale admission is gone, so the open reads again instead of reusing it.
+    assert format_.open_recorder(context(tmp_path))._inputs.reference_view == "side"
+
+
+def test_a_provider_failure_in_open_recorder_writes_nothing(tmp_path):
+    def provider(m):
+        raise ValueError("calibration unreadable")
+
+    ctx = context(tmp_path)
+    with pytest.raises(ValueError, match="unreadable"):
+        Human1MFormat(provider).open_recorder(ctx)
+    assert not ctx.pending_dir.exists()
+
+
+@pytest.mark.parametrize(
+    ("drop", "named"),
+    [(PICO, "pico_controller source"), (MANUS, "manus_glove source"), ("head", "reference camera 'head'")],
+)
+def test_admission_refuses_a_manifest_lacking_a_needed_source_and_admits_nothing(tmp_path, drop, named):
+    calls = []
+
+    def provider(m):
+        calls.append(m.episode_id)
+        return full_inputs()
+
+    format_ = Human1MFormat(provider)
+    assert format_.unavailable(manifest(sources=declared_sources(drop=drop))) == [named]
+    # Nothing was admitted, so opening the take prepares afresh.
+    format_.open_recorder(context(tmp_path))
+    assert calls == [EPISODE_ID, EPISODE_ID]
+
+
+def test_a_directly_started_recorder_refuses_missing_sources_and_inputs_in_one_message(tmp_path):
+    ctx = TakeContext(tmp_path / "p", manifest(), (glove_spec(),), video_specs())
+    with pytest.raises(Human1MError, match="^missing: pico_controller source$"):
+        Human1MDataRecorder(ctx, full_inputs()).start()
+
+
+def test_a_directly_started_recorder_lists_input_gaps_before_source_gaps(tmp_path):
+    ctx = TakeContext(tmp_path / "p", manifest(), (glove_spec(),), video_specs())
+    with pytest.raises(Human1MError) as caught:
+        Human1MDataRecorder(ctx, Human1MInputs()).start()
+    assert str(caught.value).endswith("hand_visibility_and_confidence, pico_controller source")
+
+
+def test_source_gaps_names_each_lack_in_order():
+    assert source_gaps([], [], "head") == [
+        "pico_controller source",
+        "manus_glove source",
+        "reference camera 'head'",
+    ]
+    assert source_gaps([PICO, MANUS], ["head"], "head") == []
+
+
+def test_open_recorder_with_incomplete_inputs_writes_nothing(tmp_path):
+    ctx = context(tmp_path)
+    with pytest.raises(Human1MError) as caught:
+        Human1MFormat(lambda m: Human1MInputs()).open_recorder(ctx)
+    assert "head_camera_extrinsics" in str(caught.value)
+    assert not ctx.pending_dir.exists()
+
+
+def test_open_recorder_with_an_unrecorded_reference_view_writes_nothing(tmp_path):
+    ctx = context(tmp_path)
+    inputs = dataclasses.replace(full_inputs(), reference_view="wrist")
+    with pytest.raises(Human1MError, match="reference view"):
+        Human1MFormat(lambda m: inputs).open_recorder(ctx)
+    assert not ctx.pending_dir.exists()
+
+
+def test_admission_reads_the_manifest_sources_by_kind(tmp_path):
+    # Numeric declarations count as tracking sources and video declarations as cameras, not the other way round.
+    swapped = [{**d, "kind": "video" if d["kind"] == "numeric" else "numeric"} for d in declared_sources()]
+    assert Human1MFormat(lambda m: full_inputs()).unavailable(manifest(sources=swapped)) == [
+        "pico_controller source",
+        "manus_glove source",
+        "reference camera 'head'",
+    ]
+
+
+# -- calibration evidence, intrinsics and unavailable fields reach the service and the writer --
+def test_calibration_property_is_the_inputs_provenance_for_the_service_to_keep(tmp_path):
+    provenance = {"calibration_sha256": {"a.json": "ab"}, "camera_lag_taken_off_s": 0.0}
+    recorder, _ = scripted(tmp_path, inputs=dataclasses.replace(full_inputs(), provenance=provenance))
+    assert recorder.calibration == provenance
+    # A copy, so the service cannot alter what the inputs state.
+    assert recorder.calibration is not provenance
+
+
+def test_calibration_property_is_none_without_provenance(tmp_path):
+    recorder, _ = scripted(tmp_path)
+    assert recorder.calibration is None
+
+
+def test_delivery_record_no_longer_carries_provenance(tmp_path):
+    provenance = {"calibration_sha256": {"a.json": "ab"}}
+    recorder, _ = scripted(tmp_path, inputs=dataclasses.replace(full_inputs(), provenance=provenance))
+    recorder.start()
+    feed(recorder)
+    recorder.seal()
+    assert "provenance" not in json.loads((recorder.container / DELIVERY_FILE).read_text())
+
+
+def _ego_intrinsics(**changes) -> ViewIntrinsics:
+    fields = {
+        "model": "pinhole",
+        "parameter_names": ("fx", "fy", "cx", "cy"),
+        "values": (50.0, 51.0, 32.0, 24.0),
+        "width": WIDTH,
+        "height": HEIGHT,
+    }
+    fields.update(changes)
+    return ViewIntrinsics(**fields)
+
+
+def _bare_inputs(**changes) -> Human1MInputs:
+    """Full inputs with the calibration's own view entries removed, so the intrinsics are the only source."""
+    return dataclasses.replace(full_inputs(), calibration={"extrinsics": {}}, **changes)
+
+
+def test_intrinsics_become_the_views_calibration_and_a_frame_bound_feature(tmp_path):
+    recorder, holder = scripted(tmp_path, inputs=_bare_inputs(intrinsics={"head": _ego_intrinsics()}))
+    recorder.start()
+    assert holder.shard.calibration["views"] == {
+        "observation.images.main": {
+            "model": "pinhole",
+            "parameter_names": ["fx", "fy", "cx", "cy"],
+            "intrinsics": [50.0, 51.0, 32.0, 24.0],
+        },
+        "observation.images.side": None,
+    }
+    assert holder.shard.config["calibration_features"] == {
+        "camera_intrinsics/main": {"shape": [4], "frame": {"width": WIDTH, "height": HEIGHT}}
+    }
+
+
+def test_cameras_without_intrinsics_get_an_explicit_null_and_no_feature(tmp_path):
+    recorder, holder = scripted(tmp_path, inputs=_bare_inputs())
+    recorder.start()
+    assert holder.shard.calibration["views"] == {"observation.images.main": None, "observation.images.side": None}
+    assert "calibration_features" not in holder.shard.config
+    assert holder.shard.calibration["extrinsics"] == {}
+
+
+def test_intrinsics_given_both_typed_and_raw_are_refused_before_anything_is_written(tmp_path):
+    inputs = _bare_inputs(intrinsics={"head": _ego_intrinsics()})
+    inputs = dataclasses.replace(
+        inputs, calibration={"views": {"observation.images.main": {"model": "given"}}, "extrinsics": {}}
+    )
+    recorder, holder = scripted(tmp_path, inputs=inputs)
+    with pytest.raises(
+        Human1MError, match="head: intrinsics are given both typed and in the raw calibration views"
+    ):
+        recorder.start()
+    assert holder.shard is None and CountingEncoder.instances == []
+    assert not (recorder.container / SHARD_DIR).exists()
+
+
+def test_raw_calibration_views_alone_are_kept_with_their_extrinsics(tmp_path):
+    raw = {"observation.images.main": {"model": "given"}, "observation.images.side": {"model": "other"}}
+    inputs = dataclasses.replace(_bare_inputs(), calibration={"views": raw, "extrinsics": {"x": 1}})
+    recorder, holder = scripted(tmp_path, inputs=inputs)
+    recorder.start()
+    assert holder.shard.calibration["views"] == raw
+    assert holder.shard.calibration["extrinsics"] == {"x": 1}
+    assert "calibration_features" not in holder.shard.config
+
+
+def test_typed_intrinsics_and_a_raw_entry_for_another_camera_are_both_kept(tmp_path):
+    inputs = _bare_inputs(intrinsics={"head": _ego_intrinsics()})
+    inputs = dataclasses.replace(inputs, calibration={"views": {"observation.images.side": {"model": "raw"}}})
+    recorder, holder = scripted(tmp_path, inputs=inputs)
+    recorder.start()
+    views = holder.shard.calibration["views"]
+    assert views["observation.images.main"]["intrinsics"] == [50.0, 51.0, 32.0, 24.0]
+    assert views["observation.images.side"] == {"model": "raw"}
+    assert list(holder.shard.config["calibration_features"]) == ["camera_intrinsics/main"]
+
+
+def test_a_raw_entry_replaces_the_null_placeholder_of_a_camera_without_typed_intrinsics(tmp_path):
+    inputs = dataclasses.replace(
+        _bare_inputs(), calibration={"views": {"observation.images.side": {"model": "raw"}}, "extrinsics": {}}
+    )
+    recorder, holder = scripted(tmp_path, inputs=inputs)
+    recorder.start()
+    assert holder.shard.calibration["views"] == {
+        "observation.images.main": None,
+        "observation.images.side": {"model": "raw"},
+    }
+
+
+def test_an_empty_calibration_still_gets_empty_extrinsics(tmp_path):
+    recorder, holder = scripted(tmp_path, inputs=dataclasses.replace(_bare_inputs(), calibration=None))
+    recorder.start()
+    assert holder.shard.calibration["extrinsics"] == {}
+
+
+@pytest.mark.parametrize("size", [(WIDTH + 1, HEIGHT), (WIDTH, HEIGHT + 1)])
+def test_intrinsics_for_another_size_are_refused_before_anything_is_written(tmp_path, size):
+    inputs = _bare_inputs(intrinsics={"head": _ego_intrinsics(width=size[0], height=size[1])})
+    recorder, holder = scripted(tmp_path, inputs=inputs)
+    with pytest.raises(Human1MError, match=rf"head: the intrinsics describe {size[0]}x{size[1]} pixels, .*64x48"):
+        recorder.start()
+    assert holder.shard is None and CountingEncoder.instances == []
+    assert not (recorder.container / SHARD_DIR).exists()
+
+
+def test_the_writer_is_told_which_fields_are_unavailable_in_a_stable_order(tmp_path):
+    inputs = dataclasses.replace(full_inputs(), unavailable_fields=HAND_LABEL_FIELDS, hand_evidence=None)
+    recorder, holder = scripted(tmp_path, inputs=inputs)
+    recorder.start()
+    assert holder.shard.unavailable_fields == sorted(HAND_LABEL_FIELDS)
+
+
+def test_no_unavailable_fields_is_an_empty_declaration(tmp_path):
+    recorder, holder = scripted(tmp_path)
+    recorder.start()
+    assert holder.shard.unavailable_fields == []
+
+
+def test_a_take_with_unavailable_labels_delivers_rows_without_label_fields(tmp_path):
+    inputs = dataclasses.replace(full_inputs(), unavailable_fields=HAND_LABEL_FIELDS, hand_evidence=None)
+    recorder, holder = scripted(tmp_path, inputs=inputs)
+    recorder.start()
+    feed(recorder)
+    recorder.seal()
+    frames = holder.shard.episode.frames
+    assert len(frames) == ROWS
+    for frame in frames:
+        assert len(frame.fields) == 6
+        assert not HAND_LABEL_FIELDS & set(frame.fields)
+
+
+# -- a partial declaration of the label fields is refused before anything is written --
+def _partial_label_inputs() -> Human1MInputs:
+    return dataclasses.replace(full_inputs(), unavailable_fields=frozenset({"left_hand_mask"}))
+
+
+def test_admission_refuses_a_partial_label_declaration_even_with_evidence_supplied(tmp_path):
+    format_ = Human1MFormat(lambda m: _partial_label_inputs())
+    assert format_.unavailable(manifest()) == ["hand_label_fields (declare all four unavailable or none)"]
+    # Nothing was admitted, so opening prepares afresh and is refused too, with nothing written.
+    ctx = context(tmp_path)
+    with pytest.raises(Human1MError, match="^missing: hand_label_fields"):
+        format_.open_recorder(ctx)
+    assert not ctx.pending_dir.exists()
+
+
+def test_a_directly_started_recorder_refuses_a_partial_label_declaration_and_writes_nothing(tmp_path):
+    recorder, holder = scripted(tmp_path, inputs=_partial_label_inputs())
+    with pytest.raises(Human1MError, match="^missing: hand_label_fields"):
+        recorder.start()
+    assert holder.shard is None and CountingEncoder.instances == []
+    assert not (recorder.container / SHARD_DIR).exists()

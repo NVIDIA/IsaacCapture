@@ -342,6 +342,9 @@ class _Take:
         # The capture session behind this take (clock, effective configuration, streams, device status), likewise
         # saved in the manifest and written to the kept episode's attributes.
         self.capture_session: dict[str, Any] | None = None
+        # What the take's calibration was read from, as its recorder states it (hashes, camera lag taken off);
+        # saved in the manifest like the two above because the pending container does not outlive publication.
+        self.calibration: dict[str, Any] | None = None
         self.released = recorder is None
         # True while the last attempt to stop the take's encoders by force, made because its data was being
         # removed, left one that could not be confirmed gone.
@@ -372,7 +375,11 @@ class _Take:
         """The timing evidence and capture session this take holds, as its manifest stores them, or None."""
         record = {
             name: value
-            for name, value in (("timing", self.timing), ("capture_session", self.capture_session))
+            for name, value in (
+                ("timing", self.timing),
+                ("capture_session", self.capture_session),
+                ("calibration", self.calibration),
+            )
             if value is not None
         }
         return record or None
@@ -1539,7 +1546,11 @@ class RecordingService:
             synthetic_capture=synthetic,
             practice=practice,
         )
-        missing = self._format.unavailable(manifest)
+        try:
+            missing = self._format.unavailable(manifest)
+        except ValueError as exc:
+            # A format's own refusal (a calibration file it will not build on) is worded for the operator.
+            raise StateError(f"the {self._format.kind} format cannot record: {exc}") from exc
         if missing:
             # Refused before anything is written, so the service stays idle and nothing is left to discard.
             raise StateError(f"the {self._format.kind} format cannot record: missing {', '.join(missing)}")
@@ -1561,6 +1572,8 @@ class RecordingService:
                     self._config.video_sources,
                 ),
             )
+            # Optional: only a recorder that read calibration for the take has any.
+            take.calibration = getattr(take.recorder, "calibration", None)
             await self._call(take, take.recorder.start)
         except Exception as exc:
             logger.warning("episode start failed: %s", exc)
@@ -2288,6 +2301,7 @@ class RecordingService:
         take.timing = stored.get("timing")
         session = stored.get("capture_session")
         take.capture_session = {**session, "restored_from_manifest": True} if session is not None else None
+        take.calibration = stored.get("calibration")
         self._retained[episode_id] = take
         return take
 
