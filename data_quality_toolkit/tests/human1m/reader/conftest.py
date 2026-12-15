@@ -9,9 +9,27 @@ findings the writer delivered on the way."""
 
 from __future__ import annotations
 
+import importlib
+import shutil
+
 import pytest
 import reader_support as rs
 import support
+
+
+def _missing() -> bool:
+    """True when a dependency of the shard-writing fixtures (pyarrow, cv2, ffmpeg) is absent."""
+    for name in ("pyarrow", "cv2"):
+        try:
+            importlib.import_module(name)
+        except ImportError:
+            return True
+    return any(shutil.which(tool) is None for tool in ("ffmpeg", "ffprobe"))
+
+
+# The parent conftest's guard only covers test files in its own directory, and these modules import pyarrow
+# at the top, so without it collection would abort the whole session.
+collect_ignore_glob = ["test_*.py"] if _missing() else []
 
 
 @pytest.fixture(autouse=True)

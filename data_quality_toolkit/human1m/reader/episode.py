@@ -131,8 +131,8 @@ class Episode:
         """Arrays of ``num_frames`` frames from the zero-based episode-local ``first_frame``.
 
         ``observations`` selects fields (default every non-video field). Arrays share the frame order and leading
-        dimension; a field the episode declares unavailable, or that holds nulls, is a masked array. A range
-        outside the episode raises ``ValueError``."""
+        dimension; a nullable field the episode declares unavailable, or that holds nulls, is a masked array (a
+        null in any other field raises). A range outside the episode raises ``ValueError``."""
         first, count = self._window(first_frame, num_frames)
         names = self._names(observations)
         return self._read(first, count, names)
