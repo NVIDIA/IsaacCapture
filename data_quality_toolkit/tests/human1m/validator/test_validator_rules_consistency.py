@@ -46,7 +46,8 @@ def _refused(tmp_path, level, cal):
 
 def _retry_publishes(world):
     """A corrected declaration on the same shard opens, stores the episode and publishes."""
-    assert world.shard.episodes == [] or len(world.shard.episodes) == 0
+    assert world.shard.episodes == []
+    assert world.published is None
     episode = begin(world)
     write_rows(episode)
     put_videos(episode)
