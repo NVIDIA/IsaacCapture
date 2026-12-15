@@ -10,6 +10,7 @@ from pathlib import Path
 
 import numpy as np
 import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 import reader_support as rs
 import support
@@ -219,3 +220,97 @@ def test_capabilities(rich, stereo):
             "unavailable_fields": [],
             "extensions": {},
         }
+
+
+# -- cached dictionary labels -----------------------------------------------------------------------------------
+DICTIONARIES = {
+    "tasks": ("task", {0: "wipe", 5: "place", 7: "stack"}),
+    "environments": ("environment", {0: "Kitchen", 3: "Garage", 9: "Office"}),
+    "scenes": ("scene", {2: "scene two", 4: "scene four", 6: "scene six"}),
+}
+# Each episode takes one of the keys of each dictionary, in order.
+CHOSEN = {"tasks": [5, 7, 0], "environments": [9, 0, 3], "scenes": [6, 2, 4]}
+
+
+@pytest.fixture
+def labelled(tmp_path):
+    """Three four-row episodes in one data file whose rows point at non-contiguous dictionary indices."""
+
+    def edit(table):
+        for name, keys in CHOSEN.items():
+            column = f"{DICTIONARIES[name][0]}_index"
+            values = [keys[row // 4] for row in range(12)]
+            table = rs.replace_column(table, column, pa.array(values, table.schema.field(column).type))
+        return table
+
+    files = [rs.PackedFile(0, 0, 0, 12, 3)]
+    episodes = [rs.PackedEpisode(n, 4, 4 * n, episode_id=f"e{n}") for n in range(3)]
+    root = rs.make_packed(tmp_path / "s", files, episodes, edit=edit)
+    for name, (column, labels) in DICTIONARIES.items():
+        table = pa.table({f"{column}_index": list(labels), column: list(labels.values())})
+        pq.write_table(table, root / schema.DICTIONARY_DIR / f"{name}.parquet")
+    return root
+
+
+@pytest.fixture
+def table_reads(monkeypatch):
+    """The dictionary tables looked up through ``Shard.tables`` while a test runs."""
+    reads = []
+    real = reader.Shard.tables
+
+    def recording(self):
+        tables = real.fget(self)
+
+        class Spy:
+            def __getitem__(self, name):
+                reads.append(name)
+                return tables[name]
+
+        return Spy()
+
+    monkeypatch.setattr(reader.Shard, "tables", property(recording))
+    return reads
+
+
+def test_labels_map_each_dictionary_index_to_its_label(labelled):
+    with reader.open_shard(labelled) as shard:
+        for name, (column, labels) in DICTIONARIES.items():
+            assert shard.labels(name, column) == labels
+
+
+def test_each_packed_episodes_metadata_uses_its_own_labels(labelled):
+    with reader.open_shard(labelled) as shard:
+        found = []
+        for ref in shard.episodes():
+            with shard.open_episode(ref) as episode:
+                found.append({k: episode.metadata[k] for k in ("task", "environment", "scene")})
+    assert found == [
+        {
+            "task": DICTIONARIES["tasks"][1][CHOSEN["tasks"][n]],
+            "environment": DICTIONARIES["environments"][1][CHOSEN["environments"][n]],
+            "scene": DICTIONARIES["scenes"][1][CHOSEN["scenes"][n]],
+        }
+        for n in range(3)
+    ]
+
+
+def test_repeated_metadata_builds_each_dictionary_once(labelled, table_reads):
+    with reader.open_shard(labelled) as shard:
+        for _ in range(3):
+            for ref in shard.episodes():
+                with shard.open_episode(ref) as episode:
+                    _ = episode.metadata
+        assert sorted(n for n in table_reads if n != "episodes") == ["environments", "scenes", "tasks"]
+
+
+def test_close_clears_the_labels_and_a_later_call_rebuilds_them(labelled, table_reads):
+    with reader.open_shard(labelled) as shard:
+        before = {n: shard.labels(n, c) for n, (c, _) in DICTIONARIES.items()}
+        assert shard.labels("tasks", "task") is before["tasks"]
+        assert table_reads.count("tasks") == 1
+        shard.close()
+        after = {n: shard.labels(n, c) for n, (c, _) in DICTIONARIES.items()}
+        assert table_reads.count("tasks") == 2
+        assert after == before and all(after[n] is not before[n] for n in before)
+        with shard.open_episode(next(shard.episodes())) as episode:
+            assert episode.metadata["task"] == "place"
