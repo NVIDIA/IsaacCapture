@@ -69,6 +69,10 @@ logger = logging.getLogger("isaaccapture.egocap.recording.human1m")
 KIND = "human1m"
 IDENTITY_FILE = "identity.json"
 DELIVERY_FILE = "delivery.json"
+#: Header of the take ledger; the converter's delivery record is a different file with its own kind. A ledger with
+#: neither header key predates them and is read as version 1.
+LEDGER_KIND = "take_ledger"
+LEDGER_VERSION = 1
 SHARD_DIR = "shard"
 #: Episode metadata the shard declares; one the take does not know is delivered as an explicit null.
 REQUIRED_METADATA = (
@@ -395,6 +399,8 @@ class Human1MDataRecorder:
 
     def _write_delivery(self, ledger: Mapping[str, Any]) -> None:
         record = {
+            "record_kind": LEDGER_KIND,
+            "schema_version": LEDGER_VERSION,
             "rows": self._rows,
             "frames": dict(self._frames),
             "reference": self._reference,
@@ -402,7 +408,10 @@ class Human1MDataRecorder:
             "ledger": {
                 n: {"consumed": e.consumed, "selected": e.selected, "unused": e.unused} for n, e in ledger.items()
             },
-            "findings": [{"code": f.code, "effect": f.effect, "message": f.message} for f in self.findings],
+            "findings": [
+                {"code": f.code, "effect": f.effect, "message": f.message, "rule_version": f.rule_version}
+                for f in self.findings
+            ],
         }
         write_json_atomic(self.container / DELIVERY_FILE, record)
         fsync_tree(self.container)
@@ -461,6 +470,19 @@ def _read_json(path: Path) -> dict[str, Any] | None:
         return data if isinstance(data, dict) else None
     except (OSError, ValueError):
         return None
+
+
+def _ledger_header_problem(record: Mapping[str, Any]) -> str | None:
+    """Why ``delivery.json`` is not a take ledger this code reads, or None; a record with neither header key is a
+    ledger written before the header existed."""
+    kind, version = record.get("record_kind"), record.get("schema_version")
+    if kind is None and version is None:
+        return None
+    if kind != LEDGER_KIND:
+        return f"the delivery record is a {kind!r} record, not {LEDGER_KIND!r}"
+    if type(version) is not int or version != LEDGER_VERSION:
+        return f"the delivery record's schema_version {version!r} is not supported (supported: {LEDGER_VERSION})"
+    return None
 
 
 def _shard_identity(shard: Path) -> str | None:
@@ -582,6 +604,9 @@ class Human1MFormat:
         shard = pending_dir / SHARD_DIR
         if delivery is None:
             issues.append("the delivery record is missing or unreadable")
+        elif problem := _ledger_header_problem(delivery):
+            issues.append(problem)
+            delivery = None
         if not shard.is_dir():
             issues.append("the shard was not published")
         elif (pending_dir / (SHARD_DIR + ".partial")).exists():
