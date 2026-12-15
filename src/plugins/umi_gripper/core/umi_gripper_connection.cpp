@@ -45,14 +45,14 @@ void UmiGripperConnection::open_device()
 {
     try
     {
-        if (auto device = discover(port_, calibration_.serial, paths_))
+        if (auto device = discover(port_, calibration_.serial(), paths_))
         {
             reader_.emplace(*device);
             // A port that never sends its first frame must also expire.
             sample_deadline_ns_ = now_ns_() + kSampleTimeoutNs;
             set_status(core::PluginDeviceState_DEGRADED, core::PluginDeviceReason_NO_CURRENT_DATA);
             isaaccapture::Logger::get(kLogger)->info(
-                "Reading {} on {}; host arrival estimates sample time", calibration_.serial, device->path);
+                "Reading {} on {}; host arrival estimates sample time", calibration_.serial(), device->path);
             return;
         }
         set_status(core::PluginDeviceState_DISCONNECTED, core::PluginDeviceReason_NO_HARDWARE_SIGNAL,

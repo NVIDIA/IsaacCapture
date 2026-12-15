@@ -16,33 +16,28 @@
 
 namespace plugins::umi
 {
-namespace
-{
-Calibration checked(Calibration c)
-{
-    validate_gear_radius_mm(c.radius_mm);
-    if (c.serial.size() != 16 || c.serial.find_first_not_of("0123456789ABCDEF") != std::string::npos ||
-        !std::isfinite(c.zero_deg) || std::abs(c.zero_deg) > 360 || (c.direction != 1 && c.direction != -1))
-        throw std::invalid_argument("Invalid gripper serial, zero angle or direction");
-    return c;
-}
-} // namespace
-
 void validate_gear_radius_mm(double radius_mm)
 {
     if (!std::isfinite(radius_mm) || radius_mm <= 0 || radius_mm > 1000)
         throw std::invalid_argument("Gear radius must be finite and in the range (0, 1000] mm");
 }
 
+Calibration::Calibration(const std::string& serial, double zero_deg, int direction, double radius_mm)
+    : serial_(serial), zero_deg_(zero_deg), direction_(direction), radius_mm_(radius_mm)
+{
+    validate_gear_radius_mm(radius_mm_);
+    if (serial_.size() != 16 || serial_.find_first_not_of("0123456789ABCDEF") != std::string::npos ||
+        !std::isfinite(zero_deg_) || std::abs(zero_deg_) > 360 || (direction_ != 1 && direction_ != -1))
+        throw std::invalid_argument("Invalid gripper serial, zero angle or direction");
+}
+
 Calibration Calibration::load(const std::string& path)
 {
     const auto config = YAML::LoadFile(path);
     const auto sign = config["directions"].as<std::string>();
-    return checked({ config["gripper_serial"].as<std::string>(), config["distance_zero_angle"].as<double>(),
-                     sign == "+" ? 1 :
-                     sign == "-" ? -1 :
-                                   0,
-                     config["gear_radius"].as<double>() });
+    const int direction = sign == "+" ? 1 : sign == "-" ? -1 : 0;
+    return { config["gripper_serial"].as<std::string>(), config["distance_zero_angle"].as<double>(), direction,
+             config["gear_radius"].as<double>() };
 }
 
 Calibration Calibration::measure(const std::string& serial, double closed, double open, double radius_mm)
@@ -50,16 +45,16 @@ Calibration Calibration::measure(const std::string& serial, double closed, doubl
     const double travel = std::remainder(open - closed, 360.0);
     if (!std::isfinite(travel) || std::abs(travel) < 1 || std::abs(travel) >= 180)
         throw std::invalid_argument("Indistinguishable or ambiguous endpoints; repeat calibration");
-    return checked({ serial, closed, travel > 0 ? 1 : -1, radius_mm });
+    return { serial, closed, travel > 0 ? 1 : -1, radius_mm };
 }
 
 void Calibration::save(const std::string& path) const
 {
     YAML::Node config;
-    config["gripper_serial"] = serial;
-    config["distance_zero_angle"] = zero_deg;
-    config["directions"] = direction > 0 ? "+" : "-";
-    config["gear_radius"] = radius_mm;
+    config["gripper_serial"] = serial_;
+    config["distance_zero_angle"] = zero_deg_;
+    config["directions"] = direction_ > 0 ? "+" : "-";
+    config["gear_radius"] = radius_mm_;
     const auto yaml = YAML::Dump(config) + '\n';
     auto temporary = path + ".XXXXXX";
     const int fd = ::mkstemp(temporary.data());
@@ -92,10 +87,10 @@ void Calibration::save(const std::string& path) const
 
 std::optional<double> Calibration::opening_m(double angle_deg) const
 {
-    const double delta = direction * std::remainder(angle_deg - zero_deg, 360.0);
+    const double delta = direction_ * std::remainder(angle_deg - zero_deg_, 360.0);
     // Allow small closed-stop scatter, but never turn a reversed calibration into a plausible gap.
     if (!std::isfinite(delta) || delta < -0.5 || delta >= 180)
         return std::nullopt;
-    return 2 * radius_mm * std::max(0.0, delta) * std::numbers::pi / 180000.0;
+    return 2 * radius_mm_ * std::max(0.0, delta) * std::numbers::pi / 180000.0;
 }
 } // namespace plugins::umi

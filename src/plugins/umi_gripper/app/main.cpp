@@ -104,7 +104,7 @@ void stream(const Options& options, const Calibration& calibration, core::IPlugi
     while (!stopping)
     {
         for (const auto& sample : connection.poll())
-            publish(*channel, calibration.serial, sample);
+            publish(*channel, calibration.serial(), sample);
         if (monitor)
         {
             const auto& status = connection.status();
@@ -138,7 +138,7 @@ try
         return 0;
     }
     const auto calibration = Calibration::load(options.config);
-    if (!options.serial.empty() && options.serial != calibration.serial)
+    if (!options.serial.empty() && options.serial != calibration.serial())
         throw std::invalid_argument("Requested serial differs from the calibration");
     std::signal(SIGINT, [](int) { stopping = 1; });
     std::signal(SIGTERM, [](int) { stopping = 1; });

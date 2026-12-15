@@ -11,16 +11,24 @@ namespace plugins::umi
 // The CLI must validate the gear radius before calibration endpoints exist.
 void validate_gear_radius_mm(double radius_mm);
 
-struct Calibration
+class Calibration
 {
-    std::string serial;
-    double zero_deg;
-    int direction;
-    double radius_mm;
-
+public:
     static Calibration load(const std::string& path);
     static Calibration measure(const std::string& serial, double closed, double open, double radius_mm);
     void save(const std::string& path) const;
     std::optional<double> opening_m(double angle_deg) const;
+    const std::string& serial() const
+    {
+        return serial_;
+    }
+
+private:
+    Calibration(const std::string& serial, double zero_deg, int direction, double radius_mm);
+
+    const std::string serial_;
+    const double zero_deg_;
+    const int direction_;
+    const double radius_mm_;
 };
 } // namespace plugins::umi

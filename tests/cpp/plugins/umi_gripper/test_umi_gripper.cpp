@@ -19,7 +19,9 @@
 #include <limits>
 #include <optional>
 #include <pty.h>
+#include <stdexcept>
 #include <string_view>
+#include <type_traits>
 #include <unistd.h>
 
 namespace
@@ -164,10 +166,56 @@ TEST_CASE("UMI distinguishes duplicates, wraps, gaps and reboots", "[umi][unit]"
     CHECK(clock.resets == 1);
 }
 
+struct CalibrationFile
+{
+    std::filesystem::path path;
+
+    CalibrationFile()
+    {
+        auto dir = (std::filesystem::temp_directory_path() / "umi-calibration-XXXXXX").string();
+        REQUIRE(mkdtemp(dir.data()) != nullptr);
+        path = std::filesystem::path(dir) / "gripper.yaml";
+    }
+
+    ~CalibrationFile()
+    {
+        std::error_code ec;
+        std::filesystem::remove_all(path.parent_path(), ec);
+    }
+};
+
+TEST_CASE("UMI calibration validates both measured and loaded parameters", "[umi][unit]")
+{
+    static_assert(!std::is_aggregate_v<Calibration>);
+    static_assert(!std::is_default_constructible_v<Calibration>);
+    CHECK_THROWS_AS(Calibration::measure("", 0, 90, 26), std::invalid_argument);
+    CHECK_THROWS_AS(Calibration::measure(kSerial, 361, 451, 26), std::invalid_argument);
+    CHECK_THROWS_AS(Calibration::measure(kSerial, 0, 90, 0), std::invalid_argument);
+
+    CalibrationFile file;
+    const char* serial = kSerial;
+    const char* zero = "0";
+    const char* radius = "26";
+    SECTION("non-hex serial")
+    {
+        serial = "010203040506070X";
+    }
+    SECTION("non-finite zero angle")
+    {
+        zero = ".nan";
+    }
+    SECTION("negative gear radius")
+    {
+        radius = "-1";
+    }
+    std::ofstream(file.path) << "gripper_serial: '" << serial << "'\ndistance_zero_angle: " << zero
+                             << "\ndirections: '+'\ngear_radius: " << radius << '\n';
+    CHECK_THROWS_AS(Calibration::load(file.path), std::invalid_argument);
+}
+
 TEST_CASE("UMI calibration measures full separation in metres in either direction", "[umi][unit]")
 {
     const auto cal = Calibration::measure(kSerial, 5, 275, 26);
-    REQUIRE(cal.direction == -1);
     CHECK(cal.opening_m(5) == 0.0);
     CHECK(cal.opening_m(5.1) == 0.0);
     CHECK_FALSE(cal.opening_m(10));
@@ -175,17 +223,16 @@ TEST_CASE("UMI calibration measures full separation in metres in either directio
     CHECK(cal.opening_m(275).value() == Approx(0.081681409));
     CHECK(Calibration::measure(kSerial, 355, 85, 26).opening_m(85).value() == Approx(0.081681409));
     CHECK_THROWS(Calibration::measure(kSerial, 0, 0, 26));
-    CHECK_THROWS(Calibration::measure(kSerial, 0, 90, 0));
-    CHECK_THROWS(Calibration::measure("", 0, 90, 26));
 
-    const auto path = std::filesystem::temp_directory_path() / ("umi-" + std::to_string(getpid()) + ".yaml");
+    CalibrationFile file;
+    const auto& path = file.path;
     cal.save(path);
     // A second operator could have started calibration before the first save.
     const auto other = Calibration::measure(kSerial, 355, 85, 26);
     CHECK_THROWS_AS(other.save(path), std::system_error);
     const auto loaded = Calibration::load(path);
     std::filesystem::remove(path);
-    CHECK(loaded.serial == kSerial);
+    CHECK(loaded.serial() == kSerial);
     CHECK(loaded.opening_m(275) == cal.opening_m(275));
     CHECK_THROWS(Calibration::load(path));
 }
