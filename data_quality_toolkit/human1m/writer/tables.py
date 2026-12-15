@@ -296,8 +296,10 @@ def append_rows(episode: EpisodeWriter, rows: list[dict[str, Any]]) -> Any:
 def close_rows(episode: EpisodeWriter) -> None:
     """Finish the episode's staging file; runs on the row thread, after every row of the episode is written."""
     if episode.rows_file is not None:
-        episode.rows_file.close()
-        episode.rows_handle.close()
+        try:
+            episode.rows_file.close()
+        finally:
+            episode.rows_handle.close()  # always released; the footer's error, if any, is the one raised
 
 
 def finalize_episode(episode: EpisodeWriter) -> None:

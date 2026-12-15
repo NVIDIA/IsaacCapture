@@ -705,15 +705,24 @@ class ShardWriter:
                     self._verify_tasks.put(task)
                     return
             except Exception as error:  # noqa: BLE001 - surfaced as a finding, never lost
-                logger.exception("human1m writer task %s failed", kind)
-                self.emit(
-                    "writer.io_failed",
-                    f"{type(error).__name__}: {error}",
-                    phase="observation" if kind == "rows" else "episode_close",
-                    effect="publication_blocked",
-                    episode=task[1] if kind in ("rows", "episode") else None,
-                    path=self._failing_path(error, task[1] if kind in ("rows", "episode") else None),
-                )
+                try:
+                    self._task_failed(error, kind, task, "observation" if kind == "rows" else "episode_close")
+                finally:
+                    if kind == "episode":
+                        task[1]._validated.set()  # never handed to the verifier, so nothing else will signal it
+
+    def _task_failed(self, error: Exception, kind: str, task: tuple, phase: str) -> None:
+        """Post the failure as a blocking finding. Callers signal any waiter only after this returns."""
+        logger.exception("human1m writer task %s failed", kind)
+        episode = task[1] if kind in ("rows", "episode") else None
+        self.emit(
+            "writer.io_failed",
+            f"{type(error).__name__}: {error}",
+            phase=phase,
+            effect="publication_blocked",
+            episode=episode,
+            path=self._failing_path(error, episode),
+        )
 
     def _verify(self) -> None:
         """Second worker: verifies closed episodes and publishes, so row writing never waits on decoding.
@@ -729,31 +738,18 @@ class ShardWriter:
             if kind == "episode" and self._cancelled:
                 task[1]._validated.set()
                 continue
+            done = task[1]._validated if kind == "episode" else task[1]
             try:
                 if kind == "episode":
-                    try:
-                        tables.finalize_episode(task[1])
-                    finally:
-                        task[1]._validated.set()
+                    tables.finalize_episode(task[1])
                 else:
-                    try:
-                        self.sink.finish()
-                    finally:
-                        task[1].set()
-                    return
+                    self.sink.finish()
             except Exception as error:  # noqa: BLE001 - surfaced as a finding, never lost
-                logger.exception("human1m verification task %s failed", kind)
-                self.emit(
-                    "writer.io_failed",
-                    f"{type(error).__name__}: {error}",
-                    phase="shard_close" if kind == "shard" else "episode_close",
-                    effect="publication_blocked",
-                    episode=task[1] if kind == "episode" else None,
-                    path=self._failing_path(error, task[1] if kind == "episode" else None),
-                )
-                if kind == "shard":
-                    task[1].set()
-                    return
+                self._task_failed(error, kind, task, "shard_close" if kind == "shard" else "episode_close")
+            finally:
+                done.set()  # after any failure finding was posted, so a waiter cannot return before it
+            if kind == "shard":
+                return
 
     def _failing_path(self, error: BaseException, episode: EpisodeWriter | None) -> str | None:
         """Shard-relative path of the file an ``OSError`` names, else of the episode's staged rows."""

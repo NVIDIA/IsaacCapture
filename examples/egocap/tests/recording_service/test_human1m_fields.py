@@ -50,11 +50,12 @@ class StandInFrame:
         self.fields: dict = {}
         self.discarded = False
 
-    def write(self, name, value) -> None:
+    def write(self, name, value) -> bool:
         self.fields[name] = np.array(value, dtype=np.float64)
+        return True
 
-    def end(self) -> None:
-        pass
+    def end(self) -> bool:
+        return True
 
     def discard(self) -> None:
         self.discarded = True

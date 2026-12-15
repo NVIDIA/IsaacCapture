@@ -6,7 +6,11 @@
 
 from __future__ import annotations
 
+import errno
 import math
+import os
+import threading
+import time
 from pathlib import Path
 
 import pyarrow as pa
@@ -256,6 +260,65 @@ def test_writer_io_failed_on_episode_close(tmp_path, level, monkeypatch):
     )
     assert "Input/output error" in f.message
     assert world.of(code="shard.incomplete") and world.published is None
+
+
+@pytest.mark.parametrize("wait", [True, False])
+@pytest.mark.parametrize("code", [errno.ENOSPC, errno.EIO])
+@pytest.mark.parametrize("level", LEVELS)
+def test_a_failed_footer_close_reports_before_a_waiting_caller_returns(tmp_path, level, code, wait, monkeypatch):
+    real = pq.ParquetWriter.close
+    read_back, failed = [], []
+
+    def footer(self):
+        if not isinstance(self.where, (str, Path)):  # a per-episode row file, written to a handle
+            if self in failed or threading.current_thread() is not world.shard._thread:
+                return None  # only the row thread's footer close fails; garbage collection stays quiet
+            failed.append(self)
+            raise OSError(code, os.strerror(code))
+        return real(self)
+
+    monkeypatch.setattr(pq.ParquetWriter, "close", footer)
+    monkeypatch.setattr(tables, "finalize_episode", lambda episode: read_back.append(episode))
+    world = open_world(tmp_path, level)
+    episode = clean_episode(world)
+    returned = []
+    caller = threading.Thread(target=lambda: returned.append(episode.end_episode(wait_for_validation=wait)))
+    caller.start()
+    caller.join(10)
+    assert not caller.is_alive(), "a failed footer close left the waiting caller blocked"
+    assert returned == [True if not wait else False]
+    if wait:
+        assert world.of(code="writer.io_failed")  # posted before the waiter was released
+    deadline = time.monotonic() + 10
+    while not world.of(code="writer.io_failed") and time.monotonic() < deadline:
+        time.sleep(0.01)  # a nonwaiting call returns at admission; the row thread fails later
+    world.shard.end_shard()
+    (f,) = world.of(code="writer.io_failed")
+    assert f.phase == "episode_close" and os.strerror(code) in f.message
+    assert read_back == [] and episode.rows_handle.closed  # no readback of an unreadable file, handle released
+    assert world.published is None
+    world.shard.discard()
+
+
+@pytest.mark.parametrize("level", LEVELS)
+def test_a_failed_verification_is_posted_before_a_waiting_caller_returns(tmp_path, level, monkeypatch):
+    def broken(episode):
+        raise OSError(errno.EIO, "Input/output error")
+
+    monkeypatch.setattr(tables, "finalize_episode", broken)
+    world = open_world(tmp_path, level)
+    real_emit = world.shard.emit
+
+    def slow_emit(code, *args, **kwargs):
+        if code == "writer.io_failed":
+            time.sleep(0.3)  # a waiter released before the post would return inside this window
+        return real_emit(code, *args, **kwargs)
+
+    monkeypatch.setattr(world.shard, "emit", slow_emit)
+    episode = clean_episode(world)
+    assert episode.end_episode(wait_for_validation=True) is False
+    assert world.of(code="writer.io_failed")
+    world.shard.discard()
 
 
 @pytest.mark.parametrize("level", LEVELS)
