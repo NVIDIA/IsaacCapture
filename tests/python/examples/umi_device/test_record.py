@@ -2,95 +2,66 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import argparse
-import hashlib
-import json
+import sys
 from pathlib import Path
-from unittest.mock import Mock
 
 import pytest
+from mcap.writer import CompressionType, Writer
 
+from isaaccapture import schema
 from isaaccapture_examples.umi_device import __main__ as recorder
 
-
-@pytest.fixture
-def recording(tmp_path):
-    config = tmp_path / "gripper.yaml"
-    config.write_bytes(
-        b"gripper_serial: 0102030405060708\ndistance_zero_angle: 95\n"
-        b'directions: "-"\ngear_radius: 26\n'
-    )
-    args = argparse.Namespace(
-        config=config, mcap=tmp_path / "run.mcap", collection_id="left", port=None
-    )
-    return args, tmp_path / "run.mcap.json"
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from repo_paths import repo_root  # noqa: E402
 
 
-@pytest.mark.parametrize("existing", ["mcap", "sidecar"])
-def test_existing_output_is_untouched(recording, monkeypatch, existing):
-    args, sidecar = recording
-    output = args.mcap if existing == "mcap" else sidecar
+def test_existing_output_is_untouched(tmp_path):
+    output = tmp_path / "run.mcap"
     output.write_bytes(b"previous run")
-    capture = Mock()
-    monkeypatch.setattr(recorder, "_capture", capture)
     with pytest.raises(FileExistsError):
-        recorder.record(args)
-    capture.assert_not_called()
+        recorder.record(argparse.Namespace(mcap=output))
     assert output.read_bytes() == b"previous run"
-    assert args.mcap.exists() != sidecar.exists()
 
 
-def test_failed_startup_allows_retry_with_exact_calibration(recording, monkeypatch):
-    args, sidecar = recording
-    original = args.config.read_bytes()
-    configs = []
+def test_replay_tracked_openings_across_signal_loss(tmp_path, capsys):
+    path = tmp_path / "run.mcap"
+    bfbs = (repo_root() / "src/core/schema/golden/joint_state.bfbs").read_bytes()
+    with path.open("wb") as stream:
+        writer = Writer(stream, compression=CompressionType.NONE)
+        writer.start()
+        schema_id = writer.register_schema(
+            "core.JointStateOutputRecord", "flatbuffer", bfbs
+        )
+        raw = writer.register_channel("left/joint_state", "flatbuffer", schema_id)
+        tracked = writer.register_channel(
+            "left/joint_state_tracked", "flatbuffer", schema_id
+        )
+        # The initial raw reading precedes the first tracker update.
+        for i, opening in enumerate([0.08, 0.0, None, 0.045]):
+            joint = schema.JointState(
+                "gripper", opening or 0.0, valid=opening is not None
+            )
+            data = schema.JointStateOutput(joints=[joint], device_id="test-device")
+            t = 1_000_000_000 + i * 10_000_000
+            stamp = schema.DeviceDataTimestamp(t, t, i * 10_000_000)
+            payload = schema.JointStateOutputRecord(data, stamp).to_bytes()
+            writer.add_message(raw, t, payload, t)
+            if i > 0:
+                writer.add_message(tracked, t, payload, t)
+        writer.finish()
 
-    def capture(args, config, serial):
-        configs.append(Path(config))
-        if len(configs) == 1:
-            raise RuntimeError("startup failed")
-        args.config.write_bytes(original.replace(b"95", b"85"))
-        assert Path(config).read_bytes() == original
-        args.mcap.touch()
-        return serial
-
-    monkeypatch.setattr(recorder, "_capture", capture)
-    monkeypatch.setattr(recorder, "sample_counts", lambda *_: (10, 9))
-    with pytest.raises(RuntimeError, match="startup failed"):
-        recorder.record(args)
-    assert not sidecar.exists()
-    assert not configs[0].exists()
-
-    recorder.record(args)
-    assert not configs[1].exists()
-    metadata = json.loads(sidecar.read_text())
-    assert metadata["complete"]
-    assert metadata["device_id"] == "0102030405060708"
-    assert metadata["calibration"]["distance_zero_angle"] == "95"
-    assert metadata["calibration_sha256"] == hashlib.sha256(original).hexdigest()
-
-
-def test_partial_capture_keeps_incomplete_metadata(recording, monkeypatch):
-    args, sidecar = recording
-
-    def interrupt(*_):
-        args.mcap.touch()
-        raise KeyboardInterrupt
-
-    monkeypatch.setattr(recorder, "_capture", interrupt)
-    with pytest.raises(KeyboardInterrupt):
-        recorder.record(args)
-    assert json.loads(sidecar.read_text())["complete"] is False
+    assert recorder.sample_counts(path, "left") == (4, 3)
+    recorder.replay(argparse.Namespace(mcap=path, collection_id="left"))
+    assert capsys.readouterr().out.splitlines() == [
+        "0: test-device gripper=0.000000 m",
+        "1: test-device gripper=invalid",
+        "2: test-device gripper=0.045000 m",
+    ]
 
 
-def test_startup_failure_preserves_replacement_sidecar(recording, monkeypatch):
-    args, sidecar = recording
-
-    def replace(*_):
-        sidecar.unlink()
-        sidecar.write_bytes(b"another recording")
-        raise RuntimeError("startup failed")
-
-    monkeypatch.setattr(recorder, "_capture", replace)
-    with pytest.raises(RuntimeError, match="startup failed"):
-        recorder.record(args)
-    assert sidecar.read_bytes() == b"another recording"
+def test_reject_device_change():
+    data = schema.JointStateOutput(
+        joints=[schema.JointState("gripper", 0.05)], device_id="other"
+    )
+    with pytest.raises(ValueError, match="device_id"):
+        recorder.gripper_distance(data, "expected")

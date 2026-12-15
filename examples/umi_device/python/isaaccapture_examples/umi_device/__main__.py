@@ -4,16 +4,10 @@
 """Record a UMI gripper to MCAP or replay its joint states without OpenXR."""
 
 import argparse
-import hashlib
-import json
 import math
-import os
 import time
-from contextlib import suppress
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 
-import yaml
 from mcap.reader import make_reader
 
 from isaaccapture.cloudxr import CloudXRLauncher
@@ -29,14 +23,16 @@ from isaaccapture.schema import JointStateOutput
 PLUGIN = "umi_gripper"
 
 
-def gripper_distance(data: JointStateOutput, device_id: str | None) -> float:
+def gripper_distance(data: JointStateOutput, device_id: str | None) -> float | None:
     if not data.device_id or (device_id is not None and data.device_id != device_id):
         raise ValueError(f"Unexpected UMI device_id: {data.device_id!r}")
     joints = data.joints
     if len(joints) != 1 or joints[0].name != "gripper":
         raise ValueError("Expected exactly one joint named 'gripper'")
     joint = joints[0]
-    if not joint.valid or not math.isfinite(joint.position):
+    if not joint.valid:
+        return None
+    if not math.isfinite(joint.position):
         raise ValueError("Invalid gripper position")
     return joint.position
 
@@ -59,60 +55,11 @@ def sample_counts(path: Path, collection: str) -> tuple[int, int]:
 
 
 def record(args: argparse.Namespace) -> None:
-    path = args.mcap
-    sidecar = path.with_suffix(path.suffix + ".json")
-    for output in (path, sidecar):
-        if output.exists() or output.is_symlink():
-            raise FileExistsError(output)
+    if args.mcap.exists() or args.mcap.is_symlink():
+        raise FileExistsError(args.mcap)
+    config = args.config.resolve(strict=True)
+    args.mcap.parent.mkdir(parents=True, exist_ok=True)
 
-    snapshot = args.config.read_bytes()
-    # Preserve leading zeros in serial numbers; the plugin interprets calibration.
-    calibration = yaml.load(snapshot, Loader=yaml.BaseLoader)
-    serial = calibration["gripper_serial"]
-    collection = args.collection_id
-
-    metadata = {
-        "complete": False,
-        "plugin": PLUGIN,
-        "collection_id": collection,
-        "device_id": None,
-        "port_override": args.port,
-        "calibration": calibration,
-        "calibration_sha256": hashlib.sha256(snapshot).hexdigest(),
-        "timing": {
-            "sample_time_raw_device_clock": "mcu_ns",
-            "sample_time_local_common_clock": "host_receipt_estimate_ns",
-            "available_time_local_common_clock": "runtime_arrival_ns",
-            "synchronized": False,
-            "fixed_offset_ns": None,
-        },
-    }
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with sidecar.open("x", encoding="utf-8") as stream:
-        try:
-            json.dump(metadata, stream, indent=2)
-            stream.flush()
-            # The plugin must read the bytes we hashed, even if the source YAML changes.
-            with NamedTemporaryFile(suffix=".yaml") as config:
-                config.write(snapshot)
-                config.flush()
-                metadata["device_id"] = _capture(args, config.name, serial)
-            raw, tracked = sample_counts(path, collection)
-            metadata.update(complete=True, raw_samples=raw, tracked_samples=tracked)
-            stream.seek(0)
-            json.dump(metadata, stream, indent=2)
-            stream.write("\n")
-            stream.truncate()
-        finally:
-            # Keep incomplete metadata with a partial MCAP, but allow startup retries.
-            if not path.exists():
-                with suppress(FileNotFoundError):
-                    if os.path.samefile(stream.fileno(), sidecar):
-                        sidecar.unlink()
-    print(f"Recorded {raw} samples to {path}; provenance: {sidecar}")
-
-
-def _capture(args: argparse.Namespace, config: str, serial: str) -> str:
     from isaaccapture.oxr import OpenXRSession
     from isaaccapture.plugin_manager import PluginManager
     from isaaccapture.teleop_session_manager import BUNDLED_PLUGINS_DIR
@@ -129,6 +76,7 @@ def _capture(args: argparse.Namespace, config: str, serial: str) -> str:
     )
     extensions = DeviceIOSession.get_required_extensions([tracker])
     device_id = None
+    saw_valid = False
     with (
         CloudXRLauncher.launch_context(args),
         manager.start(PLUGIN, collection, plugin_args) as plugin,
@@ -141,17 +89,19 @@ def _capture(args: argparse.Namespace, config: str, serial: str) -> str:
             session.update()
             data = tracker.get_data(session)
             if data is not None:
-                distance = gripper_distance(data, serial)
-                if device_id is None:
+                distance = gripper_distance(data, device_id)
+                device_id = data.device_id
+                if not saw_valid and distance is not None:
                     print(f"Recording {data.device_id}: gripper={distance:.6f} m")
-                    device_id = data.device_id
+                    saw_valid = True
             elif device_id is not None:
                 raise RuntimeError(f"Lost gripper collection {collection!r}")
             time.sleep(0.005)
 
-    if device_id is None:
+    if not saw_valid:
         raise RuntimeError(f"No valid gripper data received for {collection!r}")
-    return device_id
+    raw, tracked = sample_counts(args.mcap, collection)
+    print(f"Recorded {raw} raw and {tracked} tracked samples to {args.mcap}")
 
 
 def replay(args: argparse.Namespace) -> None:
@@ -168,7 +118,8 @@ def replay(args: argparse.Namespace) -> None:
                 raise ValueError(f"Missing UMI data at tracked record {index}")
             distance = gripper_distance(data, device_id)
             device_id = data.device_id
-            print(f"{index}: {device_id} gripper={distance:.6f} m")
+            reading = "invalid" if distance is None else f"{distance:.6f} m"
+            print(f"{index}: {device_id} gripper={reading}")
 
 
 def main() -> None:

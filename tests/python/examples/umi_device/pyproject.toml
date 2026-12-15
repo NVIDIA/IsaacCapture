@@ -7,4 +7,4 @@ version = "0.0.0"
 requires-python = ">=3.11,<3.14"
 
 [project.optional-dependencies]
-dev = ["pytest", "numpy", "mcap>=1.2.0", "websockets>=14.0", "cryptography", "PyYAML"]
+dev = ["pytest", "numpy", "mcap>=1.2.0", "websockets>=14.0", "cryptography"]
