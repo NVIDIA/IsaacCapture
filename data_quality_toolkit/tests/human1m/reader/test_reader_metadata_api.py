@@ -314,3 +314,19 @@ def test_close_clears_the_labels_and_a_later_call_rebuilds_them(labelled, table_
         assert after == before and all(after[n] is not before[n] for n in before)
         with shard.open_episode(next(shard.episodes())) as episode:
             assert episode.metadata["task"] == "place"
+
+
+def test_mock_data_flag_is_read_and_its_absence_means_no_mock_data(rich, tmp_path):
+    import json
+    import shutil
+
+    with reader.open_shard(rich.path) as shard:
+        assert shard.recorded_with_mock_data is False
+    marked = tmp_path / "marked"
+    shutil.copytree(rich.path, marked)
+    info_path = marked / "meta" / "info.json"
+    info = json.loads(info_path.read_text())
+    info.setdefault(schema.EXTENSION_KEY, {})[schema.MOCK_DATA_KEY] = True
+    info_path.write_text(json.dumps(info))
+    with reader.open_shard(marked) as shard:
+        assert shard.recorded_with_mock_data is True
