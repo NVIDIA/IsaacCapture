@@ -3,7 +3,7 @@
 
 #pragma once
 
-#include <umi_gripper/serial.hpp>
+#include <umi_gripper/serial_device.hpp>
 
 namespace plugins::umi
 {

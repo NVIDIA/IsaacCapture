@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-#include "inc/umi_gripper/serial.hpp"
+#include "inc/umi_gripper/serial_device.hpp"
 
 #include <sys/file.h>
 #include <sys/stat.h>
@@ -51,20 +51,19 @@ void check(int rc, const char* action)
 }
 } // namespace
 
-std::optional<Device> discover(const std::string& port, const std::string& serial)
+std::optional<Device> discover(const std::string& port, const std::string& serial, const DiscoveryPaths& paths)
 {
-    auto identify = [](const std::string& path) -> std::optional<Device>
+    auto identify = [&paths](const std::string& path) -> std::optional<Device>
     {
         struct stat info
         {
         };
         if (::stat(path.c_str(), &info) != 0 || !S_ISCHR(info.st_mode))
             return std::nullopt;
-        Device device{ path, {} };
-        device.serial = data_serial(info.st_rdev, device.sys_dev_char_dir);
-        if (device.serial.empty())
+        const auto id = data_serial(info.st_rdev, paths.sys_dev_char_dir);
+        if (id.empty())
             return std::nullopt;
-        return device;
+        return Device{ path, id, paths.sys_dev_char_dir };
     };
     if (!port.empty())
     {
@@ -74,7 +73,7 @@ std::optional<Device> discover(const std::string& port, const std::string& seria
         return device;
     }
     std::optional<Device> selected;
-    for (const auto& entry : fs::directory_iterator("/dev"))
+    for (const auto& entry : fs::directory_iterator(paths.dev_dir))
     {
         if (!entry.path().filename().string().starts_with("ttyACM"))
             continue;

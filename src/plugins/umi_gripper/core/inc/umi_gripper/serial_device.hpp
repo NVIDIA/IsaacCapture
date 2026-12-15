@@ -10,14 +10,20 @@
 
 namespace plugins::umi
 {
+struct DiscoveryPaths
+{
+    std::filesystem::path dev_dir = "/dev";
+    std::filesystem::path sys_dev_char_dir = "/sys/dev/char";
+};
+
 struct Device
 {
     std::string path;
     std::string serial;
-    std::filesystem::path sys_dev_char_dir = "/sys/dev/char";
+    std::filesystem::path sys_dev_char_dir;
 };
 
-std::optional<Device> discover(const std::string& port, const std::string& serial);
+std::optional<Device> discover(const std::string& port, const std::string& serial, const DiscoveryPaths& paths = {});
 
 class Reader
 {

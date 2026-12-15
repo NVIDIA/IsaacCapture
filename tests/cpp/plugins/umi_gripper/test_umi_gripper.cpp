@@ -7,7 +7,7 @@
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
 #include <umi_gripper/calibration.hpp>
-#include <umi_gripper/serial.hpp>
+#include <umi_gripper/serial_device.hpp>
 #include <umi_gripper/umi_gripper_connection.hpp>
 
 #include <charconv>
@@ -190,52 +190,59 @@ TEST_CASE("UMI calibration measures full separation in metres in either directio
     CHECK_THROWS(Calibration::load(path));
 }
 
-// Only USB discovery and host time are substituted. The connection owns a real serial reader.
+// A pseudo-terminal and a temporary USB tree exercise discovery and the serial reader together.
 struct TestGripper
 {
     int master = -1;
-    char path[128]{};
-    std::filesystem::path sysfs;
+    std::filesystem::path root;
+    DiscoveryPaths paths;
     int64_t now_ns = 0;
-    int discoveries = 0;
 
     TestGripper()
     {
-        auto dir = (std::filesystem::temp_directory_path() / "umi-sysfs-XXXXXX").string();
+        auto dir = (std::filesystem::temp_directory_path() / "umi-XXXXXX").string();
         REQUIRE(mkdtemp(dir.data()) != nullptr);
-        sysfs = dir;
+        root = dir;
+        paths = { root / "dev", root / "sys/dev/char" };
+        std::filesystem::create_directory(paths.dev_dir);
     }
 
     ~TestGripper()
     {
         unplug();
         std::error_code ec;
-        std::filesystem::remove_all(sysfs, ec);
+        std::filesystem::remove_all(root, ec);
     }
 
     Device descriptor() const
     {
-        return { path, kSerial, sysfs };
+        return discover("", kSerial, paths).value();
     }
 
-    void plug_in()
+    std::filesystem::path add_port(const char* name, const char* target, const char* serial)
     {
-        int slave;
-        REQUIRE(openpty(&master, &slave, path, nullptr, nullptr) == 0);
-        close(slave);
-
-        // Give the pseudo-terminal a USB identity for Reader's post-open check.
+        std::filesystem::create_symlink(target, paths.dev_dir / name);
         struct stat info
         {
         };
-        REQUIRE(stat(path, &info) == 0);
+        REQUIRE(stat(target, &info) == 0);
         const auto id = std::to_string(major(info.st_rdev)) + ":" + std::to_string(minor(info.st_rdev));
-        const auto board = sysfs / id;
+        const auto board = paths.sys_dev_char_dir / id;
         std::filesystem::create_directories(board / "device");
         std::ofstream(board / "device/bInterfaceNumber") << "03";
         std::ofstream(board / "idVendor") << "2e8a";
         std::ofstream(board / "idProduct") << "000a";
-        std::ofstream(board / "serial") << kSerial;
+        std::ofstream(board / "serial") << serial;
+        return board;
+    }
+
+    std::filesystem::path plug_in()
+    {
+        int slave;
+        char path[128];
+        REQUIRE(openpty(&master, &slave, path, nullptr, nullptr) == 0);
+        close(slave);
+        return add_port("ttyACM0", path, kSerial);
     }
 
     void unplug()
@@ -243,6 +250,8 @@ struct TestGripper
         if (master >= 0)
             close(master);
         master = -1;
+        std::error_code ec;
+        std::filesystem::remove(paths.dev_dir / "ttyACM0", ec);
     }
 
     void send(std::string_view packet)
@@ -254,18 +263,84 @@ struct TestGripper
     UmiGripperConnection connection(const Calibration& calibration = Calibration::measure(kSerial, 0, 90, 26))
     {
         return UmiGripperConnection(
-            calibration, "test-port", [this] { return now_ns; },
-            [this](const std::string& port, const std::string& serial) -> std::optional<Device>
-            {
-                CHECK(port == "test-port");
-                CHECK(serial == kSerial);
-                ++discoveries;
-                if (master < 0)
-                    return std::nullopt;
-                return descriptor();
-            });
+            calibration, "", [this] { return now_ns; }, paths);
     }
 };
+
+TEST_CASE("UMI discovery selects only the gripper data interface", "[umi][unit]")
+{
+    TestGripper gripper;
+    const auto& paths = gripper.paths;
+    CHECK_FALSE(discover("", "", paths));
+    const auto board = gripper.plug_in();
+    const auto port = paths.dev_dir / "ttyACM0";
+    const auto found = discover("", "", paths);
+    REQUIRE(found);
+    CHECK(found->path == port);
+    CHECK(found->serial == kSerial);
+
+    SECTION("debug console with the same serial")
+    {
+        std::ofstream(board / "device/bInterfaceNumber") << "01";
+    }
+    SECTION("unrelated vendor")
+    {
+        std::ofstream(board / "idVendor") << "ffff";
+    }
+    SECTION("unrelated product")
+    {
+        std::ofstream(board / "idProduct") << "ffff";
+    }
+    SECTION("missing serial")
+    {
+        std::filesystem::remove(board / "serial");
+    }
+    SECTION("unplugged port")
+    {
+        gripper.unplug();
+    }
+    CHECK_FALSE(discover("", "", paths));
+    CHECK_FALSE(discover(port, kSerial, paths));
+}
+
+TEST_CASE("UMI discovery disambiguates grippers by serial or explicit port", "[umi][unit]")
+{
+    TestGripper gripper;
+    const auto& paths = gripper.paths;
+    gripper.plug_in();
+    // A second character device supplies a distinct major/minor pair without opening another port.
+    constexpr auto other = "0002030405060708";
+    gripper.add_port("ttyACM1", "/dev/null", other);
+    const auto port = paths.dev_dir / "ttyACM1";
+    CHECK_THROWS_AS(discover("", "", paths), std::invalid_argument);
+    CHECK_FALSE(discover("", "missing", paths));
+    CHECK(discover("", kSerial, paths).value().path == paths.dev_dir / "ttyACM0");
+    CHECK(discover("", other, paths).value().path == port);
+    CHECK(discover(port, "", paths).value().serial == other);
+    CHECK_THROWS_AS(discover(port, kSerial, paths), std::invalid_argument);
+
+    auto connection = gripper.connection();
+    CHECK(connection.poll().empty());
+    gripper.send(kV12);
+    REQUIRE(connection.poll().size() == 1);
+}
+
+TEST_CASE("UMI discovery scans only ttyACM ports but accepts explicit aliases", "[umi][unit]")
+{
+    TestGripper gripper;
+    const auto& paths = gripper.paths;
+    gripper.plug_in();
+    const auto alias = paths.dev_dir / "gripper";
+    std::filesystem::rename(paths.dev_dir / "ttyACM0", alias);
+    CHECK_FALSE(discover("", "", paths));
+    CHECK(discover(alias, kSerial, paths).value().serial == kSerial);
+
+    UmiGripperConnection connection(
+        Calibration::measure(kSerial, 0, 90, 26), alias, [] { return 0; }, paths);
+    CHECK(connection.poll().empty());
+    gripper.send(kV12);
+    REQUIRE(connection.poll().size() == 1);
+}
 
 TEST_CASE("UMI serial reader releases its port on shutdown and detects unplug", "[umi][unit]")
 {
@@ -317,7 +392,7 @@ TEST_CASE("UMI retries missing and busy devices, then reads without restarting",
     device.plug_in();
     device.now_ns = 249'999'999;
     CHECK(connection.poll().empty());
-    CHECK(device.discoveries == 1);
+    CHECK(status.state == core::PluginDeviceState_DISCONNECTED);
     CHECK(connection.retry_delay() == 1ns);
     {
         Reader busy(device.descriptor());
@@ -330,7 +405,6 @@ TEST_CASE("UMI retries missing and busy devices, then reads without restarting",
     }
     device.now_ns = 500'000'000;
     CHECK(connection.poll().empty());
-    CHECK(device.discoveries == 3);
     CHECK(status.state == core::PluginDeviceState_DEGRADED);
     CHECK(status.reason == core::PluginDeviceReason_NO_CURRENT_DATA);
     CHECK(status.error.empty());
@@ -358,7 +432,7 @@ TEST_CASE("UMI closes a silent port and retries without inventing an initial sam
     CHECK(connection.retry_delay() == 250ms);
     device.now_ns += 250'000'000;
     CHECK(connection.poll().empty());
-    CHECK(device.discoveries == 2);
+    CHECK(connection.retry_delay() == 0ns);
     device.send(kV12);
     REQUIRE(connection.poll().size() == 1);
     CHECK(connection.status().state == core::PluginDeviceState_CONNECTED);
@@ -427,13 +501,14 @@ TEST_CASE("UMI reports encoder errors and recovers on the next healthy frame", "
     CHECK_FALSE(invalid.front().opening_m);
     CHECK(connection.status().state == core::PluginDeviceState_DEGRADED);
     CHECK(connection.status().reason == core::PluginDeviceReason_DEVICE_ERROR);
+    // Recovery must use the existing open port even if it is no longer discoverable.
+    std::filesystem::remove(device.paths.dev_dir / "ttyACM0");
     device.send(kNextV12);
     const auto recovered = connection.poll();
     REQUIRE(recovered.size() == 1);
     CHECK(recovered.front().opening_m.has_value());
     CHECK(connection.status().state == core::PluginDeviceState_CONNECTED);
     CHECK(connection.status().error.empty());
-    CHECK(device.discoveries == 1);
 }
 
 TEST_CASE("UMI distinguishes out-of-travel readings from encoder faults", "[umi][unit]")

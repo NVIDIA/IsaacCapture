@@ -4,7 +4,7 @@
 #pragma once
 
 #include "calibration.hpp"
-#include "serial.hpp"
+#include "serial_device.hpp"
 
 #include <schema/plugin_device_status_generated.h>
 
@@ -38,12 +38,10 @@ struct ConnectionStats
 class UmiGripperConnection
 {
 public:
-    using Discover = std::function<decltype(discover)>;
-
     UmiGripperConnection(Calibration calibration,
                          std::string port,
                          std::function<int64_t()> now_ns,
-                         Discover find_device = discover);
+                         DiscoveryPaths paths = {});
 
     // One serial read can contain several samples. The view is valid until the next poll.
     std::span<const GripperSample> poll();
@@ -63,7 +61,7 @@ private:
     Calibration calibration_;
     std::string port_;
     std::function<int64_t()> now_ns_;
-    Discover find_device_;
+    DiscoveryPaths paths_;
     std::optional<Reader> reader_;
     Clock clock_;
     core::PluginDeviceStatusT status_;

@@ -21,11 +21,8 @@ constexpr int64_t kRetryIntervalNs = 250'000'000;
 UmiGripperConnection::UmiGripperConnection(Calibration calibration,
                                            std::string port,
                                            std::function<int64_t()> now_ns,
-                                           Discover find_device)
-    : calibration_(std::move(calibration)),
-      port_(std::move(port)),
-      now_ns_(std::move(now_ns)),
-      find_device_(std::move(find_device))
+                                           DiscoveryPaths paths)
+    : calibration_(std::move(calibration)), port_(std::move(port)), now_ns_(std::move(now_ns)), paths_(std::move(paths))
 {
     status_.path = "/gripper";
 }
@@ -48,7 +45,7 @@ void UmiGripperConnection::open_device()
 {
     try
     {
-        if (auto device = find_device_(port_, calibration_.serial))
+        if (auto device = discover(port_, calibration_.serial, paths_))
         {
             reader_.emplace(*device);
             // A port that never sends its first frame must also expire.
