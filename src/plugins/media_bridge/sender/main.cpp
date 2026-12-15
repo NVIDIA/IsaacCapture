@@ -7,6 +7,7 @@
 
 #include <csignal>
 #include <iostream>
+#include <stdexcept>
 #include <string>
 
 namespace
@@ -26,14 +27,24 @@ int main(int argc, char** argv)
         std::cout << "media_bridge_sender 0.1.0\n";
         return 0;
     }
-    if (argc != 2 || !std::string(argv[1]).starts_with("--config="))
+    if (argc == 2 && std::string(argv[1]) == "--help")
     {
-        std::cout << "Usage: media_bridge_sender --config=PATH\n";
-        return argc == 2 && std::string(argv[1]) == "--help" ? 0 : 2;
+        std::cout << "Usage: media_bridge_sender --config=PATH [--plugin-root-id=ID]\n";
+        return 0;
+    }
+    std::string path;
+    try
+    {
+        path = plugins::media_bridge::config_path(argc, argv);
+    }
+    catch (const std::invalid_argument& error)
+    {
+        std::cout << error.what() << "\nUsage: media_bridge_sender --config=PATH [--plugin-root-id=ID]\n";
+        return 2;
     }
     try
     {
-        const auto settings = plugins::media_bridge::load_settings(std::string(argv[1]).substr(9), false);
+        const auto settings = plugins::media_bridge::load_settings(path, false);
         std::signal(SIGINT, stop);
         std::signal(SIGTERM, stop);
         plugins::media_bridge::run_sender(settings, stopped);
