@@ -148,7 +148,7 @@ def pack_info(*, video_names: tuple[str, ...] = (), unavailable: bool = False, *
         "features": schema.features({v: (64, 48, "h264") for v in video_names}, FPS, (), {}),
     }
     if unavailable:
-        info[schema.EXTENSION_KEY] = {schema.UNAVAILABLE_COLUMN: schema.EXTENSION_VERSION}
+        info[schema.EXTENSION_KEY] = {schema.UNAVAILABLE_COLUMN: schema.UNAVAILABLE_FIELDS_VERSION}
     info.update(overrides)
     return info
 

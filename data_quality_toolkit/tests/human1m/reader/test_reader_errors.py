@@ -180,7 +180,7 @@ def test_a_negative_episode_index_or_length_is_a_format_error(tmp_path, column):
         {"codebase_version": "v2.1"},
         {"data_format_version": "v1.7.0"},
         {"data_format_version": "v2"},
-        {schema.EXTENSION_KEY: {schema.UNAVAILABLE_COLUMN: schema.EXTENSION_VERSION + 1}},
+        {schema.EXTENSION_KEY: {schema.UNAVAILABLE_COLUMN: schema.UNAVAILABLE_FIELDS_VERSION + 1}},
     ],
 )
 def test_unsupported_versions_are_refused(rich, copy_of, changes):
@@ -190,6 +190,23 @@ def test_unsupported_versions_are_refused(rich, copy_of, changes):
         reader.open_shard(copy)
     assert_located(caught.value, copy)
     assert isinstance(caught.value, reader.ReaderError)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"data_format_version": "1.7.1"},
+        {"data_format_version": None},
+        {"codebase_version": 3},
+        {schema.EXTENSION_KEY: {schema.MOCK_DATA_KEY: "true"}},
+        {schema.EXTENSION_KEY: {schema.UNAVAILABLE_COLUMN: True}},
+    ],
+)
+def test_malformed_version_or_extension_values_are_format_errors_or_unsupported(rich, copy_of, changes):
+    copy = copy_of(rich.path)
+    edit_info(copy, **changes)
+    with pytest.raises((reader.ShardFormatError, reader.UnsupportedVersionError)):
+        reader.open_shard(copy)
 
 
 def test_an_unknown_extension_with_no_known_version_key_is_ignored(rich, copy_of):
