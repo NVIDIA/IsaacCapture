@@ -106,7 +106,10 @@ class VideoTiming:
 
     ``basis`` is ``"capture"`` when they preserve measured capture spacing, including gaps, and
     ``"playback"`` for a generated timeline. ``segments`` map image indices to the episode clock.
+    ``omitted_frames`` is the count of internal exposures removed before submission, whose gaps the presentation
+    times keep; it lets the ``video.fps`` rule restore those intervals and is checked against the row timestamps.
     """
 
     basis: str
     segments: Sequence[ClockSegment] = ()
+    omitted_frames: int = 0

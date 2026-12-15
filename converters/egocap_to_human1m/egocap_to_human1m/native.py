@@ -66,6 +66,7 @@ def _is_take(path: Path) -> bool:
         path.is_dir()
         and ((path / "zarr.json").is_file() or (path / ".zgroup").is_file())
         and not path.name.endswith(".pending")
+        and "_quarantine" not in path.parts
         and not _is_session(path)
     )
 

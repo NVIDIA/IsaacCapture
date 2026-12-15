@@ -4,6 +4,7 @@
 """The opt-in historical options: each has a passing case and a blocking case."""
 
 import json
+import subprocess
 
 import numpy as np
 import pyarrow as pa
@@ -81,6 +82,62 @@ def test_omit_mode_keeps_matched_exposures_with_their_gap_in_every_view(make_tak
     for files in synth.videos(shard).values():
         assert int(synth.ffprobe(files[0])["nb_read_frames"]) == rows  # the same rows in every view
     assert converter.validate(out_dir).ok
+
+
+def _packet_ticks(path):
+    """Integer packet times in the video's own time base, in decode order."""
+    run = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=time_base:packet=pts,dts",
+         "-of", "json", str(path)],
+        capture_output=True, text=True, check=True,
+    )  # fmt: skip
+    out = json.loads(run.stdout)
+    den = int(out["streams"][0]["time_base"].split("/")[1])
+    return den, [(int(p["pts"]), int(p["dts"])) for p in out["packets"]]
+
+
+def _omit_delivery(delivery):
+    delivery["alignment"] = {"missing_view": "omit"}
+    delivery["overrides"] = {"fps": 30}
+    return delivery
+
+
+def test_omit_mode_presents_every_frame_at_its_row_timestamp_with_gaps_and_jitter(make_take, out_dir, delivery):
+    take = make_take(synth.Spec(frames=30, drop_wrist_frame=(5, 6, 15), ref_jitter_s=0.002))
+    report = _convert(take, out_dir, _omit_delivery(delivery))
+    assert report.ok, _why(report)
+    shard = out_dir / "shard-0000"
+    stamps = synth.column(synth.read_data(shard), "timestamp")
+    expected = np.rint((stamps - stamps[0]).astype(np.float64) * 90000).astype(np.int64)
+    for files in synth.videos(shard).values():
+        den, packets = _packet_ticks(files[0])
+        assert den == 90000
+        ticks = np.array([pts for pts, _ in packets])
+        assert np.abs(ticks - ticks[0] - expected).max() <= 2  # float32 row storage, one tick of rounding
+        assert all(pts == dts for pts, dts in packets)
+    assert converter.validate(out_dir).ok
+
+
+def test_omit_mode_without_omissions_keeps_measured_jittered_times(make_take, out_dir, delivery):
+    take = make_take(synth.Spec(frames=20, ref_jitter_s=0.002))
+    report = _convert(take, out_dir, _omit_delivery(delivery))
+    assert report.ok, _why(report)
+    assert converter.validate(out_dir).ok
+
+
+def test_validate_finds_a_video_that_kept_the_constant_rate_timeline(make_take, out_dir, delivery, tmp_path):
+    take = make_take(synth.Spec(frames=30, drop_wrist_frame=(5, 15)))
+    assert _convert(take, out_dir, _omit_delivery(delivery)).ok
+    shard = out_dir / "shard-0000"
+    for files in synth.videos(shard).values():
+        flat = tmp_path / "flat.mp4"
+        subprocess.run(  # same pictures at a constant rate: the old, wrong timeline
+            ["ffmpeg", "-y", "-loglevel", "error", "-i", str(files[0]), "-vf", "setpts=N/(30*TB)", "-c:v", "libx264",
+             "-g", "15", "-bf", "0", "-fps_mode", "passthrough", str(flat)],
+            check=True,
+        )  # fmt: skip
+        flat.replace(files[0])
+    assert any(f.code == "verify.video_timing" for f in converter.validate(out_dir).findings)
 
 
 def test_without_omit_mode_a_missing_view_match_blocks(make_take, out_dir, delivery):

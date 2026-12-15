@@ -70,7 +70,11 @@ def prepare_take(
         "cameras": {c: take.rows(c) for c in take.cameras},
         "tracking": {n: take.rows(n) for n in take.numeric},
     }
-    report.source_hashes, tree = fingerprint(path)
+    try:
+        report.source_hashes, tree = fingerprint(path)
+    except OSError as error:
+        report.add("source.unreadable", f"{type(error).__name__}: {error}")
+        return report, None
     report.source_hashes["tree"] = tree
     if not recorded:
         report.add("episode_id.derived", "no recorded episode ID; a stable one was derived", "warning")
@@ -113,6 +117,17 @@ def prepare_take(
                 source=source,
                 array=array,
             )
+    # Under click_reference the clock comes from receive_time, so its length must match capture_time.
+    for source in take.groups:
+        if take.has(source, "capture_time") and take.has(source, "receive_time"):
+            captured, received = take.shape(source, "capture_time"), take.shape(source, "receive_time")
+            if captured[:1] != received[:1]:
+                report.add(
+                    "source.array_length",
+                    f"{source}.capture_time has {captured[0] if captured else 0} rows but receive_time has "
+                    f"{received[0] if received else 0}",
+                    source=source,
+                )
     if delivery.glove in take.groups:
         for side in meta.SIDES:
             if not take.has(delivery.glove, f"{side}_hand_joint_valid") and delivery.validity != meta.LEGACY_VALIDITY:

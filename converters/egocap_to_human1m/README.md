@@ -108,14 +108,29 @@ so it cannot detect the offset. Check hand overlays on the delivered video befor
 
 `clock.latency: click_reference` reproduces the historical calibration timebase: `receive_time - latency` for every
 source, with `capture_time` ignored because the recorders applied different corrections to it. The latency is the
-episode's recorded `latency`, else the session `config.yaml` entry; a session that streams `tianji_ipc_camera`
-uses 0.083 s for every camera and 0 for the controller and glove. Without this option `capture_time` is used as
+episode's recorded `latency`, else the session `config.yaml` entry. A delivery may also override latencies for
+particular source types, which applies when the session streams a named type (the override wins over recorded values
+and is reported as `delivery_override`):
+
+```yaml
+clock:
+  latency: click_reference
+  latency_overrides:
+    when_session_streams: <source type>
+    latency_s: {<camera type>: 0.083, pico: 0.0, manus: 0.0}
+```
+
+Without this option `capture_time` is used as
 recorded plus `clock.offsets`.
 
-`alignment.missing_view: omit` keeps only reference exposures with a one-to-one, in-tolerance match in every view
-and a proper tracking bracket. The same rows are kept in every view, output frames are consecutive, timestamps stay
-relative to the first retained exposure with their gaps, and nothing is filled or reused. Each omitted run is
-reported in `align.view_omitted` with its native reference rows, times and the views without a match.
+`alignment.missing_view: omit` keeps only reference exposures with a one-to-one, in-tolerance match in every view.
+Tracking is not relaxed: a tracking gap or reset around a retained exposure still blocks the take. The same rows are
+kept in every view and nothing is filled or reused. Every video is written with each frame at its row's measured
+timestamp (90 kHz ticks), so omitted exposures stay gaps in the file and a lookup by timestamp lands on the right
+picture. Omit mode needs PyAV (`pip install egocap-to-human1m[timed]`); without it the conversion stops before
+anything is written. The writer is told the number of omitted exposures (`VideoTiming.omitted_frames`) and checks it
+against the video's own intervals. Each omitted run is reported in `align.view_omitted` with its native reference
+rows, times and the views without a match.
 
 **Hands.** Glove joint validity says whether the device tracked a hand, not whether it is visible, and no
 constant stands in for a measured confidence. Visibility and confidence come from an independent label file

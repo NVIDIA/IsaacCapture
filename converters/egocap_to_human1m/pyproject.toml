@@ -21,6 +21,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+timed = ["av>=12"]  # omit mode writes per-frame presentation times
 dev = ["pytest>=8", "ruff>=0.6"]
 
 [project.scripts]

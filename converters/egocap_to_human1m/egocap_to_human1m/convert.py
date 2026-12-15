@@ -100,6 +100,8 @@ def convert(
         raise FileNotFoundError(f"the parent of {output} is not a directory")
     video.tool("ffmpeg"), video.tool("ffprobe")
     delivery = meta.load(metadata)
+    if delivery.missing_view == "omit":
+        video.require_timed()
     report = Report("convert", output=str(output), policy=delivery.policy())
     labels = hands.load_for(delivery, report)
     prepared: list[Prepared] = []
@@ -205,6 +207,13 @@ def _write_shard(group: Sequence[Prepared], shard_dir: Path, delivery: meta.Deli
         raise
 
 
+def _gaps(plan: Any) -> Any:
+    """The writer's declaration that a video's presentation times keep the omitted exposures' gaps, or ``None``."""
+    from data_quality_toolkit.human1m.types import VideoTiming
+
+    return VideoTiming("capture", omitted_frames=plan.omitted) if plan.omitted else None
+
+
 def _attribute(findings: Sequence[Any], group: Sequence[Prepared], report: Report) -> None:
     for finding in findings:
         severity = (
@@ -239,7 +248,11 @@ def _write_take(shard: Any, item: Prepared, delivery: meta.Delivery, encoders: d
         for camera in item.cameras:
             path = Path(episode.reserve_video_path(item.views[camera]))
             width, height = item.frame_sizes[camera]
-            encoders[camera] = video.Encoder(path, width, height, plan.fps)
+            encoders[camera] = (
+                video.TimedEncoder(path, width, height, plan.fps, plan.times)
+                if delivery.missing_view == "omit"
+                else video.Encoder(path, width, height, plan.fps)
+            )
             readers[camera] = video.Selection(take.video_path(camera), plan.index[camera])
         for start, fields in rows.iter_fields(take, delivery, plan, item.inputs, batch=_IMAGE_BATCH):
             count = next(iter(fields.values())).shape[0]
@@ -262,8 +275,8 @@ def _write_take(shard: Any, item: Prepared, delivery: meta.Delivery, encoders: d
             raise _Refused(f"the writer refused the subtask {occurrence.label!r}")
     for camera in item.cameras:
         if not encoders[camera].release():
-            raise _Refused(f"the encoder of {camera} did not finish")
-        if not episode.submit_video_file(item.views[camera], encoders[camera].frames):
+            raise _Refused(f"the encoder of {camera} did not finish: {encoders[camera].error or 'no output'}")
+        if not episode.submit_video_file(item.views[camera], encoders[camera].frames, timing=_gaps(plan)):
             raise _Refused(f"the writer refused the video of {camera}")
     encoders.clear()
     if not episode.end_episode():

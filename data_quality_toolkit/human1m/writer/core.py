@@ -927,7 +927,7 @@ class EpisodeWriter:
         if timing is not None:
             if isinstance(timing, VideoTiming) and isinstance(timing.segments, Sequence):
                 # A snapshot, so the caller may reuse its list after the call.
-                timing = VideoTiming(timing.basis, tuple(timing.segments))
+                timing = dataclasses.replace(timing, segments=tuple(timing.segments))
             problem = check_timing(timing, frame_count)
             if problem:
                 raise self._refuse("timing.invalid", problem, phase="video", video_id=video_id)

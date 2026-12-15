@@ -36,7 +36,8 @@ def run_episode(world, episode_id, unavailable=(), overrides=None, count=COUNT):
             row = {**values(i), **(overrides(i) if overrides else {})}
             for name, value in row.items():
                 if name not in unavailable:
-                    assert frame.write(name, value) is True
+                    written = frame.write(name, value)
+                    assert written is True
     encode_episode_videos(episode, count)
     return episode
 

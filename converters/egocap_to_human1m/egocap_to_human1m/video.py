@@ -8,7 +8,9 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import tempfile
 from collections.abc import Iterator, Sequence
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +19,8 @@ import numpy as np
 #: Keyframe interval in frames; the shard writer refuses spacing above 16.
 GOP_FRAMES = 15
 CRF = 12
+#: Ticks per second of a timed video's presentation times.
+TIMESCALE = 90000
 
 
 def tool(name: str) -> str:
@@ -51,6 +55,24 @@ def probe(path: Path) -> dict[str, Any]:
     if result.returncode != 0 or not streams:
         return {"ok": False, "error": (result.stderr or "no video stream").strip()[:300]}
     s = streams[0]
+    times = subprocess.run(
+        [
+            tool("ffprobe"),
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "packet=pts_time",
+            "-of",
+            "csv=p=0",
+            str(path),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    pts = sorted(float(v) for v in times.stdout.split() if v not in ("", "N/A"))
     num, _, den = str(s.get("r_frame_rate", "0/1")).partition("/")
     return {
         "ok": True,
@@ -60,6 +82,7 @@ def probe(path: Path) -> dict[str, Any]:
         "frames": int(s.get("nb_read_frames") or 0),
         "fps": float(num) / float(den or 1) if float(den or 1) else 0.0,
         "pix_fmt": s.get("pix_fmt"),
+        "pts": pts,  # presentation times in seconds, in presentation order
     }
 
 
@@ -110,11 +133,23 @@ class Selection:
         self._cap.release()
 
 
+def require_timed() -> None:
+    """Fail now, before anything is staged, unless PyAV and its libx264 encoder are present."""
+    try:
+        import av
+    except ImportError as error:
+        raise RuntimeError("omit mode writes per-frame presentation times and needs PyAV (pip install av)") from error
+    if "libx264" not in av.codecs_available:
+        raise RuntimeError("this PyAV build has no libx264 encoder")
+
+
 class Encoder:
-    """One libx264 encode of delivered images, with a bounded keyframe interval, through an ffmpeg pipe."""
+    """One libx264 encode of delivered images at a constant rate, with a bounded keyframe interval, through ffmpeg."""
 
     def __init__(self, path: Path, width: int, height: int, fps: int) -> None:
         self.path, self.width, self.height = path, width, height
+        self._log = tempfile.TemporaryFile()  # noqa: SIM115 - a file, so a chatty ffmpeg can never fill a pipe and block
+        self.error = ""
         self._proc = subprocess.Popen(
             [
                 tool("ffmpeg"),
@@ -145,7 +180,7 @@ class Encoder:
                 str(path),
             ],
             stdin=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            stderr=self._log,
         )
         self.frames = 0
 
@@ -164,12 +199,69 @@ class Encoder:
             except BrokenPipeError:
                 pass
         code = self._proc.wait()
-        if self._proc.stderr is not None:
-            self._proc.stderr.close()
+        if not self._log.closed:
+            self._log.seek(max(0, self._log.seek(0, 2) - 4096))
+            self.error = self._log.read().decode(errors="replace").strip()[-300:]
+            self._log.close()
         return code == 0
 
     def abandon(self) -> bool:
         if self._proc.poll() is None:
             self._proc.kill()
         self.release()
+        return True
+
+
+class TimedEncoder:
+    """The same encode with each image presented at its own measured time (PyAV), so gaps stay in the file.
+
+    ``times`` are seconds from the first image; they are rounded once to ``TIMESCALE`` ticks and must stay strictly
+    increasing after that."""
+
+    def __init__(self, path: Path, width: int, height: int, fps: int, times: Sequence[float]) -> None:
+        require_timed()
+        import av
+
+        scaled = np.asarray(times, dtype=np.float64) * TIMESCALE
+        if not np.isfinite(scaled).all():
+            raise ValueError("presentation times must be finite")
+        self._ticks = np.rint(scaled).astype(np.int64)
+        if (np.diff(self._ticks) < 1).any():
+            raise ValueError("presentation times are not increasing at 1/90000 s")
+        self.path, self.width, self.height, self.error, self.frames = path, width, height, "", 0
+        self._av = av
+        self._out = av.open(str(path), mode="w", format="mp4", options={"video_track_timescale": str(TIMESCALE)})
+        self._stream = self._out.add_stream("libx264", rate=fps)
+        codec = self._stream.codec_context
+        codec.width, codec.height, codec.pix_fmt = width, height, "yuv420p"
+        codec.time_base = self._stream.time_base = Fraction(1, TIMESCALE)
+        codec.max_b_frames, codec.gop_size = 0, GOP_FRAMES
+        codec.options = {"crf": str(CRF), "preset": "medium"}
+
+    def write(self, image: np.ndarray) -> None:
+        if image.shape[:2] != (self.height, self.width):
+            raise ValueError(f"image {image.shape[:2]} does not match the view size {(self.height, self.width)}")
+        frame = self._av.VideoFrame.from_ndarray(np.ascontiguousarray(image, dtype=np.uint8), format="bgr24")
+        frame.pts, frame.time_base = int(self._ticks[self.frames]), Fraction(1, TIMESCALE)
+        for packet in self._stream.encode(frame):
+            self._out.mux(packet)
+        self.frames += 1
+
+    def release(self) -> bool:
+        """Flush and close the file; True unless the encoder failed."""
+        try:
+            for packet in self._stream.encode(None):
+                self._out.mux(packet)
+        except Exception as error:  # noqa: BLE001 - any encoder failure refuses the take with its message
+            self.error = str(error)[-300:]
+            return False
+        finally:
+            self._out.close()
+        return self.frames == len(self._ticks)
+
+    def abandon(self) -> bool:
+        try:
+            self._out.close()
+        except Exception:  # noqa: BLE001, S110 - the file is discarded anyway
+            pass
         return True
