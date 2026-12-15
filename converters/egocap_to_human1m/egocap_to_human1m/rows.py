@@ -179,17 +179,7 @@ def plan_take(take: Take, delivery: Delivery, reference: str, cameras: list[str]
     for camera in cameras:
         if camera == reference:
             continue
-        cam_t, matched, last = clocks[camera], [], -1
-        for k in chosen[reference]:
-            j = int(np.searchsorted(cam_t, ref_t[k]))
-            options = [i for i in (j - 1, j) if 0 <= i < cam_t.size and i > last]
-            best = min(options, key=lambda i: (abs(cam_t[i] - ref_t[k]), i), default=None)
-            if best is not None and abs(cam_t[best] - ref_t[k]) <= tolerance:
-                matched.append(best)
-                last = best
-            else:
-                matched.append(-1)
-        chosen[camera] = np.asarray(matched)
+        chosen[camera] = _match_nearest(ref_t[chosen[reference]], clocks[camera], tolerance)
     ok = np.ones(chosen[reference].shape, bool)
     for picked in chosen.values():
         ok &= picked >= 0
@@ -243,13 +233,14 @@ def plan_take(take: Take, delivery: Delivery, reference: str, cameras: list[str]
                     {"source": name, "max_gap_s": float(gap.max())},
                 )
             )
+        low, high = i0[~exact], i1[~exact]
         for b in breaks.get(name, []):
-            crossing = ~exact & (i0 < b) & (i1 >= b)
-            if crossing.any():
+            crossings = _crossings(low, high, b)
+            if crossings:
                 problems.append(
                     (
                         "align.reset",
-                        f"{name} restarts at row {b}; {int(crossing.sum())} exposures would interpolate across it",
+                        f"{name} restarts at row {b}; {crossings} exposures would interpolate across it",
                         {"source": name, "row": b},
                     )
                 )
@@ -274,6 +265,28 @@ def plan_take(take: Take, delivery: Delivery, reference: str, cameras: list[str]
         int(dropped.size),
     )
     return plan
+
+
+def _match_nearest(wanted: np.ndarray, cam_t: np.ndarray, tolerance: float) -> np.ndarray:
+    """Per wanted time the nearest not-yet-used later camera sample within ``tolerance`` (ties to the earlier), else -1.
+
+    Matches are one-use and in order, so each sample is taken at most once and rows never cross."""
+    inserts = np.searchsorted(cam_t, wanted).tolist()
+    matched, last = [], -1
+    for t, j in zip(wanted, inserts, strict=True):
+        options = [i for i in (j - 1, j) if 0 <= i < cam_t.size and i > last]
+        best = min(options, key=lambda i: (abs(cam_t[i] - t), i), default=None)
+        if best is not None and abs(cam_t[best] - t) <= tolerance:
+            matched.append(best)
+            last = best
+        else:
+            matched.append(-1)
+    return np.asarray(matched)
+
+
+def _crossings(low: np.ndarray, high: np.ndarray, row: int) -> int:
+    """Brackets ``[low, high]`` with ``low < row <= high``; both ends are non-decreasing, so a prefix/suffix overlap."""
+    return max(0, int(np.searchsorted(low, row, side="left")) - int(np.searchsorted(high, row, side="left")))
 
 
 def _ranges(chosen: dict[str, np.ndarray], reference: str, dropped: np.ndarray, ref_t: np.ndarray) -> list[dict]:

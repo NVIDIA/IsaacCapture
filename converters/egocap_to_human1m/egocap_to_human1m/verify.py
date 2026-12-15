@@ -95,47 +95,98 @@ def _column(batch: Any, name: str) -> np.ndarray:
     return np.asarray(batch.column(name).to_pylist(), dtype=np.float64)
 
 
-def _scan_data(
-    shard: Path, group: Sequence[Prepared] | None, delivery: meta.Delivery | None, report: Report
-) -> tuple[list[int], dict[int, list[tuple[np.ndarray, np.ndarray]]]] | None:
-    """Stream the data table in bounded batches: per-episode counts, ordering and, given a source, every value.
+class _Scan:
+    """What one pass over the data table yields: counts, per-episode assignments, null counts and timestamps."""
 
-    Also returns each episode's ``(timestamp, subtask_index)`` pairs for the annotation check."""
+    def __init__(self) -> None:
+        self.counts: list[int] = []
+        self.assigned: dict[int, list[tuple[np.ndarray, np.ndarray]]] = {}
+        self.nulls: dict[str, dict[int, int]] = {n: {} for n in meta.OMITTABLE_FIELDS}
+        self.absent: list[str] = []  # omittable columns the first deficient file lacks
+        self.foreign: int | None = None  # first null-holding row's owner outside the episode table
+        self.stamps: list[np.ndarray] | None = None
+
+
+def _scan_data(
+    shard: Path,
+    group: Sequence[Prepared] | None,
+    delivery: meta.Delivery | None,
+    report: Report,
+    episodes: int = 0,
+    stamps: bool = False,
+) -> _Scan | None:
+    """Stream the data table once, in bounded batches: per-episode counts, ordering, null counts of the omittable
+    columns, optionally the timestamps of the ``episodes`` known episodes and, given a source, every value.
+
+    Also keeps each episode's ``(timestamp, subtask_index)`` pairs for the annotation check."""
     import pyarrow.parquet as pq
 
     files = sorted((shard / "data").glob("chunk-*/file-*.parquet"))
     if not files:
         report.add("verify.parquet", "the data table is missing", shard=shard.name)
         return None
+    out = _Scan()
     counts: dict[int, int] = {}
     last: dict[int, float] = {}
+    parts: dict[int, list[np.ndarray]] = {}
     expected = _Expected(group, delivery) if group is not None and delivery is not None else None
     omitted = meta.unavailable_fields(delivery) if delivery is not None else frozenset()
     compared = [n for n in rows_fields() if n not in omitted] if expected else []
     needed = ["episode_index", "timestamp", *compared, *omitted, *(["subtask_index"] if expected else [])]
-    assigned: dict[int, list[tuple[np.ndarray, np.ndarray]]] = {}
     bad: set[str] = set()
     try:
         for file in files:
             parquet = pq.ParquetFile(file)
-            absent = [c for c in needed if c not in parquet.schema_arrow.names]
+            names = parquet.schema_arrow.names
+            absent = [c for c in needed if c not in names]
             if absent:
                 report.add("verify.schema", f"the data table lacks columns {absent}", shard=shard.name)
                 return None
-            for batch in parquet.iter_batches(batch_size=BATCH, columns=needed):
+            lacking = sorted(set(meta.OMITTABLE_FIELDS) - set(names))
+            if lacking and not out.absent:
+                out.absent = lacking
+            tracked = [n for n in meta.OMITTABLE_FIELDS if n in names]
+            columns = list(dict.fromkeys([*needed, *tracked]))
+            for batch in parquet.iter_batches(batch_size=BATCH, columns=columns):
                 index = np.asarray(batch.column("episode_index").to_pylist(), dtype=np.int64)
-                stamps = _column(batch, "timestamp")
-                for e in np.unique(index):
-                    sel = stamps[index == e]
+                times = _column(batch, "timestamp")
+                picked_all = (
+                    np.asarray(batch.column("subtask_index").to_pylist(), dtype=np.int64)
+                    if expected is not None
+                    else None
+                )
+                # Group rows by owner once; the stable order keeps each episode's rows in table order.
+                order = np.argsort(index, kind="stable")
+                owners = index[order]
+                cuts = np.flatnonzero(np.diff(owners)) + 1
+                starts = np.concatenate([[0], cuts]) if owners.size else np.zeros(0, np.intp)
+                bounds = np.append(starts, owners.size)
+                null_runs = {}
+                for name in tracked:
+                    column = batch.column(name)
+                    if column.null_count:
+                        flags = column.is_null().to_numpy(zero_copy_only=False).astype(np.int64)[order]
+                        null_runs[name] = np.add.reduceat(flags, starts)
+                for g in range(starts.size):
+                    e = int(owners[starts[g]])
+                    rows_of = order[bounds[g] : bounds[g + 1]]
+                    sel = times[rows_of]
                     if not np.isfinite(sel).all():
-                        bad.add(f"episode {int(e)} has non-finite timestamps")
-                    counts[int(e)] = counts.get(int(e), 0) + int(sel.size)
-                    if (np.diff(sel) <= 0).any() or (int(e) in last and sel[0] <= last[int(e)]):
-                        bad.add(f"episode {int(e)} timestamps do not increase")
-                    last[int(e)] = float(sel[-1])
-                    if expected is not None:
-                        picked = np.asarray(batch.column("subtask_index").to_pylist(), dtype=np.int64)[index == e]
-                        assigned.setdefault(int(e), []).append((sel, picked))
+                        bad.add(f"episode {e} has non-finite timestamps")
+                    counts[e] = counts.get(e, 0) + int(sel.size)
+                    if (np.diff(sel) <= 0).any() or (e in last and sel[0] <= last[e]):
+                        bad.add(f"episode {e} timestamps do not increase")
+                    last[e] = float(sel[-1])
+                    if picked_all is not None:
+                        out.assigned.setdefault(e, []).append((sel, picked_all[rows_of]))
+                    if stamps and 0 <= e < episodes:
+                        parts.setdefault(e, []).append(sel)
+                    for name, runs in null_runs.items():
+                        if runs[g]:
+                            if not 0 <= e < episodes:
+                                out.foreign = e if out.foreign is None else out.foreign
+                            else:
+                                out.nulls[name][e] = out.nulls[name].get(e, 0) + int(runs[g])
                 if expected is None:
                     continue
                 try:
@@ -151,7 +202,7 @@ def _scan_data(
                 if want is None or not np.array_equal(want["episode_index"], index):
                     report.add("verify.rows", "delivered rows do not follow the source episodes", shard=shard.name)
                     return None
-                if not np.allclose(want["timestamp"], stamps, atol=TOLERANCE):
+                if not np.allclose(want["timestamp"], times, atol=TOLERANCE):
                     bad.add("delivered timestamps differ from the aligned source exposure times")
                 for name in omitted:
                     if batch.column(name).null_count != index.size:
@@ -171,16 +222,23 @@ def _scan_data(
     if counts and (min(counts) < 0 or max(counts) >= len(counts) + MAX_EPISODE_GAP):
         report.add("verify.rows", "the data table holds out-of-range episode indices", shard=shard.name)
         return None
-    return ([counts.get(i, 0) for i in range(max(counts) + 1)] if counts else []), assigned
+    out.counts = [counts.get(i, 0) for i in range(max(counts) + 1)] if counts else []
+    if stamps:
+        out.stamps = [np.concatenate(parts.pop(e)) if e in parts else np.empty(0) for e in range(episodes)]
+    return out
 
 
 def _verify_availability(
-    shard: Path, info: dict[str, Any], table: Any, lengths: list[int], delivery: meta.Delivery | None, report: Report
+    shard: Path,
+    info: dict[str, Any],
+    table: Any,
+    lengths: list[int],
+    delivery: meta.Delivery | None,
+    report: Report,
+    scan: _Scan,
 ) -> None:
     """The persisted availability (extension marker and per-episode ``unavailable_fields``) against the null
-    pattern of the four omittable columns in the data table, independently of the writer."""
-    import pyarrow.parquet as pq
-
+    counts of the omittable columns from the data-table scan, independently of the writer."""
     extensions = info.get(schema.EXTENSION_KEY)
     if extensions is not None and not isinstance(extensions, dict):
         report.add("verify.availability", f"{schema.EXTENSION_KEY} must be an object", shard=shard.name)
@@ -206,34 +264,20 @@ def _verify_availability(
         return
     if delivery is not None and any(d != set(meta.unavailable_fields(delivery)) for d in declared):
         report.add("verify.availability", "the declared fields differ from the delivery file", shard=shard.name)
-    nulls = [dict.fromkeys(meta.OMITTABLE_FIELDS, 0) for _ in lengths]
-    try:
-        for file in sorted((shard / "data").glob("chunk-*/file-*.parquet")):
-            parquet = pq.ParquetFile(file)
-            names = [n for n in meta.OMITTABLE_FIELDS if n in parquet.schema_arrow.names]
-            if len(names) != len(meta.OMITTABLE_FIELDS):
-                absent = sorted(set(meta.OMITTABLE_FIELDS) - set(names))
-                report.add("verify.availability", f"the data table lacks columns {absent}", shard=shard.name)
-                return
-            for batch in parquet.iter_batches(batch_size=BATCH, columns=["episode_index", *names]):
-                owners = np.asarray(batch.column("episode_index").to_pylist(), dtype=np.int64)
-                for name in names:
-                    isnull = np.asarray(batch.column(name).is_null().to_pylist(), dtype=bool)
-                    for e in np.unique(owners[isnull]):
-                        if not 0 <= e < len(lengths):
-                            report.add("verify.availability", f"a row names episode {int(e)}", shard=shard.name)
-                            return
-                        nulls[int(e)][name] += int((isnull & (owners == e)).sum())
-    except (ValueError, OSError, KeyError) as error:
-        report.add("verify.parquet", f"the data table cannot be read: {error}", shard=shard.name)
+    if scan.absent:
+        report.add("verify.availability", f"the data table lacks columns {scan.absent}", shard=shard.name)
         return
+    if scan.foreign is not None:
+        report.add("verify.availability", f"a row names episode {scan.foreign}", shard=shard.name)
+        return
+    nulls = scan.nulls
     for e, length in enumerate(lengths):
         for name in sorted(meta.OMITTABLE_FIELDS):
             want = length if name in declared[e] else 0
-            if nulls[e][name] != want:
+            if nulls[name].get(e, 0) != want:
                 report.add(
                     "verify.availability",
-                    f"episode {e}: {name} has {nulls[e][name]} nulls, expected {want}",
+                    f"episode {e}: {name} has {nulls[name].get(e, 0)} nulls, expected {want}",
                     shard=shard.name,
                     episode=e,
                 )
@@ -271,18 +315,19 @@ def verify_shard(shard: Path, group: Sequence[Prepared] | None, delivery: meta.D
     except (ValueError, OSError, KeyError) as error:
         report.add("verify.parquet", f"the episode table cannot be read: {error}", shard=shard.name)
         return
-    scanned = _scan_data(shard, group, delivery, report)
+    gapped = delivery is not None and delivery.missing_view == "omit"
+    scanned = _scan_data(shard, group, delivery, report, len(lengths), gapped)
     if scanned is None:
         return
-    counts, assigned = scanned
-    _verify_availability(shard, info, table, lengths, delivery, report)
+    counts, assigned = scanned.counts, scanned.assigned
+    _verify_availability(shard, info, table, lengths, delivery, report, scanned)
     if counts != lengths:
         report.add(
             "verify.rows", f"data rows per episode {counts} differ from episode lengths {lengths}", shard=shard.name
         )
     if sum(lengths) != info["total_frames"] or len(lengths) != info.get("total_episodes"):
         report.add("verify.rows", "info.json totals differ from the episode table", shard=shard.name)
-    _verify_videos(shard, info, table, lengths, report, group, delivery)
+    _verify_videos(shard, info, table, lengths, report, group, delivery, scanned.stamps)
     if group is None or delivery is None:
         return
     if len(group) != len(lengths) or [g.episode_id for g in group] != ids:
@@ -303,12 +348,11 @@ def _verify_videos(
     report: Report,
     group: Sequence[Prepared] | None,
     delivery: meta.Delivery | None = None,
+    stamps: list[np.ndarray] | None = None,
 ) -> None:
     fps = float(info["fps"])
     # Omit mode delivers each frame at its row's measured timestamp, so the video's own presentation times must
     # match the rows to one 90 kHz tick plus float32 storage rounding. Only the delivery record enables this.
-    gapped = delivery is not None and delivery.missing_view == "omit"
-    stamps = _timestamps(shard, len(lengths)) if gapped else None
     ticks = 1.5 / video.TIMESCALE
     features = info.get("features")
     keys = (
@@ -354,6 +398,8 @@ def _verify_videos(
                 report.add("verify.codec", f"{key} uses {facts['codec']}", shard=shard.name)
             if stamps is not None and stamps[e] is not None:
                 _verify_timeline(report, shard, key, e, np.asarray(facts["pts"]), stamps[e], start, ticks)
+                if key == keys[-1]:
+                    stamps[e] = None  # consumed; release it
             elif abs((end - start) * fps - length) > 0.5:
                 report.add(
                     "verify.video_span",
@@ -374,21 +420,6 @@ def _verify_videos(
                         f"{key} is {facts['width']}x{facts['height']}, the source is {group[e].frame_sizes[camera]}",
                         shard=shard.name,
                     )
-
-
-def _timestamps(shard: Path, episodes: int) -> list[np.ndarray | None] | None:
-    """The stored row timestamps of each episode, or ``None`` when the data table cannot be read."""
-    import pyarrow as pa
-    import pyarrow.parquet as pq
-
-    try:
-        files = sorted((shard / "data").glob("chunk-*/file-*.parquet"))
-        data = pa.concat_tables([pq.read_table(f, columns=["episode_index", "timestamp"]) for f in files])
-        owner = np.asarray(data.column("episode_index").to_pylist())
-        stamp = np.asarray(data.column("timestamp").to_pylist(), dtype=np.float64)
-    except (ValueError, OSError, KeyError):
-        return None  # the data table itself is reported by the scan
-    return [stamp[owner == e] for e in range(episodes)]
 
 
 def _verify_timeline(
@@ -528,11 +559,14 @@ def _verify_subtasks(
         report.add("verify.subtasks", f"subtasks cannot be read: {error}", shard=shard.name)
         return
     standard = {"subtask_index", "episode_index", "timestamp_start", "timestamp_end", "source_id", "subtask"}
+    by_owner: dict[Any, list[dict[str, Any]]] = {}
+    for r in stored:
+        by_owner.setdefault(r["episode_index"], []).append(r)
     for e, item in enumerate(group):
         want = sorted(item.occurrences, key=lambda o: o.start)
         if tiers[e] != ("T1_T2" if want else "T1"):
             item.report.add("verify.subtasks", f"annotation tier {tiers[e]!r} does not match the supplied subtasks")
-        have = sorted((r for r in stored if r["episode_index"] == e), key=lambda r: r["timestamp_start"])
+        have = sorted(by_owner.get(e, []), key=lambda r: r["timestamp_start"])
         if len(have) != len(want):
             item.report.add("verify.subtasks", "the number of stored subtasks differs from the supplied ones")
             continue
@@ -548,16 +582,22 @@ def _verify_subtasks(
                 or extra != wanted
             ):
                 item.report.add("verify.subtasks", f"stored subtask {occurrence.label!r} differs from the source")
-        stamps = np.concatenate([a for a, _ in assigned.get(e, [])]) if assigned.get(e) else np.zeros(0)
-        picked = np.concatenate([b for _, b in assigned.get(e, [])]) if assigned.get(e) else np.zeros(0, np.int64)
+        pairs = assigned.pop(e, [])  # consumed here
+        stamps = np.concatenate([a for a, _ in pairs]) if pairs else np.zeros(0)
+        picked = np.concatenate([b for _, b in pairs]) if pairs else np.zeros(0, np.int64)
+        del pairs
         starts = np.asarray([o.start for o in want])
         ends = np.asarray([o.end for o in want])
         ordinal = np.searchsorted(starts, stamps, side="right") - 1 if want else np.full(stamps.size, -1)
         ordinal = np.where((ordinal >= 0) & (stamps < ends[np.clip(ordinal, 0, None)] if want else False), ordinal, -1)
-        stored_ordinal = np.full(picked.size, -1)
-        for n, row in enumerate(have):
-            stored_ordinal[picked == row["subtask_index"]] = n
-        unknown = (picked != -1) & ~np.isin(picked, [r["subtask_index"] for r in have])
+        # Ordinal per stored index once; a repeated index keeps its last row, as an in-order overwrite would.
+        ordinals = {r["subtask_index"]: n for n, r in enumerate(have) if isinstance(r["subtask_index"], int)}
+        keys = np.asarray(sorted(ordinals), dtype=np.int64)
+        slots = np.asarray([ordinals[k] for k in keys.tolist()], dtype=np.int64)
+        at = np.clip(np.searchsorted(keys, picked), 0, max(keys.size - 1, 0))
+        known = (keys[at] == picked) if keys.size else np.zeros(picked.size, bool)
+        stored_ordinal = np.where(known, slots[at] if keys.size else -1, -1)
+        unknown = (picked != -1) & ~known
         if unknown.any() or not np.array_equal(ordinal, stored_ordinal):
             item.report.add("verify.subtasks", "per-frame subtask assignments differ from the trimmed source intervals")
 
@@ -616,6 +656,9 @@ def validate_delivery(output: Path, source: Any) -> Report:
     report.shards = [str(s) for s in shards]
     prepared: dict[str, Prepared] = {}
     delivery = None
+    recorded_takes: dict[Any, dict[str, Any]] = {}
+    for t in (record or {}).get("takes", []):
+        recorded_takes.setdefault(t.get("episode_id"), t)
     if record is not None:
         delivery = meta.load(record["delivery_metadata"])
     if source is not None and record is not None:
@@ -623,7 +666,7 @@ def validate_delivery(output: Path, source: Any) -> Report:
         for path in discover(source):
             take_report, item = prepare_take(path, delivery, labels, fields=False)
             report.takes.append(take_report)
-            _compare_source_hashes(take_report, record)
+            _compare_source_hashes(take_report, recorded_takes)
             if item is not None:
                 prepared[item.episode_id] = item
     elif source is not None:
@@ -634,10 +677,14 @@ def validate_delivery(output: Path, source: Any) -> Report:
             TakeReport(source=t["source"], episode_id=t.get("episode_id"), frames=t.get("frames", 0))
             for t in record.get("takes", [])
         ]
+    by_shard: dict[Any, list[tuple[Any, str]]] = {}
+    if record is not None and source is not None:
+        for k, v in record["episodes"].items():
+            by_shard.setdefault(v["shard"], []).append((v["index"], k))
     for shard in shards:
         group = None
         if source is not None and delivery is not None and record is not None:
-            wanted = sorted((v["index"], k) for k, v in record["episodes"].items() if v["shard"] == shard.name)
+            wanted = sorted(by_shard.get(shard.name, []))
             items = [prepared.get(k) for _, k in wanted]
             if all(i is not None for i in items):
                 group = items
@@ -670,8 +717,8 @@ def _verify_inventory(output: Path, record: dict[str, Any], report: Report) -> N
             )
 
 
-def _compare_source_hashes(take: TakeReport, record: dict[str, Any]) -> None:
-    then = next((t for t in record.get("takes", []) if t.get("episode_id") == take.episode_id), None)
+def _compare_source_hashes(take: TakeReport, recorded: dict[Any, dict[str, Any]]) -> None:
+    then = recorded.get(take.episode_id)
     if then is None:
         take.add("verify.source", "the source take is not part of the recorded delivery")
         return

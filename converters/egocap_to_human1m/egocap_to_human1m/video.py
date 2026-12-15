@@ -188,7 +188,7 @@ class Encoder:
         if image.shape[:2] != (self.height, self.width):
             raise ValueError(f"image {image.shape[:2]} does not match the view size {(self.height, self.width)}")
         assert self._proc.stdin is not None
-        self._proc.stdin.write(np.ascontiguousarray(image, dtype=np.uint8).tobytes())
+        self._proc.stdin.write(memoryview(np.ascontiguousarray(image, dtype=np.uint8)).cast("B"))
         self.frames += 1
 
     def release(self) -> bool:
@@ -212,22 +212,30 @@ class Encoder:
         return True
 
 
+def timed_ticks(times: Sequence[float]) -> np.ndarray:
+    """``times`` rounded once to ``TIMESCALE`` ticks, checked finite and strictly increasing."""
+    scaled = np.asarray(times, dtype=np.float64) * TIMESCALE
+    if not np.isfinite(scaled).all():
+        raise ValueError("presentation times must be finite")
+    ticks = np.rint(scaled).astype(np.int64)
+    if (np.diff(ticks) < 1).any():
+        raise ValueError("presentation times are not increasing at 1/90000 s")
+    return ticks
+
+
 class TimedEncoder:
     """The same encode with each image presented at its own measured time (PyAV), so gaps stay in the file.
 
     ``times`` are seconds from the first image; they are rounded once to ``TIMESCALE`` ticks and must stay strictly
     increasing after that."""
 
-    def __init__(self, path: Path, width: int, height: int, fps: int, times: Sequence[float]) -> None:
+    def __init__(
+        self, path: Path, width: int, height: int, fps: int, times: Sequence[float], ticks: np.ndarray | None = None
+    ) -> None:
         require_timed()
         import av
 
-        scaled = np.asarray(times, dtype=np.float64) * TIMESCALE
-        if not np.isfinite(scaled).all():
-            raise ValueError("presentation times must be finite")
-        self._ticks = np.rint(scaled).astype(np.int64)
-        if (np.diff(self._ticks) < 1).any():
-            raise ValueError("presentation times are not increasing at 1/90000 s")
+        self._ticks = timed_ticks(times) if ticks is None else ticks
         self.path, self.width, self.height, self.error, self.frames = path, width, height, "", 0
         self._av = av
         self._out = av.open(str(path), mode="w", format="mp4", options={"video_track_timescale": str(TIMESCALE)})

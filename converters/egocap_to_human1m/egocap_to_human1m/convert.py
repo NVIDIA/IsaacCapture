@@ -49,15 +49,18 @@ def inspect(
 def _group(prepared: Sequence[Prepared], limit: int | None) -> list[list[Prepared]]:
     """Consecutive takes with one geometry and declaration, split by the episode and hour limits."""
     shards: list[list[Prepared]] = []
+    frames = 0  # running total of the open shard
     for item in prepared:
         if shards:
             current = shards[-1]
-            hours = sum(p.plan.frames for p in current) / current[0].plan.fps / 3600
+            hours = frames / current[0].plan.fps / 3600
             fits = hours + item.plan.frames / item.plan.fps / 3600 <= MAX_SHARD_HOURS
             if current[0].geometry == item.geometry and fits and (limit is None or len(current) < limit):
                 current.append(item)
+                frames += item.plan.frames
                 continue
         shards.append([item])
+        frames = item.plan.frames
     return shards
 
 
@@ -258,22 +261,23 @@ def _write_take(shard: Any, item: Prepared, delivery: meta.Delivery, encoders: d
         raise _Refused("the writer refused the episode")
     readers: dict[str, video.Selection] = {}
     try:
+        ticks = video.timed_ticks(plan.times) if delivery.missing_view == "omit" else None
         for camera in item.cameras:
             path = Path(episode.reserve_video_path(item.views[camera]))
             width, height = item.frame_sizes[camera]
             encoders[camera] = (
-                video.TimedEncoder(path, width, height, plan.fps, plan.times)
+                video.TimedEncoder(path, width, height, plan.fps, plan.times, ticks)
                 if delivery.missing_view == "omit"
                 else video.Encoder(path, width, height, plan.fps)
             )
             readers[camera] = video.Selection(take.video_path(camera), plan.index[camera])
         for start, fields in rows.iter_fields(take, delivery, plan, item.inputs, batch=_IMAGE_BATCH):
             count = next(iter(fields.values())).shape[0]
-            images = {camera: list(readers[camera].take(count)) for camera in item.cameras}
+            images = {camera: readers[camera].take(count) for camera in item.cameras}  # one decoded image at a time
             for n in range(count):
                 _write_row(episode, start + n, float(plan.times[start + n]), {k: v[n] for k, v in fields.items()})
                 for camera in item.cameras:
-                    encoders[camera].write(images[camera][n])
+                    encoders[camera].write(next(images[camera]))
     finally:
         for reader in readers.values():
             reader.close()
