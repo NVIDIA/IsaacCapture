@@ -15,6 +15,7 @@ import (
 	neturl "net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
@@ -83,12 +84,15 @@ func stripTrailer(data []byte) (accessUnit, error) {
 
 // SampleBuilder emits NAL partitions; only the RTP marker completes an H.264 AU.
 type assembler struct {
-	dep       codecs.H264Packet
-	data      []byte
-	timestamp uint32
-	next      uint16
-	have      bool
-	invalid   bool
+	dep        codecs.H264Packet
+	data       []byte
+	timestamp  uint32
+	next       uint16
+	have       bool
+	invalid    bool
+	wireBytes  int
+	fragmented bool
+	nalHeader  byte
 }
 
 func (a *assembler) push(p *rtp.Packet) ([]byte, bool, error) {
@@ -105,15 +109,57 @@ func (a *assembler) push(p *rtp.Packet) ([]byte, bool, error) {
 	if lost || p.Timestamp != a.timestamp {
 		a.data = nil
 		a.dep = codecs.H264Packet{}
+		a.wireBytes = 0
+		a.fragmented = false
 	}
 	a.have = true
 	a.next = p.SequenceNumber + 1
 	a.timestamp = p.Timestamp
+	reject := func() ([]byte, bool, error) {
+		a.data = nil
+		a.dep = codecs.H264Packet{}
+		a.fragmented = false
+		a.invalid = true
+		return nil, true, errors.New("invalid or oversized H264 partition")
+	}
+	if a.invalid {
+		return nil, true, nil
+	}
+	// Pion retains FU-A bytes internally until the end fragment. Budget before Unmarshal.
+	if len(p.Payload) == 0 || len(p.Payload) > maxAU-a.wireBytes-4 {
+		return reject()
+	}
+	a.wireBytes += len(p.Payload) + 4
+	kind := p.Payload[0] & 31
+	if kind == 28 {
+		if len(p.Payload) < 3 {
+			return reject()
+		}
+		start, end := p.Payload[1]&128 != 0, p.Payload[1]&64 != 0
+		header := (p.Payload[0] & 0xe0) | (p.Payload[1] & 31)
+		if p.Payload[1]&32 != 0 || header&31 == 0 || header&31 > 23 || start && end {
+			return reject()
+		}
+		if start {
+			if a.fragmented {
+				return reject()
+			}
+			a.fragmented, a.nalHeader = true, header
+		} else if !a.fragmented || header != a.nalHeader {
+			return reject()
+		}
+		if end {
+			a.fragmented = false
+		}
+	} else if a.fragmented {
+		return reject()
+	}
+	if p.Marker && a.fragmented {
+		return reject()
+	}
 	v, e := a.dep.Unmarshal(p.Payload)
 	if e != nil || len(a.data)+len(v) > maxAU {
-		a.data = nil
-		a.invalid = true
-		return nil, true, errors.New("invalid H264 partition")
+		return reject()
 	}
 	a.data = append(a.data, v...)
 	if !p.Marker {
@@ -121,6 +167,7 @@ func (a *assembler) push(p *rtp.Packet) ([]byte, bool, error) {
 	}
 	data := a.data
 	a.data = nil
+	a.wireBytes = 0
 	if a.invalid {
 		return nil, true, nil
 	}
@@ -168,29 +215,81 @@ func writeAU(w io.Writer, a accessUnit) error {
 type sink struct {
 	queue   chan accessUnit
 	waitKey bool
+	close   func()
 }
-type packetAge map[uint16]time.Time
+type packetQueue struct {
+	builder              *samplebuilder.SampleBuilder
+	pending              map[uint16]time.Time
+	last, newest         uint16
+	newestTimestamp      uint32
+	haveLast, haveNewest bool
+	damaged              uint32
+	haveDamaged          bool
+}
 
-func (p packetAge) push(sequence uint16, now time.Time) {
-	if _, exists := p[sequence]; !exists {
-		p[sequence] = now
+func newPacketQueue(onDrop func()) *packetQueue {
+	q := &packetQueue{pending: map[uint16]time.Time{}}
+	q.builder = samplebuilder.New(1024, &codecs.H264Packet{}, 90000,
+		samplebuilder.WithPacketDroppedHandler(onDrop),
+		samplebuilder.WithPacketReleaseHandler(func(p *rtp.Packet) {
+			q.damaged, q.haveDamaged = p.Timestamp, true
+			q.remove(p)
+		}))
+	return q
+}
+func (q *packetQueue) remove(p *rtp.Packet) {
+	delete(q.pending, p.SequenceNumber)
+	if !q.haveLast || int16(p.SequenceNumber-q.last) > 0 {
+		q.last, q.haveLast = p.SequenceNumber, true
 	}
 }
-
-func (p packetAge) remove(sequence uint16) { delete(p, sequence) }
-
-func (p packetAge) clear() { clear(p) }
-
-func (p packetAge) expired(now time.Time) bool {
-	if len(p) >= 1024 {
-		return true
+func (q *packetQueue) push(p *rtp.Packet, now time.Time) {
+	seq := p.SequenceNumber
+	if q.haveLast && int16(seq-q.last) <= 0 {
+		return
 	}
-	for _, arrived := range p {
-		if now.Sub(arrived) >= 100*time.Millisecond {
+	if _, exists := q.pending[seq]; exists {
+		return
+	}
+	if q.haveNewest && int16(seq-q.newest) <= -1024 {
+		return
+	}
+	if !q.haveNewest || int16(seq-q.newest) > 0 {
+		q.newest, q.haveNewest = seq, true
+		q.newestTimestamp = p.Timestamp
+	}
+	q.pending[seq] = now
+	q.builder.Push(p)
+}
+func (q *packetQueue) expired(now time.Time) bool {
+	for _, at := range q.pending {
+		if now.Sub(at) >= 100*time.Millisecond {
 			return true
 		}
 	}
 	return false
+}
+func (q *packetQueue) pop(force bool) []*rtp.Packet {
+	var packets []*rtp.Packet
+	if force {
+		packets = q.builder.ForcePopPackets()
+	} else {
+		packets = q.builder.PopPackets()
+	}
+	for _, p := range packets {
+		q.remove(p)
+	}
+	return packets
+}
+
+// Released fragments identify the damaged timestamp, not the intact AU returned after it.
+func (q *packetQueue) prepare(a *assembler, timestamp uint32) {
+	if q.haveDamaged {
+		*a = assembler{timestamp: timestamp, invalid: q.damaged == timestamp}
+		if q.damaged != timestamp {
+			q.haveDamaged = false
+		}
+	}
 }
 
 type bridge struct {
@@ -265,7 +364,7 @@ func (b *bridge) serve(ctx context.Context, c net.Conn) {
 		log.Warn("RTP selection rejected: track not configured", "track", name)
 		return
 	}
-	s := &sink{queue: make(chan accessUnit, 8), waitKey: true}
+	s := &sink{queue: make(chan accessUnit, 8), waitKey: true, close: func() { c.Close() }}
 	b.mu.Lock()
 	if b.sinks[name] != nil {
 		b.mu.Unlock()
@@ -275,7 +374,13 @@ func (b *bridge) serve(ctx context.Context, c net.Conn) {
 	b.sinks[name] = s
 	pli := b.plis[name]
 	b.mu.Unlock()
-	defer func() { b.mu.Lock(); delete(b.sinks, name); b.mu.Unlock() }()
+	defer func() {
+		b.mu.Lock()
+		if b.sinks[name] == s {
+			delete(b.sinks, name)
+		}
+		b.mu.Unlock()
+	}()
 	if pli != nil {
 		pli()
 	}
@@ -342,30 +447,35 @@ func (b *bridge) registerTrack(name string, track *webrtc.TrackRemote, pli func(
 	old := b.tracks[name]
 	b.tracks[name] = track
 	b.plis[name] = pli
-	if s := b.sinks[name]; s != nil {
-		s.waitKey = true
-	drainOld:
-		for {
-			select {
-			case <-s.queue:
-			default:
-				break drainOld
-			}
-		}
+	if old != nil && old != track {
+		b.closeSinks()
 	}
 	b.mu.Unlock()
 	return old
 }
 
-func (b *bridge) readTrack(name string, track *webrtc.TrackRemote, pli func()) {
-	defer func() {
-		b.mu.Lock()
-		if b.tracks[name] == track {
-			delete(b.tracks, name)
-			delete(b.plis, name)
+// Caller holds mu. Closing all eyes also invalidates frames held by their native readers.
+func (b *bridge) closeSinks() {
+	for name, s := range b.sinks {
+		if s.close != nil {
+			s.close()
 		}
-		b.mu.Unlock()
-	}()
+		delete(b.sinks, name)
+	}
+}
+
+func (b *bridge) retireTrack(name string, track *webrtc.TrackRemote) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.tracks[name] == track {
+		delete(b.tracks, name)
+		delete(b.plis, name)
+		b.closeSinks()
+	}
+}
+
+func (b *bridge) readTrack(name string, track *webrtc.TrackRemote, pli func()) {
+	defer b.retireTrack(name, track)
 	pli()
 	discontinuity := true
 	waiting := true
@@ -376,11 +486,9 @@ func (b *bridge) readTrack(name string, track *webrtc.TrackRemote, pli func()) {
 			lastPLI = time.Now()
 		}
 	}
-	var dropped bool
-	sb := samplebuilder.New(1024, &codecs.H264Packet{}, 90000, samplebuilder.WithPacketDroppedHandler(func() { dropped = true; discontinuity = true; waiting = true; request() }))
+	q := newPacketQueue(func() { discontinuity = true; waiting = true; request() })
 	count := 0
 	report := time.Now()
-	pending := packetAge{}
 	var assembly assembler
 	for {
 		b.mu.Lock()
@@ -391,53 +499,30 @@ func (b *bridge) readTrack(name string, track *webrtc.TrackRemote, pli func()) {
 		}
 		track.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
 		pkt, _, err := track.ReadRTP()
-		if err != nil {
-			if errors.Is(err, os.ErrDeadlineExceeded) {
-				b.mu.Lock()
-				current := b.tracks[name] == track
-				b.mu.Unlock()
-				if !current {
-					return
-				}
-				// Silence between complete frames is valid, including low frame rates.
-				if pending.expired(time.Now()) {
-					sb.ForcePopPackets()
-					pending.clear()
-					discontinuity = true
-					waiting = true
-					request()
-				}
-				continue
-			}
+		if err != nil && !errors.Is(err, os.ErrDeadlineExceeded) {
 			return
 		}
-		pending.push(pkt.SequenceNumber, time.Now())
-		sb.Push(pkt)
-		packets := sb.PopPackets()
-		if len(packets) == 0 && pending.expired(time.Now()) {
-			packets = sb.ForcePopPackets()
-			pending.clear()
-			discontinuity = true
-			waiting = true
-			request()
+		if err == nil {
+			q.push(pkt, time.Now())
 		}
-		if len(packets) == 0 {
-			continue
+		packets := q.pop(false)
+		if len(packets) == 0 && q.expired(time.Now()) {
+			packets = q.pop(true)
+			discontinuity, waiting = true, true
+			request()
+			if len(packets) == 0 {
+				// A lone unfinished fragment cannot be force-popped. Drop the bounded partial queue.
+				assembly = assembler{timestamp: q.newestTimestamp, invalid: true}
+				last := q.newest
+				q = newPacketQueue(func() { discontinuity = true; waiting = true; request() })
+				q.last, q.haveLast = last, true
+			}
 		}
 		for len(packets) > 0 {
-			if dropped {
-				// A forced pop may start at the last slice of a damaged IDR.
-				// Conservatively discard that timestamp, including later slices.
-				assembly.timestamp = packets[0].Timestamp
-				assembly.invalid = true
-				assembly.data = nil
-				assembly.dep = codecs.H264Packet{}
-				dropped = false
-			}
+			q.prepare(&assembly, packets[0].Timestamp)
 			var data []byte
 			bad := false
 			for _, p := range packets {
-				pending.remove(p.SequenceNumber)
 				d, lost, e := assembly.push(p)
 				if lost {
 					discontinuity = true
@@ -451,7 +536,7 @@ func (b *bridge) readTrack(name string, track *webrtc.TrackRemote, pli func()) {
 					data = d
 				}
 			}
-			packets = sb.PopPackets()
+			packets = q.pop(false)
 			if bad {
 				discontinuity = true
 				waiting = true
@@ -501,6 +586,13 @@ func validateURL(value string) error {
 	return nil
 }
 
+func validateSocket(path string) error {
+	if !filepath.IsAbs(path) || strings.ContainsRune(path, 0) {
+		return errors.New("--socket requires an absolute filesystem path, not an abstract address")
+	}
+	return nil
+}
+
 func run() error {
 	logger.InitFromConfig(&logger.Config{Level: "info"}, "isaaccapture.transport.livekit.rtp.sdk")
 	lksdk.SetLogger(logger.GetLogger())
@@ -515,6 +607,9 @@ func run() error {
 		return errors.New("--url, --token-file and --socket are required")
 	}
 	if err := validateURL(*url); err != nil {
+		return err
+	}
+	if err := validateSocket(*socket); err != nil {
 		return err
 	}
 	token, e := os.ReadFile(*tokenFile)
@@ -544,6 +639,11 @@ func run() error {
 	cb.OnTrackPublished = subscribe
 	cb.OnTrackSubscribed = func(t *webrtc.TrackRemote, p *lksdk.RemoteTrackPublication, r *lksdk.RemoteParticipant) {
 		b.subscribeTrack(t, p, r)
+	}
+	cb.OnTrackUnsubscribed = func(t *webrtc.TrackRemote, p *lksdk.RemoteTrackPublication, r *lksdk.RemoteParticipant) {
+		if r.Identity() == b.publisher {
+			b.retireTrack(p.Name(), t)
+		}
 	}
 	cb.OnDisconnected = func() { stop() }
 	room, e := lksdk.ConnectToRoomWithToken(*url, strings.TrimSpace(string(token)), cb, lksdk.WithAutoSubscribe(false), lksdk.WithCapabilities(livekit.ClientInfo_CAP_PACKET_TRAILER))

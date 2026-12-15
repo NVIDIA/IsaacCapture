@@ -98,29 +98,5 @@ The local camera id may differ. Explicit streams are required because the transp
 contract does not provide stream discovery.
 ## LiveKit backend
 
-Build with `-DBUILD_MEDIA_TRANSPORT_LIVEKIT=ON` and `-DLiveKit_DIR=...` pointing to
-an unmodified LiveKit C++ SDK 1.13.1 installation for the machine's architecture.
-On the receiver host also enable `-DBUILD_MEDIA_LIVEKIT_RTP=ON` and build
-`media_bridge_livekit_rtp` with the Go version declared in the helper’s `go.mod`. This backend currently sends
-H.264. TCP remains available in the same build.
-
-Provision the SFU, TLS certificates and participant tokens with LiveKit's own
-server and CLI tools. In the sender YAML, set `backend: livekit`, `url` to the
-`wss://` server address and `token_file` to the publisher's token. Configure the
-certificate trust on each machine; private credentials do not belong in source
-control.
-
-On the host, start the RTP helper using a separate subscriber identity:
-
-```bash
-build/src/core/media_transport/cpp/livekit/rtp/media_bridge_livekit_rtp \
-  --url "$LIVEKIT_URL" --token-file "$HOST_TOKEN_FILE" \
-  --socket "$XDG_RUNTIME_DIR/media-bridge-rtp.sock" \
-  --publisher client-camera --tracks head/left,head/right
-```
-
-In the receiver YAML, use `backend: livekit` and
-`url: unix:/absolute/path/to/media-bridge-rtp.sock`, matching that socket. Keep the
-same `cameras` configuration and receiver command as TCP. The Go helper handles
-RTP reassembly and keyframe requests; the C++ receiver performs NVDEC decoding and
-CameraHost publication. Neither the server nor the SDK requires patching.
+See the [LiveKit backend instructions](../../core/media_transport/cpp/livekit/README.md)
+for SDK requirements, the optional Go RTP helper and connection configuration.

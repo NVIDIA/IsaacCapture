@@ -8,6 +8,7 @@
 #include <array>
 #include <cstring>
 #include <exception>
+#include <poll.h>
 #include <stdexcept>
 #include <thread>
 #include <unistd.h>
@@ -52,6 +53,8 @@ void test(bool malformed)
         {
             try
             {
+                pollfd ready{ listener, POLLIN, 0 };
+                require(poll(&ready, 1, 3000) == 1);
                 const int client = accept(listener, nullptr, nullptr);
                 require(client >= 0);
                 Cleanup connection{ client, "" };
@@ -65,7 +68,7 @@ void test(bool malformed)
                     request += value;
                 }
                 require(request == "publisher\nhead/left\n");
-                std::vector<std::uint8_t> wire(40 + 28 + 3);
+                std::vector<std::uint8_t> wire(40 + 36 + 3);
                 const auto put = [&](std::size_t offset, std::uint64_t value, unsigned bytes)
                 {
                     for (unsigned i = 0; i < bytes; ++i)
@@ -77,22 +80,24 @@ void test(bool malformed)
                 put(4, 3, 4);
                 put(8, 5, 4);
                 put(16, 123, 8);
-                put(32, malformed ? 29 : 28, 4);
-                std::memcpy(wire.data() + 40, "MVC1", 4);
+                put(32, malformed ? 37 : 36, 4);
+                std::memcpy(wire.data() + 40, "MVC2", 4);
                 put(44, 640, 4);
                 put(48, 480, 4);
                 put(52, 30, 4);
                 put(56, 15000000, 4);
                 put(60, 0x100000002ULL, 8);
-                wire[68] = 1;
-                wire[69] = 2;
-                wire[70] = 3;
+                put(68, 7654, 8);
+                wire[76] = 1;
+                wire[77] = 2;
+                wire[78] = 3;
                 require(send(client, wire.data(), wire.size(), MSG_NOSIGNAL) == static_cast<ssize_t>(wire.size()));
                 if (!malformed)
                 {
                     char key;
                     require(recv(client, &key, 1, 0) == 1 && key == 'K');
-                    put(60, 1, 8);
+                    put(60, 0x100000003ULL, 8);
+                    put(68, 7655, 8);
                     require(send(client, wire.data(), wire.size(), MSG_NOSIGNAL) == static_cast<ssize_t>(wire.size()));
                 }
             }
@@ -101,17 +106,25 @@ void test(bool malformed)
                 server_error = std::current_exception();
             }
         });
+    auto transport = core::media_transport::make_transport("livekit");
+    std::unique_ptr<core::media_transport::Subscriber> subscriber;
     bool rejected = false;
     try
     {
-        auto transport = core::media_transport::make_transport("livekit");
-        auto subscriber = transport->subscriber({ "unix:" + path, "" }, "publisher", "head/left");
-        require(!malformed);
+        subscriber = transport->subscriber({ "unix:" + path, "" }, "publisher", "head/left");
+    }
+    catch (const std::exception&)
+    {
+        rejected = true;
+    }
+    if (!malformed)
+    {
+        require(!rejected);
         require(subscriber->config().width == 640 && subscriber->config().height == 480 &&
                 subscriber->config().bitrate_bps == 15000000);
         auto frame = subscriber->next(std::chrono::milliseconds(1));
-        require(frame && frame->sequence == 0x100000002ULL && frame->capture_ns == 123000 && frame->keyframe &&
-                frame->data == std::vector<std::uint8_t>({ 1, 2, 3 }));
+        require(frame && frame->generation == 7654 && frame->sequence == 0x100000002ULL &&
+                frame->capture_ns == 123000 && frame->keyframe && frame->data == std::vector<std::uint8_t>({ 1, 2, 3 }));
         subscriber->request_keyframe();
         bool restarted = false;
         try
@@ -123,10 +136,6 @@ void test(bool malformed)
             restarted = true;
         }
         require(restarted);
-    }
-    catch (const std::exception&)
-    {
-        rejected = true;
     }
     server.join();
     if (server_error)

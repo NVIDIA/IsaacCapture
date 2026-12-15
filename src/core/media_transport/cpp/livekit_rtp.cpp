@@ -182,13 +182,13 @@ private:
         const auto flags = read_le(header.data() + 8, 4);
         const auto user_size = read_le(header.data() + 32, 4);
         if (std::memcmp(header.data(), "MBR1", 4) || read_le(header.data() + 36, 4) || !size ||
-            size > 16 * 1024 * 1024 || flags & ~15ULL || user_size != 28)
+            size > 16 * 1024 * 1024 || flags & ~15ULL || user_size != 36)
         {
             throw std::runtime_error("Invalid RTP access unit or missing video descriptor");
         }
-        std::array<std::uint8_t, 28> descriptor{};
+        std::array<std::uint8_t, 36> descriptor{};
         socket_.read(descriptor.data(), descriptor.size(), deadline);
-        if (std::memcmp(descriptor.data(), "MVC1", 4))
+        if (std::memcmp(descriptor.data(), "MVC2", 4))
         {
             throw std::runtime_error("Unknown RTP video descriptor");
         }
@@ -207,12 +207,14 @@ private:
         EncodedFrame frame;
         frame.keyframe = flags & 1;
         frame.sequence = read_le(descriptor.data() + 20, 8);
+        frame.generation = read_le(descriptor.data() + 28, 8);
         // A replacement publisher can restart its ordinal while the helper socket survives.
-        if (last_sequence_ && frame.sequence <= *last_sequence_)
+        if (last_sequence_ && (frame.sequence <= *last_sequence_ || frame.generation != generation_))
         {
             throw std::runtime_error("LiveKit publication restarted; reconnect the camera group");
         }
         last_sequence_ = frame.sequence;
+        generation_ = frame.generation;
         const auto capture_us = read_le(header.data() + 16, 8);
         if (capture_us > std::numeric_limits<std::uint64_t>::max() / 1000)
         {
@@ -228,6 +230,7 @@ private:
     VideoConfig config_;
     std::optional<EncodedFrame> pending_;
     std::optional<std::uint64_t> last_sequence_;
+    std::uint64_t generation_ = 0;
 };
 }
 

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 find_program(GO_EXECUTABLE go REQUIRED)
 add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/media_bridge_livekit_rtp
-    COMMAND ${GO_EXECUTABLE} build -trimpath -o ${CMAKE_CURRENT_BINARY_DIR}/media_bridge_livekit_rtp .
+    COMMAND ${CMAKE_COMMAND} -E env GOTOOLCHAIN=local ${GO_EXECUTABLE} build -mod=readonly -trimpath -o ${CMAKE_CURRENT_BINARY_DIR}/media_bridge_livekit_rtp .
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     DEPENDS main.go go.mod go.sum
     VERBATIM)
