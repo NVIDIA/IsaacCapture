@@ -65,6 +65,7 @@ __all__ = [
     "is_plain_name",
     "plan_batch",
     "place_under",
+    "sends_now",
     "stays_on_station",
     "take_files",
     "task_segment",
@@ -494,6 +495,17 @@ def session_paths(root: Path) -> list[Path]:
     return [entry for entry in entries if is_session(entry)]
 
 
+def sends_now(ended: bool | None, session_id: str, open_session_id: str | None) -> bool:
+    """Whether takes of a batch may be sent now: the one rule every send and the status go by.
+
+    A batch that has ended, or the one this backend's own recorder has open (``open_session_id``): only takes
+    whose record says finalized or quarantined are in its plan, and the recorder does not touch those again,
+    so they go in the gaps between takes. A batch another recorder has open, or whose end is not known yet,
+    sends nothing: nobody here knows when that recorder writes a take.
+    """
+    return ended is True or (ended is False and session_id == open_session_id)
+
+
 #: How soon a batch whose end is not known yet is looked at again, at the least.
 _SOONEST_LOOK_SECONDS = 0.05
 
@@ -503,7 +515,8 @@ class EndedBatches:
 
     The same two signs the list of takes left behind goes by: the session's lock, which reaches a recorder on
     this computer, and its beat, which reaches wherever the directory can be seen. A batch counts as ended
-    only once two looks a watch time apart found its beat unchanged, so it is never uploaded while open.
+    only once two looks a watch time apart found its beat unchanged. The session this backend's own recorder
+    has open is answered by its name alone: its lock is never asked for, so no look can meet a take's start.
     """
 
     def __init__(self, watch_seconds: float = BEAT_WATCH_SECONDS) -> None:

@@ -56,7 +56,13 @@ class UnavailableUpload:
         return status.unavailable(at_station, station_problem)
 
     def observe(
-        self, *, recording: bool, open_session: str | None, mock_capture: Any = None, practice: Any = None
+        self,
+        *,
+        recording: bool,
+        open_session: str | None,
+        mock_capture: Any = None,
+        practice: Any = None,
+        checking: Any = None,
     ) -> None:
         """Nothing listens: there is no worker to tell."""
 

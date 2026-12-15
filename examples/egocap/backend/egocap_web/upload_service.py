@@ -2,13 +2,15 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The uploader: sends every finished batch to the station's remote storage, on a thread of its own.
+"""The uploader: sends every settled take to the station's remote storage, on a thread of its own.
 
 It lives for as long as the backend does, so uploading carries on after the page is closed. One worker thread
-does all the work off the event loop: it reads which batches have ended (upload_plan.py), runs the connection
-test when asked, and sends what waits, oldest batch first. It reads recordings and never writes into one; what
-it sent is noted in its own ledger (upload_ledger.py). A batch an operator holds back (upload_hold.py) is
-listed and never sent until it is released.
+does all the work off the event loop: it reads which batches may be sent (``upload_plan.sends_now``: one that
+has ended, and the one this station's recorder has open, whose settled takes go between takes), runs the
+connection test when asked, and sends what waits, oldest batch first. A batch is called complete at the
+storage only once it has ended. It reads recordings and never writes into one; what it sent is noted in its
+own ledger (upload_ledger.py). A batch an operator holds back (upload_hold.py) is listed and never sent until
+it is released.
 
 Recording always comes first. The event loop tells the worker whether a take is being recorded
 (:meth:`UploadService.observe`), and the worker asks before every file and every part: while a take is being
@@ -73,6 +75,7 @@ from .upload_plan import (
     place_under,
     plan_batch,
     recorder_group_names,
+    sends_now,
     session_paths,
     take_files,
     why_held,
@@ -420,6 +423,8 @@ class UploadService:
         #: Raised by every command that makes what the worker is doing out of date.
         self._epoch = 0
         self._recording = False
+        #: How many takes of the open session the recorder said still wait for their verdict.
+        self._checking = 0
         self._mock_capture: bool | None = None
         #: Whether the recorder says the batch being recorded is a practice batch.
         self._practice = False
@@ -487,23 +492,29 @@ class UploadService:
         open_session: str | None,
         mock_capture: Any = _AS_IT_WAS,
         practice: Any = _AS_IT_WAS,
+        checking: Any = _AS_IT_WAS,
     ) -> None:
         """Note whether a take is being recorded and which session the recorder has open.
 
         Called from the event loop a few times a second with the same fact the calibration tools go by. The
         worker reads it before every file and every part. ``mock_capture`` is whether the capture side says it
-        serves its mock (None while that is not known), which the page is told, and ``practice`` whether the
-        batch being recorded is a practice batch; left out, each stays as it was.
+        serves its mock (None while that is not known), which the page is told, ``practice`` whether the
+        batch being recorded is a practice batch, and ``checking`` how many takes of the open session still
+        wait for their verdict; left out, each stays as it was.
         """
         with self._guard:
             changed = open_session != self._open_session or (self._recording and not recording)
+            if checking is not _AS_IT_WAS:
+                # Fewer than before: a take's verdict is in, and it may be one to send now.
+                changed = changed or checking < self._checking
+                self._checking = checking
             self._recording, self._open_session = recording, open_session
             if mock_capture is not _AS_IT_WAS:
                 self._mock_capture = mock_capture
             if practice is not _AS_IT_WAS:
                 self._practice = bool(practice)
         if changed:
-            # A batch that ended, or a take that ended: there may be something to do now.
+            # A batch that ended, a take that ended, or one whose verdict is in: there may be something to do.
             self._wake.set()
 
     # --- commands --------------------------------------------------------------------------------------------
@@ -1259,7 +1270,11 @@ class UploadService:
             never = dict(plan.never)
             if len(planned) < len(plan.takes):
                 never[ODD] = never.get(ODD, 0) + len(plan.takes) - len(planned)
-            every = self._trees(plan, planned, with_copies, labels) if ended else []
+            # This recorder's own open batch sends its settled takes; another's, and one not yet seen to
+            # have ended, send nothing. Only one a recorder elsewhere may be writing is not looked into.
+            open_here = ended is False and session.name == open_session
+            sends = sends_now(ended, session.name, open_session)
+            every = self._trees(plan, planned, with_copies, labels) if ended is not False or open_here else []
             # What was set aside at its send is counted apart, like a held take, and is no part of what the
             # row says is going; it is tried again when its wait is over, or after a press.
             aside = [tree for tree in every if (tree.section, tree.location) in self._aside]
@@ -1275,12 +1290,15 @@ class UploadService:
             row = self._row(plan, planned, never, day, numbers.get(day) if day else None, ended, trees, unsent)
             # Asked of the disk at every look, so a restart finds what the page was shown. Nothing of a batch
             # held back waits: this list is what every send starts from.
-            row.held = self._holds.is_held(plan.session_id)
-            waiting = [] if row.held else unsent + [tree for tree in aside if self._aside_due(tree)]
+            row.held, row.open_here = self._holds.is_held(plan.session_id), open_here
+            waiting = [] if row.held or not sends else unsent + [tree for tree in aside if self._aside_due(tree)]
             # Takes that are at this destination are not left without the files beside them, held or not:
-            # a run can end between the last take and those files.
-            owed = bool(trees) and bool(here) and any(self._group_files_never_sent(plan, trees, here))
+            # a run can end between the last take and those files. Only of a batch that may be sent: one
+            # listed as work and then passed by would be handed over again at once.
+            owed = sends and bool(trees) and bool(here) and any(self._group_files_never_sent(plan, trees, here))
             row.files_owed = owed
+            # Said of the open batch, which has no record to wait for them: the copies the aligner owes.
+            row.copies_awaited = sum(self._awaits_copy(take) for take in planned) if open_here and switch else 0
             # Only where aligned copies are uploaded at all: elsewhere no take is sent with one.
             row.unaligned = sum(_left_unaligned(take) for take in planned) if with_copies else 0
             # While the station has alignment switched off: the kept takes with no copy and no fault recorded.
@@ -1291,12 +1309,14 @@ class UploadService:
             old = day is not None and day < today - datetime.timedelta(days=1)
             # With what was set aside, which keeps the batch from being called complete.
             batch = _Batch(plan, ended, trees + aside, waiting, row, owed)
-            # Asked only once nothing of it waits: until then it is not complete. A record that is due is
-            # something to send like a take, so the batch waits, and stays on the list however old it is.
+            # Asked only of one that has ended, once nothing of it waits: until then it is not complete. A
+            # record that is due is something to send like a take, so the batch waits, and stays on the list
+            # however old it is.
             # Never of a batch held back: nothing of it is sent, its record included. ``_due_record`` would
             # say the same of one; here it is only spared the reading.
             row.record_due = (
                 settings is not None
+                and ended is True
                 and not waiting
                 and not row.held
                 and self._due_record(batch, settings) is not None
@@ -1683,8 +1703,12 @@ class UploadService:
             self._land_left_behind(epoch)
             self._abandon_left_over(storage, epoch)
             for current in work:
-                # Asked again now, not taken from the look: a batch the recorder reopened since is not sent.
-                if self._ended.ended(current.plan.session_path, open_session)[0] is not True:
+                # Asked again now, not taken from the look: a batch let go of since, and not yet seen to
+                # have ended, is not sent. The recorder's own open one is told by its name, with no look
+                # at its lock.
+                path = current.plan.session_path
+                ended = path.name != open_session and self._ended.ended(path, open_session)[0]
+                if not sends_now(ended, path.name, open_session):
                     continue
                 try:
                     self._send_batch(current, storage, settings, bool(test["may_list"]), epoch)

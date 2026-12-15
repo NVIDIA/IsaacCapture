@@ -118,6 +118,11 @@ class BatchRow:
     held: bool = False
     #: Whether takes of it are at this destination while a file beside them was never sent there.
     files_owed: bool = False
+    #: Whether it is the batch this station's own recorder has open: its settled takes are sent between
+    #: takes. An open batch without this is another recorder's, and waits for its end.
+    open_here: bool = False
+    #: Of the open batch here: kept takes whose time-aligned copy the aligner still owes.
+    copies_awaited: int = 0
 
     @property
     def unsent(self) -> bool:
@@ -125,16 +130,22 @@ class BatchRow:
         return self.takes_uploaded < self.takes or self.copies_uploaded < self.copies
 
     @property
+    def sends(self) -> bool:
+        """Whether takes of it may be sent now: it has ended, or this station's recorder has it open (the
+        worker's ``upload_plan.sends_now``, by the row)."""
+        return self.ended is True or (self.ended is False and self.open_here)
+
+    @property
     def waits(self) -> bool:
-        """Whether it has ended and something of it is still to send: a take, a copy, the files beside
+        """Whether it may be sent now and something of it is still to send: a take, a copy, the files beside
         takes already sent, or its own record. No take of a batch held back is, nor its record; see
         :attr:`owes_files` for its files."""
-        return self.ended is True and not self.held and (self.unsent or self.files_owed or self.record_due)
+        return self.sends and not self.held and (self.unsent or self.files_owed or self.record_due)
 
     @property
     def owes_files(self) -> bool:
         """Whether it is held back and the files beside its uploaded takes are still to send."""
-        return self.ended is True and self.held and self.files_owed
+        return self.sends and self.held and self.files_owed
 
     @property
     def only_files(self) -> bool:
@@ -265,6 +276,45 @@ def _progress(row: BatchRow) -> str:
     return f"{takes}, {text.size(row.bytes_uploaded)} of {text.size(row.bytes)}"
 
 
+def _open_here_why(snap: Snapshot, state: str, has_key: bool) -> str:
+    """What is said of the batch this station's recorder has open, when nothing else is: whether its takes
+    go by themselves, at a press, or wait for a key."""
+    if not has_key:
+        return text.OPEN_WAITS_FOR_KEY
+    if not (snap.state["auto"] and state in _READY):
+        return text.OPEN_TAKES_CAN_GO
+    return text.OPEN_TAKE_RECORDING if snap.recording else text.OPEN_TAKES_GO
+
+
+def _open_here_held(row: BatchRow) -> str:
+    """What is added to this station's open batch about what does not go now, each with a space before it:
+    takes held or set aside, which must not look lost, and copies the aligner still owes."""
+    said = ""
+    if row.never.get("odd"):
+        said += f" {text.odd_takes(row.never['odd'])}"
+    if row.never.get("aside"):
+        said += f" {text.set_aside_takes(row.never['aside'])}"
+    if row.copies_awaited:
+        said += f" {text.copies_awaited(row.copies_awaited)}"
+    return said
+
+
+def _going_word(row: BatchRow, snap: Snapshot, state: str, next_up: str | None) -> tuple[str, str]:
+    """The word, and its state, of a batch with something to send: being sent, stopped, next, or waiting."""
+    if snap.running == row.session_id:
+        return {
+            TRYING_AGAIN: ("Trying again", "trying_again"),
+            PAUSED_RECORDING: ("Paused", "paused"),
+        }.get(state, ("Uploading", "uploading"))
+    if snap.stopped is not None and snap.stopped.get("batch") == row.session_id:
+        return (f"Trying again {_again(snap)}", "trying_again") if _comes_back(snap) else ("Stopped", "stopped")
+    if snap.state["key"] is None:
+        return "Waiting for a key", "waiting_for_key"
+    if snap.running is not None and next_up == row.session_id:
+        return "Next", "next"
+    return ("Paused", "paused") if state == PAUSED else ("Waiting", "waiting")
+
+
 def _row(row: BatchRow, snap: Snapshot, state: str, next_up: str | None) -> dict[str, Any]:
     """One batch as the page lists it: its name, a sentence, a word for its state and its numbers."""
     today = snap.now.date()
@@ -281,9 +331,10 @@ def _row(row: BatchRow, snap: Snapshot, state: str, next_up: str | None) -> dict
             sentence += f" {text.HELD_BACK_ROW}"
             word, word_state = "Held back", "held_back"
     elif row.ended is False:
-        # Open: it is never sent as it is. One that holds no real take while the capture side serves its mock
-        # is a batch of mock capture, and one started as practice a practice batch: each is said so, rather
-        # than as one that will be sent.
+        # Open. Another recorder's is sent once it has ended; this station's own sends its settled takes
+        # between takes. One that holds no real take while the capture side serves its mock is a batch of
+        # mock capture, and one started as practice a practice batch: each is said so, rather than as one
+        # that will be sent.
         mock_batch = _mock_batch(row, snap)
         if _only(row, "practice"):
             # Started as a practice batch, by its takes' own records: never promised an upload.
@@ -292,7 +343,9 @@ def _row(row: BatchRow, snap: Snapshot, state: str, next_up: str | None) -> dict
             why = text.MOCK_BATCH_OPEN
         elif row.held:
             # Said before anything else about it: no upload is promised for it while it is held back.
-            why = text.HELD_BACK_OPEN
+            why = text.HELD_BACK_OPEN_HERE if row.open_here else text.HELD_BACK_OPEN
+        elif row.open_here:
+            why = _open_here_why(snap, state, has_key)
         elif snap.recording:
             why = "A take is being recorded."
         elif not has_key:
@@ -303,8 +356,17 @@ def _row(row: BatchRow, snap: Snapshot, state: str, next_up: str | None) -> dict
             why = "It can be uploaded once it has ended."
         if _mixed(row, snap):
             why += f" {text.MOCK_TAKES_NEVER}"
+        if row.open_here and row.takes:
+            # How far it is, by the takes that are saved and checked: what the reason after it is about.
+            why = f"{text.open_progress(row.takes_uploaded, row.takes)} {why}"
+        if row.open_here:
+            why += _open_here_held(row)
         sentence = f"Open since {text.clock(row.started_at)}. {why}" if row.started_at else f"Open. {why}"
         word, word_state = ("Will wait", "will_wait") if not has_key else ("Not yet", "not_yet")
+        if row.open_here and has_key and row.takes:
+            # Never "Uploaded": it is not complete while it is open, whatever of it is at the storage.
+            going = row.waits or row.session_id in (snap.running, (snap.stopped or {}).get("batch"))
+            word, word_state = _going_word(row, snap, state, next_up) if going else ("Open", "not_yet")
         if mock_batch:
             word, word_state = "Mock capture", "mock"
         if _only(row, "practice"):
@@ -344,23 +406,8 @@ def _row(row: BatchRow, snap: Snapshot, state: str, next_up: str | None) -> dict
             same_day = text.when(row.uploaded_at, today).startswith("today")
             word = f"Uploaded at {at}" if at and same_day else "Uploaded"
             word_state = "uploaded"
-        elif snap.running == row.session_id:
-            word, word_state = {
-                TRYING_AGAIN: ("Trying again", "trying_again"),
-                PAUSED_RECORDING: ("Paused", "paused"),
-            }.get(state, ("Uploading", "uploading"))
-        elif snap.stopped is not None and snap.stopped.get("batch") == row.session_id:
-            word, word_state = "Stopped", "stopped"
-            if _comes_back(snap):
-                word, word_state = f"Trying again {_again(snap)}", "trying_again"
-        elif not has_key:
-            word, word_state = "Waiting for a key", "waiting_for_key"
-        elif snap.running is not None and next_up == row.session_id:
-            word, word_state = "Next", "next"
-        elif state == PAUSED:
-            word, word_state = "Paused", "paused"
         else:
-            word, word_state = "Waiting", "waiting"
+            word, word_state = _going_word(row, snap, state, next_up)
     return {
         "id": row.session_id,
         "name": name,
@@ -634,7 +681,9 @@ def _lines(snap: Snapshot, state: str) -> dict[str, Any]:
     today = snap.now.date()
     rows = {row.session_id: row for row in snap.rows}
     waiting = _waiting_totals(snap.rows)
-    open_row = next((row for row in snap.rows if row.ended is False), None)
+    # This station's own open batch before one another recorder has open: the line is about what goes here.
+    still_open = sorted((row for row in snap.rows if row.ended is False), key=lambda row: not row.open_here)
+    open_row = still_open[0] if still_open else None
     open_name = text.batch_name(open_row.day, open_row.number, today, possessive=True) if open_row else ""
     gone = snap.state["key_gone"] or {}
     steps: list[str] = []
@@ -662,9 +711,10 @@ def _lines(snap: Snapshot, state: str) -> dict[str, Any]:
             if snap.state.get("key_left")
             else f"It was removed from this computer {text.when(gone.get('at'), today)}. "
         )
-        detail += (
-            f"{open_name[0].upper()}{open_name[1:]} will wait on this station when it ends. " if open_name else ""
-        )
+        if open_row is not None and open_row.open_here:
+            detail += f"{open_name[0].upper()}{open_name[1:]}'s takes wait on this station. "
+        elif open_name:
+            detail += f"{open_name[0].upper()}{open_name[1:]} will wait on this station when it ends. "
         detail += "Enter a key to carry on."
         actions = ["enter_key"]
     elif state == KEY_RUN_OUT:
@@ -840,11 +890,14 @@ def _lines(snap: Snapshot, state: str) -> dict[str, Any]:
             elif _mock_batch(open_row, snap):
                 ends = text.MOCK_BATCH_OPEN
             else:
-                ends = (
-                    "It is uploaded when it ends."
-                    if snap.state["auto"]
-                    else "It can be uploaded once it has ended."
-                )
+                if open_row.open_here:
+                    ends = text.OPEN_TAKES_GO if snap.state["auto"] else text.OPEN_TAKES_CAN_GO
+                else:
+                    ends = (
+                        "It is uploaded when it ends."
+                        if snap.state["auto"]
+                        else "It can be uploaded once it has ended."
+                    )
                 ends += f" {text.MOCK_TAKES_NEVER}" if _mixed(open_row, snap) else ""
             detail = f"{open_name[0].upper()}{open_name[1:]} is still open. {ends}"
         actions = []
@@ -912,9 +965,8 @@ def _switch_sentence(snap: Snapshot, state: str) -> str:
         return "On, and waiting for an access key. It carries on by itself once a key is entered."
     if on:
         return (
-            "On, each batch is uploaded when it ends, and End of day ends the open batch and uploads it too. "
-            "Uploading waits while a take is being recorded. The switch belongs to this station computer, not to "
-            "one operator."
+            f"{text.AUTO_ON} Uploading waits while a take is being recorded. The switch belongs to this station "
+            "computer, not to one operator."
         )
     if state in _READY:
         return "Off, and it stays off until someone switches it on."
@@ -1050,7 +1102,7 @@ def describe(snap: Snapshot, at_station: bool, station_problem: str | None = Non
         )
     ready = state in _READY
     on = bool(snap.state["auto"])
-    # Counted over every batch, an open one too: its takes are sent once it has ended.
+    # Counted over every batch, an open one too.
     unmarked = sum(row.unmarked for row in snap.rows)
     aligned_set = snap.settings is not None and bool(snap.settings.folder(ALIGNED))
     # Counted over every batch listed, a sent one too: its row reads "Uploaded" and its copies never existed.
@@ -1086,7 +1138,7 @@ def describe(snap: Snapshot, at_station: bool, station_problem: str | None = Non
         "setup": _setup(snap, at_station),
         "test": _test_part(snap),
         "batches": [_row(row, snap, state, next_up) for row in snap.rows],
-        "batches_note": "A batch can be uploaded once it has ended.",
+        "batches_note": text.BATCHES_NOTE,
         "waiting": _waiting_totals(snap.rows),
         "takes_held": held,
         # The batches an operator holds back, which stay said for as long as they are held.

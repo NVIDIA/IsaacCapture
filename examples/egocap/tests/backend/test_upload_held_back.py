@@ -495,13 +495,16 @@ def test_an_open_batch_held_back_is_not_uploaded_when_it_ends(station: Station):
     told = station.service.describe(True)
     row = _batch(station, session)
     assert row["open"] is True and (row["word"], row["state"]) == ("Held back", "held_back")
-    assert row["sentence"].endswith(text.HELD_BACK_OPEN)
+    assert row["sentence"].endswith(text.HELD_BACK_OPEN_HERE)
     # End of day would end it to no purpose: it says that it leaves it open, and what that means.
     assert told["end_of_day"] == text.END_OF_DAY_LEAVES_HELD and told["state"] == "held_back"
+    # The take saved before the hold went while the batch was open; one saved under the hold never does.
+    add_take(session, 1, "kept")
     station.service.observe(recording=False, open_session=None)
     station.service.round()
     station.service.round()
-    assert station.sent() == [] and _batch(station, session)["open"] is False and station.state() == "held_back"
+    assert not any("episode_1" in name or name.endswith(".batch.json") for name in station.sent())
+    assert _batch(station, session)["open"] is False and station.state() == "held_back"
 
 
 # --- what cannot be written is refused, and a restart agrees with the page ---------------------------------------
