@@ -444,16 +444,18 @@ TEST_CASE("UMI serial reader releases its port on shutdown and detects unplug", 
 {
     TestGripper gripper;
     gripper.plug_in();
+    const auto device = gripper.descriptor();
     {
-        Reader reader(gripper.descriptor());
-        CHECK_THROWS_AS(Reader{ gripper.descriptor() }, std::system_error);
+        Reader reader(device);
+        CHECK_THROWS_WITH(Reader{ device }, ContainsSubstring(device.path + ": lock UMI data port"));
         gripper.send(kV12);
         REQUIRE(reader.read_frames().at(0).angle_deg == 45);
         CHECK(reader.read_frames().empty());
     }
-    Reader reopened(gripper.descriptor());
+    Reader reopened(device);
     gripper.unplug();
     CHECK_THROWS_AS(reopened.read_frames(), std::system_error);
+    CHECK_THROWS_WITH(Reader{ device }, ContainsSubstring(device.path + ": open UMI data port"));
 }
 
 TEST_CASE("UMI serial reader checks board identity before returning frames", "[umi][unit]")
@@ -473,7 +475,8 @@ TEST_CASE("UMI serial reader checks board identity before returning frames", "[u
     // A CRC-valid packet from another board after a matching packet in the same write.
     constexpr auto foreign = "a55a12100002030405060708e110000018000100040000003442f0000c000100000000000000000000003a0f";
     gripper.send(std::string(kV12) + foreign);
-    CHECK_THROWS_WITH(reader.read_frames(), "UMI packet identity does not match USB serial");
+    CHECK_THROWS_WITH(reader.read_frames(),
+                      other.path + ": UMI packet board " + other.serial + " does not match USB serial " + kSerial);
 }
 
 TEST_CASE("UMI retries missing and busy devices, then reads without restarting", "[umi][unit]")
@@ -498,7 +501,7 @@ TEST_CASE("UMI retries missing and busy devices, then reads without restarting",
         CHECK(connection.poll().empty());
         CHECK(status.state == core::PluginDeviceState_FAILED);
         CHECK(status.reason == core::PluginDeviceReason_DEVICE_ERROR);
-        CHECK_FALSE(status.error.empty());
+        CHECK_THAT(status.error, ContainsSubstring((device.paths.dev_dir / "ttyACM0").string()));
         CHECK(connection.retry_delay() == 250ms);
     }
     device.now_ns = 500'000'000;
@@ -568,6 +571,7 @@ TEST_CASE("UMI invalidates a cached reading once on timeout or unplug and recove
     {
         CHECK(connection.status().state == core::PluginDeviceState_DISCONNECTED);
         CHECK(connection.status().reason == core::PluginDeviceReason_NO_HARDWARE_SIGNAL);
+        CHECK_THAT(connection.status().error, ContainsSubstring((device.paths.dev_dir / "ttyACM0").string()));
         device.plug_in();
     }
     else

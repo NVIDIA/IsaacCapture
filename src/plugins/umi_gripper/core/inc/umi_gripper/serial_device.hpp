@@ -41,6 +41,9 @@ public:
     }
 
 private:
+    void check(int rc, const char* action) const;
+
+    std::string path_;
     std::string serial_;
     int fd_;
     termios saved_{};

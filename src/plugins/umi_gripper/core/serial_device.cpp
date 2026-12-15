@@ -43,12 +43,6 @@ std::string data_serial(dev_t number, const fs::path& sys_dev_char_dir)
         return {};
     return attribute(board / "serial");
 }
-
-void check(int rc, const char* action)
-{
-    if (rc < 0)
-        throw std::system_error(errno, std::generic_category(), action);
-}
 } // namespace
 
 std::optional<Device> discover(const std::string& port, const std::string& serial, const DiscoveryPaths& paths)
@@ -87,8 +81,17 @@ std::optional<Device> discover(const std::string& port, const std::string& seria
     return selected;
 }
 
+void Reader::check(int rc, const char* action) const
+{
+    if (rc < 0)
+    {
+        const int error = errno;
+        throw std::system_error(error, std::generic_category(), path_ + ": " + action);
+    }
+}
+
 Reader::Reader(const Device& device)
-    : serial_(device.serial), fd_(::open(device.path.c_str(), O_RDONLY | O_NOCTTY | O_NONBLOCK | O_CLOEXEC))
+    : path_(device.path), serial_(device.serial), fd_(::open(path_.c_str(), O_RDONLY | O_NOCTTY | O_NONBLOCK | O_CLOEXEC))
 {
     check(fd_, "open UMI data port");
     try
@@ -99,7 +102,7 @@ Reader::Reader(const Device& device)
         };
         check(::fstat(fd_, &info), "identify UMI data port");
         if (serial_.empty() || data_serial(info.st_rdev, device.sys_dev_char_dir) != serial_)
-            throw std::system_error(ENODEV, std::generic_category(), "UMI device changed while opening");
+            throw std::system_error(ENODEV, std::generic_category(), path_ + ": UMI device changed while opening");
         check(::tcgetattr(fd_, &saved_), "read serial settings");
         auto raw = saved_;
         ::cfmakeraw(&raw);
@@ -134,13 +137,14 @@ std::vector<Frame> Reader::read_frames()
         return {};
     check(static_cast<int>(count), "read UMI data port");
     if (!count)
-        throw std::system_error(ENODEV, std::generic_category(), "UMI disconnected");
+        throw std::system_error(ENODEV, std::generic_category(), path_ + ": UMI disconnected");
     auto frames = decoder_.feed({ buf.data(), static_cast<size_t>(count) });
     for (const auto& frame : frames)
     {
         // Protocol v0x10 has no board ID.
         if (!frame.board.empty() && frame.board != serial_)
-            throw std::runtime_error("UMI packet identity does not match USB serial");
+            throw std::runtime_error(path_ + ": UMI packet board " + frame.board + " does not match USB serial " +
+                                     serial_);
     }
     return frames;
 }
