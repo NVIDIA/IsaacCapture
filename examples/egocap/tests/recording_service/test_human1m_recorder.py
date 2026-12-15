@@ -1484,3 +1484,15 @@ def test_a_ledger_of_another_kind_or_version_fails_integrity(tmp_path, real_take
         recorder.container, (pico_spec(), glove_spec()), video_specs(), (PICO, MANUS), consumed
     )
     assert check.outcome is Outcome.FAILED and any("delivery record" in i for i in check.issues)
+
+
+def test_the_camera_inverse_is_computed_once_per_row_for_both_hands(tmp_path, monkeypatch):
+    calls = []
+    real = np.linalg.inv
+    monkeypatch.setattr(np.linalg, "inv", lambda a: calls.append(1) or real(a))
+    recorder, holder = scripted(tmp_path)
+    recorder.start()
+    feed(recorder)
+    recorder.seal()
+    assert len(holder.shard.episode.frames) == ROWS
+    assert len(calls) == ROWS

@@ -300,6 +300,7 @@ class Human1MDataRecorder:
             self._write(
                 frame, row, "observation.state.camera_rotation", Rotation.from_matrix(camera[:3, :3]).as_quat()
             )
+            camera_inverse = None  # computed once, and only if a hand has geometry
             for side in SIDES:
                 confidence = 1.0 if label is None else label.confidence[side]
                 try:
@@ -317,7 +318,9 @@ class Human1MDataRecorder:
                     # The format's sentinel: no geometry, whatever the glove reported or lost.
                     positions, rotations, confidence = _NO_POSITIONS, _NO_ROTATIONS, 0.0
                 else:
-                    chain = np.linalg.inv(camera) @ pose_at(pico, f"{side}_pose") @ self._glove[side]
+                    if camera_inverse is None:
+                        camera_inverse = np.linalg.inv(camera)
+                    chain = camera_inverse @ pose_at(pico, f"{side}_pose") @ self._glove[side]
                     positions, rotations = in_camera(chain, joints, self._basis)
                 self._write(frame, row, f"observation.state.hand_{side}_cam", positions)
                 self._write(frame, row, f"observation.state.hand_{side}_cam_rotation", rotations)
