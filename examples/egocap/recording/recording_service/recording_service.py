@@ -65,6 +65,7 @@ from egocap.recording.episode_layout import (
     MANIFEST_DIR,
     MISPLACED_RECORD,
     SESSION_CONFIG_FILE,
+    SESSION_LOCK_FILE,
     UNRESOLVED_PHASES,
     AlreadyPublished,
     EpisodeManifest,
@@ -1080,11 +1081,17 @@ class RecordingService:
                 "second name; put an ordinary file there, or remove it, and open the session again"
             ) from exc
         self._session = SessionInfo(session_id, root, path)
+        claimed_existing = False
         try:
-            self._claim_format(path, is_new)
-            self._prepare_session_assets(path, is_new)
+            # A session claimed while empty is set up exactly like a new one (assets are copied in, not verified).
+            claimed_existing = self._claim_format(path, is_new)
+            fresh = is_new or claimed_existing
+            self._prepare_session_assets(path, fresh)
         except Exception:
             try:
+                if claimed_existing:
+                    # Undo only the claim, so the session stays as empty and unclaimed as it was found.
+                    (path / MANIFEST_DIR / FORMAT_MARKER).unlink(missing_ok=True)
                 if is_new:
                     # Roll back only the directory this call created. New session ids are unique and random, so
                     # no other opener is using this path; removal starts while the lock is still held (rmtree
@@ -1106,11 +1113,23 @@ class RecordingService:
                 )
         return self._session
 
-    def _claim_format(self, path: Path, is_new: bool) -> None:
+    def _claim_format(self, path: Path, is_new: bool) -> bool:
         """Bind the session to this service's one format, or refuse it before anything is changed.
 
-        A non-native session carries a marker; a session without one is native. A new session is claimed by the
-        first non-native service that opens it, and an existing one is never claimed.
+        A non-native session carries a marker (``manifest/format.json``); a session without one is native. The
+        rules, for a service of a non-native format:
+
+        - A new session is claimed: the marker is written before anything else is recorded in it.
+        - An existing session with a marker is accepted only if the marker names this format, else refused.
+        - An existing session with no marker is native and refused, EXCEPT when it is empty (see
+          :meth:`_is_empty`). The marker is written after the directory is created, so a crash between the two
+          leaves an empty, markerless directory; nothing in it is native data, so claiming it loses nothing and
+          keeps the crash from leaving a session that no Human-1M service could ever use.
+        - A native service never claims anything; an empty markerless session stays native for it.
+        - An unreadable marker always refuses the session.
+
+        Returns True when an existing session was claimed (empty, now marked), so the caller sets it up like a
+        new one. A new session returns False: the caller already knows it is new.
         """
         marker = path / MANIFEST_DIR / FORMAT_MARKER
         kind = self._format.kind
@@ -1121,12 +1140,27 @@ class RecordingService:
                 raise StateError(f"the format marker of session {path.name!r} cannot be read") from exc
         else:
             found = _NATIVE_FORMAT.kind
-        if is_new and found == _NATIVE_FORMAT.kind and kind != found:
+        claimable = found == _NATIVE_FORMAT.kind and kind != found and not marker.exists()
+        if claimable and (is_new or self._is_empty(path)):
             marker.parent.mkdir(exist_ok=True)
             write_json_atomic(marker, {"format": kind})
             fsync_dir(marker.parent)
-        elif found != kind:
+            return not is_new
+        if found != kind:
             raise StateError(f"session {path.name!r} is in the {found!r} format; this service writes {kind!r}")
+        return False
+
+    @staticmethod
+    def _is_empty(path: Path) -> bool:
+        """True when the session holds nothing but the lock file this open just took.
+
+        The lock lives in the record directory (``MANIFEST_DIR``). A session that recorded anything has more:
+        a take directory beside the record directory, or a manifest, calibration record or marker inside it.
+        """
+        if {entry.name for entry in path.iterdir()} - {MANIFEST_DIR}:
+            return False
+        record = path / MANIFEST_DIR
+        return not record.is_dir() or {entry.name for entry in record.iterdir()} <= {SESSION_LOCK_FILE}
 
     def _require_quarantine_location(self, session_id: str | None) -> None:
         """Refuse to record where a take marked bad could not be set aside, in a sentence that names no path."""

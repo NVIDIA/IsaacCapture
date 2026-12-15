@@ -5,7 +5,8 @@
 """A service writes one format, and a session belongs to the format that first created it.
 
 A non-native session carries a marker; a session without one is native. A new session is claimed by the first
-non-native service, an existing one never is, and every refusal happens before the session is touched. A take whose
+non-native service, an existing one never is except an empty markerless one (what a crash between creating the
+directory and writing the marker leaves), and every refusal happens before the session is touched. A take whose
 format lacks its inputs is refused at the start. Both go through the real service and recorders.
 """
 
@@ -139,6 +140,36 @@ async def test_existing_unmarked_session_is_not_claimed_by_a_non_native_service(
         await other.open_session(session.session_id)
     assert tree(tmp_path) == before
     assert not _marker(session.session_path).exists()
+
+
+async def test_empty_unmarked_session_left_by_a_crash_is_claimed_and_set_up_like_a_new_one(tmp_path, own):
+    leftover = tmp_path / "session_20260101-000000_abcdef"
+    leftover.mkdir()  # the directory exists, the marker was never written
+    service = _h1m_service(own, tmp_path)
+    info = await service.open_session(leftover.name)
+    assert info.session_path == leftover
+    assert json.loads(_marker(leftover).read_text()) == {"format": "human1m"}
+    await service.close()
+    again = _h1m_service(own, tmp_path)
+    await again.open_session(leftover.name)  # now a marked session of this format
+
+
+async def test_empty_unmarked_session_stays_native_for_a_native_service(tmp_path, own):
+    leftover = tmp_path / "session_20260101-000000_abcdef"
+    leftover.mkdir()
+    service = own(RecordingService(make_config(tmp_path)))
+    await service.open_session(leftover.name)
+    assert not _marker(leftover).exists()
+
+
+async def test_unmarked_session_with_any_content_is_never_claimed(tmp_path, own):
+    leftover = tmp_path / "session_20260101-000000_abcdef"
+    (leftover / MANIFEST_DIR).mkdir(parents=True)
+    (leftover / MANIFEST_DIR / "anything.json").write_text("{}")
+    other = _h1m_service(own, tmp_path)
+    with pytest.raises(StateError, match="'egocap'.*'human1m'"):
+        await other.open_session(leftover.name)
+    assert not _marker(leftover).exists()
 
 
 @pytest.mark.parametrize(
