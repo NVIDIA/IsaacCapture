@@ -61,6 +61,11 @@ livekit = [
     # The browser preview uses livekit-client and does not need this.
     "livekit==1.1.20",
 ]
+human1m = [
+    # Opt-in Human-1M episode writer (``--episode-writer human1m``): the Parquet tables of the shard writer in
+    # data_quality_toolkit/human1m, which is imported from the repository root and not installed from here.
+    "pyarrow>=17",
+]
 
 [project.scripts]
 capture-server = "capture_server.__main__:main"
