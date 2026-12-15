@@ -5,44 +5,76 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 from typing import Any
+
+from ..human1m import reader
+
+#: The one episode format the benchmark reads; recorded in every manifest and result as provenance.
+HUMAN1M = "human1m"
 
 
 @dataclass(frozen=True)
 class EpisodeRef:
-    """One logical episode: its stable id, where its reader finds it and a fingerprint of its source files.
+    """One Human-1M episode: the reader's frozen reference to it and the shard id it was discovered under.
 
-    The first three fields are the identity a batch run freezes. ``reader`` names the format reader that opens
-    the locator (``path``) and ``shard_id`` is set only for episodes discovered inside a named shard.
-    """
+    The locator carries the shard path, the shard revision and the episode's row bounds; a worker reopens exactly
+    that locator, and a shard that no longer matches it is stale. Several references may share a shard path.
 
-    episode_id: str
-    path: Path
-    revision: str
-    reader: str = "native"
-    shard_id: str | None = None
+    A run manifest record needs ``reader`` (``"human1m"``), ``shard_id`` and ``locator`` (the reader reference as
+    a JSON object). ``episode_id``, ``path`` and ``revision`` are derived from the locator and written for
+    readers of the manifest only."""
+
+    locator: reader.EpisodeRef
+    shard_id: str
+
+    @property
+    def reader(self) -> str:
+        """The format reader's id."""
+        return HUMAN1M
+
+    @property
+    def path(self) -> Path:
+        """The shard directory."""
+        return Path(self.locator.shard)
+
+    @property
+    def episode_id(self) -> str:
+        """The delivery's ``episode_id``; a shard without one falls back to its shard id and episode index."""
+        return self.locator.episode_id or f"{self.shard_id}#{self.locator.episode_index}"
+
+    @cached_property
+    def revision(self) -> str:
+        """A fingerprint of the shard revision (metadata, dictionaries, data and video files) and the row bounds.
+
+        A changed file, table or locator gives a new revision, so no cached result is reused."""
+        return hashlib.sha256(json.dumps(self.locator.to_dict(), sort_keys=True).encode()).hexdigest()[:16]
 
     def to_json(self) -> dict[str, Any]:
         """The record stored in a run manifest."""
-        record: dict[str, Any] = {
+        return {
             "episode_id": self.episode_id,
             "path": str(self.path),
             "revision": self.revision,
-            "reader": self.reader,
+            "reader": HUMAN1M,
+            "shard_id": self.shard_id,
+            "locator": self.locator.to_dict(),
         }
-        if self.shard_id is not None:
-            record["shard_id"] = self.shard_id
-        return record
 
     @classmethod
     def from_json(cls, record: dict[str, Any]) -> EpisodeRef:
-        """Rebuild a reference from a run manifest record."""
-        return cls(
-            record["episode_id"],
-            Path(record["path"]),
-            record["revision"],
-            record.get("reader", "native"),
-            record.get("shard_id"),
-        )
+        """Rebuild a reference from a run manifest record, or raise ``ValueError`` for an unsupported one."""
+        locator, shard_id = record.get("locator"), record.get("shard_id")
+        if record.get("reader") != HUMAN1M or not isinstance(locator, dict) or not isinstance(shard_id, str):
+            raise ValueError(
+                f"episode {record.get('episode_id')!r} is not a Human-1M reference; the benchmark reads Human-1M "
+                "only, so convert native recordings with egocap-to-human1m and plan a new run"
+            )
+        try:
+            return cls(reader.EpisodeRef.from_dict(locator), shard_id)
+        except reader.ReaderError as exc:
+            raise ValueError(f"episode {record.get('episode_id')!r} has an unusable locator: {exc}") from exc

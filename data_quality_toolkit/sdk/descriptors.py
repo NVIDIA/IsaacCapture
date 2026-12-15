@@ -17,7 +17,7 @@ from typing import Any
 import jsonschema
 
 SCHEMA_DIALECT = "https://json-schema.org/draft/2020-12/schema"
-RESULT_SCHEMA_VERSION = 3
+RESULT_SCHEMA_VERSION = 4
 
 STATUSES = ("completed", "unavailable", "error")
 #: A gate's readiness verdict. Criteria carry a score and a level, never a verdict.
