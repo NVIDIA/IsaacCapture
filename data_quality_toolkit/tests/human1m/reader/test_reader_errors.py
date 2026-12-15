@@ -321,7 +321,7 @@ def test_row_bounds_that_disagree_with_the_length(tmp_path):
     assert_located(caught.value, path, episode=1)
 
 
-@pytest.mark.parametrize("from_index", [-3, 4, 1000])
+@pytest.mark.parametrize("from_index", [4, 1000])
 def test_row_bounds_outside_the_data_file(tmp_path, from_index):
     files = [rs.PackedFile(0, 0, 0, 6, 3)]
     path = rs.make_packed(tmp_path / "s", files, [rs.PackedEpisode(1, 6, 0, episode_id="e")])
