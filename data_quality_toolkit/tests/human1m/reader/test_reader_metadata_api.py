@@ -206,7 +206,7 @@ def test_capabilities(rich, stereo):
                 "reference_view": support.MAIN,
                 "annotation_tier": "T1",
                 "unavailable_fields": [rs.LEFT_CONF, rs.LEFT_MASK],
-                "extensions": {schema.UNAVAILABLE_COLUMN: schema.EXTENSION_VERSION},
+                "extensions": {schema.UNAVAILABLE_COLUMN: schema.UNAVAILABLE_FIELDS_VERSION},
             }
         with episode_of(shard, "ep-a") as episode:
             assert episode.capabilities["unavailable_fields"] == []
