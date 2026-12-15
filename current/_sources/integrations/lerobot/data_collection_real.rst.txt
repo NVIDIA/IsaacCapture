@@ -52,8 +52,9 @@ Follow the necessary one-time steps to set up your environment and hardware:
       uv pip install "isaaccapture[cloudxr,retargeters-lite]\ |pip_version_pin|\ " "scipy>=1.14" \\
             --extra-index-url https://pypi.nvidia.com --prerelease=allow
 
-   The upstream ``isaac_teleop_to_so101`` scripts still import ``isaacteleop``,
-   which ``isaaccapture`` provides only before 1.9 -- see :doc:`/development/migration`.
+   The upstream ``isaac_teleop_to_so101`` scripts still import ``isaacteleop``.
+   Installing ``isaaccapture`` includes that compatibility alias automatically
+   -- see :doc:`/development/migration`.
 
 #. Log in to the Hugging Face Hub — recorded datasets are pushed to the Hub by default (pass
    ``--dataset.push_to_hub=false`` to keep them local):
