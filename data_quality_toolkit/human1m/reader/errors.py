@@ -33,3 +33,7 @@ class StaleReferenceError(ReaderError):
 
 class MediaError(ReaderError):
     """A video file is missing, damaged or ambiguous in its timing, or the optional decoder is not installed."""
+
+
+class AcquisitionError(ReaderError):
+    """The optional acquisition evidence of a shard is damaged or names an episode the shard does not have."""
