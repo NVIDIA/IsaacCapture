@@ -8,5 +8,6 @@ SPDX-License-Identifier: Apache-2.0
 - Select compiled backends with individual CMake options and a factory; no dynamic C++ plugin ABI.
 - Keep camera capture, decoding, viewing, profiling and non-video modalities outside this contract.
 - Bound record sizes and partial reads, and request a keyframe after dropping a dependency chain.
+- Bound fragmented payloads before depacketizer buffering; track loss timers only for retained packets.
 - Receive access units into caller-owned reusable storage; avoid intermediate payload copies in wire framing.
 - When changing a shared socket syscall, update fault-injection tests to intercept that syscall and cover partial header/payload progress.
