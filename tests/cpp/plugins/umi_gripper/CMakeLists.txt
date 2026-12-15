@@ -21,8 +21,9 @@ umi_cli_test(help_before_options "umi_gripper_plugin .*--config=PATH" --help --g
 umi_cli_test(help_after_options "umi_gripper_plugin .*--config=PATH" --gear-radius-mm=0 --help)
 
 foreach(radius IN ITEMS 0 -1 nan inf 1001)
-    umi_cli_test(rejects_radius_${radius} "Gear radius must be" calibrate --gear-radius-mm=${radius})
+    umi_cli_test(rejects_radius_${radius} "Gear radius must be .*gear_radius=.*${radius}" calibrate --gear-radius-mm=${radius})
 endforeach()
+umi_cli_test(rejects_malformed_radius "--gear-radius-mm value '26mm'" calibrate --gear-radius-mm=26mm)
 
 umi_cli_test(radius_before_calibrate "No matching UMI data interface" --gear-radius-mm=24 calibrate)
 umi_cli_test(radius_after_calibrate "No matching UMI data interface" calibrate --gear-radius-mm=24)

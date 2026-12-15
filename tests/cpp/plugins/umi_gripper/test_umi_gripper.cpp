@@ -4,6 +4,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
 #include <umi_gripper/calibration.hpp>
@@ -29,6 +30,7 @@ namespace
 using namespace plugins::umi;
 using namespace std::chrono_literals;
 using Catch::Approx;
+using Catch::Matchers::ContainsSubstring;
 
 // Independently encoded LE fixtures with CRC-16/XMODEM, angle 45 degrees.
 std::vector<uint8_t> bytes(std::string_view hex)
@@ -196,21 +198,35 @@ TEST_CASE("UMI calibration validates both measured and loaded parameters", "[umi
     const char* serial = kSerial;
     const char* zero = "0";
     const char* radius = "26";
+    std::string expected;
     SECTION("non-hex serial")
     {
         serial = "010203040506070X";
+        expected = "gripper_serial '010203040506070X'";
     }
     SECTION("non-finite zero angle")
     {
         zero = ".nan";
+        expected = "distance_zero_angle '.nan'";
+    }
+    SECTION("malformed zero angle")
+    {
+        zero = "unknown";
+        expected = "'distance_zero_angle' value 'unknown'";
     }
     SECTION("negative gear radius")
     {
         radius = "-1";
+        expected = "gear_radius=-1";
+    }
+    SECTION("malformed gear radius")
+    {
+        radius = "26mm";
+        expected = "'gear_radius' value '26mm'";
     }
     std::ofstream(file.path) << "gripper_serial: '" << serial << "'\ndistance_zero_angle: " << zero
                              << "\ndirections: '+'\ngear_radius: " << radius << '\n';
-    CHECK_THROWS_AS(Calibration::load(file.path), std::invalid_argument);
+    CHECK_THROWS_WITH(Calibration::load(file.path), ContainsSubstring(expected));
 }
 
 TEST_CASE("UMI calibration rejects invalid directions before reading other fields", "[umi][unit]")

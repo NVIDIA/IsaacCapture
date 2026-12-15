@@ -11,7 +11,9 @@
 #include <umi_gripper/calibration.hpp>
 #include <umi_gripper/umi_gripper_connection.hpp>
 
+#include <cerrno>
 #include <csignal>
+#include <cstdlib>
 #include <iostream>
 #include <optional>
 #include <stdexcept>
@@ -63,10 +65,11 @@ Options parse(int argc, char** argv)
             options.root = value;
         else if (flag == "--gear-radius-mm")
         {
-            size_t consumed;
-            options.radius_mm = std::stod(value, &consumed);
-            if (consumed != value.size())
-                throw std::invalid_argument("Invalid gear radius");
+            char* end = nullptr;
+            errno = 0;
+            options.radius_mm = std::strtod(value.c_str(), &end);
+            if (errno == ERANGE || end != value.c_str() + value.size())
+                throw std::invalid_argument("Invalid --gear-radius-mm value '" + value + "'; expected a number");
             validate_gear_radius_mm(*options.radius_mm);
         }
         else

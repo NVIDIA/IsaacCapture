@@ -16,19 +16,47 @@
 
 namespace plugins::umi
 {
+namespace
+{
+YAML::Node required_scalar(const YAML::Node& config, const std::string& field)
+{
+    const auto value = config[field];
+    if (!value || !value.IsScalar())
+        throw std::invalid_argument("Calibration field '" + field + "' must be a scalar");
+    return value;
+}
+
+double read_number(const YAML::Node& config, const std::string& field)
+{
+    const auto value = required_scalar(config, field);
+    try
+    {
+        return value.as<double>();
+    }
+    catch (const YAML::BadConversion&)
+    {
+        throw std::invalid_argument("Invalid calibration '" + field + "' value '" + value.Scalar() +
+                                    "'; expected a number");
+    }
+}
+} // namespace
+
 void validate_gear_radius_mm(double radius_mm)
 {
     if (!std::isfinite(radius_mm) || radius_mm <= 0 || radius_mm > 1000)
-        throw std::invalid_argument("Gear radius must be finite and in the range (0, 1000] mm");
+        throw std::invalid_argument("Gear radius must be finite and in the range (0, 1000] mm; got gear_radius=" +
+                                    YAML::Node(radius_mm).Scalar());
 }
 
 Calibration::Calibration(const std::string& serial, double zero_deg, Direction direction, double radius_mm)
     : serial_(serial), zero_deg_(zero_deg), direction_(direction), radius_mm_(radius_mm)
 {
     validate_gear_radius_mm(radius_mm_);
-    if (serial_.size() != 16 || serial_.find_first_not_of("0123456789ABCDEF") != std::string::npos ||
-        !std::isfinite(zero_deg_) || std::abs(zero_deg_) > 360)
-        throw std::invalid_argument("Invalid gripper serial or zero angle");
+    if (serial_.size() != 16 || serial_.find_first_not_of("0123456789ABCDEF") != std::string::npos)
+        throw std::invalid_argument("Invalid gripper_serial '" + serial_ + "'; expected 16 uppercase hex digits");
+    if (!std::isfinite(zero_deg_) || std::abs(zero_deg_) > 360)
+        throw std::invalid_argument("Invalid distance_zero_angle '" + YAML::Node(zero_deg_).Scalar() +
+                                    "'; expected a finite angle in [-360, 360] degrees");
 }
 
 Calibration Calibration::load(const std::string& path)
@@ -41,8 +69,8 @@ Calibration Calibration::load(const std::string& path)
     if (sign != "+" && sign != "-")
         throw std::invalid_argument("Invalid calibration 'directions' value '" + sign + "'; expected '+' or '-'");
     const auto direction = sign == "+" ? Direction::Increasing : Direction::Decreasing;
-    return { config["gripper_serial"].as<std::string>(), config["distance_zero_angle"].as<double>(), direction,
-             config["gear_radius"].as<double>() };
+    return { required_scalar(config, "gripper_serial").Scalar(), read_number(config, "distance_zero_angle"), direction,
+             read_number(config, "gear_radius") };
 }
 
 Calibration Calibration::measure(const std::string& serial, double closed, double open, double radius_mm)
