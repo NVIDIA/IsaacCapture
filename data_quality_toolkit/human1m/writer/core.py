@@ -255,6 +255,8 @@ class ShardWriter:
         #: ``(width, height, codec)`` of each camera, set by its first usable verified file in episode order.
         self.geometry: dict[str, tuple[int, int, str]] = {}
         self.episodes: list[EpisodeWriter] = []
+        self._episode_ids: set[str] = set()
+        self.staging_schema: Any = None  # built once, on first staged write
         self._open: EpisodeWriter | None = None
         self._closed = False
         self._completer: threading.Thread | None = None
@@ -421,7 +423,7 @@ class ShardWriter:
                 episode_id=eid,
                 **({} if errors else cal_where),
             )
-        if metadata["episode_id"] in {e.episode_id for e in self.episodes}:
+        if metadata["episode_id"] in self._episode_ids:
             raise self._refuse(
                 "episode.duplicate",
                 f"episode {metadata['episode_id']} already exists in this shard",
@@ -433,6 +435,7 @@ class ShardWriter:
         for issue in (*issues, *cal_issues):
             self.emit_issue(issue, episode)
         self.episodes.append(episode)
+        self._episode_ids.add(episode.episode_id)
         self._open = episode
         return episode
 
