@@ -17,10 +17,10 @@ from typing import Any
 
 import numpy as np
 import pytest
-import support
 from data_quality_toolkit.human1m.types import ShardConfig
 from data_quality_toolkit.human1m.writer import UsageError, begin_shard
 from support import (
+    ALL_WORLDS,
     FPS,
     HEIGHT,
     VIEW_IDS,
@@ -28,6 +28,7 @@ from support import (
     WIDTH,
     World,
     calibration,
+    hand,
     metadata,
     pattern,
     timestamps,
@@ -295,9 +296,9 @@ def pose(i: int, *, camera: str = "moving", right: str = "moving", left: str = "
     for side, mode in (("left", left), ("right", right)):
         if mode == "moving":
             continue
-        base = support.hand(0, side, tracked=mode != "sentinel")
+        base = hand(0, side, tracked=mode != "sentinel")
         if mode == "mixed" and i % 6 == 5:
-            base = support.hand(0, side, tracked=False)
+            base = hand(0, side, tracked=False)
         out.update(base)
     return out
 
@@ -351,7 +352,7 @@ def open_world(
     kwargs = {} if level is UNSET else {"validation_level": level}
     shard = begin_shard(destination, config or make_config(policy=policy, **cfg), on_validation=callback, **kwargs)
     world = World(destination, shard, findings)
-    support.ALL_WORLDS.append(world)
+    ALL_WORLDS.append(world)
     return world
 
 
@@ -368,7 +369,7 @@ def try_open(tmp_path: Path, level: Any = UNSET, *, name: str = "shard", **cfg: 
     if shard is None:
         return None, findings, None
     world = World(tmp_path / name, shard, findings)
-    support.ALL_WORLDS.append(world)
+    ALL_WORLDS.append(world)
     return world, findings, None
 
 

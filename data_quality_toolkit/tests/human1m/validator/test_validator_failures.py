@@ -109,7 +109,9 @@ def test_a_spill_that_fails_every_operation_is_detached_and_accounted(tmp_path, 
         assert log.get() == "c"
     log.put("d")  # a later spill starts a new file
     log.put("e")
-    assert [log.get(), log.get()] == ["d", "e"]
+    first = log.get()
+    second = log.get()
+    assert [first, second] == ["d", "e"]
     log.release()
 
 
