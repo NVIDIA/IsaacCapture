@@ -35,7 +35,7 @@ from egocap.analytics.day_report import (
     is_practice,
     take_task,
 )
-from egocap.recording.aligned_writer import ALIGNED_SESSION_SIDECARS
+from egocap.recording.aligned_writer import ALIGNED_SESSION_SIDECARS, staging_prefix
 from egocap.recording.episode_layout import (
     BEAT_WATCH_SECONDS,
     CALIBRATION_RECORD,
@@ -230,36 +230,78 @@ def _aligned_twin(directory: Path, path: Path) -> Path | None:
     return other / directory.name / path.name
 
 
-def _only_names_are_its_own(found: os.stat_result, twin: Path | None) -> bool:
-    """Whether a regular file has no name but its own: one name; or two, the second being the same file
-    under its name in the take's time-aligned twin (see :func:`_aligned_twin`). With exactly two names and
-    both known, none is left for a place outside the take and its copy."""
-    # One name, or none where a file system does not count them: either way no second name is known.
-    if found.st_nlink <= 1:
-        return True
-    if found.st_nlink != 2 or twin is None:
-        return False
+def _aligner_names(directory: Path, path: Path) -> list[Path]:
+    """Every place the time aligner gives the file ``path`` of the take or copy ``directory`` a second name:
+    the one function that knows them. Its staging directories first, where it links a take's videos while it
+    builds the copy (named by its own ``staging_prefix``, beside the folder of copies), then the published
+    twin (:func:`_aligned_twin`); in that order, since a publication renames the one into the other. Empty
+    for a file the aligner links nowhere.
+
+    A staging directory a stopped aligner left behind is one of these places too: its link is the aligner's,
+    whoever removes it later, so it holds no take.
+    """
+    twin = _aligned_twin(directory, path)
+    if twin is None:
+        return []
+    group = directory.parent
+    copies = group.name if group.name.endswith(_ALIGNED_SUFFIX) else f"{group.name}{_ALIGNED_SUFFIX}"
+    prefix = staging_prefix(copies)
     try:
-        # The copy's folder and the take's directory in it must stand there themselves. Reached through a link,
-        # the twin's place could be anywhere, and a file from outside the recordings would pass for the copy's.
-        if not all(stat.S_ISDIR(os.lstat(above).st_mode) for above in (twin.parent, twin.parent.parent)):
+        staged = sorted(name for name in os.listdir(group.parent) if name.startswith(prefix))
+    except OSError:
+        staged = []
+    return [*(group.parent / name / directory.name / path.name for name in staged), twin]
+
+
+def _is_that_file(found: os.stat_result, place: Path) -> bool:
+    """Whether the regular file ``found`` has a name at ``place``, standing in two directories that are
+    there themselves. Reached through a link, the place could be anywhere, and a file from outside the
+    recordings would pass for the aligner's; a link standing at the place is not that file's name either."""
+    try:
+        if not all(stat.S_ISDIR(os.lstat(above).st_mode) for above in (place.parent, place.parent.parent)):
             return False
-        # Asked of the name itself: a link standing at the twin's place is not that file's second name.
-        other = os.lstat(twin)
+        other = os.lstat(place)
     except OSError:
         return False
     return stat.S_ISREG(other.st_mode) and (other.st_dev, other.st_ino) == (found.st_dev, found.st_ino)
 
 
-def _own_file(path: Path, twin: Path | None = None) -> bool:
+#: How often a file's names are counted again when the count changed under the look: the aligner links,
+#: renames and removes while a take is looked at.
+_NAME_LOOKS = 3
+
+
+def _only_names_are_its_own(found: os.stat_result, directory: Path | None, path: Path) -> bool:
+    """Whether a regular file has no name but its own and the ones the time aligner gave it
+    (:func:`_aligner_names`, for a file of the take or copy ``directory``; none with no directory). Every
+    name it has must be found at one of those places, so none is left for a place outside them."""
+    for _ in range(_NAME_LOOKS):
+        # One name, or none where a file system does not count them: either way no second name is known.
+        if found.st_nlink <= 1:
+            return True
+        places = _aligner_names(directory, path) if directory is not None else []
+        if found.st_nlink == 1 + sum(_is_that_file(found, place) for place in places):
+            return True
+        try:
+            again = os.lstat(path)
+        except OSError:
+            return False
+        if again.st_nlink == found.st_nlink:
+            return False
+        # A name came or went between the count and the look at the places: counted once more.
+        found = again
+    return False
+
+
+def _own_file(path: Path, directory: Path | None = None) -> bool:
     """Whether a path is a plain file that is nobody else's: never a link, a device or a pipe, and with no
-    second name anywhere but ``twin``, its place in the take's time-aligned twin. A file with any other second
-    name (a hard link) may be another file's content put here."""
+    second name anywhere but where the time aligner links a video of the take or copy ``directory``. A file
+    with any other second name (a hard link) may be another file's content put here."""
     try:
         found = os.lstat(path)
     except OSError:
         return False
-    return stat.S_ISREG(found.st_mode) and _only_names_are_its_own(found, twin)
+    return stat.S_ISREG(found.st_mode) and _only_names_are_its_own(found, directory, path)
 
 
 #: Why a take is held, as the log names it: a file of it has a second name; a name in it holds a control
@@ -274,8 +316,8 @@ LINKED, NAMED, UNLISTED = (
 def why_held(directory: Path) -> str | None:
     """Why a take, or a time-aligned copy, is not sent as it is, or None when it is: a regular file that has a
     second name somewhere (a hard link), a file or directory whose name holds a control character, or no file
-    at all that could be sent. A video the time aligner linked between a take and its aligned copy has its
-    second name there and nowhere else, and holds neither.
+    at all that could be sent. A video the time aligner linked, into the take's aligned copy or into the
+    staging it builds one in, has its second names there and nowhere else, and holds neither.
 
     Such a take is held whole, and said to be: sending it without the file would call an incomplete take
     complete, and sending the file would send what may be another file's content, or name an object after an
@@ -291,8 +333,7 @@ def why_held(directory: Path) -> str | None:
             except OSError:
                 # Gone since the listing: nothing of it to send.
                 continue
-            twin = _aligned_twin(directory, Path(current) / name)
-            if stat.S_ISREG(found.st_mode) and not _only_names_are_its_own(found, twin):
+            if stat.S_ISREG(found.st_mode) and not _only_names_are_its_own(found, directory, Path(current) / name):
                 return LINKED
             sendable += stat.S_ISREG(found.st_mode)
     return None if sendable else UNLISTED
@@ -413,7 +454,7 @@ def take_files(directory: Path) -> list[tuple[str, Path]]:
         )
         for name in sorted(files):
             path = Path(current) / name
-            if _own_file(path, _aligned_twin(directory, path)) and not has_control_character(name):
+            if _own_file(path, directory) and not has_control_character(name):
                 found.append((path.relative_to(directory).as_posix(), path))
     return found
 

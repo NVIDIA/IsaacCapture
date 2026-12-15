@@ -66,6 +66,9 @@ class UnavailableUpload:
     ) -> None:
         """Nothing listens: there is no worker to tell."""
 
+    def take_asked_for(self) -> None:
+        """Nothing listens: there is no worker to hold."""
+
     def start(self) -> None:
         """Nothing to start."""
 

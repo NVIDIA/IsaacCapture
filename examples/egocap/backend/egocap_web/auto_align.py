@@ -64,7 +64,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from egocap.recording.aligned_writer import episode_qualification
+from egocap.recording.aligned_writer import episode_qualification, staging_prefix
 from egocap.recording.capture_qc import QcDecision
 from egocap.recording.episode_layout import MANIFEST_DIR, EpisodeManifest, manifest_path, read_manifest
 from recording_service import Disposition, EpisodeResult
@@ -167,7 +167,7 @@ def _staging_of(job: _Job, pid: int) -> list[Path]:
     the child is that process: ``nice`` replaces itself with the tool."""
     copies = job.aligned.parent
     # Escaped: a group's name is a name, and one with a bracket or a star in it is no pattern.
-    return list(copies.parent.glob(f".{glob.escape(copies.name)}.staging-{pid}-*"))
+    return list(copies.parent.glob(f"{glob.escape(staging_prefix(copies.name))}{pid}-*"))
 
 
 def _clear_staging(job: _Job, pid: int) -> None:
@@ -456,7 +456,7 @@ class AutoAligner:
                 jobs.append(job)
         for group in groups:
             # Escaped, so that a group's name with a bracket or a star in it finds its own and no other's.
-            for stale in group.parent.glob(f".{glob.escape(group.name)}_aligned.staging-*"):
+            for stale in group.parent.glob(f"{glob.escape(staging_prefix(f'{group.name}_aligned'))}*"):
                 with contextlib.suppress(OSError):
                     if time.time() - stale.stat().st_mtime > _STALE_STAGING_SECONDS:
                         shutil.rmtree(stale, ignore_errors=True)

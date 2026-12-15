@@ -424,3 +424,192 @@ def test_the_switch_and_the_note_under_the_batches_say_takes_go_as_they_are_save
     assert told["batches_note"] == text.BATCHES_NOTE
     for said in (text.AUTO_ON, text.BATCHES_NOTE, text.END_OF_DAY_WILL_END, text.END_OF_DAY_ENDED):
         assert "uploaded when it ends" not in said and "like every other finished batch" not in said
+
+
+# --- the time aligner at work on a take that is being sent ------------------------------------------------------
+
+
+def _stage(station: Station, session: Path, index: int, tail: str = "123-abcd") -> Path:
+    """What the aligner has done up to its rename: the take's video linked into a staging folder of its own,
+    named as the aligner names it."""
+    staging = station.out / f".{session.name}_aligned.staging-{tail}"
+    (staging / f"episode_{index}").mkdir(parents=True)
+    os.link(session / f"episode_{index}" / "head.mp4", staging / f"episode_{index}" / "head.mp4")
+    stamp = (session / f"episode_{index}" / "zarr.json").read_text()
+    (staging / f"episode_{index}" / "zarr.json").write_text(stamp)
+    return staging
+
+
+def _publish(station: Station, session: Path, index: int, staging: Path, remove: bool = True) -> None:
+    """The aligner's one rename, after which its staging folder is gone (unless it is left, as by a crash)."""
+    final = station.out / f"{session.name}_aligned"
+    final.mkdir(exist_ok=True)
+    os.rename(staging / f"episode_{index}", final / f"episode_{index}")
+    if remove:
+        staging.rmdir()
+
+
+def _aligning(tmp_path: Path, stand_in: StandIn) -> tuple[Station, Path]:
+    station = Station(tmp_path, stand_in, auto_align=lambda: True)
+    session = make_session(station.out)
+    add_take(session, 0, "kept")
+    _open(station, session)
+    _on(station)
+    return station, session
+
+
+def _ends_whole(station: Station, session: Path) -> None:
+    """The batch ends, and is then complete at the storage with nothing held."""
+    station.service.observe(recording=False, open_session=None)
+    for _ in range(3):
+        station.service.round()
+    told = station.service.describe(True)
+    assert told["state"] == "up_to_date" and told["takes_held"]["takes"] == 0
+    assert _batch_records(station) != []
+    assert f"{ALIGNED}/{FILED}/{session.name}/episode_0/head.mp4" in station.sent()
+
+
+def test_a_take_the_aligner_is_staging_is_sent_and_never_held(tmp_path: Path, stand_in: StandIn):
+    station, session = _aligning(tmp_path, stand_in)
+    staging = _stage(station, session, 0)
+    station.service.round()
+    assert station.puts("episode_0/head.mp4") == 1
+    assert station.service.take_states(session.name)[f"{session.name}/episode_0"]["state"] == "uploaded"
+    told = station.service.describe(True)
+    assert told["takes_held"]["takes"] == 0 and "takes_held" not in [notice["id"] for notice in told["notices"]]
+    _publish(station, session, 0, staging)
+    station.service.round()
+    _ends_whole(station, session)
+    assert station.puts(f"{KEPT}", "episode_0/head.mp4") == 1
+
+
+def test_a_link_the_aligner_makes_while_the_take_is_sent_does_not_hold_it(tmp_path: Path, stand_in: StandIn):
+    station, session = _aligning(tmp_path, stand_in)
+    staged: list[Path] = []
+
+    def stage_at_the_last_request(method: str, path: str) -> None:
+        if method == "PUT" and path.endswith("episode_0.json"):
+            station.store.on_request = None
+            staged.append(_stage(station, session, 0))
+
+    station.store.on_request = stage_at_the_last_request
+    station.service.round()
+    assert staged and station.service.take_states(session.name)[f"{session.name}/episode_0"]["state"] == "uploaded"
+    _publish(station, session, 0, staged[0])
+    station.service.round()
+    _ends_whole(station, session)
+    assert station.puts(f"{KEPT}", "episode_0/head.mp4") == 1
+
+
+def test_staging_a_crashed_aligner_left_holds_neither_the_take_nor_a_later_copy(tmp_path: Path, stand_in: StandIn):
+    station, session = _aligning(tmp_path, stand_in)
+    _stage(station, session, 0, "111-dead")
+    station.service.round()
+    assert station.puts("episode_0/head.mp4") == 1
+    # A later run publishes: the video then has its name in the copy and the one the crash left.
+    _publish(station, session, 0, _stage(station, session, 0, "222-live"))
+    station.service.round()
+    _ends_whole(station, session)
+
+
+def test_a_take_of_an_ended_batch_aligned_again_later_is_not_held(tmp_path: Path, stand_in: StandIn):
+    station, session = _aligning(tmp_path, stand_in)
+    station.service.observe(recording=False, open_session=None)
+    station.service.round()
+    station.service.round()
+    assert station.puts("episode_0/head.mp4") == 1
+    staging = _stage(station, session, 0)
+    # A record written meanwhile makes the batch be planned again, in the middle of the aligner's work.
+    add_take(session, 1, "rejected")
+    station.service.round()
+    assert station.service.describe(True)["takes_held"]["takes"] == 0
+    _publish(station, session, 0, staging)
+    _ends_whole(station, session)
+
+
+@pytest.mark.parametrize(
+    "where",
+    ["outside the recordings", "staging of another take", "another name in staging", "staging that is a link"],
+)
+def test_a_second_name_that_is_not_the_aligners_still_holds_the_take(station: Station, tmp_path: Path, where: str):
+    session = make_session(station.out)
+    add_take(session, 0, "kept")
+    video = session / "episode_0" / "head.mp4"
+    staging = station.out / f".{session.name}_aligned.staging-123-abcd"
+    if where == "outside the recordings":
+        os.link(video, tmp_path / "backup.mp4")
+    elif where == "staging of another take":
+        (staging / "episode_7").mkdir(parents=True)
+        os.link(video, staging / "episode_7" / "head.mp4")
+    elif where == "another name in staging":
+        (staging / "episode_0").mkdir(parents=True)
+        os.link(video, staging / "episode_0" / "other.mp4")
+    else:
+        (tmp_path / "elsewhere" / "episode_0").mkdir(parents=True)
+        os.link(video, tmp_path / "elsewhere" / "episode_0" / "head.mp4")
+        staging.symlink_to(tmp_path / "elsewhere")
+    assert upload_plan.why_held(session / "episode_0") == upload_plan.LINKED
+    _open(station, session)
+    _on(station)
+    station.service.round()
+    assert station.sent() == [] and station.service.describe(True)["takes_held"]["takes"] == 1
+
+
+def test_the_aligners_names_are_known_for_the_take_and_for_its_copy(station: Station):
+    session = make_session(station.out)
+    add_take(session, 0, "kept")
+    take = session / "episode_0"
+    staging = _stage(station, session, 0)
+    assert upload_plan.why_held(take) is None
+    assert "head.mp4" in [name for name, _path in upload_plan.take_files(take)]
+    # Published with the staging left behind: the copy's video has the take's name and the one left.
+    left = _stage(station, session, 0, "999-left")
+    _publish(station, session, 0, staging)
+    copy = station.out / f"{session.name}_aligned" / "episode_0"
+    assert left.is_dir() and os.lstat(copy / "head.mp4").st_nlink == 3
+    assert upload_plan.why_held(copy) is None and upload_plan.why_held(take) is None
+    assert "head.mp4" in [name for name, _path in upload_plan.take_files(copy)]
+    # The name is the aligner's own statement of it, not a second one here.
+    from egocap.recording.aligned_writer import staging_prefix
+
+    assert left.name.startswith(staging_prefix(f"{session.name}_aligned"))
+
+
+def test_a_batch_not_seen_to_have_ended_is_not_looked_into_unless_it_was_this_recorders(
+    tmp_path: Path, stand_in: StandIn, monkeypatch
+):
+    from egocap_web import upload_service as service_module
+
+    station = Station(tmp_path, stand_in, watch_seconds=30.0, auto_align=lambda: True)
+    own = make_session(station.out)
+    add_take(own, 0, "kept")
+    _open(station, own)
+    _on(station)
+    station.service.round()
+    other = make_session(station.out, own.name.replace("abc123", "other0"))
+    add_take(other, 0, "kept")
+    asked: list[str] = []
+    real = service_module.aligned_copy
+
+    def noted(take):
+        asked.append(take.location.split("/")[0])
+        return real(take)
+
+    monkeypatch.setattr(service_module, "aligned_copy", noted)
+    station.service.observe(recording=False, open_session=None)
+    station.service.round()
+    rows = {row["id"]: row for row in station.service.describe(True)["batches"]}
+    # Neither is seen to have ended yet. The one this recorder let go of keeps what was uploaded of it.
+    assert rows[own.name]["open"] is False and rows[own.name]["takes_uploaded"] == 1
+    assert other.name not in asked and rows[other.name]["takes_uploaded"] == 0
+    assert station.puts("other0") == 0
+
+
+def test_a_take_that_is_asked_for_holds_the_uploader_at_once(station: Station):
+    station.service.observe(recording=False, open_session=None)
+    station.service.take_asked_for()
+    assert station.service._recording is True and station.service.describe(True)["recording"] is True
+    # The next word from the event loop says what the recorder says by then.
+    station.service.observe(recording=False, open_session=None)
+    assert station.service._recording is False
+    assert UnavailableUpload().take_asked_for() is None

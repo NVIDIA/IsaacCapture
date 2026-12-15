@@ -357,9 +357,10 @@ sent. Whoever reads the data goes by the batch's record, or removes the copies i
 **A take that is held.** A take is held when one of its files cannot be sent as it is: a file that also has a
 name somewhere else (a hard link), or a file or folder with a control character in its name. The recorder never
 writes such files itself; the usual cause is a backup tool that works inside the recordings and makes its
-snapshots with hard links. The one second name upload knows is the station's own: when a kept take is
-time-aligned, its videos are not copied into the aligned copy but linked, and such a take and its copy are
-uploaded like any other. The other takes are uploaded as usual, and a held take is never left unsaid:
+snapshots with hard links. The second names upload knows are the station's own: when a kept take is
+time-aligned, its videos are not copied into the aligned copy but linked, first where the copy is being
+built and then in the copy, and such a take and its copy are uploaded like any other, also while the copy
+is being made. The other takes are uploaded as usual, and a held take is never left unsaid:
 
 - **While other takes wait or are being sent**, the header's line ends with "; 2 takes held", the tab shows a
   notice above the state line ("2 takes are held: a file in them cannot be sent as it is."), and so does End of
@@ -1079,12 +1080,17 @@ All are in [`pyproject.toml`](pyproject.toml), the two runtime ones as regular d
   a file beside the takes that is hard-linked, or named in the session's record under another spelling than the
   directory's own (on a file system that is blind to case). A recordings disk snapshotted with hard links
   (`rsync --link-dest`, some backup tools working inside the output) has its takes held: such tools must copy,
-  not link, or work outside the output. Making a hard link needs rights over the linked file. One second name
-  is the station's own and holds nothing: the time aligner links a kept take's videos into its aligned copy
-  (`aligned_writer._link_or_copy`), so each has exactly two names, in the take and under the same name in
-  `<group>_aligned/<episode>`. Upload takes a file with two names for the take's own only when its other name
-  is that very place and is the same file, not a link standing there (`upload_plan._aligned_twin`); with a
-  third name anywhere, or a second name anywhere else, the take and its copy are held. A link count of 0
+  not link, or work outside the output. Making a hard link needs rights over the linked file. The time
+  aligner's second names are the station's own and hold nothing: it links a kept take's videos
+  (`aligned_writer._link_or_copy`) under the same name into `<episode>` of a staging directory beside the
+  folder of copies (`.<group>_aligned.staging-<pid>-…`, named by `aligned_writer.staging_prefix`), and
+  publishes by renaming that into `<group>_aligned/<episode>`. Upload takes a file with more than one name
+  for the take's own only when every other name is found at one of those places and is the same file, in
+  directories that stand there themselves, not a link standing there (`upload_plan._aligner_names`); with
+  a name anywhere else, the take and its copy are held. So a take is sent while its copy is being made, and
+  a link the aligner makes during the send does not hold it. Staging that a stopped aligner left behind
+  holds nothing either: its link is still the aligner's, and the aligner removes such staging when it stops
+  the run, or, once it is a day old, when it next looks for work. A link count of 0
   (a file system that does not count names) is the take's own file. A take none of whose files can be listed
   is held as well ("no file to send"), never recorded as uploaded.
 - **A held take is never left unsaid.** The status counts held takes apart from what waits (`takes_held`:

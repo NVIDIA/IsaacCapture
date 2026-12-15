@@ -442,6 +442,8 @@ class UploadService:
         #: clock: a failure there must neither stop the batches behind it nor be tried in a tight loop.
         self._files_again: dict[str, float] = {}
         self._open_session: str | None = None
+        #: The session this recorder had open last, also once it let go of it.
+        self._last_open: str | None = None
         self._settings: UploadSettings | None = None
         self._settings_problem: str | None = None
         self._batches: list[_Batch] = []
@@ -509,6 +511,7 @@ class UploadService:
                 changed = changed or checking < self._checking
                 self._checking = checking
             self._recording, self._open_session = recording, open_session
+            self._last_open = open_session or self._last_open
             if mock_capture is not _AS_IT_WAS:
                 self._mock_capture = mock_capture
             if practice is not _AS_IT_WAS:
@@ -516,6 +519,13 @@ class UploadService:
         if changed:
             # A batch that ended, a take that ended, or one whose verdict is in: there may be something to do.
             self._wake.set()
+
+    def take_asked_for(self) -> None:
+        """Note at once that a take is coming, so that no new file or part is started for it: called from
+        the event loop where the other work in the background is told. What is in flight finishes. The next
+        :meth:`observe` says what the recorder says by then."""
+        with self._guard:
+            self._recording = True
 
     # --- commands --------------------------------------------------------------------------------------------
 
@@ -1244,6 +1254,7 @@ class UploadService:
         release landed meanwhile."""
         with self._guard:
             settings, open_session, hold_changes = self._settings, self._open_session, self._hold_changes
+            last_open = self._last_open
         root = self._root.resolve()
         with_copies = settings is not None and bool(settings.folder(ALIGNED_FOLDER))
         switch = self._auto_alignment() if with_copies else None
@@ -1271,10 +1282,12 @@ class UploadService:
             if len(planned) < len(plan.takes):
                 never[ODD] = never.get(ODD, 0) + len(plan.takes) - len(planned)
             # This recorder's own open batch sends its settled takes; another's, and one not yet seen to
-            # have ended, send nothing. Only one a recorder elsewhere may be writing is not looked into.
+            # have ended, send nothing. Of those only the one this recorder had open last is looked into,
+            # so that its row keeps what went of it: any other may be a recorder's elsewhere.
             open_here = ended is False and session.name == open_session
             sends = sends_now(ended, session.name, open_session)
-            every = self._trees(plan, planned, with_copies, labels) if ended is not False or open_here else []
+            let_go = ended is None and session.name == last_open
+            every = self._trees(plan, planned, with_copies, labels) if sends or let_go else []
             # What was set aside at its send is counted apart, like a held take, and is no part of what the
             # row says is going; it is tried again when its wait is over, or after a press.
             aside = [tree for tree in every if (tree.section, tree.location) in self._aside]

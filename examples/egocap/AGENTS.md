@@ -166,9 +166,11 @@ before any file is written. An existing derived episode is refused, never replac
   task's folder and `upload_plan.place_under` the one maker of a take's name there. The ledger knows a take by
   its directory and keeps the folder beside it: read where a take lies from the ledger, never from the task the
   take has on disk, and do not change the rule, which would file an uploaded task under a second folder.
-- The time aligner links a take's videos into its aligned copy. Upload holds a take for a file with a second
-  name, and knows that one (`upload_plan._aligned_twin`). Anything else that gives a recorded file a second
-  name gets its takes held: copy, or teach upload the place in that one function, with its tests.
+- The time aligner links a take's videos into the staging it builds an aligned copy in, and so into the
+  copy. Upload holds a take for a file with a second name, and knows those (`upload_plan._aligner_names`;
+  the staging's name is the aligner's own, `aligned_writer.staging_prefix`). Anything else that gives a
+  recorded file a second name gets its takes held: copy, or teach upload the place in that one function,
+  with its tests.
 - What the backend says while it keeps capture from running is the capture monitor's sentence (`doing`); a
   checklist row, a readiness reason or a tool's refusal for that moment repeats it and adds no wording of its own.
 - A correction of a session's studio or task that answers with a failure leaves the labels as they were, or

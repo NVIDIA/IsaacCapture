@@ -1115,12 +1115,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     def stand_aside_for_a_take() -> None:
         """Tell the work that competes with a take for the processor that one is about to start: a corrected
-        copy being written, and a glove labelling session being prepared or fitted."""
+        copy being written, a glove labelling session being prepared or fitted, and the uploader, which
+        would otherwise hear of it a moment later and start one more file."""
         try:
             app.state.rectification.copies.hold_for_a_take()
         finally:
             # Told whatever the copy's hold raised: one job's fault must not leave the other running.
-            hold_glove_work_for_a_take()
+            try:
+                hold_glove_work_for_a_take()
+            finally:
+                # Built further down, before any take can be asked for.
+                app.state.upload.take_asked_for()
 
     # Before the first thing a take's start waits for: the gloves' look-up and their restart of capture, and
     # then the recorder's own opening.

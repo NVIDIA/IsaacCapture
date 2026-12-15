@@ -246,7 +246,7 @@ describe("the Upload tab", () => {
     backend.next.setAuto = "queued";
     fireEvent.click(screen.getByRole("switch", { name: "Upload automatically" }));
     await waitFor(() => expect(within(card("Upload automatically")).getByText("On")).toBeTruthy());
-    expect(within(card("Upload automatically")).getByText(/^On, each batch is uploaded when it ends, and End of day ends the open batch and uploads it too\./)).toBeTruthy();
+    expect(within(card("Upload automatically")).getByText(/^On, each take is uploaded once it is saved and checked, between takes, and End of day ends the open batch so that the rest of it is uploaded too\./)).toBeTruthy();
     fireEvent.click(screen.getByRole("switch", { name: "Upload automatically" }));
     await waitFor(() => expect(commands(backend)).toHaveLength(2));
     expect(commands(backend).map((call) => call.args)).toEqual([
@@ -305,7 +305,7 @@ describe("the Upload tab", () => {
   it("lists each batch with its mark, the backend's sentence and word, and a bar while it is part-way", async () => {
     await renderTab("uploading");
     const batches = within(card("Batches"));
-    expect(batches.getByText("A batch can be uploaded once it has ended.")).toBeTruthy();
+    expect(batches.getByText("A take can be uploaded once it is saved and checked. Its batch is recorded as complete at the storage once it has ended.")).toBeTruthy();
     const rows = within(batches.getByRole("list", { name: "Batches" })).getAllByRole("listitem");
     expect(rows.map((row) => [row.querySelector(".settings-list-name")?.textContent, row.querySelector(".upload-batch-word")?.textContent])).toEqual([
       ["Yesterday, batch 4", "Uploading"],
@@ -319,7 +319,7 @@ describe("the Upload tab", () => {
     expect(within(rows[0]).getByText("Time-aligned copies: 21 of 37 uploaded.")).toBeTruthy();
     expect(within(rows[1]).queryByRole("progressbar")).toBeNull();
     expect(within(rows[1]).getByText("Never uploaded: 1 pending, 2 discarded.")).toBeTruthy();
-    expect(within(rows[2]).getByText("Open since 10:55. It is uploaded when it ends.")).toBeTruthy();
+    expect(within(rows[2]).getByText("Open since 10:55. Each take is uploaded once it is saved and checked, between takes.")).toBeTruthy();
     expect(rows.map((row) => row.querySelector("svg")?.getAttribute("class"))).toEqual(["outcome-icon upload-mark upload-mark--active", "outcome-icon upload-mark upload-mark--off", "outcome-icon upload-mark upload-mark--off"]);
     expect(batches.getByText(/^Never uploaded: pending, rejected and discarded takes, calibration takes, takes recorded with mock capture, and the day's report and notes\./)).toBeTruthy();
   });
@@ -475,7 +475,7 @@ describe("the Upload tab", () => {
     await renderTab("batch_let_go");
     const rows = within(within(card("Batches")).getByRole("list", { name: "Batches" })).getAllByRole("listitem");
     const last = rows.at(-1) as HTMLElement;
-    expect(within(last).getByText("Started at 10:55. It is not open on this station. It is looked at once more, to be sure that no recorder is still writing it, before it is uploaded.")).toBeTruthy();
+    expect(within(last).getByText("Started at 10:55. It is not open on this station. It is looked at once more, to be sure that no recorder is still writing it, before what is left of it is uploaded.")).toBeTruthy();
     expect(last.querySelector(".upload-batch-word")?.textContent).toBe("Not yet");
     expect(last.querySelector("progress")).toBeNull();
   });
