@@ -79,6 +79,7 @@ class Spec:
     partial_hand_row: int | None = None
     invalid_hand_side: str | None = None
     episode_id: str | None = "ep-0001"
+    synthetic_capture: bool | None = None  # the take says whether it holds mock data
     attrs: dict[str, Any] = field(default_factory=dict)
     duplicate_ref_time: int | None = None
     backward_ref_time: int | None = None
@@ -187,6 +188,8 @@ def build_session(
     group = zarr.open_group(str(take), mode="w", zarr_format=spec.zarr_format)
     if spec.episode_id is not None:
         group.attrs["recording_episode_id"] = spec.episode_id
+    if spec.synthetic_capture is not None:
+        group.attrs["synthetic_capture"] = spec.synthetic_capture
     group.attrs["task_description"] = "Wipe the table"
     group.attrs["recorded_at"] = "2026-01-02T03:04:05Z"
     sources = [*spec.cameras, *spec.streams]

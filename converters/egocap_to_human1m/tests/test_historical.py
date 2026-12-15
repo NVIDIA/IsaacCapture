@@ -225,3 +225,19 @@ def test_click_reference_timebase_blocks_when_no_latency_was_recorded(make_take,
     report = _convert(take, out_dir, delivery)
     assert not report.ok and synth.blocking_codes(report)
     assert not out_dir.exists()
+
+
+# --- mock data ---------------------------------------------------------------------------------------------------
+def test_a_take_recorded_with_mock_data_marks_its_shard_and_warns(make_take, out_dir, delivery):
+    take = make_take(synth.Spec(frames=12, synthetic_capture=True))
+    report = _convert(take, out_dir, delivery)
+    assert report.ok, _why(report)
+    assert "source.mock_data" in synth.codes(report)
+    info = json.loads((out_dir / "shard-0000" / "meta" / "info.json").read_text())
+    assert info["isaac_capture_extensions"]["recorded_with_mock_data"] is True
+
+
+def test_a_take_without_mock_data_leaves_no_mark(make_take, out_dir, delivery):
+    assert _convert(make_take(synth.Spec(frames=12)), out_dir, delivery).ok
+    info = json.loads((out_dir / "shard-0000" / "meta" / "info.json").read_text())
+    assert "isaac_capture_extensions" not in info

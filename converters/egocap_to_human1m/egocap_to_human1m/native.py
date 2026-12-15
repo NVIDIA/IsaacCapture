@@ -138,6 +138,11 @@ class Take:
     def quarantined(self) -> bool:
         return bool(self.attrs.get("quarantined") or self.attrs.get("bad_episode"))
 
+    @property
+    def mock(self) -> bool:
+        """True when the recording says some of its data came from a mock (synthetic) device."""
+        return self.attrs.get("synthetic_capture") is True
+
     def episode_id(self) -> str | None:
         """The recorded episode ID, or None; the converter never invents one."""
         recorded = self.attrs.get("recording_episode_id")

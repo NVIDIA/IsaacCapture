@@ -184,6 +184,7 @@ def _write_shard(group: Sequence[Prepared], shard_dir: Path, delivery: meta.Deli
         "views": [first.views[c] for c in first.cameras],
         "subtask_columns": columns,
         "calibration_features": features,
+        "recorded_with_mock_data": any(p.take.mock for p in group),
     }
     shard = begin_shard(shard_dir, config, validation_level="audit", on_validation=collector)
     if shard is None:

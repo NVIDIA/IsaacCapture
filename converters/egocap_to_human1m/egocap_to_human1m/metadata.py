@@ -37,6 +37,7 @@ LATENCY_CLICK_REFERENCE = "click_reference"
 EXTENSION_KEY = "isaac_capture_extensions"
 UNAVAILABLE_COLUMN = "unavailable_fields"
 EXTENSION_VERSION = 1
+MOCK_DATA_KEY = "recorded_with_mock_data"
 REQUIRED_METADATA = (
     "rig_id",
     "collector_id",
