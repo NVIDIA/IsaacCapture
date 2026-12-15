@@ -54,8 +54,8 @@ def _open(ref: VideoRef, **extra: Any):
     return container, stream
 
 
-def _file_timing(ref: VideoRef) -> tuple[np.ndarray, Any]:
-    """Sorted packet presentation ticks of the whole file and the stream time base (no pixel decoding)."""
+def _file_timing(ref: VideoRef) -> tuple[np.ndarray, Any, np.ndarray]:
+    """Sorted packet ticks of the whole file, the stream time base and the ticks in seconds (no pixel decoding)."""
     shard = ref._shard
     cache = shard._media
     if ref.filename not in cache:
@@ -81,7 +81,7 @@ def _file_timing(ref: VideoRef) -> tuple[np.ndarray, Any]:
             raise MediaError(
                 "two pictures share a presentation time, so frame order is ambiguous", **_location(ref)
             )
-        cache[ref.filename] = (ordered, base)
+        cache[ref.filename] = (ordered, base, ordered * float(base))
     return cache[ref.filename]
 
 
@@ -89,9 +89,9 @@ def segment(ref: VideoRef) -> tuple[np.ndarray, Any]:
     """Presentation ticks of the segment's pictures, in presentation order, and the time base.
 
     ``MediaError`` when their number differs from the episode's frame count."""
-    ticks, base = _file_timing(ref)
-    seconds = ticks * float(base)
-    chosen = ticks[(seconds >= ref.start_s - _EDGE_S) & (seconds < ref.end_s - _EDGE_S)]
+    ticks, base, seconds = _file_timing(ref)
+    low, high = np.searchsorted(seconds, [ref.start_s - _EDGE_S, ref.end_s - _EDGE_S], side="left")
+    chosen = ticks[low:high]
     if len(chosen) != ref.frame_count:
         raise MediaError(
             f"the segment [{ref.start_s}, {ref.end_s}) holds {len(chosen)} pictures, expected {ref.frame_count}",
