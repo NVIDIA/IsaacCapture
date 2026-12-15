@@ -89,7 +89,8 @@ def test_declared_per_frame_feature_must_be_written(tmp_path):
     assert frame.end() is False  # refused: the frame stays open
     assert "observation.missing" in world.rules()
     assert [f.effect for f in world.of(code="observation.missing")] == ["input_rejected"]
-    assert frame.write(EXTR_FRAME, np.eye(4)) is True
+    accepted = frame.write(EXTR_FRAME, np.eye(4))
+    assert accepted is True
     assert frame.end() is True
 
 

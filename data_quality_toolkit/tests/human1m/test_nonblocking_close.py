@@ -673,10 +673,12 @@ def test_discard_after_a_blocked_end_shard_still_delivers_its_findings(tmp_path,
         return real(path, onexc=onexc, **kwargs)
 
     monkeypatch.setattr(core.shutil, "rmtree", failing)
-    assert world.shard.discard() is False
+    accepted = world.shard.discard()
+    assert accepted is False
     assert "shard.discard" in probe.codes()  # delivered by the discard that returned False, after completion
     assert probe.log[-1][1].code == "shard.discard"
-    assert world.shard.discard() is True  # the retry succeeds and leaves no delivery thread
+    accepted = world.shard.discard()
+    assert accepted is True  # the retry succeeds and leaves no delivery thread
     assert world.shard._findings.thread is None
     assert not world.destination.with_name("shard.partial").exists()
 
@@ -1145,7 +1147,8 @@ def test_a_blocked_shard_leaves_no_delivery_thread_without_discard_and_a_late_fi
         return real(path, onexc=onexc, **kwargs)
 
     monkeypatch.setattr(core.shutil, "rmtree", failing)
-    assert world.shard.discard() is False
+    accepted = world.shard.discard()
+    assert accepted is False
     assert [f.code for f in world.settle()[delivered:]] == ["shard.discard"]  # a new thread delivered it
     assert world.shard.discard() is True
     assert [t for t in findings_threads() if t not in before] == []

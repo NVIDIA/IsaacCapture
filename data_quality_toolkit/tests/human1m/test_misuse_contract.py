@@ -39,7 +39,8 @@ def open_episode(tmp_path, **kwargs):
 
 def fill(frame, i=0):
     for name, value in values(i).items():
-        assert frame.write(name, value) is True
+        accepted = frame.write(name, value)
+        assert accepted is True
 
 
 # -- shard and episode order -------------------------------------------------------------------------------------
@@ -140,7 +141,8 @@ def test_a_repeated_field_raises_before_its_value_is_validated(tmp_path, second)
     """Even a bad second value is misuse of the call order, not an ``observation.invalid`` finding."""
     world, episode = open_episode(tmp_path)
     frame = episode.begin_frame(0, STAMPS[0])
-    assert frame.write(CAMERA_POSITION, [0.0, 0.5, 1.5]) is True
+    accepted = frame.write(CAMERA_POSITION, [0.0, 0.5, 1.5])
+    assert accepted is True
     with pytest.raises(UsageError):
         frame.write(CAMERA_POSITION, second)
     assert world.rules(None) == []
