@@ -67,7 +67,9 @@ def to_numpy(column: Any, field: Field, *, location: dict[str, Any]):
 
     A null in a field that is not declared nullable, a list of the wrong length and a null component inside a
     vector are located ``ShardFormatError`` s in every field; a nullable field keeps only whole-value nulls
-    as masked entries."""
+    as masked entries. Masked entries hold 0 underneath, so a dropped mask (``.data``, ``.filled()``) reads 0,
+    such as a hand confidence of 0.0. Arrays come from ``to_numpy(zero_copy_only=False)`` and may be read-only
+    views of Arrow buffers; copy before writing in place."""
     import pyarrow as pa
     import pyarrow.compute as pc
 
