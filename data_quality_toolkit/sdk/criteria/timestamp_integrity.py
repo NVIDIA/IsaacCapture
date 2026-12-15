@@ -14,7 +14,7 @@ import numpy as np
 
 from ..descriptors import CriterionDescriptor, MetricSpec
 from ..profile import Profile
-from ..readers.base import EpisodeData
+from ..readers.base import DELIVERED_STREAMS, EpisodeData
 
 DESCRIPTOR = CriterionDescriptor(
     id="timestamp_integrity",
@@ -24,7 +24,7 @@ DESCRIPTOR = CriterionDescriptor(
         "order. Scope: delivered observation time, not acquisition time."
     ),
     requires=("a delivered observation timestamp per row",),
-    optional=("profile stream list",),
+    optional=("profile requirement for the delivered observation stream",),
     metrics={
         "rows": MetricSpec("integer", "Timestamp rows assessed across streams", "rows", "always present", 1),
         "defect_rows": MetricSpec(
@@ -88,7 +88,7 @@ def compute(data: EpisodeData, profile: Profile) -> dict[str, Any]:
             {"stream": name, "assessed": True, "basis": data.bases.get(name), **counts}
             | {"required": profile.stream(name).required}
         )
-    for name in sorted(set(profile.streams) - set(data.timestamps)):
+    for name in sorted((set(profile.streams) & DELIVERED_STREAMS) - set(data.timestamps)):
         if profile.stream(name).required:
             streams.append(
                 {"stream": name, "required": True, "assessed": False, "reason": "required stream not present"}

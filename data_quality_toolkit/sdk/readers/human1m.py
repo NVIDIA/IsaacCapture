@@ -15,15 +15,13 @@ import numpy as np
 from ...human1m import reader
 from ..errors import EvidenceUnavailable, StaleReference
 from ..refs import EpisodeRef
-from .base import DELIVERED_TIME_BASIS, EpisodeData
+from .base import DELIVERED_TIME_BASIS, OBSERVATION_STREAM, EpisodeData
 
 if TYPE_CHECKING:
     from ...human1m.reader import Episode
 
 #: Changes whenever this adapter's mapping of storage to ``EpisodeData`` changes; part of every cache key.
 REVISION = "human1m-1"
-#: The delivered stream every Human-1M episode has: one time per observation row.
-OBSERVATION_STREAM = "observation"
 
 
 @contextmanager
