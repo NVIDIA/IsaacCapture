@@ -297,7 +297,8 @@ class Episode:
         if self.frame_count:
             names = ("task_index", "environment_index", "scene_index", "scene_id", "collector_id")
             where = self._where_for(0, 1)
-            wanted = [n for n in names if n in set(self.shard.file_columns(self._path))]
+            have = set(self.shard.file_columns(self._path))
+            wanted = [n for n in names if n in have]
             columns = [*self._columns([], where), *wanted]
             table = self.shard.read_rows(self._path, self.ref.dataset_from, 1, columns, where)
             self._verify_keys(table, 0, where)
@@ -307,15 +308,7 @@ class Episode:
                 ("environment_index", "environments", "environment"),
                 ("scene_index", "scenes", "scene"),
             ):
-                labels = {
-                    i: label
-                    for i, label in zip(
-                        self.shard.tables[table_name].column(f"{column}_index").to_pylist(),
-                        self.shard.tables[table_name].column(column).to_pylist(),
-                        strict=True,
-                    )
-                }
-                out[column] = labels.get(first.get(index_name))
+                out[column] = self.shard.labels(table_name, column).get(first.get(index_name))
             out["scene_id"], out["collector_id"] = first.get("scene_id"), first.get("collector_id")
         return out
 

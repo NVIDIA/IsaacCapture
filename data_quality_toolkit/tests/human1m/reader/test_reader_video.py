@@ -9,9 +9,12 @@ from __future__ import annotations
 import shutil
 
 import numpy as np
+import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 import reader_support as rs
 from data_quality_toolkit.human1m import reader
+from data_quality_toolkit.human1m.reader import video as video_module
 
 pytest.importorskip("av")
 
@@ -408,3 +411,69 @@ def test_random_ranges_of_a_longer_stream_match_the_sequential_decode(tmp_path, 
                 assert np.array_equal(np.concatenate(got), expected[first : first + take])
         for k in rng.permutation(n)[:15].tolist():
             assert np.array_equal(video.read_frame(k), expected[k]), k
+
+
+# -- cached presentation times ----------------------------------------------------------------------------
+TIMING_N = 12
+TIMING_TICKS = [i * rs.STEP for i in range(TIMING_N)]
+
+
+def timing_shard(tmp_path, lo_tick, hi_tick, frames):
+    root = tmp_path / "s"
+    rs.encode_pts_mp4(root / "videos" / MAIN / "chunk-000" / "file-000.mp4", TIMING_TICKS)
+    videos = {MAIN: (0, 0, lo_tick / rs.TICKS_PER_S, hi_tick / rs.TICKS_PER_S)}
+    rs.make_packed(
+        root,
+        [rs.PackedFile(0, 0, 0, frames, 8)],
+        [rs.PackedEpisode(0, frames, 0, videos=videos)],
+        video_names=(MAIN,),
+    )
+    return root
+
+
+def test_repeated_frame_reads_open_the_timing_once(tmp_path, monkeypatch):
+    root = timing_shard(tmp_path, TIMING_TICKS[2], TIMING_TICKS[8], 6)
+    calls = []
+    real = video_module._open
+    monkeypatch.setattr(video_module, "_open", lambda ref, **extra: (calls.append(extra), real(ref, **extra))[1])
+    with reader.open_shard(root) as shard, shard.open_episode(next(shard.episodes())) as episode:
+        video = episode.videos[MAIN]
+        for k in (0, 3, 5, 1, 0):
+            video.read_frame(k)
+        video.timestamps()
+        video.read()
+    timing_opens = [e for e in calls if not e]
+    assert len(timing_opens) == 1
+    assert len(calls) - 1 == 6  # a decode open per read_frame and for read(); timestamps() decodes nothing
+    (ticks, base, seconds) = next(iter(shard._media.values())) if shard._media else (None, None, None)
+    assert shard._media == {} or len(ticks) == TIMING_N  # closed shard may drop the cache
+
+
+def test_the_cache_holds_ticks_time_base_and_seconds(tmp_path):
+    root = timing_shard(tmp_path, TIMING_TICKS[2], TIMING_TICKS[8], 6)
+    with reader.open_shard(root) as shard, shard.open_episode(next(shard.episodes())) as episode:
+        episode.videos[MAIN].timestamps()
+        ((ticks, base, seconds),) = shard._media.values()
+        assert ticks.tolist() == TIMING_TICKS and np.array_equal(seconds, ticks * float(base))
+
+
+def test_a_picture_exactly_at_the_start_is_included_and_at_the_end_excluded(tmp_path):
+    root = timing_shard(tmp_path, TIMING_TICKS[3], TIMING_TICKS[7], 4)
+    with reader.open_shard(root) as shard, shard.open_episode(next(shard.episodes())) as episode:
+        stamps = episode.videos[MAIN].timestamps()
+    assert stamps == pytest.approx([t / rs.TICKS_PER_S for t in TIMING_TICKS[3:7]], abs=1e-12) and len(stamps) == 4
+
+
+def test_a_bound_one_microsecond_inside_either_edge_keeps_the_same_pictures(tmp_path):
+    # start_s a hair late would drop picture 3; the 1e-6 s tolerance keeps it, and a hair-early end keeps 7 out
+    root = timing_shard(tmp_path, TIMING_TICKS[3], TIMING_TICKS[7], 4)
+    for low, high in ((-5e-7, -5e-7), (5e-7, 5e-7)):
+        info = root / "meta" / "episodes"
+        file = next(info.glob("chunk-*/file-*.parquet"))
+        table = pq.read_table(file)
+        for name, delta in ((f"videos/{MAIN}/from_timestamp", low), (f"videos/{MAIN}/to_timestamp", high)):
+            values = [v + delta for v in table.column(name).to_pylist()]
+            table = rs.replace_column(table, name, pa.array(values, pa.float64()))
+        pq.write_table(table, file)
+        with reader.open_shard(root) as shard, shard.open_episode(next(shard.episodes())) as episode:
+            assert len(episode.videos[MAIN].timestamps()) == 4

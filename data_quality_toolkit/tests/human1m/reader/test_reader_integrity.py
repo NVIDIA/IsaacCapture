@@ -125,6 +125,65 @@ def test_a_data_file_without_row_keys_is_a_format_error(tmp_path):
             list(episode.scan(observations=["timestamp"]))
 
 
+def test_metadata_alone_returns_each_packed_episodes_own_labels(tmp_path):
+    path = two_episodes(tmp_path)
+    with reader.open_shard(path) as shard:
+        for ref in shard.episodes():
+            with shard.open_episode(ref) as episode:  # no read() first
+                meta = episode.metadata
+                assert meta["task"] == "wipe" and meta["collector_id"] == "collector-1"
+                assert meta["scene"] == "scene zero" and meta["scene_id"] == f"scene-{ref.episode_index}"
+
+
+@pytest.mark.parametrize("split", [False, True])
+def test_metadata_alone_rejects_swapped_locators(tmp_path, split):
+    path = two_episodes(tmp_path, split_files=split)
+
+    names = ["dataset_from_index", "dataset_to_index"]
+    if split:
+        names += ["data/chunk_index", "data/file_index"]
+    rs.edit_episode_table(path, lambda t: swap_rows(t, names))
+    with reader.open_shard(path) as shard:
+        for ref in shard.episodes():
+            with shard.open_episode(ref) as episode:
+                with pytest.raises(reader.ShardFormatError, match="do not belong") as caught:
+                    _ = episode.metadata
+                assert_located(caught.value, path, episode=ref.episode_index)
+
+
+# -- 2. null or negative locators --------------------------------------------------------------------------------
+@pytest.mark.parametrize(
+    "column", ["data/chunk_index", "data/file_index", "dataset_from_index", "dataset_to_index", "length"]
+)
+@pytest.mark.parametrize("bad", [None, -1])
+def test_a_null_or_negative_locator_is_a_located_format_error(tmp_path, column, bad):
+    path = two_episodes(tmp_path)
+
+    def mutate(table):
+        values = table.column(column).to_pylist()
+        values[0] = bad
+        return rs.replace_column(table, column, pa.array(values, table.schema.field(column).type))
+
+    rs.edit_episode_table(path, mutate)
+    with pytest.raises(reader.ShardFormatError) as caught:
+        with reader.open_shard(path) as shard:
+            shard.open_episode(first_ref(shard))
+    assert_located(caught.value, path)
+
+
+def test_a_null_first_index_in_a_data_file_is_a_format_error(tmp_path):
+    def edit(table):
+        values = list(range(8))
+        values[0] = None
+        return rs.replace_column(table, "index", pa.array(values, pa.int64()))
+
+    path = two_episodes(tmp_path, edit=edit)
+    with reader.open_shard(path) as shard, shard.open_episode(first_ref(shard)) as episode:
+        with pytest.raises(reader.ShardFormatError, match="null first row index") as caught:
+            episode.read(observations=["timestamp"])
+        assert_located(caught.value, path, episode=0)
+
+
 # -- (B2) vector shapes and null components -----------------------------------------------------------------
 def hand_rows(path_tmp, *, make):
     """A shard whose left-hand column is replaced by ``make(values)`` (the stored rows as a list of lists)."""
@@ -220,6 +279,74 @@ def test_a_scalar_stored_as_a_list_is_an_error(tmp_path, width, ordinary):
             list(episode.scan(batch_size=2, observations=[rs.RIGHT_CONF]))
 
 
+def hand_field(nullable=True):
+    return Field("observation.state.hand_left_cam", np.dtype("float32"), (21, 3), nullable=nullable)
+
+
+def convert(values, kind, **kwargs):
+    return to_numpy(pa.chunked_array([pa.array(values, kind)]), hand_field(**kwargs), location={"episode": 3})
+
+
+@pytest.mark.parametrize("nullable", [True, False])
+def test_a_fixed_list_of_the_wrong_width_with_null_children_is_a_located_error(nullable):
+    values = [[1.0] * 62, [2.0] * 61 + [None]]
+    with pytest.raises(reader.ShardFormatError, match="62 values per row, expected 63") as caught:
+        convert(values, pa.list_(pa.float32(), 62), nullable=nullable)
+    assert caught.value.location["episode"] == 3
+
+
+@pytest.mark.parametrize("nullable", [True, False])
+def test_a_variable_list_of_the_wrong_length_with_null_children_is_a_located_error(nullable):
+    values = [[1.0] * 63, [2.0] * 61 + [None]]
+    with pytest.raises(reader.ShardFormatError, match="62 values in row 1, expected 63") as caught:
+        convert(values, pa.list_(pa.float32()), nullable=nullable)
+    assert caught.value.location["episode"] == 3
+
+
+@pytest.mark.parametrize("kind", [pa.list_(pa.float32(), 63), pa.list_(pa.float32())])
+def test_null_components_in_a_non_nullable_field_are_an_error(kind):
+    with pytest.raises(reader.ShardFormatError, match="null components"):
+        convert([[1.0] * 63, [2.0] * 62 + [None]], kind, nullable=False)
+
+
+@pytest.mark.parametrize("kind", [pa.list_(pa.float32(), 63), pa.list_(pa.float32())])
+def test_masks_follow_row_nulls_between_valid_rows_and_component_nulls(kind):
+    a, b, c = [1.0] * 63, [2.0] * 63, [3.0] * 62 + [None]
+    out = convert([None, a, None, b, c, None], kind)
+    mask = np.ma.getmaskarray(out)
+    assert out.shape == (6, 21, 3) and out.dtype == np.float32
+    assert mask[[0, 2, 5]].all()
+    assert not mask[1].any() and not mask[3].any()
+    assert mask[4].sum() == 1 and mask[4].reshape(-1)[-1]
+    assert np.all(out[1].data == 1.0) and np.all(out[3].data == 2.0) and np.all(out[4].data[:20] == 3.0)
+    assert out[4].data.reshape(-1)[-1] == 0.0  # the null component is filled, not kept
+
+
+def test_a_sliced_fixed_list_keeps_values_in_their_rows():
+    column = pa.array([[float(i)] * 63 for i in range(6)], pa.list_(pa.float32(), 63)).slice(2, 3)
+    out = to_numpy(column, hand_field(nullable=False), location={})
+    assert out[:, 0, 0].tolist() == [2.0, 3.0, 4.0]
+
+
+def test_a_non_nullable_vector_is_a_plain_array():
+    out = convert([[1.0] * 63, [2.0] * 63], pa.list_(pa.float32(), 63), nullable=False)
+    assert type(out) is np.ndarray and out.shape == (2, 21, 3)
+
+
+@pytest.mark.parametrize("kind", [pa.list_(pa.float32(), 63), pa.list_(pa.float32())])
+def test_a_nullable_vector_without_nulls_has_no_allocated_mask(kind):
+    out = convert([[1.0] * 63, [2.0] * 63], kind)
+    assert isinstance(out, np.ma.MaskedArray) and out.mask is np.ma.nomask
+    mask = np.ma.getmaskarray(out)
+    assert mask.shape == out.shape and not mask.any()
+
+
+def test_a_nullable_scalar_without_nulls_has_no_allocated_mask():
+    field = Field("left_hand_confidence", np.dtype("float32"), (), nullable=True)
+    out = to_numpy(pa.chunked_array([pa.array([0.5, 0.25], pa.float32())]), field, location={})
+    assert out.mask is np.ma.nomask and np.ma.getmaskarray(out).shape == (2,)
+
+
 # -- (B3) unavailable fields that store values --------------------------------------------------------------
 @pytest.mark.parametrize("nulls", [(), (0, 1), (0, 1, 2)])
 def test_a_field_declared_unavailable_must_be_null_everywhere(tmp_path, nulls):
@@ -251,6 +378,17 @@ def test_a_field_declared_unavailable_and_entirely_null_is_masked(tmp_path):
         assert np.ma.getmaskarray(out).all() and out.shape == (4,)
         scanned = list(episode.scan(batch_size=3, observations=[rs.LEFT_CONF]))
         assert [np.ma.getmaskarray(b[rs.LEFT_CONF]).all() for b in scanned] == [True, True]
+
+
+def test_unavailable_fields_are_fully_masked_with_the_full_shape(tmp_path):
+    files = [rs.PackedFile(0, 0, 40, 6, 4)]
+    episodes = [rs.PackedEpisode(0, 6, 40, unavailable=(rs.LEFT_CONF, rs.HAND_L))]
+    path = rs.make_packed(tmp_path / "s", files, episodes, drop_columns=(rs.LEFT_CONF, rs.HAND_L))
+    with reader.open_shard(path) as shard, shard.open_episode(first_ref(shard)) as episode:
+        rows = episode.read(observations=[rs.LEFT_CONF, rs.HAND_L, rs.POS])
+    assert rows[rs.LEFT_CONF].mask.shape == (6,) and rows[rs.LEFT_CONF].mask.all()
+    assert rows[rs.HAND_L].mask.shape == (6, 21, 3) and rows[rs.HAND_L].mask.all()
+    assert type(rows[rs.POS]) is np.ndarray
 
 
 # -- (B4) declared paths ----------------------------------------------------------------------------------
