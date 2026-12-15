@@ -44,6 +44,7 @@ struct EncodedFrame
     std::uint64_t sequence = 0; ///< Strictly increasing source ordinal per
                                 ///< publication; gaps signal lost references.
     bool keyframe = false; ///< Independently decodable, including sequence/parameter headers.
+    std::uint64_t generation = 0; ///< Shared acquisition epoch across paired tracks; changes on source reopen.
 };
 
 struct Feedback

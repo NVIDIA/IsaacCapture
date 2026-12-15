@@ -316,9 +316,10 @@ struct VideoLane final : Lane
                     try
                     {
                         bytes.clear();
-                        bytes.reserve(17 + frame.data.size());
+                        bytes.reserve(25 + frame.data.size());
                         w::put(bytes, frame.capture_ns, 8);
                         w::put(bytes, frame.sequence, 8);
+                        w::put(bytes, frame.generation, 8);
                         w::put(bytes, frame.keyframe, 1);
                         bytes.insert(bytes.end(), frame.data.begin(), frame.data.end());
                         if (!w::send(*peer, w::Video, bytes))
@@ -543,7 +544,7 @@ public:
         }
         try
         {
-            const auto bytes = w::receive(socket, w::Video, w::max_frame + 17, timeout);
+            const auto bytes = w::receive(socket, w::Video, w::max_frame + 25, timeout);
             if (!bytes)
             {
                 return std::nullopt;
@@ -552,6 +553,7 @@ public:
             EncodedFrame frame;
             frame.capture_ns = r.get(8);
             frame.sequence = r.get(8);
+            frame.generation = r.get(8);
             const auto key = r.get(1);
             if (key > 1 || r.bytes.empty())
             {
