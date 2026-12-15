@@ -288,7 +288,7 @@ def test_hand_geometry_missing_is_silent_when_confidence_is_unknown(tmp_path, le
     finish(world, episode)
     assert only(world, "hand.geometry_missing") == []
     skipped = {(f.expected, f.source_id, f.severity) for f in only(world, "validation.skipped")}
-    sentinel = ("hand.zero_confidence_sentinel", "right_hand", "info")
+    sentinel = ("observation.invalid", "right_hand", "info")
     geometry = ("hand.geometry_missing", "right_hand", "info")
     assert skipped == ({sentinel} if level == "integrity" else {sentinel, geometry})
 
