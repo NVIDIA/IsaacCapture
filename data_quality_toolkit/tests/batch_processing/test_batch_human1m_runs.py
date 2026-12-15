@@ -187,7 +187,7 @@ def test_the_process_revisions_name_the_adapter_and_the_profile(tmp_path):
     for name, version in (("timestamp_integrity", "4.0"), ("minimum_camera_rate", "3.0")):
         assert registry.get(name).revision == f"{name}-{version}+{human1m.REVISION}+profile-{PROFILE.digest[:12]}"
     assert (
-        registry.get("inventory").revision == "inventory-2" and registry.get("inventory").schema == "inventory-v2"
+        registry.get("inventory").revision == "inventory-3" and registry.get("inventory").schema == "inventory-v3"
     )
 
 

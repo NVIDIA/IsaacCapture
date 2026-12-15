@@ -16,8 +16,8 @@ claim here should be read as a published benchmark.
 | Item | Status in the revision under review |
 | --- | --- |
 | `timestamp_integrity` (version 4.0) | Implemented |
-| `minimum_camera_rate` (version 3.0) | Implemented |
-| `timing` gate (version 4.0, gate rule `timing_gate_rule` 4.0) | Implemented, with exactly those two members |
+| `minimum_camera_rate` (version 3.0) | Implemented, but the Human-1M adapter supplies no acquisition timestamps, so it is `unavailable` on every Human-1M delivery |
+| `timing` gate (version 4.0, gate rule `timing_gate_rule` 4.0) | Implemented, with exactly those two members; on Human-1M deliveries it is `Incomplete` because `minimum_camera_rate` is unavailable |
 | The other criteria and six gates | Proposed; descriptors, formulas and rubrics may change in review |
 | Reference dataset, manifest, expected results and comparison command | Proposed; nothing is published |
 | Human-1M reader adapter, batch command line, profile format, result schema | Implemented |

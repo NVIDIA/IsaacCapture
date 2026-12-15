@@ -37,7 +37,7 @@ def open_episode(ref: EpisodeRef) -> Iterator[Episode]:
             except reader.StaleReferenceError as exc:
                 raise StaleReference(f"episode {ref.episode_id!r}: {exc}") from exc
             yield episode
-    except reader.ReaderError as exc:
+    except (reader.ReaderError, OSError) as exc:
         raise EvidenceUnavailable(f"episode cannot be read: {exc}") from exc
 
 
@@ -64,6 +64,6 @@ def stale_reasons(refs: list[EpisodeRef]) -> dict[str, str]:
                         shard.open_episode(ref.locator)
                     except reader.ReaderError as exc:
                         out[ref.episode_id] = str(exc)
-        except reader.ReaderError as exc:
+        except (reader.ReaderError, OSError) as exc:
             out.update({ref.episode_id: f"episode cannot be read: {exc}" for ref in group})
     return out

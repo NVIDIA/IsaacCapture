@@ -383,7 +383,7 @@ def test_the_work_directory_inside_the_tree_is_not_ingested(tmp_path):
 
 def test_exit_codes_and_run_ids():
     assert exit_code({"status": "complete"}) == EXIT_OK
-    for status in ("failed", "unsettled", "incomplete_discovery", "conflicting_identities"):
+    for status in ("failed", "unsettled", "incomplete_discovery"):
         assert exit_code({"status": status}) == EXIT_PROBLEMS
     assert exit_code({"status": "interrupted"}) == EXIT_INTERRUPTED
     assert re.fullmatch(r"run-\d{8}-\d{6}", new_run_id())
@@ -519,7 +519,7 @@ def test_duplicate_episode_ids_are_refused_before_anything_runs(tmp_path):
     root, first, second = duplicate_delivery(tmp_path)
     code, message, recorder = go(tmp_path, root, ["base"])
     assert code == EXIT_USAGE and "ambiguous episode ids" in message and "dup" in message
-    assert str(first) in message and str(second) in message
+    assert str(first) in message and str(second) in message and "--delivery-version" in message
     assert recorder.calls == []
     assert not run_dir(tmp_path / "work", "r1").exists()
 
@@ -675,8 +675,13 @@ def test_a_work_directory_overlapping_a_delivered_shard_is_refused_and_nothing_i
     before = sorted(p for p in tmp_path.rglob("*"))
     code, message = start_run(root, work, ["base"], make_registry(Recorder()), progress=quiet_progress())
     assert code == EXIT_USAGE
-    # A work dir equal to or around the shard prunes it from the scan, so those report an empty scan instead.
-    assert "overlaps a delivered shard" in message or (where != "inside" and "no episodes found" in message)
+    # A work dir equal to the shard prunes it from the scan, so that case reports an empty scan instead.
+    expected = {
+        "around": "is, or contains, the delivery",
+        "inside": "overlaps a delivered shard",
+        "equal": "no episodes found",
+    }
+    assert expected[where] in message
     assert sorted(p for p in tmp_path.rglob("*")) == before
 
 

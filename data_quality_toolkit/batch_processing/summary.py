@@ -72,9 +72,6 @@ def build_summary(
         status = "failed"
     elif incomplete_scan:
         status = "incomplete_discovery"
-    elif scan.get("conflicts"):
-        # Two paths claiming one recorder identity may be copies of one take; the results are not a clean census.
-        status = "conflicting_identities"
     elif outcomes["unsettled"]:
         status = "unsettled"
     else:
