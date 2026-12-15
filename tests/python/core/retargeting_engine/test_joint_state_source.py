@@ -11,8 +11,10 @@ with no OpenXR device involved.
 import pytest
 
 from isaaccapture.retargeting_engine.deviceio_source_nodes import JointStateSource
+from isaaccapture.retargeting_engine.interface import ComputeContext, OutputCombiner
 from isaaccapture.retargeting_engine.interface.base_retargeter import _make_output_group
 from isaaccapture.retargeting_engine.interface.tensor_group import TensorGroup
+from isaaccapture.retargeters import JointStateRetargeter, JointStateRetargeterConfig
 from isaaccapture.schema import JointState, JointStateOutput
 
 SO101_JOINTS = [
@@ -121,3 +123,55 @@ class TestJointStateSource:
         outputs = _outputs(src)
         src.compute(inputs, outputs)
         assert outputs[JointStateSource.JOINTS].is_none
+
+    def test_raw_preserves_identity_and_validity_and_clears_on_inactivity(self):
+        src = JointStateSource(
+            "leader", "left", ["closed", "stale", "missing"], include_raw=True
+        )
+        sample = JointStateOutput(
+            joints=[
+                JointState("stale", 0.25, valid=False),
+                JointState("extra", 1.0),
+                JointState("closed", 0.0),
+            ],
+            device_id="serial-42",
+        )
+        outputs = _outputs(src)
+        src.compute(_make_inputs(src, {"deviceio_joint_state": [sample]}), outputs)
+        raw = outputs[JointStateSource.RAW][0]
+        assert raw is sample
+        assert raw.device_id == "serial-42"
+        assert [(j.name, j.valid) for j in raw.joints] == [
+            ("stale", False),
+            ("extra", True),
+            ("closed", True),
+        ]
+        positions = outputs[JointStateSource.JOINTS]
+        assert [positions[i] for i in range(3)] == [0.0, 0.25, 0.0]
+
+        src.compute(_make_inputs(src, {"deviceio_joint_state": [None]}), outputs)
+        assert outputs[JointStateSource.RAW][0] is None
+        assert outputs[JointStateSource.JOINTS].is_none
+
+    @pytest.mark.parametrize("include_raw", [False, True])
+    def test_retargeter_receives_same_positions(self, include_raw):
+        src = JointStateSource("leader", "left", SO101_JOINTS, include_raw=include_raw)
+        retargeter = JointStateRetargeter(
+            "mirror", "joint", JointStateRetargeterConfig(device_joints=SO101_JOINTS)
+        )
+        mirror = retargeter.connect(
+            {JointStateRetargeter.JOINTS: src.output(JointStateSource.JOINTS)}
+        )
+        outputs = {"action": mirror.output("joint_targets")}
+        if include_raw:
+            outputs["sample"] = src.output(JointStateSource.RAW)
+        graph = OutputCombiner(outputs)
+        values = {name: i / 10 for i, name in enumerate(SO101_JOINTS)}
+        sample = _make_output(values)
+        inputs = _make_inputs(src, {"deviceio_joint_state": [sample]})
+        result = graph.execute_pipeline({src.name: inputs}, ComputeContext())
+        assert [result["action"][i] for i in range(len(values))] == pytest.approx(
+            list(values.values())
+        )
+        if include_raw:
+            assert result["sample"][0] is sample
