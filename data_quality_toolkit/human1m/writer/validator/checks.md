@@ -710,8 +710,9 @@ Adds a readback of the written files to confirm the delivered shard holds what t
 ## Capture policy thresholds
 
 `ShardConfig.capture_policy` overrides any threshold below for one shard. It affects only the `capture`
-rules: an unknown name, or a non-numeric, non-finite or non-positive value, makes `begin_shard` raise
-`UsageError`. Unnamed thresholds keep their default.
+rules: an unknown name, a non-numeric (including boolean), non-finite or non-positive value, a `_fraction`
+above 1, or a `freeze_version` other than 1 or 2 makes `begin_shard` raise `UsageError`. Unnamed
+thresholds keep their default.
 
 | Name | Default | Unit |
 |---|---|---|
@@ -720,7 +721,7 @@ rules: an unknown name, or a non-numeric, non-finite or non-positive value, make
 | `stall_s` | 3 | seconds |
 | `monitor_interval_s` | 0.25 | seconds |
 | `freeze_s` | 1 | seconds |
-| `freeze_tolerance` | 1e-06 | value of the checked field (pose units) |
+| `freeze_tolerance` | 1e-06 | metres (freeze_version 2); component units (freeze_version 1) |
 | `stale_age_s` | 0.05 | seconds |
 | `interpolation_gap_s` | 0.05 | seconds |
 | `hand_liveness_s` | 2 | seconds |

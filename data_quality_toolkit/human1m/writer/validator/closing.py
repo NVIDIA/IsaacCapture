@@ -549,6 +549,7 @@ class _Layout:
         """Compare each episode table row with the rows the data file held and the files it names."""
         eps, rel = self.eps, schema.EPISODES_PATH.format(chunk_index=0, file_index=0)
         views = [k.split("/")[1] for k in eps if k.startswith("videos/") and k.endswith("/file_index")]
+        end = 0  # one past the last data row of the episodes seen so far
         for i in range(self.episodes):
             expected = {
                 "episode_index": i,
@@ -560,6 +561,9 @@ class _Layout:
             }
             if self.first[i] is not None:
                 expected.update(dataset_from_index=self.first[i], dataset_to_index=self.last[i] + 1)
+                end = self.last[i] + 1
+            else:  # a zero-row episode holds an empty range where the previous one ended
+                expected.update(dataset_from_index=end, dataset_to_index=end)
             for view in views:
                 expected[f"videos/{view}/chunk_index"] = 0
                 expected[f"videos/{view}/file_index"] = i  # one file per episode and view

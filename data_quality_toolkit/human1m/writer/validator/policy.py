@@ -57,6 +57,8 @@ class CapturePolicy:
                 out[f.name] = "seconds"
             elif f.name == "freeze_version":
                 out[f.name] = "rule version (1 = legacy largest-component comparison, 2 = metres and radians)"
+            elif f.name == "freeze_tolerance":
+                out[f.name] = "metres (freeze_version 2); component units (freeze_version 1)"
             elif f.name.endswith("_rad"):
                 out[f.name] = "radians"
             elif f.name.endswith("_drops"):
@@ -69,7 +71,7 @@ class CapturePolicy:
 
     @classmethod
     def from_mapping(cls, overrides: Mapping[str, float] | None) -> CapturePolicy:
-        """The defaults with ``overrides`` applied; ``ValueError`` names an unknown or non-positive entry."""
+        """The defaults with ``overrides`` applied; ``ValueError`` names an unknown, boolean or invalid entry."""
         if overrides is None:
             return cls()
         if not isinstance(overrides, Mapping):

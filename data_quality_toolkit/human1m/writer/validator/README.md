@@ -38,6 +38,8 @@ config = {
 }
 ```
 
+**Migrating `freeze_tolerance` to `freeze_version` 2.** Version 2 reads `freeze_tolerance` as camera position in metres and compares orientation separately against `freeze_angle_rad`. A tolerance tuned for version 1, where one value bounded the largest position or quaternion component difference, may need a new value; set `freeze_version` to 1 to keep the old comparison.
+
 ## Errors and refused data
 
 Invalid API configuration, arguments or call order raise; recording-data and health validation reports findings, while return values report the immediate checks and, only when requested, the completed longer checks.
