@@ -188,6 +188,7 @@ class EpisodeTracking:
                 f"{int(self.policy.freeze_version)})",
                 phase="observation", frame_index=index, source_id="camera", field=CAMERA[0],
                 observed=held, expected=self.policy.freeze_s, unit="s",
+                rule_version=int(self.policy.freeze_version),
             )  # fmt: skip
 
     def _moved(self, fields: dict) -> bool:

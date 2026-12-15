@@ -52,7 +52,9 @@ def finding_contract():
                 assert f.severity == RULES[f.code].severity, f
                 assert (f.phase, f.effect) in RULES[f.code].outcomes, f
             assert f.phase in ("declaration", "observation", "video", "episode_close", "shard_close")
-            assert f.rule_version == (RULES[f.code].version if f.code in RULES else 1)
+            current = RULES[f.code].version if f.code in RULES else 1
+            # The freeze rule is stamped with the comparison version the policy selected, current or legacy.
+            assert f.rule_version in ((1, current) if f.code == "tracking.freeze" else (current,))
             if f.severity in ("info", "warning"):  # only an error can refuse input or block publication
                 assert f.effect == "continues", f
             else:

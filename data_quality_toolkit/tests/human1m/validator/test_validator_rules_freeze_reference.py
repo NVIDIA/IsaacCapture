@@ -90,7 +90,7 @@ def test_tracking_freeze_v2_static_pose_with_a_different_encoding_is_frozen(tmp_
     f = expect(
         world, "tracking.freeze", level, phase="observation", frame_index=frozen_at(), source_id="camera", **WARN
     )
-    assert f is None or "comparison version 2" in f.message
+    assert f is None or ("comparison version 2" in f.message and f.rule_version == 2)
 
 
 @pytest.mark.parametrize("level", LEVELS)
@@ -108,7 +108,7 @@ def test_tracking_freeze_v1_still_reports_a_constant_pose_and_names_version_1(tm
         tmp_path, level, camera(lambda i: STILL, lambda i: quaternion(0.0)), policy={"freeze_version": 1}
     )
     f = expect(world, "tracking.freeze", level, phase="observation", frame_index=frozen_at(), **WARN)
-    assert f is None or "comparison version 1" in f.message
+    assert f is None or ("comparison version 1" in f.message and f.rule_version == 1)
 
 
 @pytest.mark.parametrize("level", LEVELS)
