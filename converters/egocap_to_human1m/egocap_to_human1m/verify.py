@@ -390,13 +390,20 @@ def _verify_videos(
                 report.add("verify.video", f"{key}: {facts['error']}", shard=shard.name)
                 continue
             start, end = columns["from_timestamp"][e], columns["to_timestamp"][e]
+            if start is None or end is None or not np.isfinite([start, end]).all() or end < start:
+                report.add(
+                    "verify.video_span",
+                    f"{key} episode {e} has missing, nonfinite or reversed bounds ({start}, {end})",
+                    shard=shard.name,
+                )
+                continue
             if facts["codec"] not in ("h264", "hevc"):
                 report.add("verify.codec", f"{key} uses {facts['codec']}", shard=shard.name)
             if stamps is not None and stamps[e] is not None:
-                _verify_timeline(report, shard, key, e, np.asarray(facts["pts"]), stamps[e], start, ticks)
+                _verify_timeline(report, shard, key, e, np.asarray(facts["pts"]), stamps[e], start, end, ticks)
                 if key == keys[-1]:
                     stamps[e] = None  # consumed; release it
-            elif not np.isfinite([start, end]).all() or abs((end - start) * fps - length) > 0.5:
+            elif abs((end - start) * fps - length) > 0.5:
                 report.add(
                     "verify.video_span",
                     f"{key} episode {e} spans {end - start:.3f} s for {length} rows",
@@ -419,7 +426,15 @@ def _verify_videos(
 
 
 def _verify_timeline(
-    report: Report, shard: Path, key: str, episode: int, pts: np.ndarray, stamps: np.ndarray, start: float, tol: float
+    report: Report,
+    shard: Path,
+    key: str,
+    episode: int,
+    pts: np.ndarray,
+    stamps: np.ndarray,
+    start: float,
+    end: float,
+    tol: float,
 ) -> None:
     """Each decoded frame must be presented at its row's timestamp (plus the episode's start in the file)."""
     finite = np.isfinite(pts).all() and np.isfinite(stamps).all() and np.isfinite([start]).all()
@@ -427,6 +442,13 @@ def _verify_timeline(
         report.add(
             "verify.video_timing",
             f"{key} episode {episode}: {pts.size} presentation times for {stamps.size} rows, or not increasing",
+            shard=shard.name,
+        )
+        return
+    if pts.size and float(pts[-1]) > end + tol:
+        report.add(
+            "verify.video_timing",
+            f"{key} episode {episode}: a frame is presented at {float(pts[-1]):.4f} s, after the episode end {end:.4f} s",
             shard=shard.name,
         )
         return

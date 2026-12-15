@@ -461,3 +461,18 @@ def test_validate_reports_a_changed_recorded_input_as_an_error(delivered, take):
     changed = [f for t in report.takes for f in t.findings if f.code == "verify.source_changed"]
     assert any("session:camera_roles.json" in f.message and f.severity == "error" for f in changed)
     assert not report.ok
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), None, -1.0])
+def test_validate_reports_malformed_video_bounds_without_raising(copy_of, bad):
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    path = next((copy_of / "shard-0000" / "meta" / "episodes").glob("chunk-*/file-*.parquet"))
+    table = pq.read_table(path)
+    name = next(n for n in table.column_names if n.endswith("/to_timestamp"))
+    column = table.column(name)
+    table = table.set_column(table.column_names.index(name), name, pa.array([bad] * len(column), type=column.type))
+    pq.write_table(table, path)
+    report = converter.validate(copy_of)
+    assert "verify.video_span" in synth.codes(report)
