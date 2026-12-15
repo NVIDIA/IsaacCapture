@@ -239,7 +239,8 @@ def test_each_inventory_code_has_the_planned_level(code):
 def test_every_other_writer_rule_is_integrity_except_the_readback_failure():
     """``audit.read_failed`` is the one code outside the plan's 25 rows: the audit's own failure to read."""
     others = {c: r.level for c, r in RULES.items() if c not in PLAN_LEVELS}
-    assert others.pop("audit.read_failed") == "audit"
+    read_failed_level = others.pop("audit.read_failed")
+    assert read_failed_level == "audit"
     assert others and set(others.values()) == {"integrity"}
 
 
