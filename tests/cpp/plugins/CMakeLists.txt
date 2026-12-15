@@ -38,6 +38,11 @@ if(TARGET jmex_plugin_core)
     add_subdirectory(jmex)
 endif()
 
+# Skipped with the plugin: off Linux, or on an arch with no RevoHuman C SDK release.
+if(BUILD_PLUGIN_REVOHUMAN AND TARGET revohuman_plugin::revohuman_core)
+    add_subdirectory(revohuman)
+endif()
+
 # The camera plugins for real cameras: each is defined where its build option is on and its SDK
 # was found.
 if(TARGET camera_zed_core)
