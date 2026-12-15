@@ -3,7 +3,7 @@
 
 set(JETSON_MMAPI_ROOT /usr/src/jetson_multimedia_api CACHE PATH "Jetson Multimedia API")
 set(_sources)
-foreach(_class NvBuffer NvElement NvElementProfiler NvLogging NvV4l2Element NvV4l2ElementPlane NvVideoEncoder)
+foreach(_class NvBuffer NvElement NvElementProfiler NvLogging NvV4l2Element NvV4l2ElementPlane NvVideoEncoder NvVideoDecoder)
     list(APPEND _sources "${JETSON_MMAPI_ROOT}/samples/common/classes/${_class}.cpp")
 endforeach()
 add_library(media_bridge_v4l2_mmapi STATIC ${_sources})
