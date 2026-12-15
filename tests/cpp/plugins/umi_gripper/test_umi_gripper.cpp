@@ -229,6 +229,25 @@ TEST_CASE("UMI calibration rejects invalid directions before reading other field
     }
 }
 
+TEST_CASE("UMI calibration preserves both YAML directions across a round trip", "[umi][unit]")
+{
+    for (const char sign : { '+', '-' })
+    {
+        CAPTURE(sign);
+        CalibrationFile file;
+        std::ofstream(file.path) << "gripper_serial: '" << kSerial << "'\ndistance_zero_angle: 0\ndirections: '" << sign
+                                 << "'\ngear_radius: 26\n";
+        const auto loaded = Calibration::load(file.path);
+        const double open = sign == '+' ? 90.0 : -90.0;
+        CHECK(loaded.opening_m(open).value() == Approx(0.081681409));
+        CHECK_FALSE(loaded.opening_m(-open));
+
+        std::filesystem::remove(file.path);
+        loaded.save(file.path);
+        CHECK(Calibration::load(file.path).opening_m(open) == loaded.opening_m(open));
+    }
+}
+
 TEST_CASE("UMI calibration measures full separation in metres in either direction", "[umi][unit]")
 {
     const auto cal = Calibration::measure(kSerial, 5, 275, 26);

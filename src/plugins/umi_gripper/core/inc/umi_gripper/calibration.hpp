@@ -24,11 +24,17 @@ public:
     }
 
 private:
-    Calibration(const std::string& serial, double zero_deg, int direction, double radius_mm);
+    enum class Direction
+    {
+        Increasing,
+        Decreasing,
+    };
+
+    Calibration(const std::string& serial, double zero_deg, Direction direction, double radius_mm);
 
     const std::string serial_;
     const double zero_deg_;
-    const int direction_;
+    const Direction direction_;
     const double radius_mm_;
 };
 } // namespace plugins::umi

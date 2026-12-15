@@ -22,13 +22,13 @@ void validate_gear_radius_mm(double radius_mm)
         throw std::invalid_argument("Gear radius must be finite and in the range (0, 1000] mm");
 }
 
-Calibration::Calibration(const std::string& serial, double zero_deg, int direction, double radius_mm)
+Calibration::Calibration(const std::string& serial, double zero_deg, Direction direction, double radius_mm)
     : serial_(serial), zero_deg_(zero_deg), direction_(direction), radius_mm_(radius_mm)
 {
     validate_gear_radius_mm(radius_mm_);
     if (serial_.size() != 16 || serial_.find_first_not_of("0123456789ABCDEF") != std::string::npos ||
-        !std::isfinite(zero_deg_) || std::abs(zero_deg_) > 360 || (direction_ != 1 && direction_ != -1))
-        throw std::invalid_argument("Invalid gripper serial, zero angle or direction");
+        !std::isfinite(zero_deg_) || std::abs(zero_deg_) > 360)
+        throw std::invalid_argument("Invalid gripper serial or zero angle");
 }
 
 Calibration Calibration::load(const std::string& path)
@@ -40,7 +40,7 @@ Calibration Calibration::load(const std::string& path)
     const auto& sign = directions.Scalar();
     if (sign != "+" && sign != "-")
         throw std::invalid_argument("Invalid calibration 'directions' value '" + sign + "'; expected '+' or '-'");
-    const int direction = sign == "+" ? 1 : -1;
+    const auto direction = sign == "+" ? Direction::Increasing : Direction::Decreasing;
     return { config["gripper_serial"].as<std::string>(), config["distance_zero_angle"].as<double>(), direction,
              config["gear_radius"].as<double>() };
 }
@@ -50,7 +50,7 @@ Calibration Calibration::measure(const std::string& serial, double closed, doubl
     const double travel = std::remainder(open - closed, 360.0);
     if (!std::isfinite(travel) || std::abs(travel) < 1 || std::abs(travel) >= 180)
         throw std::invalid_argument("Indistinguishable or ambiguous endpoints; repeat calibration");
-    return { serial, closed, travel > 0 ? 1 : -1, radius_mm };
+    return { serial, closed, travel > 0 ? Direction::Increasing : Direction::Decreasing, radius_mm };
 }
 
 void Calibration::save(const std::string& path) const
@@ -58,7 +58,7 @@ void Calibration::save(const std::string& path) const
     YAML::Node config;
     config["gripper_serial"] = serial_;
     config["distance_zero_angle"] = zero_deg_;
-    config["directions"] = direction_ > 0 ? "+" : "-";
+    config["directions"] = direction_ == Direction::Increasing ? "+" : "-";
     config["gear_radius"] = radius_mm_;
     const auto yaml = YAML::Dump(config) + '\n';
     auto temporary = path + ".XXXXXX";
@@ -92,7 +92,8 @@ void Calibration::save(const std::string& path) const
 
 std::optional<double> Calibration::opening_m(double angle_deg) const
 {
-    const double delta = direction_ * std::remainder(angle_deg - zero_deg_, 360.0);
+    const double travel = std::remainder(angle_deg - zero_deg_, 360.0);
+    const double delta = direction_ == Direction::Increasing ? travel : -travel;
     // Allow small closed-stop scatter, but never turn a reversed calibration into a plausible gap.
     if (!std::isfinite(delta) || delta < -0.5 || delta >= 180)
         return std::nullopt;
