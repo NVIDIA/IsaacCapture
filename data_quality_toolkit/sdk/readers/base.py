@@ -23,6 +23,13 @@ DELIVERED_TIME_BASIS = {
 }
 
 
+#: The delivered stream every Human-1M episode has: one time per observation row.
+OBSERVATION_STREAM = "observation"
+#: The streams ``timestamp_integrity`` judges. Profile streams outside this set are acquisition sources, which
+#: ``minimum_camera_rate`` owns; a missing one is never a gap in the delivered timestamps.
+DELIVERED_STREAMS = frozenset({OBSERVATION_STREAM})
+
+
 @dataclass
 class EpisodeData:
     """The evidence of one episode a timing criterion needs.
