@@ -68,7 +68,7 @@ def scan(
     skip = work_dir.resolve() if work_dir is not None else None
     try:
         paths = list(reader.discover_shards(source, version))
-    except reader.ReaderError as exc:
+    except (reader.ReaderError, OSError) as exc:
         result.unreadable.append({"path": str(source), "reason": str(exc)})
         return result
     if not paths:
@@ -83,7 +83,7 @@ def scan(
         try:
             with reader.open_shard(path) as shard:
                 frozen = [Episode(locator, shard_id) for locator in shard.episodes()]
-        except reader.ReaderError as exc:
+        except (reader.ReaderError, OSError) as exc:
             result.unreadable.append({"path": str(path), "reason": str(exc)})
             continue
         result.shards[shard_id] = [e.episode_id for e in frozen]

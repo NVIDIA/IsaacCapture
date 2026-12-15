@@ -105,11 +105,10 @@ def _result_of(artifact: str | None) -> dict[str, Any]:
 
 
 def scan_record(scan: ScanResult) -> dict[str, Any]:
-    """The part of a scan a run keeps: counts, and everything that could not be read, duplicated or conflicted."""
+    """The part of a scan a run keeps: counts, and everything that could not be read or conflicted."""
     return {
         "folders_visited": scan.folders_visited,
         "episodes": len(scan.episodes),
         "unreadable": scan.unreadable,
-        "duplicates": scan.duplicates,
         "conflicts": scan.conflicts,
     }
