@@ -307,7 +307,7 @@ produced with.
 {
   "dataset": "timing-reference-v0",
   "pins": {
-    "reader": "human1m-1",
+    "reader": "human1m-2",
     "criteria": {"timestamp_integrity": "4.0", "minimum_camera_rate": "3.0"},
     "gate": {"id": "timing", "version": "4.0", "gate_rule": "timing_gate_rule 4.0"},
     "result_schema_version": 4

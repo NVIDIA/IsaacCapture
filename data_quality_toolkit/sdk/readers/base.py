@@ -44,3 +44,5 @@ class EpisodeData:
     bases: dict[str, dict[str, Any]] = field(default_factory=dict)
     acquisition: dict[str, np.ndarray] = field(default_factory=dict)
     acquisition_bases: dict[str, dict[str, Any]] = field(default_factory=dict)
+    #: Whether the episode's shard records that it holds mock data; a shard without the entry holds none.
+    mock_data: bool = False

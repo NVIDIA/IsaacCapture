@@ -85,7 +85,13 @@ def test_versions_and_descriptors_name_the_current_contract():
 
     assert RESULT_SCHEMA_VERSION == 4
     versions = {d["id"]: d["version"] for d in [*sdk.list_criteria(), *sdk.list_gates()]}
-    assert versions == {"minimum_camera_rate": "3.0", "timestamp_integrity": "4.0", "timing": "4.0"}
+    assert versions == {
+        "minimum_camera_rate": "3.0",
+        "no_mock_data": "1.0",
+        "real_data": "1.0",
+        "timestamp_integrity": "4.0",
+        "timing": "4.0",
+    }
     gate = next(g for g in sdk.list_gates() if g["id"] == "timing")
     assert gate["gate_rule"] == {"id": "timing_gate_rule", "version": "4.0"} and gate["members"] == {
         "timestamp_integrity": "4.0",

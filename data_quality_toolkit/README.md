@@ -103,6 +103,9 @@ The two criteria judge different evidence and are never substituted for each oth
   member is unavailable, or a required stream or camera cannot be assessed, the composite is `null`, the verdict is
   `Incomplete` and `coverage.missing_evidence` lists why.
   `limiting` names the member (and camera) with the lowest score; `advisories` lists non-scoring findings.
+- **`real_data` gate:** one member, `no_mock_data`. The verdict is `Not Ready` when the episode's shard records
+  `isaac_capture_extensions.recorded_with_mock_data: true` in `info.json`, and `Ready` otherwise; a shard without
+  the entry is taken to hold no mock data.
   A gate scores only the pinned members' valid results for one episode, revision, reader and profile (its id and the digest of its settings), and
   raises `ValidationError` otherwise.
 

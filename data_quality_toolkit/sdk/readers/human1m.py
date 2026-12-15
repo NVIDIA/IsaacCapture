@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     from ...human1m.reader import Episode
 
 #: Changes whenever this adapter's mapping of storage to ``EpisodeData`` changes; part of every cache key.
-REVISION = "human1m-1"
+REVISION = "human1m-2"
 
 
 @contextmanager
@@ -45,7 +45,13 @@ def read(ref: EpisodeRef) -> EpisodeData:
     """The delivered observation times of the episode, as ``float64`` in row order. Opens no video."""
     with open_episode(ref) as episode:
         times = np.asarray(episode.read(observations=["timestamp"])["timestamp"], dtype=np.float64)
-    return EpisodeData(ref, {OBSERVATION_STREAM: times}, {OBSERVATION_STREAM: dict(DELIVERED_TIME_BASIS)})
+        mock = episode.shard.recorded_with_mock_data
+    return EpisodeData(
+        ref,
+        {OBSERVATION_STREAM: times},
+        {OBSERVATION_STREAM: dict(DELIVERED_TIME_BASIS)},
+        mock_data=mock,
+    )
 
 
 def stale_reasons(refs: list[EpisodeRef]) -> dict[str, str]:
