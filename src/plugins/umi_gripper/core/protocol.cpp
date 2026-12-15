@@ -16,6 +16,38 @@ namespace
 using Bytes = std::span<const uint8_t>;
 constexpr std::array<uint8_t, 2> kSync{ 0xa5, 0x5a };
 constexpr int64_t kMs = 1'000'000;
+constexpr uint8_t kVersion10 = 0x10;
+constexpr uint8_t kVersion11 = 0x11;
+constexpr uint8_t kVersion12 = 0x12;
+constexpr uint8_t kVersion13 = 0x13;
+constexpr size_t kBoardIdSize = 8;
+
+struct HeaderLayout
+{
+    uint8_t version;
+    size_t header_size;
+    std::optional<size_t> board_offset;
+    size_t tick_offset;
+    size_t tick_width;
+    int64_t ns_per_tick;
+};
+
+constexpr HeaderLayout kLayouts[] = {
+    { kVersion10, 10, std::nullopt, 4, 4, kMs },
+    { kVersion11, 18, 4, 12, 4, kMs },
+    { kVersion12, 18, 4, 12, 4, kMs },
+    { kVersion13, 22, 4, 12, 8, 1 },
+};
+
+const HeaderLayout* find_layout(uint8_t version)
+{
+    for (const auto& layout : kLayouts)
+    {
+        if (layout.version == version)
+            return &layout;
+    }
+    return nullptr;
+}
 
 uint64_t little_endian(Bytes bytes)
 {
@@ -37,23 +69,22 @@ uint16_t checksum(Bytes bytes)
     return crc;
 }
 
-std::optional<Frame> decode(Bytes header, Bytes payload)
+std::optional<Frame> decode(const HeaderLayout& layout, Bytes header, Bytes payload)
 {
-    const auto version = header[2];
-    Frame frame{ version, {}, 0, 0, std::nullopt };
-    if (version != 0x10)
+    Frame frame{ layout.version, {}, 0, 0, std::nullopt };
+    if (layout.board_offset)
     {
         constexpr char digits[] = "0123456789ABCDEF";
-        for (auto byte : header.subspan(4, 8))
+        for (auto byte : header.subspan(*layout.board_offset, kBoardIdSize))
         {
             frame.board += digits[byte >> 4];
             frame.board += digits[byte & 15];
         }
     }
-    const auto ticks = little_endian(header.subspan(version == 0x10 ? 4 : 12, version == 0x13 ? 8 : 4));
-    if (ticks > static_cast<uint64_t>(std::numeric_limits<int64_t>::max()))
+    const auto ticks = little_endian(header.subspan(layout.tick_offset, layout.tick_width));
+    if (ticks > static_cast<uint64_t>(std::numeric_limits<int64_t>::max() / layout.ns_per_tick))
         return std::nullopt;
-    frame.raw_ns = static_cast<int64_t>(ticks) * (version == 0x13 ? 1 : kMs);
+    frame.raw_ns = static_cast<int64_t>(ticks) * layout.ns_per_tick;
 
     bool angle_seen = false;
     while (!payload.empty())
@@ -109,10 +140,10 @@ std::vector<Frame> Decoder::feed(Bytes bytes)
         rest = rest.subspan(static_cast<size_t>(sync - rest.begin()));
         if (rest.size() < 4)
             break;
-        const auto version = rest[2];
-        const size_t header = version == 0x10 ? 10 : (version == 0x13 ? 22 : 18);
-        if (version >= 0x10 && version <= 0x13 && (rest[3] & 0xf0) == 0x10)
+        const auto* layout = find_layout(rest[2]);
+        if (layout && (rest[3] & 0xf0) == 0x10)
         {
+            const auto header = layout->header_size;
             if (rest.size() < header)
                 break;
             const auto length = little_endian(rest.subspan(header - 2, 2));
@@ -124,7 +155,7 @@ std::vector<Frame> Decoder::feed(Bytes bytes)
                     break;
                 if (checksum(rest.subspan(2, end - 2)) == little_endian(rest.subspan(end, 2)))
                 {
-                    if (auto sample = decode(rest.first(header), rest.subspan(header, length)))
+                    if (auto sample = decode(*layout, rest.first(header), rest.subspan(header, length)))
                         frames.push_back(std::move(*sample));
                     else
                         ++rejected;
@@ -142,7 +173,6 @@ std::vector<Frame> Decoder::feed(Bytes bytes)
 
 std::optional<int64_t> Clock::observe(const Frame& frame)
 {
-    constexpr int64_t wrap = (1LL << 32) * kMs;
     if (previous_)
     {
         auto delta = frame.raw_ns - *previous_;
@@ -153,7 +183,9 @@ std::optional<int64_t> Clock::observe(const Frame& frame)
         }
         if (delta < 0)
         {
-            if (frame.version < 0x13 && *previous_ > wrap - 1000 * kMs && frame.raw_ns < 1000 * kMs)
+            const auto* layout = find_layout(frame.version);
+            const auto wrap = layout && layout->tick_width == sizeof(uint32_t) ? (1LL << 32) * layout->ns_per_tick : 0;
+            if (wrap && *previous_ > wrap - 1000 * kMs && frame.raw_ns < 1000 * kMs)
             {
                 epoch_ += wrap;
                 delta += wrap;

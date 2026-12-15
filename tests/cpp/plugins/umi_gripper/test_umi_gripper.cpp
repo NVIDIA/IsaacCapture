@@ -168,6 +168,17 @@ TEST_CASE("UMI distinguishes duplicates, wraps, gaps and reboots", "[umi][unit]"
     CHECK(clock.resets == 1);
 }
 
+TEST_CASE("UMI nanosecond ticks reset at the legacy millisecond wrap boundary", "[umi][unit]")
+{
+    Clock clock;
+    constexpr int64_t legacy_wrap_ns = (1LL << 32) * 1'000'000;
+    Frame frame{ 0x13, kSerial, legacy_wrap_ns - 4'000'000, 0, 0 };
+    REQUIRE(clock.observe(frame) == frame.raw_ns);
+    frame.raw_ns = 4'000'000;
+    CHECK(clock.observe(frame) == frame.raw_ns);
+    CHECK(clock.resets == 1);
+}
+
 struct CalibrationFile
 {
     std::filesystem::path path;
