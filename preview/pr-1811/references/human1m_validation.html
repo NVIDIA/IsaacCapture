@@ -1,0 +1,1736 @@
+
+
+<!DOCTYPE html>
+
+
+<html lang="en" data-content_root="../" >
+
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <title>Human-1M writer validation &#8212; Isaac Capture Documentation</title>
+  
+  
+  
+  <script data-cfasync="false">
+    document.documentElement.dataset.mode = localStorage.getItem("mode") || "";
+    document.documentElement.dataset.theme = localStorage.getItem("theme") || "";
+  </script>
+  <!--
+    this give us a css class that will be invisible only if js is disabled
+  -->
+  <noscript>
+    <style>
+      .pst-js-only { display: none !important; }
+
+    </style>
+  </noscript>
+  
+  <!-- Loaded before other Sphinx assets -->
+  <link href="../_static/styles/theme.css?digest=a95f357e85573c9b56d5" rel="stylesheet" />
+<link href="../_static/styles/pydata-sphinx-theme.css?digest=a95f357e85573c9b56d5" rel="stylesheet" />
+
+    <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=8f2a1f02" />
+    <link rel="stylesheet" type="text/css" href="../_static/styles/nvidia-sphinx-theme.css?v=933278ad" />
+    <link rel="stylesheet" type="text/css" href="../_static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../_static/sphinx-design.min.css?v=95c83b7e" />
+    <link rel="stylesheet" type="text/css" href="../_static/css/custom.css?v=36007acf" />
+    <link rel="stylesheet" type="text/css" href="../_static/css/ecosystem.css?v=9c450ab6" />
+  
+  <!-- So that users can add custom icons -->
+  <script defer src="../_static/scripts/fontawesome.js?digest=a95f357e85573c9b56d5"></script>
+  <!-- Pre-loaded scripts that we'll load fully later -->
+  <link rel="preload" as="script" href="../_static/scripts/bootstrap.js?digest=a95f357e85573c9b56d5" />
+<link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=a95f357e85573c9b56d5" />
+
+
+
+    <script src="../_static/documentation_options.js?v=20b08e1d"></script>
+    <script src="../_static/doctools.js?v=9bcbadda"></script>
+    <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/clipboard.min.js?v=a7894cd8"></script>
+    <script src="../_static/copybutton.js?v=2c21a7a3"></script>
+    <script src="../_static/design-tabs.js?v=f930bc37"></script>
+    <script>DOCUMENTATION_OPTIONS.pagename = 'references/human1m_validation';</script>
+    <script>DOCUMENTATION_OPTIONS.search_as_you_type = false;</script>
+
+    <link rel="icon" href="../_static/favicon.ico"/>
+
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="Human-1M shard writer" href="human1m_writer.html" />
+    <link rel="prev" title="Writing a Human-1M dataset in Python" href="human1m_user_guide.html" />
+
+
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <meta name="docsearch:language" content="en"/>
+  <meta name="docsearch:version" content="1.9.x" />
+  
+    
+    <script src="../_static/searchtools.js"></script>
+    <script src="../_static/language_data.js"></script>
+    <script src="../searchindex.js"></script>
+  
+
+
+  </head>
+
+  <body data-default-mode="">
+
+
+  
+  
+  <div id="pst-skip-link" class="skip-link d-print-none"><a href="#main-content">Skip to main content</a></div>
+
+  
+  <div id="pst-scroll-pixel-helper"></div>
+  
+  <button type="button" class="btn rounded-pill" id="pst-back-to-top">
+    <i class="fa-solid fa-arrow-up"></i>Back to top</button>
+  
+  
+  
+  
+  <dialog id="pst-search-dialog">
+    
+<form class="bd-search d-flex align-items-center"
+      action="../search.html"
+      method="get">
+  <i class="fa-solid fa-magnifying-glass"></i>
+  <input type="search"
+         class="form-control"
+         name="q"
+         placeholder="Search..."
+         aria-label="Search..."
+         autocomplete="off"
+         autocorrect="off"
+         autocapitalize="off"
+         spellcheck="false"/>
+  <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd>K</kbd></span>
+</form>
+  </dialog>
+
+  <div class="pst-async-banner-revealer d-none">
+  <aside id="bd-header-version-warning" class="d-none d-print-none" aria-label="Version warning"></aside>
+</div>
+
+  
+    <header id="pst-header" class="bd-header navbar navbar-expand-lg bd-navbar d-print-none">
+<div class="bd-header__inner bd-page-width">
+  <button class="pst-navbar-icon sidebar-toggle primary-toggle" aria-label="Site navigation">
+    <span class="fa-solid fa-bars"></span>
+  </button>
+  
+  
+  <div class="col-lg-3 navbar-header-items__start">
+    
+      <div class="navbar-item">
+
+  
+    
+  
+
+<a class="navbar-brand logo" href="../index.html">
+  
+  
+  
+  
+  
+    
+    
+      
+    
+    
+    <img src="../_static/nvidia-logo-horiz-rgb-blk-for-screen.svg" class="logo__image only-light" alt="Isaac Capture Documentation - Home"/>
+    <img src="../_static/nvidia-logo-horiz-rgb-wht-for-screen.svg" class="logo__image only-dark pst-js-only" alt="Isaac Capture Documentation - Home"/>
+  
+  
+    <p class="title logo__title">Isaac Capture Documentation</p>
+  
+</a></div>
+    
+  </div>
+  
+  <div class="col-lg-9 navbar-header-items">
+    
+    
+    <div class="navbar-header-items__end">
+      
+        <div class="navbar-item navbar-persistent--container">
+          
+
+<button class="btn btn-sm pst-navbar-icon search-button search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="fa-solid fa-magnifying-glass fa-lg"></i>
+</button>
+        </div>
+      
+      
+        <div class="navbar-item"><!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+</div>
+      
+        <div class="navbar-item">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button></div>
+      
+        <div class="navbar-item">
+
+<div class="theme-switch-container dropdown pst-js-only" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Color mode">
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button dropdown-toggle" aria-label="Color mode" data-bs-toggle="dropdown">
+    <i class="theme-switch fa-solid fa-sun fa-lg fa-fw" data-mode="light" title="Light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg fa-fw" data-mode="dark" title="Dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg fa-fw" data-mode="auto" title="System Settings"></i>
+  </button>
+  <ul class="dropdown-menu dropdown-menu-end">
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="auto"><i class="fa-solid fa-circle-half-stroke fa-lg fa-fw me-1"></i>System Settings</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="light"><i class="fa-solid fa-sun fa-lg fa-fw me-1"></i>Light</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="dark"><i class="fa-solid fa-moon fa-lg fa-fw me-1"></i>Dark</button></li>
+  </ul>
+</div></div>
+      
+    </div>
+    
+  </div>
+  
+  
+    <div class="navbar-persistent--mobile">
+
+<button class="btn btn-sm pst-navbar-icon search-button search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="fa-solid fa-magnifying-glass fa-lg"></i>
+</button>
+    </div>
+  
+
+  
+    <button class="pst-navbar-icon sidebar-toggle secondary-toggle" aria-label="On this page">
+      <span class="fa-solid fa-outdent"></span>
+    </button>
+  
+</div>
+
+    </header>
+  
+
+  <div class="bd-container">
+    <div class="bd-container__inner bd-page-width">
+      
+      
+      
+      <dialog id="pst-primary-sidebar-modal"></dialog>
+      <div id="pst-primary-sidebar" class="bd-sidebar-primary bd-sidebar">
+        
+
+
+
+  
+    
+  
+
+<a class="navbar-brand logo" href="../index.html">
+  
+  
+  
+  
+  
+    
+    
+      
+    
+    
+    <img src="../_static/nvidia-logo-horiz-rgb-blk-for-screen.svg" class="logo__image only-light" alt="Isaac Capture Documentation - Home"/>
+    <img src="../_static/nvidia-logo-horiz-rgb-wht-for-screen.svg" class="logo__image only-dark pst-js-only" alt="Isaac Capture Documentation - Home"/>
+  
+  
+    <p class="title logo__title">Isaac Capture Documentation</p>
+  
+</a>
+
+
+  
+  <div class="sidebar-header-items sidebar-primary__section">
+    
+    
+    
+    
+      <div class="sidebar-header-items__end">
+        
+          <div class="navbar-item"><!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+</div>
+        
+          <div class="navbar-item">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button></div>
+        
+          <div class="navbar-item">
+
+<div class="theme-switch-container dropdown pst-js-only" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Color mode">
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button dropdown-toggle" aria-label="Color mode" data-bs-toggle="dropdown">
+    <i class="theme-switch fa-solid fa-sun fa-lg fa-fw" data-mode="light" title="Light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg fa-fw" data-mode="dark" title="Dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg fa-fw" data-mode="auto" title="System Settings"></i>
+  </button>
+  <ul class="dropdown-menu dropdown-menu-end">
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="auto"><i class="fa-solid fa-circle-half-stroke fa-lg fa-fw me-1"></i>System Settings</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="light"><i class="fa-solid fa-sun fa-lg fa-fw me-1"></i>Light</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="dark"><i class="fa-solid fa-moon fa-lg fa-fw me-1"></i>Dark</button></li>
+  </ul>
+</div></div>
+        
+      </div>
+    
+  </div>
+  
+    <div class="sidebar-primary-items__start sidebar-primary__section">
+        <div class="sidebar-primary-item"><ul class="navbar-icon-links"
+    aria-label="Icon Links">
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://github.com/NVIDIA/IsaacCapture" title="GitHub" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><i class="fa-brands fa-square-github fa-lg" aria-hidden="true"></i><span class="visually-hidden">GitHub</span></a>
+        </li>
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://docs.nvidia.com/cloudxr-sdk" title="CloudXR" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><img src="https://img.shields.io/badge/CloudXR-6-green.svg" class="icon-link-image" alt="CloudXR"/></a>
+        </li>
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://isaac-sim.github.io/IsaacLab" title="Isaac Lab" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><img src="https://img.shields.io/badge/IsaacLab-3.0-silver.svg" class="icon-link-image" alt="Isaac Lab"/></a>
+        </li>
+</ul></div>
+        <div class="sidebar-primary-item">
+
+
+
+<nav class="bd-docs-nav bd-links"
+     aria-label="Table of Contents">
+  <p class="bd-links__title" role="heading" aria-level="1">Table of Contents</p>
+  <div class="bd-toc-item navbar-nav"><p aria-level="2" class="caption" role="heading"><span class="caption-text">Overview</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../overview/architecture.html">Architecture</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../overview/isaac_teleop.html">Isaac Teleop</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../overview/ecosystem.html">Ecosystem</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Isaac Teleop</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../teleop/quick_start.html">Quick Start</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../teleop/synthetic_xr.html">Synthetic XR Teleoperation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../getting_started/ovxr.html">OVXR installation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../teleop/teleop_session.html">Teleop Session</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../teleop/control_state_machine.html">Teleop Control State Machine</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Ego Post Processing</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../ego_post_processing/egohand.html">EgoHand</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Development</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../development/build_from_source/index.html">Build from Source</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../development/visualization.html">Visualization Module</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../development/migration.html">Migrating to <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code></a></li>
+<li class="toctree-l1"><a class="reference internal" href="../development/contributing.html">Contributing</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../development/license.html">License</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Integrations</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../integrations/isaac_lab_sim.html">Isaac Lab &amp; Sim</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../integrations/isaac_ros.html">Isaac ROS</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../integrations/lerobot/index.html">LeRobot and SO-101</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Devices</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../device/xr/index.html">XR headsets</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/hand_tracking/index.html">Hand tracking</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/body_tracking/index.html">Body tracking</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/cameras/index.html">Cameras</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/joint_space/index.html">Joint-space devices</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/tactile/index.html">Tactile devices</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/spatial_controllers/index.html">Spatial controllers</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/gamepads/index.html">Gamepads</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/trackers/index.html">Spatial trackers</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/add_device.html">Add a New Device</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../conformance/overview.html">Device Conformance</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">References</span></p>
+<ul class="current nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="requirements.html">System Requirements</a></li>
+<li class="toctree-l1"><a class="reference internal" href="build.html">Build System</a></li>
+<li class="toctree-l1"><a class="reference internal" href="sbom.html">Wheel contents SBOM and license evidence</a></li>
+<li class="toctree-l1"><a class="reference internal" href="generated_trackers.html">Generated Tracker Code</a></li>
+<li class="toctree-l1"><a class="reference internal" href="retargeting/index.html">Retargeting Interface</a></li>
+<li class="toctree-l1"><a class="reference internal" href="device_provider_monitoring.html">Device provider monitoring</a></li>
+<li class="toctree-l1"><a class="reference internal" href="televiz.html">Televiz</a></li>
+<li class="toctree-l1"><a class="reference internal" href="camera_streaming.html">Camera Streaming</a></li>
+<li class="toctree-l1"><a class="reference internal" href="human1m_user_guide.html">Writing a Human-1M dataset in Python</a></li>
+<li class="toctree-l1 current active"><a class="current reference internal" href="#">Human-1M writer validation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="human1m_writer.html">Human-1M shard writer</a></li>
+<li class="toctree-l1"><a class="reference internal" href="pose_provider.html">Pose Provider</a></li>
+<li class="toctree-l1"><a class="reference internal" href="mcap_record_replay.html">MCAP Recording &amp; Replay</a></li>
+<li class="toctree-l1"><a class="reference internal" href="cloudxr.html">CloudXR Service</a></li>
+<li class="toctree-l1"><a class="reference internal" href="oob_teleop_control.html">Out-of-Band Teleop Control</a></li>
+<li class="toctree-l1"><a class="reference internal" href="haptic_feedback.html">Haptic Feedback</a></li>
+<li class="toctree-l1"><a class="reference internal" href="remote_device_bridge.html">Remote Device Bridge</a></li>
+</ul>
+</div>
+</nav></div>
+    </div>
+  
+  
+  <div class="sidebar-primary-items__end sidebar-primary__section">
+  </div>
+
+
+
+      </div>
+      
+      <main id="main-content" class="bd-main" role="main">
+        
+        
+          <div class="bd-content">
+            <div class="bd-article-container">
+              
+              <div class="bd-header-article d-print-none">
+<div class="header-article-items header-article__inner">
+  
+    <div class="header-article-items__start">
+      
+        <div class="header-article-item">
+
+<nav aria-label="Breadcrumb" class="d-print-none">
+  <ul class="bd-breadcrumbs">
+    
+    <li class="breadcrumb-item breadcrumb-home">
+      <a href="../index.html" class="nav-link" aria-label="Home">
+        <i class="fa-solid fa-home"></i>
+      </a>
+    </li>
+    <li class="breadcrumb-item active" aria-current="page"><span class="ellipsis">Human-1M writer validation</span></li>
+  </ul>
+</nav>
+</div>
+      
+    </div>
+  
+  
+</div>
+</div>
+              
+              
+              
+                
+<div id="searchbox"></div>
+                <article class="bd-article">
+                  
+  <section id="human-1m-writer-validation">
+<h1>Human-1M writer validation<a class="headerlink" href="#human-1m-writer-validation" title="Link to this heading">#</a></h1>
+<p>The <a class="reference internal" href="human1m_writer.html"><span class="doc">Human-1M shard writer</span></a> checks what you hand it while you record and what it
+publishes at the end. Every problem it finds is reported as an immutable <em>finding</em> passed to your
+<code class="docutils literal notranslate"><span class="pre">on_validation</span></code> callback. This page explains how to choose how much the writer checks, what a finding
+contains, when and where the callback runs, how to wait for a verdict, and lists every rule. For the call
+sequence and method signatures, see <a class="reference internal" href="human1m_writer.html"><span class="doc">Human-1M shard writer</span></a>; for recording a shard end to end, see
+<a class="reference internal" href="human1m_user_guide.html"><span class="doc">Writing a Human-1M dataset in Python</span></a>.</p>
+<nav class="contents local" id="on-this-page">
+<p class="topic-title">On this page</p>
+<ul class="simple">
+<li><p><a class="reference internal" href="#choose-a-validation-level" id="id1">Choose a validation level</a></p></li>
+<li><p><a class="reference internal" href="#errors-and-refused-data" id="id2">Errors and refused data</a></p></li>
+<li><p><a class="reference internal" href="#the-callback-and-its-finding" id="id3">The callback and its finding</a></p>
+<ul>
+<li><p><a class="reference internal" href="#threads-and-close-guarantees" id="id4">Threads and close guarantees</a></p></li>
+<li><p><a class="reference internal" href="#waiting-for-validation" id="id5">Waiting for validation</a></p></li>
+</ul>
+</li>
+<li><p><a class="reference internal" href="#camera-size-and-codec" id="id6">Camera size and codec</a></p></li>
+<li><p><a class="reference internal" href="#timing-evidence" id="id7">Timing evidence</a></p></li>
+<li><p><a class="reference internal" href="#worked-examples" id="id8">Worked examples</a></p>
+<ul>
+<li><p><a class="reference internal" href="#an-advisory" id="id9">An advisory</a></p></li>
+<li><p><a class="reference internal" href="#a-rejected-input" id="id10">A rejected input</a></p></li>
+<li><p><a class="reference internal" href="#a-blocked-publication" id="id11">A blocked publication</a></p></li>
+</ul>
+</li>
+<li><p><a class="reference internal" href="#rules" id="id12">Rules</a></p>
+<ul>
+<li><p><a class="reference internal" href="#integrity-rules" id="id13">Integrity rules</a></p></li>
+<li><p><a class="reference internal" href="#capture-rules" id="id14">Capture rules</a></p></li>
+<li><p><a class="reference internal" href="#audit-rules" id="id15">Audit rules</a></p></li>
+</ul>
+</li>
+<li><p><a class="reference internal" href="#capture-policy-thresholds" id="id16">Capture policy thresholds</a></p></li>
+</ul>
+</nav>
+<section id="choose-a-validation-level">
+<h2><a class="toc-backref" href="#id1" role="doc-backlink">Choose a validation level</a><a class="headerlink" href="#choose-a-validation-level" title="Link to this heading">#</a></h2>
+<p>Pass <code class="docutils literal notranslate"><span class="pre">validation_level</span></code> once, when you open the shard. Every episode and frame inherits it.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">data_quality_toolkit.human1m.writer</span><span class="w"> </span><span class="kn">import</span> <span class="n">begin_shard</span>
+
+<span class="n">shard</span> <span class="o">=</span> <span class="n">begin_shard</span><span class="p">(</span><span class="n">destination</span><span class="p">,</span> <span class="n">config</span><span class="p">,</span> <span class="n">validation_level</span><span class="o">=</span><span class="s2">"capture"</span><span class="p">,</span> <span class="n">on_validation</span><span class="o">=</span><span class="n">handle_finding</span><span class="p">)</span>
+</pre></div>
+</div>
+<div class="pst-scrollable-table-container"><table class="table">
+<colgroup>
+<col style="width: 14.0%" />
+<col style="width: 56.0%" />
+<col style="width: 30.0%" />
+</colgroup>
+<thead>
+<tr class="row-odd"><th class="head"><p>Level</p></th>
+<th class="head"><p>What it adds</p></th>
+<th class="head"><p>Use it for</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">integrity</span></code> (default)</p></td>
+<td><p>Input acceptance, media verification, write failures and the publication gates. Callers that omit the
+argument get exactly this.</p></td>
+<td><p>Any recording.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">capture</span></code></p></td>
+<td><p>Integrity plus recording-health rules: free space at open, open-file progress, pose and hand quality,
+clock mapping and alignment, capture cadence and coverage, and take duration. Findings arrive as soon
+as their evidence exists, including when a video is submitted.</p></td>
+<td><p>Live recording, where the operator needs early warning.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">audit</span></code></p></td>
+<td><p>Capture plus an independent readback of the stored tables: the schema, the per-episode row counts and
+the stored numeric fields.</p></td>
+<td><p>Delivery verification.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Levels are cumulative and fixed for the shard’s life. An unsupported value raises <code class="docutils literal notranslate"><span class="pre">UsageError</span></code> before
+anything is created, so no staging directory is left behind. Each rule has exactly one minimum level; it runs
+once when the shard’s level meets or exceeds that minimum and its evidence is available. A rule’s severity and
+effect do not change with the level. Omitting the callback changes no decision: rejections and publication
+gates behave as always.</p>
+<p>Capture thresholds have defaults. Override any of them with the <code class="docutils literal notranslate"><span class="pre">capture_policy</span></code> mapping in the shard
+configuration (see <a class="reference internal" href="#human1m-validation-policy"><span class="std std-ref">Capture policy thresholds</span></a>):</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">config</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"layout"</span><span class="p">:</span> <span class="s2">"collection"</span><span class="p">,</span> <span class="s2">"fps"</span><span class="p">:</span> <span class="mi">30</span><span class="p">,</span> <span class="s2">"views"</span><span class="p">:</span> <span class="p">[</span><span class="s2">"main"</span><span class="p">],</span> <span class="s2">"capture_policy"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"stall_s"</span><span class="p">:</span> <span class="mf">5.0</span><span class="p">}}</span>
+</pre></div>
+</div>
+</section>
+<section id="errors-and-refused-data">
+<h2><a class="toc-backref" href="#id2" role="doc-backlink">Errors and refused data</a><a class="headerlink" href="#errors-and-refused-data" title="Link to this heading">#</a></h2>
+<p>Invalid API configuration, arguments or call order raise; recording-data and health validation reports
+findings, while return values report the immediate checks and, only when requested, the completed longer
+checks.</p>
+<p><strong>Raised, with no finding.</strong> <code class="docutils literal notranslate"><span class="pre">UsageError</span></code> (a <code class="docutils literal notranslate"><span class="pre">ValueError</span></code>) marks a call the application should not make,
+whatever the data.</p>
+<ul class="simple">
+<li><p>Configuration: a malformed shard configuration, an unsupported <code class="docutils literal notranslate"><span class="pre">validation_level</span></code>, a bad
+<code class="docutils literal notranslate"><span class="pre">capture_policy</span></code> entry, or a non-callable callback.</p></li>
+<li><p>Call order: beginning an episode or frame while one is open, ending the shard while an episode is open,
+writing a field twice, using a closed shard, episode or finished frame, or shutting down from the callback.</p></li>
+<li><p>Arguments: an unknown view or field name, a wrong argument type, a <code class="docutils literal notranslate"><span class="pre">frame_index</span></code> that is not the next
+consecutive output index, or a missing,
+doubled or contradictory video submission (no reservation, already submitted, both or neither of
+<code class="docutils literal notranslate"><span class="pre">frame_count</span></code> and <code class="docutils literal notranslate"><span class="pre">failure_reason</span></code>, an invalid count).</p></li>
+<li><p>Destination: a shard destination or <code class="docutils literal notranslate"><span class="pre">.partial</span></code> directory that already exists, or whose parent is not a
+directory.</p></li>
+</ul>
+<p>Two other exceptions are not misuse. <code class="docutils literal notranslate"><span class="pre">OSError</span></code> is raised for a real filesystem failure while creating
+staging or a video directory, and <code class="docutils literal notranslate"><span class="pre">BlockingIOError</span></code> from <code class="docutils literal notranslate"><span class="pre">begin_frame</span></code> means the bounded buffer is full:
+nothing was consumed, so retry.</p>
+<p><strong>Findings, with a return value.</strong> A call whose recorded data or health check fails consumes nothing, delivers a
+finding with effect <code class="docutils literal notranslate"><span class="pre">input_rejected</span></code> to your callback, and returns a value you can test at once:</p>
+<div class="pst-scrollable-table-container"><table class="table">
+<colgroup>
+<col style="width: 30.0%" />
+<col style="width: 34.0%" />
+<col style="width: 36.0%" />
+</colgroup>
+<thead>
+<tr class="row-odd"><th class="head"><p>Call</p></th>
+<th class="head"><p>Returns when refused</p></th>
+<th class="head"><p>Findings</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">begin_shard</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">None</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">storage.free_space</span></code></p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">begin_episode</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">None</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">episode.metadata</span></code>, <code class="docutils literal notranslate"><span class="pre">episode.duplicate</span></code></p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">begin_frame</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">None</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">frame.timestamp</span></code>, <code class="docutils literal notranslate"><span class="pre">timing.invalid</span></code></p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">write</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">False</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">observation.invalid</span></code></p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">frame.end()</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">False</span></code>; the frame stays open</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">observation.missing</span></code>, <code class="docutils literal notranslate"><span class="pre">observation.invalid</span></code></p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">submit_video_file</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">False</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">video.missing</span></code>, <code class="docutils literal notranslate"><span class="pre">timing.invalid</span></code></p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">write_subtask</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">False</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">subtask.invalid</span></code></p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">discard()</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">False</span></code> when cleanup failed</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">shard.discard</span></code></p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>On acceptance each returns the handle or <code class="docutils literal notranslate"><span class="pre">True</span></code>; <code class="docutils literal notranslate"><span class="pre">reserve_video_path</span></code> always returns the path. The finding
+says why. A refused call can be retried with corrected data, but <code class="docutils literal notranslate"><span class="pre">False</span></code> is not by itself a retry
+instruction: a rejected optional annotation or field can leave otherwise valid output, so inspect the result of
+each call rather than relying on the close to rediscover it. Whether a returned value means “accepted” or
+“failed” for an end call depends on waiting, described below.</p>
+</section>
+<section id="the-callback-and-its-finding">
+<h2><a class="toc-backref" href="#id3" role="doc-backlink">The callback and its finding</a><a class="headerlink" href="#the-callback-and-its-finding" title="Link to this heading">#</a></h2>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="k">def</span><span class="w"> </span><span class="nf">handle_finding</span><span class="p">(</span><span class="n">finding</span><span class="p">:</span> <span class="n">ValidationFinding</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span> <span class="o">...</span>
+</pre></div>
+</div>
+<p>The callback receives one <a class="reference internal" href="human1m_writer.html#data_quality_toolkit.human1m.types.ValidationFinding" title="data_quality_toolkit.human1m.types.ValidationFinding"><code class="xref py py-class docutils literal notranslate"><span class="pre">ValidationFinding</span></code></a> per occurrence.
+Fields that do not apply are <code class="docutils literal notranslate"><span class="pre">None</span></code>.</p>
+<div class="pst-scrollable-table-container"><table class="table">
+<colgroup>
+<col style="width: 26.0%" />
+<col style="width: 74.0%" />
+</colgroup>
+<thead>
+<tr class="row-odd"><th class="head"><p>Field</p></th>
+<th class="head"><p>Meaning and availability</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">code</span></code>, <code class="docutils literal notranslate"><span class="pre">rule_version</span></code></p></td>
+<td><p>The rule and its version. Always set.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">message</span></code></p></td>
+<td><p>An explanation for the operator. For <code class="docutils literal notranslate"><span class="pre">video.capture_failed</span></code> it is exactly the <code class="docutils literal notranslate"><span class="pre">failure_reason</span></code>
+you supplied.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">severity</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">info</span></code>, <code class="docutils literal notranslate"><span class="pre">warning</span></code> or <code class="docutils literal notranslate"><span class="pre">error</span></code>.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">effect</span></code></p></td>
+<td><p>What the writer did: <code class="docutils literal notranslate"><span class="pre">continues</span></code> (processing carries on), <code class="docutils literal notranslate"><span class="pre">input_rejected</span></code> (the attempted call was
+refused: it consumed nothing and returned <code class="docutils literal notranslate"><span class="pre">False</span></code>, or <code class="docutils literal notranslate"><span class="pre">None</span></code> where it returns a handle or path) or <code class="docutils literal notranslate"><span class="pre">publication_blocked</span></code> (the shard cannot be published as
+verified).</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">phase</span></code></p></td>
+<td><p>When the writer detected it: <code class="docutils literal notranslate"><span class="pre">declaration</span></code>, <code class="docutils literal notranslate"><span class="pre">observation</span></code>, <code class="docutils literal notranslate"><span class="pre">video</span></code>, <code class="docutils literal notranslate"><span class="pre">episode_close</span></code> or
+<code class="docutils literal notranslate"><span class="pre">shard_close</span></code>.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">destination</span></code></p></td>
+<td><p>The shard’s final directory. Always set.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">episode_id</span></code>, <code class="docutils literal notranslate"><span class="pre">episode_index</span></code></p></td>
+<td><p>The episode, once one is open. <code class="docutils literal notranslate"><span class="pre">episode_index</span></code> is zero-based.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">frame_index</span></code></p></td>
+<td><p>A zero-based observation or image index, when the finding is about one.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">field</span></code></p></td>
+<td><p>The observation field, configuration entry or calibration entry involved.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">source_id</span></code></p></td>
+<td><p>A tracked source (see <a class="reference internal" href="#human1m-validation-timing"><span class="std std-ref">Timing evidence</span></a>), or the comparison camera of an alignment
+finding.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">video_id</span></code></p></td>
+<td><p>The camera, for example <code class="docutils literal notranslate"><span class="pre">observation.images.main</span></code>.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">path</span></code></p></td>
+<td><p>A shard-relative path when a file is involved.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">observed</span></code>, <code class="docutils literal notranslate"><span class="pre">expected</span></code>, <code class="docutils literal notranslate"><span class="pre">unit</span></code></p></td>
+<td><p>The measurement and its constraint, with its unit, when the rule has one.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<section id="threads-and-close-guarantees">
+<h3><a class="toc-backref" href="#id4" role="doc-backlink">Threads and close guarantees</a><a class="headerlink" href="#threads-and-close-guarantees" title="Link to this heading">#</a></h3>
+<p>The callback runs on one writer-owned delivery thread, one finding at a time and in the order they were
+raised, from entry into <code class="docutils literal notranslate"><span class="pre">begin_shard()</span></code> until the shard is finished. Your capture thread never runs it and
+never waits for it, so a slow or paused callback delays no frame call. Keep it brief, and do not call
+<code class="docutils literal notranslate"><span class="pre">end_shard()</span></code> or <code class="docutils literal notranslate"><span class="pre">discard()</span></code> from it. A finding about a refused call is therefore delivered shortly after
+that call returns, not before it. A video finding can arrive after its episode ends. An
+exception the callback raises is logged and otherwise ignored.</p>
+<p>Calls on your capture thread do bounded work: argument checks, a copy of the supplied values and a queue
+hand-off. File probes, <code class="docutils literal notranslate"><span class="pre">ffprobe</span></code>, Parquet readback and the tracking, timing and audit rules run on writer
+threads. Row batches are released to the capture thread as soon as they are written. At <code class="docutils literal notranslate"><span class="pre">capture</span></code> and above
+the tracking rules read from a bounded in-memory backlog that spills to the shard’s staging directory when the
+rules fall behind, so no check is skipped and no capture slot is held. The backlog is drained before the
+episode’s close checks run. <code class="docutils literal notranslate"><span class="pre">begin_shard()</span></code> itself checks the destination and, at <code class="docutils literal notranslate"><span class="pre">capture</span></code> and above, its
+free space before it returns.</p>
+<p><code class="docutils literal notranslate"><span class="pre">end_shard()</span></code> waits until every queued row write, verification, rule and callback has finished and the shard
+is published or failed. When it returns, no further call to your callback will happen. <code class="docutils literal notranslate"><span class="pre">discard()</span></code> behaves
+the same way.</p>
+</section>
+<section id="waiting-for-validation">
+<h3><a class="toc-backref" href="#id5" role="doc-backlink">Waiting for validation</a><a class="headerlink" href="#waiting-for-validation" title="Link to this heading">#</a></h3>
+<p>By default the end calls do not wait for rules or handlers, so the capture thread stays free. When a caller
+needs the verdict at a boundary, it can ask each end call to wait:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">ok</span> <span class="o">=</span> <span class="n">frame</span><span class="o">.</span><span class="n">end</span><span class="p">(</span><span class="n">wait_for_validation</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>           <span class="c1"># row stored, rules run, findings delivered</span>
+<span class="n">ok</span> <span class="o">=</span> <span class="n">episode</span><span class="o">.</span><span class="n">end_episode</span><span class="p">(</span><span class="n">wait_for_validation</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>  <span class="c1"># rows, video and stored-data checks done</span>
+<span class="n">ok</span> <span class="o">=</span> <span class="n">shard</span><span class="o">.</span><span class="n">end_shard</span><span class="p">()</span>                              <span class="c1"># waits by default</span>
+<span class="n">ok</span> <span class="o">=</span> <span class="n">shard</span><span class="o">.</span><span class="n">end_shard</span><span class="p">(</span><span class="n">wait_for_validation</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>     <span class="c1"># closes without waiting</span>
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">frame.end()</span></code> and <code class="docutils literal notranslate"><span class="pre">end_episode()</span></code> return at once unless asked to wait. <code class="docutils literal notranslate"><span class="pre">end_shard()</span></code> waits unless it is
+given <code class="docutils literal notranslate"><span class="pre">on_complete</span></code> or <code class="docutils literal notranslate"><span class="pre">wait_for_validation=False</span></code>. A wait covers the frame, episode or shard it is called
+on, and returns after every finding raised so far has reached your callback, so you can read the verdict
+without polling.</p>
+<div class="pst-scrollable-table-container"><table class="table">
+<colgroup>
+<col style="width: 14.0%" />
+<col style="width: 24.0%" />
+<col style="width: 34.0%" />
+<col style="width: 28.0%" />
+</colgroup>
+<thead>
+<tr class="row-odd"><th class="head"><p>Call</p></th>
+<th class="head"><p><code class="docutils literal notranslate"><span class="pre">False</span></code> from the immediate check</p></th>
+<th class="head"><p>Also <code class="docutils literal notranslate"><span class="pre">False</span></code> after waiting</p></th>
+<th class="head"><p>Retry</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">frame.end()</span></code></p></td>
+<td><p>A field is missing or invalid.</p></td>
+<td><p>The row’s write failed, or a finding with effect <code class="docutils literal notranslate"><span class="pre">publication_blocked</span></code> names the row, or the shard was
+discarded.</p></td>
+<td><p>After an immediate <code class="docutils literal notranslate"><span class="pre">False</span></code> the frame is still open: correct it and call <code class="docutils literal notranslate"><span class="pre">end()</span></code> again. After an
+accepted end it is closed; do not retry.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">end_episode()</span></code></p></td>
+<td><p>An open frame had to be abandoned (<code class="docutils literal notranslate"><span class="pre">frame.abandoned</span></code>).</p></td>
+<td><p>A finding with effect <code class="docutils literal notranslate"><span class="pre">publication_blocked</span></code> names the episode, or the shard was discarded.</p></td>
+<td><p>The episode is closed either way.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">end_shard()</span></code></p></td>
+<td><p>None; misuse raises <code class="docutils literal notranslate"><span class="pre">UsageError</span></code>.</p></td>
+<td><p>The shard was not published as verified (<code class="docutils literal notranslate"><span class="pre">publication_blocked</span></code>), or it was discarded.</p></td>
+<td><p>Call <code class="docutils literal notranslate"><span class="pre">discard()</span></code> to remove a blocked shard.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Without waiting, <code class="docutils literal notranslate"><span class="pre">True</span></code> means only that the immediate check passed: it does not mean the row was stored, the
+longer rules passed or the shard was published. A finding raised later never changes a value already returned.
+Warnings never make a call return <code class="docutils literal notranslate"><span class="pre">False</span></code>. Waiting from the callback, <code class="docutils literal notranslate"><span class="pre">on_complete</span></code> or a writer thread
+raises <code class="docutils literal notranslate"><span class="pre">UsageError</span></code>, and a wait ends early when the shard is discarded.</p>
+<p>For a recording path that must not wait, pass <code class="docutils literal notranslate"><span class="pre">on_complete</span></code>:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">shard</span><span class="o">.</span><span class="n">end_shard</span><span class="p">(</span><span class="n">on_complete</span><span class="o">=</span><span class="k">lambda</span><span class="p">:</span> <span class="n">done</span><span class="o">.</span><span class="n">set</span><span class="p">())</span>
+</pre></div>
+</div>
+<p>This closes admission and returns at once (add <code class="docutils literal notranslate"><span class="pre">wait_for_validation=True</span></code> to also wait). A background thread
+then calls <code class="docutils literal notranslate"><span class="pre">on_complete()</span></code> exactly once, after every accepted write, rule and callback has finished and
+publication has succeeded or failed. Every finding, including a failure, is delivered before it, and none
+follows it. Completion marks a terminal outcome, not success: read the findings (<code class="docutils literal notranslate"><span class="pre">publication_blocked</span></code>) or
+check that the destination exists. An exception the callback raises is logged.</p>
+<p>A common pattern is to queue findings and handle them on your workflow thread:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">queue</span><span class="w"> </span><span class="kn">import</span> <span class="n">SimpleQueue</span>
+
+<span class="n">findings</span> <span class="o">=</span> <span class="n">SimpleQueue</span><span class="p">()</span>
+<span class="n">shard</span> <span class="o">=</span> <span class="n">begin_shard</span><span class="p">(</span><span class="n">destination</span><span class="p">,</span> <span class="n">config</span><span class="p">,</span> <span class="n">validation_level</span><span class="o">=</span><span class="s2">"capture"</span><span class="p">,</span> <span class="n">on_validation</span><span class="o">=</span><span class="n">findings</span><span class="o">.</span><span class="n">put</span><span class="p">)</span>
+</pre></div>
+</div>
+</section>
+</section>
+<section id="camera-size-and-codec">
+<span id="human1m-validation-camera"></span><h2><a class="toc-backref" href="#id6" role="doc-backlink">Camera size and codec</a><a class="headerlink" href="#camera-size-and-codec" title="Link to this heading">#</a></h2>
+<p>The shard configuration lists each camera’s video ID only: <code class="docutils literal notranslate"><span class="pre">&quot;views&quot;:</span> <span class="pre">[&quot;observation.images.main&quot;,</span> <span class="pre">...]</span></code>. Each
+camera may have its own size, and its video may be H.264 or H.265. The first usable verified file of a camera, in
+episode order, sets that camera’s size and codec for the shard. A later file that differs is reported as
+<code class="docutils literal notranslate"><span class="pre">video.resolution</span></code> or <code class="docutils literal notranslate"><span class="pre">video.codec</span></code> and blocks publication, because the dataset metadata records one shape
+and codec per camera. If a declared <code class="docutils literal notranslate"><span class="pre">camera_intrinsics/&lt;cam&gt;</span></code> calibration feature carries <code class="docutils literal notranslate"><span class="pre">frame</span></code> <code class="docutils literal notranslate"><span class="pre">width</span></code> and <code class="docutils literal notranslate"><span class="pre">height</span></code>, every
+decoded file of that camera is also checked against them, with the same finding. A missing, failed or
+unreadable file never sets a camera’s size, and a later valid file
+does not clear an earlier failure.</p>
+</section>
+<section id="timing-evidence">
+<span id="human1m-validation-timing"></span><h2><a class="toc-backref" href="#id7" role="doc-backlink">Timing evidence</a><a class="headerlink" href="#timing-evidence" title="Link to this heading">#</a></h2>
+<p>Several capture rules need to know when measurements were taken. Both timing arguments are optional.
+Supplying one is validated at every level and evaluated at <code class="docutils literal notranslate"><span class="pre">capture</span></code> and above.</p>
+<p><strong>A rule whose timing is missing does not run.</strong> It has no evidence, so it raises no finding, and recording
+continues. The writer does not warn that timing was left out, so an absent finding can mean either “nothing
+wrong” or “not assessed” for these rules:</p>
+<div class="pst-scrollable-table-container"><table class="table">
+<colgroup>
+<col style="width: 34.0%" />
+<col style="width: 66.0%" />
+</colgroup>
+<thead>
+<tr class="row-odd"><th class="head"><p>Rule</p></th>
+<th class="head"><p>Runs only when you supply</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">tracking.stale</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">Measured</span></code> for the source in <code class="docutils literal notranslate"><span class="pre">source_timing</span></code>.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">tracking.</span><wbr><span class="pre">interpolation_</span><wbr><span class="pre">gap</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">Interpolated</span></code> for the source in <code class="docutils literal notranslate"><span class="pre">source_timing</span></code>.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">tracking.hand_liveness</span></code></p></td>
+<td><p>A <code class="docutils literal notranslate"><span class="pre">None</span></code> entry (observed unavailable) for <code class="docutils literal notranslate"><span class="pre">left_hand</span></code> or <code class="docutils literal notranslate"><span class="pre">right_hand</span></code>. An omitted key is unknown.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">timing.mapping_age</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">ClockSegment.synced_at</span></code>.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">timing.</span><wbr><span class="pre">mapping_</span><wbr><span class="pre">uncertainty</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">ClockSegment.</span><wbr><span class="pre">uncertainty</span></code>.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">timing.segment_boundary</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">ClockSegment</span></code> indices on a <code class="docutils literal notranslate"><span class="pre">VideoTiming</span></code>.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">timing.alignment</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">VideoTiming</span></code> with an <code class="docutils literal notranslate"><span class="pre">uncertainty</span></code> on every segment, and <code class="docutils literal notranslate"><span class="pre">source_timing</span></code> for the tracked side.</p></td>
+</tr>
+<tr class="row-odd"><td><p>Capture-cadence rules</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">VideoTiming(basis=&quot;capture&quot;)</span></code>. With <code class="docutils literal notranslate"><span class="pre">basis=&quot;playback&quot;</span></code> only delivered-cadence checks run.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Rules that need no timing, such as free space, open-file progress, pose freeze and flat pose, take duration,
+and delivered cadence and coverage from the frame timestamps, run either way.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">data_quality_toolkit.human1m.writer</span><span class="w"> </span><span class="kn">import</span> <span class="n">ClockSegment</span><span class="p">,</span> <span class="n">Interpolated</span><span class="p">,</span> <span class="n">Measured</span><span class="p">,</span> <span class="n">VideoTiming</span>
+
+<span class="n">frame</span> <span class="o">=</span> <span class="n">episode</span><span class="o">.</span><span class="n">begin_frame</span><span class="p">(</span>
+    <span class="mi">42</span><span class="p">,</span>
+    <span class="mf">1.400</span><span class="p">,</span>
+    <span class="n">source_timing</span><span class="o">=</span><span class="p">{</span>
+        <span class="s2">"head_tracker"</span><span class="p">:</span> <span class="n">Measured</span><span class="p">(</span><span class="n">at</span><span class="o">=</span><span class="mf">1.398</span><span class="p">),</span>
+        <span class="s2">"left_hand"</span><span class="p">:</span> <span class="n">Interpolated</span><span class="p">(</span><span class="n">before</span><span class="o">=</span><span class="mf">1.390</span><span class="p">,</span> <span class="n">after</span><span class="o">=</span><span class="mf">1.405</span><span class="p">),</span>
+        <span class="s2">"right_hand"</span><span class="p">:</span> <span class="n">Measured</span><span class="p">(</span><span class="n">at</span><span class="o">=</span><span class="mf">1.310</span><span class="p">),</span>  <span class="c1"># 90 ms old: tracking.stale</span>
+    <span class="p">},</span>
+<span class="p">)</span>
+<span class="n">episode</span><span class="o">.</span><span class="n">submit_video_file</span><span class="p">(</span>
+    <span class="n">camera</span><span class="p">,</span>
+    <span class="n">frame_count</span><span class="p">,</span>
+    <span class="n">timing</span><span class="o">=</span><span class="n">VideoTiming</span><span class="p">(</span>
+        <span class="n">basis</span><span class="o">=</span><span class="s2">"capture"</span><span class="p">,</span>
+        <span class="n">segments</span><span class="o">=</span><span class="p">[</span>
+            <span class="n">ClockSegment</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">frame_count</span><span class="p">,</span> <span class="n">pts_anchor</span><span class="o">=</span><span class="mf">0.0</span><span class="p">,</span> <span class="n">episode_anchor</span><span class="o">=</span><span class="mf">0.012</span><span class="p">,</span> <span class="n">synced_at</span><span class="o">=</span><span class="mf">0.0</span><span class="p">,</span> <span class="n">uncertainty</span><span class="o">=</span><span class="mf">0.001</span><span class="p">)</span>
+        <span class="p">],</span>
+    <span class="p">),</span>
+<span class="p">)</span>
+</pre></div>
+</div>
+<p>Use the source keys <code class="docutils literal notranslate"><span class="pre">left_hand</span></code> and <code class="docutils literal notranslate"><span class="pre">right_hand</span></code> for the hands so that hand liveness can use them.
+<code class="docutils literal notranslate"><span class="pre">Measured</span></code> and <code class="docutils literal notranslate"><span class="pre">Interpolated</span></code> times are finite seconds on the episode clock; an interpolation needs
+<code class="docutils literal notranslate"><span class="pre">before</span> <span class="pre">&lt;</span> <span class="pre">after</span></code> and <code class="docutils literal notranslate"><span class="pre">before</span> <span class="pre">&lt;=</span> <span class="pre">timestamp</span> <span class="pre">&lt;=</span> <span class="pre">after</span></code>. A <code class="docutils literal notranslate"><span class="pre">None</span></code> entry says the source was observed to be
+unavailable; an omitted key is unknown.</p>
+<p>For a video, <code class="docutils literal notranslate"><span class="pre">basis=&quot;capture&quot;</span></code> means the MP4’s presentation times keep the measured capture spacing,
+including gaps, so cadence rules apply. <code class="docutils literal notranslate"><span class="pre">basis=&quot;playback&quot;</span></code> is a generated timeline: it supports only
+delivered-cadence checks, so every capture-cadence rule stays unknown. A <code class="docutils literal notranslate"><span class="pre">ClockSegment</span></code> maps images
+<code class="docutils literal notranslate"><span class="pre">start_index</span> <span class="pre">&lt;=</span> <span class="pre">i</span> <span class="pre">&lt;</span> <span class="pre">end_index</span></code> to the episode clock as <code class="docutils literal notranslate"><span class="pre">episode_anchor</span> <span class="pre">+</span> <span class="pre">(pts</span> <span class="pre">-</span> <span class="pre">pts_anchor)</span> <span class="pre">*</span> <span class="pre">rate</span></code>.</p>
+</section>
+<section id="worked-examples">
+<h2><a class="toc-backref" href="#id8" role="doc-backlink">Worked examples</a><a class="headerlink" href="#worked-examples" title="Link to this heading">#</a></h2>
+<section id="an-advisory">
+<h3><a class="toc-backref" href="#id9" role="doc-backlink">An advisory</a><a class="headerlink" href="#an-advisory" title="Link to this heading">#</a></h3>
+<p>A recorder reports a hand measurement that is too old. The writer continues and the frame is stored.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="c1"># finding: code="tracking.stale", severity="warning", effect="continues", phase="observation",</span>
+<span class="c1">#          frame_index=42, source_id="right_hand", observed=0.09, expected=0.05, unit="s"</span>
+<span class="k">def</span><span class="w"> </span><span class="nf">handle_finding</span><span class="p">(</span><span class="n">finding</span><span class="p">):</span>
+    <span class="k">if</span> <span class="n">finding</span><span class="o">.</span><span class="n">effect</span> <span class="o">==</span> <span class="s2">"continues"</span><span class="p">:</span>
+        <span class="n">show_operator_notice</span><span class="p">(</span><span class="n">finding</span><span class="o">.</span><span class="n">message</span><span class="p">)</span>
+</pre></div>
+</div>
+</section>
+<section id="a-rejected-input">
+<h3><a class="toc-backref" href="#id10" role="doc-backlink">A rejected input</a><a class="headerlink" href="#a-rejected-input" title="Link to this heading">#</a></h3>
+<p>A frame is begun with a timestamp that does not increase (the previous frame was at 1.433 s). The writer refuses it and returns <code class="docutils literal notranslate"><span class="pre">None</span></code>; nothing was consumed, so retry with
+a later timestamp.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">frame</span> <span class="o">=</span> <span class="n">episode</span><span class="o">.</span><span class="n">begin_frame</span><span class="p">(</span><span class="mi">42</span><span class="p">,</span> <span class="mf">1.400</span><span class="p">)</span>
+<span class="k">if</span> <span class="n">frame</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+    <span class="k">pass</span>  <span class="c1"># finding: code="frame.timestamp", effect="input_rejected", observed=1.4, expected=1.433</span>
+</pre></div>
+</div>
+</section>
+<section id="a-blocked-publication">
+<h3><a class="toc-backref" href="#id11" role="doc-backlink">A blocked publication</a><a class="headerlink" href="#a-blocked-publication" title="Link to this heading">#</a></h3>
+<p>An encoder fails and the caller ends the video as failed. Recording can continue, but the shard cannot be
+published as verified; <code class="docutils literal notranslate"><span class="pre">end_shard()</span></code> leaves <code class="docutils literal notranslate"><span class="pre">&lt;destination&gt;.partial</span></code> for inspection or <code class="docutils literal notranslate"><span class="pre">discard()</span></code>.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">episode</span><span class="o">.</span><span class="n">submit_video_file</span><span class="p">(</span><span class="n">camera</span><span class="p">,</span> <span class="n">failure_reason</span><span class="o">=</span><span class="s2">"Encoder stopped: disk full"</span><span class="p">)</span>
+<span class="c1"># finding: code="video.capture_failed", severity="error", effect="publication_blocked",</span>
+<span class="c1">#          message="Encoder stopped: disk full", video_id=camera</span>
+<span class="n">shard</span><span class="o">.</span><span class="n">end_shard</span><span class="p">()</span>
+<span class="k">assert</span> <span class="ow">not</span> <span class="n">destination</span><span class="o">.</span><span class="n">exists</span><span class="p">()</span>
+</pre></div>
+</div>
+</section>
+</section>
+<section id="rules">
+<h2><a class="toc-backref" href="#id12" role="doc-backlink">Rules</a><a class="headerlink" href="#rules" title="Link to this heading">#</a></h2>
+<p>Every rule is listed once, under the lowest level that runs it. The tables give each rule’s code, severity,
+effect and the condition that raises it; thresholds are named where a rule has one and are listed under
+<a class="reference internal" href="#human1m-validation-policy"><span class="std std-ref">Capture policy thresholds</span></a>. Each code has <code class="docutils literal notranslate"><span class="pre">rule_version</span></code> 1 unless a later version is noted. The
+repository’s <code class="docutils literal notranslate"><span class="pre">validator/checks.md</span></code>, generated from the rule registry, adds each rule’s inputs, finding
+fields and example evidence. Effects are <code class="docutils literal notranslate"><span class="pre">continues</span></code> (a warning), <code class="docutils literal notranslate"><span class="pre">input_rejected</span></code> (the call is refused)
+and <code class="docutils literal notranslate"><span class="pre">publication_blocked</span></code> (the shard cannot be published as verified).</p>
+<section id="integrity-rules">
+<h3><a class="toc-backref" href="#id13" role="doc-backlink">Integrity rules</a><a class="headerlink" href="#integrity-rules" title="Link to this heading">#</a></h3>
+<p>The default level checks every input and stored result the writer needs to produce a consistent shard, and refuses or blocks what would corrupt it.</p>
+<p><strong>Destination, configuration and calibration</strong></p>
+<div class="pst-scrollable-table-container"><table class="table">
+<colgroup>
+<col style="width: 24.0%" />
+<col style="width: 9.0%" />
+<col style="width: 17.0%" />
+<col style="width: 50.0%" />
+</colgroup>
+<thead>
+<tr class="row-odd"><th class="head"><p>Code</p></th>
+<th class="head"><p>Severity</p></th>
+<th class="head"><p>Effect</p></th>
+<th class="head"><p>Reported when</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">episode.metadata</span></code></p></td>
+<td><p>error</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">input_rejected</span></code></p></td>
+<td><p>Episode metadata is invalid, or calibration has malformed intrinsics or a nonrigid transform. Threshold: Intrinsics count equals the declared model parameters; extrinsics are rigid 4x4.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">episode.duplicate</span></code></p></td>
+<td><p>error</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">input_rejected</span></code></p></td>
+<td><p>The episode ID already exists in the shard.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.rig_id</span></code></p></td>
+<td><p>warning</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">rig_id</span></code> was passed as an explicit null.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.collector_id</span></code></p></td>
+<td><p>warning</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">collector_id</span></code> was passed as an explicit null.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.scene_id</span></code></p></td>
+<td><p>warning</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">scene_id</span></code> was passed as an explicit null.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.task</span></code></p></td>
+<td><p>warning</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">task</span></code> was passed as an explicit null.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.scene</span></code></p></td>
+<td><p>warning</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">scene</span></code> was passed as an explicit null.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.environment</span></code></p></td>
+<td><p>warning</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">environment</span></code> was passed as an explicit null.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.country</span></code></p></td>
+<td><p>warning</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">country</span></code> was passed as an explicit null.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.</span><wbr><span class="pre">capture_</span><wbr><span class="pre">privacy</span></code></p></td>
+<td><p>warning</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">capture_privacy</span></code> was passed as an explicit null.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.</span><wbr><span class="pre">task_</span><wbr><span class="pre">diversity_</span><wbr><span class="pre">id</span></code></p></td>
+<td><p>warning</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">task_diversity_id</span></code> was passed as an explicit null.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.calibration</span></code></p></td>
+<td><p>warning</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
+<td><p>A view’s calibration was passed as an explicit null.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.extrinsics</span></code></p></td>
+<td><p>warning</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
+<td><p>An extrinsic transform was passed as an explicit null.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><strong>Capture and storage failure</strong></p>
+<div class="pst-scrollable-table-container"><table class="table">
+<colgroup>
+<col style="width: 24.0%" />
+<col style="width: 9.0%" />
+<col style="width: 17.0%" />
+<col style="width: 50.0%" />
+</colgroup>
+<thead>
+<tr class="row-odd"><th class="head"><p>Code</p></th>
+<th class="head"><p>Severity</p></th>
+<th class="head"><p>Effect</p></th>
+<th class="head"><p>Reported when</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">video.capture_failed</span></code></p></td>
+<td><p>error</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">publication_blocked</span></code></p></td>
+<td><p>The caller ended a reserved video as failed, for example after recorder backpressure.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">writer.io_failed</span></code></p></td>
+<td><p>error</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">publication_blocked</span></code></p></td>
+<td><p>The writer failed to write, read or publish a file, or could not queue a finding for delivery.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><strong>Frame sequence and observation validity</strong></p>
+<div class="pst-scrollable-table-container"><table class="table">
+<colgroup>
+<col style="width: 24.0%" />
+<col style="width: 9.0%" />
+<col style="width: 17.0%" />
+<col style="width: 50.0%" />
+</colgroup>
+<thead>
+<tr class="row-odd"><th class="head"><p>Code</p></th>
+<th class="head"><p>Severity</p></th>
+<th class="head"><p>Effect</p></th>
+<th class="head"><p>Reported when</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">frame.timestamp</span></code></p></td>
+<td><p>error</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">input_rejected</span></code></p></td>
+<td><p>The timestamp is not finite, nonnegative, increasing and distinct at float32 precision. Threshold: Strictly greater than the previous timestamp; unit s.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">frame.abandoned</span></code></p></td>
+<td><p>error</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">publication_blocked</span></code></p></td>
+<td><p>A frame was begun and never ended.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">observation.invalid</span></code></p></td>
+<td><p>error</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">input_rejected</span></code></p></td>
+<td><p>A field has an invalid shape, rotation or numeric value. Threshold: Finite; unit quaternions; mask 0 or 1; confidence in [0, 1].</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">observation.missing</span></code></p></td>
+<td><p>error</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">input_rejected</span></code></p></td>
+<td><p>A required field is absent at <code class="docutils literal notranslate"><span class="pre">frame.end</span></code>. Threshold: Every supplied and declared per-frame field.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">hand.joint_far</span></code></p></td>
+<td><p>warning</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
+<td><p>A tracked hand joint is farther from the camera than the range. Threshold: 5 m.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">timing.invalid</span></code></p></td>
+<td><p>error</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">input_rejected</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">source_timing</span></code> or <code class="docutils literal notranslate"><span class="pre">timing</span></code> is malformed. Threshold: Finite seconds; <code class="docutils literal notranslate"><span class="pre">before</span> <span class="pre">&lt;=</span> <span class="pre">timestamp</span> <span class="pre">&lt;=</span> <span class="pre">after</span></code> and <code class="docutils literal notranslate"><span class="pre">before</span> <span class="pre">&lt;</span> <span class="pre">after</span></code>; positive rate; segments cover half-open index ranges.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">subtask.invalid</span></code></p></td>
+<td><p>error</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">input_rejected</span></code></p></td>
+<td><p>A subtask occurrence is malformed.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">subtask.coverage</span></code></p></td>
+<td><p>error</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">publication_blocked</span></code></p></td>
+<td><p>Subtask intervals leave a gap, overlap or do not cover every observation.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><strong>Delivered media and source completeness</strong></p>
+<div class="pst-scrollable-table-container"><table class="table">
+<colgroup>
+<col style="width: 24.0%" />
+<col style="width: 9.0%" />
+<col style="width: 17.0%" />
+<col style="width: 50.0%" />
+</colgroup>
+<thead>
+<tr class="row-odd"><th class="head"><p>Code</p></th>
+<th class="head"><p>Severity</p></th>
+<th class="head"><p>Effect</p></th>
+<th class="head"><p>Reported when</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">video.resolution</span></code></p></td>
+<td><p>error</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">publication_blocked</span></code></p></td>
+<td><p>A camera’s file differs in size from the first usable file of that camera in the shard, or from the <code class="docutils literal notranslate"><span class="pre">frame</span></code> width and height of its declared <code class="docutils literal notranslate"><span class="pre">camera_intrinsics/&lt;cam&gt;</span></code> calibration feature. Threshold: The first usable file’s, or the declared frame’s, width and height; unit pixels.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">video.codec</span></code></p></td>
+<td><p>error</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">publication_blocked</span></code></p></td>
+<td><p>A camera’s file holds another codec than the first usable file of that camera in the shard.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">video.missing</span></code></p></td>
+<td><p>error</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">input_rejected,</span> <span class="pre">publication_blocked</span></code></p></td>
+<td><p>The MP4 is missing at its reserved path at submission or at close.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">video.unreadable</span></code></p></td>
+<td><p>error</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">publication_blocked</span></code></p></td>
+<td><p>The MP4 cannot be opened or decoded.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">video.interval</span></code></p></td>
+<td><p>error</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">publication_blocked</span></code></p></td>
+<td><p>The presentation interval could not be read from every packet.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">video.fps</span></code></p></td>
+<td><p>error</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">publication_blocked</span></code></p></td>
+<td><p>The decoded frame rate differs from the declared rate. Threshold: Relative difference above 1 %; unit fps.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">video.fps.unverified</span></code></p></td>
+<td><p>warning</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
+<td><p>The decoded frame rate could not be read.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">video.</span><wbr><span class="pre">codec.</span><wbr><span class="pre">unrecognized</span></code></p></td>
+<td><p>error</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">publication_blocked</span></code></p></td>
+<td><p>The codec could not be identified.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">video.gop</span></code></p></td>
+<td><p>error</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">publication_blocked</span></code></p></td>
+<td><p>Keyframe spacing exceeds the limit. Threshold: 16 frames.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">video.gop.unverified</span></code></p></td>
+<td><p>warning</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
+<td><p>Keyframe spacing could not be read.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">video.crf</span></code></p></td>
+<td><p>error</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">publication_blocked</span></code></p></td>
+<td><p>The encoder CRF setting exceeds the limit. Threshold: 18.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">video.crf.unverified</span></code></p></td>
+<td><p>warning</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
+<td><p>The file carries no encoder CRF setting.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">video.</span><wbr><span class="pre">frame_</span><wbr><span class="pre">count_</span><wbr><span class="pre">mismatch</span></code></p></td>
+<td><p>error</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">publication_blocked</span></code></p></td>
+<td><p>The decoded image count differs from the count the caller reported for the closed file. Threshold: Equal; unit frames.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">video.frame_parity</span></code></p></td>
+<td><p>error</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">publication_blocked</span></code></p></td>
+<td><p>The decoded image count differs from the episode’s observation rows. Threshold: Equal; unit frames.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">episode.required_source</span></code></p></td>
+<td><p>error</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">publication_blocked</span></code></p></td>
+<td><p>A required source has no delivered data: no observation rows, or a video that was never submitted or has zero images. Threshold: At least one data item.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><strong>Stored timestamp validity</strong></p>
+<div class="pst-scrollable-table-container"><table class="table">
+<colgroup>
+<col style="width: 24.0%" />
+<col style="width: 9.0%" />
+<col style="width: 17.0%" />
+<col style="width: 50.0%" />
+</colgroup>
+<thead>
+<tr class="row-odd"><th class="head"><p>Code</p></th>
+<th class="head"><p>Severity</p></th>
+<th class="head"><p>Effect</p></th>
+<th class="head"><p>Reported when</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">episode.</span><wbr><span class="pre">timestamp_</span><wbr><span class="pre">integrity</span></code></p></td>
+<td><p>error</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">publication_blocked</span></code></p></td>
+<td><p>A stored observation timestamp moves backward, repeats or is nonfinite at float32 precision. Threshold: Strictly increasing; unit s.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">shard.empty</span></code></p></td>
+<td><p>error</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">publication_blocked</span></code></p></td>
+<td><p>The shard has no episode.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">shard.incomplete</span></code></p></td>
+<td><p>error</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">publication_blocked</span></code></p></td>
+<td><p>An episode did not verify, so nothing is published.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">shard.hours</span></code></p></td>
+<td><p>error</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">publication_blocked</span></code></p></td>
+<td><p>The shard exceeds the duration limit. Threshold: 50 hours.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">shard.verify</span></code></p></td>
+<td><p>error</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">publication_blocked</span></code></p></td>
+<td><p>The published tables disagree with the written totals.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">shard.publish</span></code></p></td>
+<td><p>error</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">publication_blocked</span></code></p></td>
+<td><p>Publication by rename failed.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">shard.discard</span></code></p></td>
+<td><p>error</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">publication_blocked</span></code></p></td>
+<td><p>Deleting the staging directory failed.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<section id="capture-rules">
+<h3><a class="toc-backref" href="#id14" role="doc-backlink">Capture rules</a><a class="headerlink" href="#capture-rules" title="Link to this heading">#</a></h3>
+<p>Adds recording-health checks of tracking, video output, clocks and cadence, which warn about a take that was written correctly but captured poorly.</p>
+<p><strong>Storage headroom and open-file progress</strong></p>
+<div class="pst-scrollable-table-container"><table class="table">
+<colgroup>
+<col style="width: 24.0%" />
+<col style="width: 9.0%" />
+<col style="width: 17.0%" />
+<col style="width: 50.0%" />
+</colgroup>
+<thead>
+<tr class="row-odd"><th class="head"><p>Code</p></th>
+<th class="head"><p>Severity</p></th>
+<th class="head"><p>Effect</p></th>
+<th class="head"><p>Reported when</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">storage.free_space</span></code></p></td>
+<td><p>error</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">input_rejected</span></code></p></td>
+<td><p>Free space on the filesystem holding the destination, read with <code class="docutils literal notranslate"><span class="pre">shutil.disk_usage</span></code> when the shard opens, is below <code class="docutils literal notranslate"><span class="pre">min_free_gib</span></code>. Exactly the floor passes. Threshold: <code class="docutils literal notranslate"><span class="pre">min_free_gib</span></code> (default 10 GiB).</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">video.first_output_late</span></code></p></td>
+<td><p>warning</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
+<td><p>More than <code class="docutils literal notranslate"><span class="pre">first_output_deadline_s</span></code> after a video file was reserved, it still holds no readable first sample. The monitor reads MP4 box headers and the first payload bytes: metadata alone, an incomplete movie fragment, or a payload that does not begin like a coded sample does not count. Threshold: <code class="docutils literal notranslate"><span class="pre">first_output_deadline_s</span></code> (default 3 s).</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">video.output_stalled</span></code></p></td>
+<td><p>warning</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
+<td><p>After its first readable sample, an open video file’s size has not changed for more than <code class="docutils literal notranslate"><span class="pre">stall_s</span></code> and the video has not been submitted. Threshold: <code class="docutils literal notranslate"><span class="pre">stall_s</span></code> (default 3 s). Encoder buffering can delay growth, so the message names the file-size measurement.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><strong>Pose and hand quality</strong></p>
+<div class="pst-scrollable-table-container"><table class="table">
+<colgroup>
+<col style="width: 24.0%" />
+<col style="width: 9.0%" />
+<col style="width: 17.0%" />
+<col style="width: 50.0%" />
+</colgroup>
+<thead>
+<tr class="row-odd"><th class="head"><p>Code</p></th>
+<th class="head"><p>Severity</p></th>
+<th class="head"><p>Effect</p></th>
+<th class="head"><p>Reported when</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">tracking.freeze</span></code></p></td>
+<td><p>warning</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
+<td><p>The camera pose (position and rotation together) stays within <code class="docutils literal notranslate"><span class="pre">freeze_tolerance</span></code> of the first pose of the run, by largest absolute component difference, for longer than <code class="docutils literal notranslate"><span class="pre">freeze_s</span></code> of frame timestamps. Reported once per episode. Threshold: <code class="docutils literal notranslate"><span class="pre">freeze_s</span></code> (default 1 s); <code class="docutils literal notranslate"><span class="pre">freeze_tolerance</span></code> (default 1e-6, pose units).</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">tracking.stale</span></code></p></td>
+<td><p>warning</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
+<td><p>A <code class="docutils literal notranslate"><span class="pre">Measured</span></code> source sample is older than <code class="docutils literal notranslate"><span class="pre">stale_age_s</span></code> at its frame: the frame timestamp minus the measurement time. Reported once per source per episode. Threshold: <code class="docutils literal notranslate"><span class="pre">stale_age_s</span></code> (default 0.050 s). Needs <code class="docutils literal notranslate"><span class="pre">source_timing</span></code>.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">tracking.</span><wbr><span class="pre">interpolation_</span><wbr><span class="pre">gap</span></code></p></td>
+<td><p>warning</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
+<td><p>The time between the two real samples that bracket a frame (<code class="docutils literal notranslate"><span class="pre">after</span></code> minus <code class="docutils literal notranslate"><span class="pre">before</span></code> of <code class="docutils literal notranslate"><span class="pre">Interpolated</span></code>) exceeds <code class="docutils literal notranslate"><span class="pre">interpolation_gap_s</span></code>. Reported once per source per episode. Threshold: <code class="docutils literal notranslate"><span class="pre">interpolation_gap_s</span></code> (default 0.050 s). Needs <code class="docutils literal notranslate"><span class="pre">source_timing</span></code>.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">tracking.hand_liveness</span></code></p></td>
+<td><p>warning</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
+<td><p>In a <code class="docutils literal notranslate"><span class="pre">hand_liveness_s</span></code> window of frame timestamps, a hand has no change between consecutive valid samples. A sample is valid when its confidence is above 0 and its <code class="docutils literal notranslate"><span class="pre">source_timing</span></code> entry is not <code class="docutils literal notranslate"><span class="pre">None</span></code>; a change is a joint-position difference above <code class="docutils literal notranslate"><span class="pre">hand_motion_tolerance</span></code>. The first valid sample is not a change. Windows run back to back from the first frame. Threshold: <code class="docutils literal notranslate"><span class="pre">hand_liveness_s</span></code> (default 2 s); <code class="docutils literal notranslate"><span class="pre">hand_motion_tolerance</span></code> (default 1e-6, position units).</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">tracking.flat_pose</span></code></p></td>
+<td><p>warning</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
+<td><p>A pose block (camera, or a hand with confidence above 0) stays within <code class="docutils literal notranslate"><span class="pre">flat_tolerance</span></code> of the first value of the run for longer than <code class="docutils literal notranslate"><span class="pre">flat_s</span></code>. At episode close, a block constant over the whole take of at least <code class="docutils literal notranslate"><span class="pre">flat_s</span></code> is reported too. Threshold: <code class="docutils literal notranslate"><span class="pre">flat_s</span></code> (default 2 s); <code class="docutils literal notranslate"><span class="pre">flat_tolerance</span></code> (default 1e-3, field units). A zero-confidence hand is not evaluated.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><strong>Clock mapping and alignment</strong></p>
+<div class="pst-scrollable-table-container"><table class="table">
+<colgroup>
+<col style="width: 24.0%" />
+<col style="width: 9.0%" />
+<col style="width: 17.0%" />
+<col style="width: 50.0%" />
+</colgroup>
+<thead>
+<tr class="row-odd"><th class="head"><p>Code</p></th>
+<th class="head"><p>Severity</p></th>
+<th class="head"><p>Effect</p></th>
+<th class="head"><p>Reported when</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">timing.mapping_age</span></code></p></td>
+<td><p>warning</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
+<td><p>For a segment with <code class="docutils literal notranslate"><span class="pre">synced_at</span></code>, the largest absolute difference between its mapped first or last image time and <code class="docutils literal notranslate"><span class="pre">synced_at</span></code> exceeds <code class="docutils literal notranslate"><span class="pre">mapping_age_s</span></code>. Threshold: <code class="docutils literal notranslate"><span class="pre">mapping_age_s</span></code> (default 5 s). Unknown without <code class="docutils literal notranslate"><span class="pre">synced_at</span></code>, which gives no finding.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">timing.</span><wbr><span class="pre">mapping_</span><wbr><span class="pre">uncertainty</span></code></p></td>
+<td><p>warning</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
+<td><p>A segment’s stated <code class="docutils literal notranslate"><span class="pre">uncertainty</span></code> exceeds <code class="docutils literal notranslate"><span class="pre">mapping_uncertainty_s</span></code>. Threshold: <code class="docutils literal notranslate"><span class="pre">mapping_uncertainty_s</span></code> (default 0.005 s). Unknown without an estimate, which gives no finding.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">timing.segment_boundary</span></code></p></td>
+<td><p>warning</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
+<td><p>Segments, ordered by start index, do not abut (one ends where the next does not start), or the mapped capture time does not increase across a boundary (the next first image is not later than the previous last). Threshold: Segments cover the presented images in order, with mapped times strictly increasing.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">timing.alignment</span></code></p></td>
+<td><p>warning</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
+<td><p>Between fully mapped videos, the largest per-image difference of mapped capture time from the first view exceeds <code class="docutils literal notranslate"><span class="pre">alignment_tolerance_s</span></code> plus both mappings’ stated uncertainties. For tracking, the distance from the first view’s image time to the sample, or to its interpolation bracket (zero inside it), exceeds <code class="docutils literal notranslate"><span class="pre">tracking_</span><wbr><span class="pre">alignment_</span><wbr><span class="pre">tolerance_</span><wbr><span class="pre">s</span></code> plus that view’s stated uncertainty. Unknown uncertainty gives no finding. Threshold: <code class="docutils literal notranslate"><span class="pre">alignment_tolerance_s</span></code> (default 0.010 s); <code class="docutils literal notranslate"><span class="pre">tracking_</span><wbr><span class="pre">alignment_</span><wbr><span class="pre">tolerance_</span><wbr><span class="pre">s</span></code> (default 0.050 s); both plus the stated mapping uncertainty.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><strong>Capture cadence, coverage and take duration</strong></p>
+<div class="pst-scrollable-table-container"><table class="table">
+<colgroup>
+<col style="width: 24.0%" />
+<col style="width: 9.0%" />
+<col style="width: 17.0%" />
+<col style="width: 50.0%" />
+</colgroup>
+<thead>
+<tr class="row-odd"><th class="head"><p>Code</p></th>
+<th class="head"><p>Severity</p></th>
+<th class="head"><p>Effect</p></th>
+<th class="head"><p>Reported when</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">video.rate_span</span></code></p></td>
+<td><p>warning</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
+<td><p>A video’s capture-basis span (last minus first presentation time) is shorter than <code class="docutils literal notranslate"><span class="pre">rate_span_s</span></code>, so the rate rules did not run for it. Threshold: <code class="docutils literal notranslate"><span class="pre">rate_span_s</span></code> (default 1 s).</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">video.capture_rate</span></code></p></td>
+<td><p>warning</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
+<td><p>The measured rate, images minus one over the capture span, is below <code class="docutils literal notranslate"><span class="pre">rate_ratio</span></code> times the nominal fps. Threshold: <code class="docutils literal notranslate"><span class="pre">rate_ratio</span></code> (default 0.86) of the nominal rate: 25.8 fps at 30.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">video.capture_coverage</span></code></p></td>
+<td><p>warning</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
+<td><p>Decoded images delivered number fewer than <code class="docutils literal notranslate"><span class="pre">coverage_ratio</span></code> times the longest evidenced source span times fps, less three frames. Spans come from capture videos and stored timestamps. Threshold: Three frame intervals of allowance, then <code class="docutils literal notranslate"><span class="pre">coverage_ratio</span></code> (default 0.86).</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">video.capture_gap</span></code></p></td>
+<td><p>warning</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
+<td><p>More than <code class="docutils literal notranslate"><span class="pre">gap_drops</span></code> estimated dropped images fall within one <code class="docutils literal notranslate"><span class="pre">gap_window_s</span></code> rolling window. Each interval between images counts as the frames it spans at nominal fps, less one. Threshold: <code class="docutils literal notranslate"><span class="pre">gap_drops</span></code> (default 6 estimated drops); <code class="docutils literal notranslate"><span class="pre">gap_window_s</span></code> (default 2 s).</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">video.rate_deviation</span></code></p></td>
+<td><p>warning</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
+<td><p>The measured average capture rate differs from the nominal fps by more than <code class="docutils literal notranslate"><span class="pre">rate_deviation</span></code> of it, in either direction. Threshold: <code class="docutils literal notranslate"><span class="pre">rate_deviation</span></code> (default 10 %).</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">episode.duration</span></code></p></td>
+<td><p>warning</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
+<td><p>Last minus first stored timestamp is outside <code class="docutils literal notranslate"><span class="pre">min_duration_s</span></code> to <code class="docutils literal notranslate"><span class="pre">max_duration_s</span></code>, inclusive. Threshold: <code class="docutils literal notranslate"><span class="pre">min_duration_s</span></code> (default 1 s); <code class="docutils literal notranslate"><span class="pre">max_duration_s</span></code> (default 600 s).</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<section id="audit-rules">
+<h3><a class="toc-backref" href="#id15" role="doc-backlink">Audit rules</a><a class="headerlink" href="#audit-rules" title="Link to this heading">#</a></h3>
+<p>Adds a readback of the written files to confirm the delivered shard holds what the writer accepted.</p>
+<p><strong>Reopened tables and stored numeric integrity</strong></p>
+<div class="pst-scrollable-table-container"><table class="table">
+<colgroup>
+<col style="width: 24.0%" />
+<col style="width: 9.0%" />
+<col style="width: 17.0%" />
+<col style="width: 50.0%" />
+</colgroup>
+<thead>
+<tr class="row-odd"><th class="head"><p>Code</p></th>
+<th class="head"><p>Severity</p></th>
+<th class="head"><p>Effect</p></th>
+<th class="head"><p>Reported when</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">shard.schema</span></code></p></td>
+<td><p>error</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">publication_blocked</span></code></p></td>
+<td><p>A field of the reopened data or episode table is absent, or its Arrow type differs from the declared schema. Threshold: Declared field names and Arrow types.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">episode.persisted_count</span></code></p></td>
+<td><p>error</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">publication_blocked</span></code></p></td>
+<td><p>Rows persisted for an episode differ from rows accepted: checked in the staged rows file at episode close and in the data file at shard close. Threshold: Equal; unit rows.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">episode.</span><wbr><span class="pre">numeric_</span><wbr><span class="pre">integrity</span></code></p></td>
+<td><p>error</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">publication_blocked</span></code></p></td>
+<td><p>A stored float field holds a nonfinite value, or a hand with confidence 0 holds anything but its zero sentinel. Read in bounded Parquet batches from the staged rows at episode close, then from the delivered data file at shard close. The first problem per episode and field is reported. Threshold: Finite; a zero-confidence hand is all zeros. Missing intrinsics are NaN by convention and are not read here.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">audit.read_failed</span></code></p></td>
+<td><p>error</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">publication_blocked</span></code></p></td>
+<td><p>A file needed for the readback cannot be opened or decoded as Parquet. Threshold: Readable Parquet.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+</section>
+<section id="capture-policy-thresholds">
+<span id="human1m-validation-policy"></span><h2><a class="toc-backref" href="#id16" role="doc-backlink">Capture policy thresholds</a><a class="headerlink" href="#capture-policy-thresholds" title="Link to this heading">#</a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">ShardConfig.</span><wbr><span class="pre">capture_</span><wbr><span class="pre">policy</span></code> overrides any threshold below for one shard. It affects only the <code class="docutils literal notranslate"><span class="pre">capture</span></code>
+rules: an unknown name, or a non-numeric, non-finite or non-positive value, makes <code class="docutils literal notranslate"><span class="pre">begin_shard</span></code> raise
+<code class="docutils literal notranslate"><span class="pre">UsageError</span></code>. Unnamed thresholds keep their default.</p>
+<div class="pst-scrollable-table-container"><table class="table">
+<colgroup>
+<col style="width: 40.0%" />
+<col style="width: 20.0%" />
+<col style="width: 40.0%" />
+</colgroup>
+<thead>
+<tr class="row-odd"><th class="head"><p>Name</p></th>
+<th class="head"><p>Default</p></th>
+<th class="head"><p>Unit</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">min_free_gib</span></code></p></td>
+<td><p>10</p></td>
+<td><p>GiB</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">first_output_deadline_s</span></code></p></td>
+<td><p>3</p></td>
+<td><p>seconds</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">stall_s</span></code></p></td>
+<td><p>3</p></td>
+<td><p>seconds</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">monitor_interval_s</span></code></p></td>
+<td><p>0.25</p></td>
+<td><p>seconds</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">freeze_s</span></code></p></td>
+<td><p>1</p></td>
+<td><p>seconds</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">freeze_tolerance</span></code></p></td>
+<td><p>1e-06</p></td>
+<td><p>value of the checked field (pose units)</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">stale_age_s</span></code></p></td>
+<td><p>0.05</p></td>
+<td><p>seconds</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">interpolation_gap_s</span></code></p></td>
+<td><p>0.05</p></td>
+<td><p>seconds</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">hand_liveness_s</span></code></p></td>
+<td><p>2</p></td>
+<td><p>seconds</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">hand_motion_tolerance</span></code></p></td>
+<td><p>1e-06</p></td>
+<td><p>value of the checked field (pose units)</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">flat_s</span></code></p></td>
+<td><p>2</p></td>
+<td><p>seconds</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">flat_tolerance</span></code></p></td>
+<td><p>0.001</p></td>
+<td><p>value of the checked field (pose units)</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">mapping_age_s</span></code></p></td>
+<td><p>5</p></td>
+<td><p>seconds</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">mapping_uncertainty_s</span></code></p></td>
+<td><p>0.005</p></td>
+<td><p>seconds</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">alignment_tolerance_s</span></code></p></td>
+<td><p>0.01</p></td>
+<td><p>seconds</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">tracking_</span><wbr><span class="pre">alignment_</span><wbr><span class="pre">tolerance_</span><wbr><span class="pre">s</span></code></p></td>
+<td><p>0.05</p></td>
+<td><p>seconds</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">rate_span_s</span></code></p></td>
+<td><p>1</p></td>
+<td><p>seconds</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">rate_ratio</span></code></p></td>
+<td><p>0.86</p></td>
+<td><p>fraction</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">coverage_ratio</span></code></p></td>
+<td><p>0.86</p></td>
+<td><p>fraction</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">gap_window_s</span></code></p></td>
+<td><p>2</p></td>
+<td><p>seconds</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">gap_drops</span></code></p></td>
+<td><p>6</p></td>
+<td><p>estimated dropped images</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">rate_deviation</span></code></p></td>
+<td><p>0.1</p></td>
+<td><p>fraction</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">min_duration_s</span></code></p></td>
+<td><p>1</p></td>
+<td><p>seconds</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">max_duration_s</span></code></p></td>
+<td><p>600</p></td>
+<td><p>seconds</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+</section>
+
+
+                </article>
+              
+              
+              
+              
+              
+                <footer class="prev-next-footer d-print-none">
+                  
+<div class="prev-next-area">
+    <a class="left-prev"
+       href="human1m_user_guide.html"
+       title="previous page">
+      <i class="fa-solid fa-angle-left"></i>
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">previous</p>
+        <p class="prev-next-title">Writing a Human-1M dataset in Python</p>
+      </div>
+    </a>
+    <a class="right-next"
+       href="human1m_writer.html"
+       title="next page">
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">next</p>
+        <p class="prev-next-title">Human-1M shard writer</p>
+      </div>
+      <i class="fa-solid fa-angle-right"></i>
+    </a>
+</div>
+                </footer>
+              
+            </div>
+            
+            
+
+
+              
+                <dialog id="pst-secondary-sidebar-modal"></dialog>
+                <div id="pst-secondary-sidebar" class="bd-sidebar-secondary bd-toc"><div class="sidebar-secondary-items sidebar-secondary__inner">
+
+
+  <div class="sidebar-secondary-item">
+<div
+    id="pst-page-navigation-heading-2"
+    class="page-toc tocsection onthispage">
+    <i class="fa-solid fa-list"></i> On this page
+  </div>
+  <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
+    <ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#choose-a-validation-level">Choose a validation level</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#errors-and-refused-data">Errors and refused data</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#the-callback-and-its-finding">The callback and its finding</a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#threads-and-close-guarantees">Threads and close guarantees</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#waiting-for-validation">Waiting for validation</a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#camera-size-and-codec">Camera size and codec</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#timing-evidence">Timing evidence</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#worked-examples">Worked examples</a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#an-advisory">An advisory</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#a-rejected-input">A rejected input</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#a-blocked-publication">A blocked publication</a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#rules">Rules</a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#integrity-rules">Integrity rules</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#capture-rules">Capture rules</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#audit-rules">Audit rules</a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#capture-policy-thresholds">Capture policy thresholds</a></li>
+</ul>
+  </nav></div>
+
+</div></div>
+              
+            
+
+          </div>
+          <footer class="bd-footer-content">
+            
+          </footer>
+        
+      </main>
+    </div>
+  </div>
+  
+
+  <!-- Scripts loaded after <body> so the DOM is not blocked -->
+  <script defer src="../_static/scripts/bootstrap.js?digest=a95f357e85573c9b56d5"></script>
+<script defer src="../_static/scripts/pydata-sphinx-theme.js?digest=a95f357e85573c9b56d5"></script>
+
+
+  <footer class="bd-footer">
+<div class="bd-footer__inner bd-page-width">
+  
+    <div class="footer-items__start">
+      
+        <div class="footer-item">
+<a class="footer-brand logo" href="https://www.nvidia.com">
+  <img src="../_static/nvidia-logo-horiz-rgb-1c-blk-for-screen.svg" class="logo__image only-light" alt="NVIDIA"/>
+  <img src="../_static/nvidia-logo-horiz-rgb-1c-wht-for-screen.svg" class="logo__image only-dark" alt="NVIDIA"/>
+</a></div>
+      
+        <div class="footer-item">
+
+<div class="footer-links">
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/privacy-policy/">Privacy Policy</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/privacy-center/">Your Privacy Choices</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/terms-of-service/">Terms of Service</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/accessibility/">Accessibility</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/company-policies/">Corporate Policies</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/product-security/">Product Security</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/contact/">Contact</a>
+  
+  
+  
+</div>
+</div>
+      
+        <div class="footer-item">
+
+
+
+
+  <p class="copyright">
+    
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 15, 2026.
+      <br/>
+    
+  </p>
+</div>
+      
+    </div>
+  
+  
+  
+</div>
+
+  </footer>
+  </body>
+</html>
