@@ -168,7 +168,7 @@ public:
         return result;
     }
 
-    bool publish(mt::EncodedFrame frame) override
+    bool publish(mt::EncodedFrame&& frame) override
     {
         // A native source may still accept buffers after the room has permanently ended.
         if (connection->finished())
@@ -205,7 +205,11 @@ public:
         append(frame.sequence, 8);
         metadata.user_data = std::move(descriptor);
         out.metadata = metadata;
-        return source->captureFrame(out);
+        const bool accepted = source->captureFrame(out);
+        // captureFrame consumes/copies the SDK input synchronously.
+        frame.data = std::move(out.data);
+        frame.data.clear();
+        return accepted;
     }
 
 private:
