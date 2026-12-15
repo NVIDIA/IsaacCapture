@@ -299,7 +299,9 @@ each of the three folders (kept, time-aligned copies, flagged). `<session>/<take
 the recording output, so for a take filed into a studio's group it is `<studio>/<group>/<take>`, and for a
 quarantined one `_quarantine/<session>/<take>`. The task is the take's own, as the day's report shows it. A
 session whose takes have several tasks appears under each of those tasks, holding only that task's takes there,
-with the session's own files (its configuration, the calibration files) beside them under every one.
+with the session's own files (its configuration, the calibration files) beside them under every one. Those
+files go under a task only once a take of the session is uploaded there: a task whose takes are still held
+back, held or set aside has nothing of the session until one of them arrives.
 
 `<task>` is one folder name made from the task as it was typed:
 
@@ -312,7 +314,10 @@ with the session's own files (its configuration, the calibration files) beside t
   tasks that differ at all (a capital, a space, a full stop) are therefore two folders. Two tasks would share
   one only if they clean to the same words and their digits agree as well; their takes would then lie side by
   side in that folder, each still under its own session and take name, and nothing would be written over.
-- A take with no task, or a task with no letter or digit in it, is filed under `_no_task`. No task can be
+- A task of which nothing is left after that (one written in another script, such as Chinese or Cyrillic, or
+  of marks only) is filed under `task-` and the 8 digits of its own SHA-256, so each such task still has a
+  folder of its own. The folder's name does not show the words: the take's own record does.
+- Only a take with no task at all, or one of nothing but spaces, is filed under `_no_task`. No task can be
   filed there: a task's own folder never begins with an underscore.
 
 **Takes uploaded before takes were filed by task stay where they are.** They lie at `<folder>/<session>/<take>`,
@@ -360,7 +365,8 @@ keep its copies outside the recordings folder, or by renaming the file or folder
 restart the station's services. The takes are then uploaded. Tell your team, and see the station checklist.
 
 **A take that is set aside.** One take never stops the others. When a file of a take cannot be read from this
-computer's disk, changes while it is read (a file being cut short), or keeps arriving damaged at the storage
+computer's disk, a folder inside it cannot be opened (the take is never sent without that folder's files),
+a file changes while it is read (a file being cut short), or keeps arriving damaged at the storage
 after every try, that take is set aside and uploading carries on with the next take and the next batch. The
 same holds for a time-aligned copy, whose take still goes, and for a quarantined take. Nothing pauses and
 nothing stops for it, and it is never left unsaid:
@@ -376,12 +382,13 @@ nothing stops for it, and it is never left unsaid:
   the station's services were restarted each is tried again with the rest. Once its files can be read and
   arrive whole it is uploaded like any other take, and nothing of it that had arrived is sent again.
 - **Its batch is not called complete** until it has arrived: the batch's record is not sent. Other batches are
-  not affected, and get theirs.
+  not affected, and get theirs. When it is the only take of its task in the session, the session's own files
+  go under that task when the take does, not before.
 - **Several in a row are a stop.** A broken disk or connection would fail every take the same way, and the
-  station must not quietly set a whole day aside. So when three different takes, one after the other, fail for
-  the same reason with nothing sent between them, uploading stops as described under
+  station must not quietly set a whole day aside. So when three different takes, one after the other, are set
+  aside with nothing sent between them, for either reason, uploading stops as described under
   [When it stops](#when-it-stops), and the tab says that several takes in a row failed. Those three stay set
-  aside. **Retry now** tries them again without counting them a second time and carries on with the takes
+  aside. A take and its time-aligned copy count as one take. **Retry now** tries them again without counting them a second time and carries on with the takes
   behind them: if those go, it was the three takes; if the next three fail as well, it stops again.
 
 What to do: look in the log for the take and the reason, check its files and the recordings disk, and press
@@ -1067,7 +1074,8 @@ All are in [`pyproject.toml`](pyproject.toml), the two runtime ones as regular d
   never looked for or logged.
 - **One take's own failure sets it aside.** A failure raised while one take or copy is sent
   (`UploadService._send_tree`) is that take's own when it is a file of it that cannot be read or changes
-  under the read (`disk`), or a request that still arrives damaged after every try (`damaged`):
+  under the read, or a folder of it that cannot be listed (`disk`; `take_files` raises for one, since a
+  listing without it would pass for the whole take), or a request that still arrives damaged after every try (`damaged`):
   `_set_aside` notes it in memory, logs "a take is set aside and not uploaded (<reason>): <the take's
   directory>" and the batch's send goes on. Everything else ends the run as before: the ledger that cannot be
   written (`record`), every other kind the storage's client names (no network, busy, parts lost, a refusal),
@@ -1077,9 +1085,9 @@ All are in [`pyproject.toml`](pyproject.toml), the two runtime ones as regular d
   apart (`upload_status._held_words`), and offer Upload now for a take set aside. It stays among the batch's
   trees, which is what keeps `_still_open` from calling the batch complete. It is put among what waits again
   when its wait is over (`_aside_wait`: five minutes, doubled up to half an hour) or Upload now was pressed
-  since; a restart forgets the list, so each is simply tried. The row of takes failing alike
-  (`_ASIDE_IN_A_ROW`, three) counts only takes set aside for the first time, of one kind, and is ended by
-  anything that arrives; reaching it raises the last failure, which stops uploading with `several` in the
+  since; a restart forgets the list, so each is simply tried. The row of takes failing
+  (`_ASIDE_IN_A_ROW`, three) counts takes set aside for the first time, by location, so a take and its copy
+  are one, whichever of the two kinds each failed with, and is ended by anything that arrives; reaching it raises the last failure, which stops uploading with `several` in the
   stop. A batch held back sends nothing, so nothing of it is tried or set aside.
 - **The canary's limit.** `test_upload_canary.py` does not catch a thread that is renamed to a secret inside a
   request and ends before the search; a thread started under such a name is caught. Left as it is.

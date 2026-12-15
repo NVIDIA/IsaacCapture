@@ -144,7 +144,7 @@ ASIDE = "aside"
 #: The failures that are one take's own when they come while its files are sent, with the reason the log
 #: gives: a file of it that cannot be read or changes while it is read, and files that keep arriving damaged.
 _ASIDE_REASONS = {DISK: "a file that could not be read", client.DAMAGED: "files that kept arriving damaged"}
-#: How many different takes may fail alike one after the other, with nothing sent between them, before the
+#: How many different takes may fail so one after the other, with nothing sent between them, before the
 #: cause is taken to be this computer's disk or the storage, and uploading stops as it would for either.
 _ASIDE_IN_A_ROW = 3
 #: A key the storage will not take: not tried again, by a test either, until another key is entered.
@@ -446,11 +446,14 @@ class UploadService:
         self._plans: dict[str, tuple[int, int, BatchPlan]] = {}
         #: How often a label correction was reported for each batch in this run (:meth:`takes_changed`).
         self._labels: dict[str, int] = {}
+        #: The count above at each take's own last correction, by batch and location.
+        self._corrected: dict[tuple[str, str], int] = {}
         #: The takes and copies set aside at their send, by section and location. In memory only: a restart
         #: tries each again. The worker's, read by the report.
         self._aside: dict[tuple[str, str], _Aside] = {}
-        #: The kind the last takes newly set aside failed with, and how many of them in a row.
-        self._aside_row: tuple[str, int] = ("", 0)
+        #: The takes newly set aside one after the other with nothing sent between them, by location: a
+        #: take and its copy are one, whatever each failed with.
+        self._aside_row: set[str] = set()
         #: Whether the failure being raised is the last of such a row, for the stop's own words.
         self._several = False
         #: How often Upload now was pressed: a press tries at once what was set aside before it.
@@ -807,7 +810,9 @@ class UploadService:
             return
         with self._guard:
             # Before the ledger is told: a take planned under the task it had is then not sent under it.
-            self._labels[session_id] = self._labels.get(session_id, 0) + 1
+            self._labels[session_id] = count = self._labels.get(session_id, 0) + 1
+            for name in names:
+                self._corrected[(session_id, f"{prefix}/{name}")] = count
         try:
             self._ledger.send_again(session_id, {f"{prefix}/{name}" for name in names})
         except OSError as error:
@@ -1114,7 +1119,12 @@ class UploadService:
         key = (tree.section, tree.location)
         if key not in self._sizes:
             total = 0
-            for _name, path in take_files(tree.directory):
+            try:
+                files = take_files(tree.directory)
+            except OSError:
+                # Not counted and not remembered: its send says what is wrong with it.
+                return 0
+            for _name, path in files:
                 try:
                     total += os.lstat(path).st_size
                 except OSError:
@@ -1826,6 +1836,12 @@ class UploadService:
         with self._guard:
             return self._labels.get(tree.session_id, 0) != tree.labels
 
+    def _corrected_since(self, tree: _Tree) -> bool:
+        """Whether this very take's label was corrected since its task was read. A correction of another take
+        of its batch leaves what was sent of this one as good as it was."""
+        with self._guard:
+            return self._corrected.get((tree.session_id, tree.location), 0) > tree.labels
+
     def _aside_due(self, tree: _Tree) -> bool:
         """Whether a take or copy that was set aside is tried again now: its wait is over, or Upload now was
         pressed since."""
@@ -1839,8 +1855,9 @@ class UploadService:
         goes on; False for any other failure, which is not this take's.
 
         It is named in the log and tried again after a wait that grows. One that was set aside before says
-        nothing new. A row of different takes failing alike, with nothing sent between them, is taken for
-        the disk or the storage: the last of them is set aside too, and the run ends with that failure.
+        nothing new. A row of different takes failing so, with nothing sent between them, is taken for the
+        disk or the storage: the last of them is set aside too, and the run ends with that failure. A take
+        and its copy count once, and it does not matter which of the two causes each failed with.
         """
         if kind not in _ASIDE_REASONS:
             return False
@@ -1857,16 +1874,17 @@ class UploadService:
         logger.warning("a take is set aside and not uploaded (%s): %s", _ASIDE_REASONS[kind], shown)
         if before is not None:
             return True
-        count = self._aside_row[1] + 1 if self._aside_row[0] == kind else 1
-        self._several = count >= _ASIDE_IN_A_ROW
-        # A stop starts the count anew, so that a press carries on past the takes it set aside.
-        self._aside_row = (kind, 0 if self._several else count)
+        self._aside_row.add(tree.location)
+        self._several = len(self._aside_row) >= _ASIDE_IN_A_ROW
+        if self._several:
+            # A stop starts the count anew, so that a press carries on past the takes it set aside.
+            self._aside_row = set()
         return not self._several
 
     def _sent(self, batch: _Batch, tree: _Tree) -> None:
         """Count one take or copy as sent, for the page."""
         # Something of another take arrived: the takes set aside before it were their own doing.
-        self._aside_row = ("", 0)
+        self._aside_row = set()
         if self._aside.pop((tree.section, tree.location), None) is not None:
             # No part of what the row counts as going: the next look counts it with the others.
             self._odd_changes += 1
@@ -1912,7 +1930,7 @@ class UploadService:
         prefix = object_name(settings.folder(tree.folder), tree.place)
         # Read before the first file is looked at: a report that arrives from here on is seen at the end.
         changes = self._ledger.changes(tree.session_id, tree.location)
-        if self._relabelled(tree):
+        if self._corrected_since(tree):
             # Asked after that count was read, so a correction is seen here or at the end. The take waits
             # for the next look, which reads its task again.
             return False
@@ -1922,7 +1940,7 @@ class UploadService:
         done = sent_there(self._ledger.entry(tree.session_id, tree.section, tree.location), here, tree.task)
         listed: list[dict[str, Any]] = []
         saved_at = time.monotonic()
-        for name, path in take_files(tree.directory):
+        for name, path in self._files_of(tree):
             self._gate(epoch)
             try:
                 found = os.stat(path)
@@ -1949,7 +1967,7 @@ class UploadService:
             {"take": tree.place, "files": listed, "bytes": total}, indent=1, sort_keys=True
         ).encode()
         record_name = object_name(settings.folder(tree.folder), RECORDS_AREA, f"{tree.place}.json")
-        if self._relabelled(tree):
+        if self._corrected_since(tree):
             # Corrected while its files went: no record calls what lies under the task it had a take.
             self._note(tree, part_way(tree.episode_id, {}, here, tree.task))
             return False
@@ -1990,12 +2008,21 @@ class UploadService:
             self._left_behind(tree, here)
         return recorded
 
+    def _files_of(self, tree: _Tree) -> list[tuple[str, Path]]:
+        """The files of a take or copy to send. A folder of it that cannot be listed is the take's own file
+        that cannot be read: sent without that folder, the take would be recorded as whole."""
+        try:
+            return take_files(tree.directory)
+        except OSError as error:
+            logger.error("a recording's folder could not be listed (%s)", type(error).__name__)
+            raise _LocalFailure(DISK) from None
+
     def _left_behind(self, tree: _Tree, here: str) -> None:
         """Note, for a take or copy whose record reached the storage and is not kept, that it lies there
         under the task it had, when a label was corrected meanwhile: the batch's record must name that copy.
         Without a correction it is sent again to the same name. A ledger that cannot be written stops the
         upload."""
-        if not self._relabelled(tree):
+        if not self._corrected_since(tree):
             return
         try:
             self._ledger.left_behind(tree.session_id, tree.section, tree.location, here, tree.task)
@@ -2018,7 +2045,7 @@ class UploadService:
         """What of a take is on disk now exactly as it was when it was sent, by size and time: the records of
         the files that are, and whether that is every file sent and every file there is."""
         now: dict[str, list[int]] = {}
-        for name, path in take_files(tree.directory):
+        for name, path in self._files_of(tree):
             try:
                 found = os.stat(path)
             except OSError:
@@ -2161,10 +2188,7 @@ class UploadService:
         on disk. They are those of :meth:`_groups`; ``with_uploads_only`` takes only the groups of what there
         is to send that hold a take or copy recorded as uploaded to ``here``."""
         listed = self._listed(plan.session_id, here)
-        if with_uploads_only:
-            groups = self._groups(plan, [], listed, among=trees)
-        else:
-            groups = self._groups(plan, trees, listed)
+        groups = self._groups(plan, listed, among=trees if with_uploads_only else None)
         # Only what the recorder itself wrote beside the takes, by its own record; for aligned copies, what the
         # aligner carries over. A note or any other file someone put there is not sent.
         written = recorder_group_names(plan.session_path)
@@ -2232,7 +2256,6 @@ class UploadService:
     def _groups(
         self,
         plan: BatchPlan,
-        trees: list[_Tree],
         listed: dict[str, dict[str, dict[str, Any]]],
         among: list[_Tree] | None = None,
     ) -> set[tuple[str, str, Path, bool]]:
@@ -2241,17 +2264,13 @@ class UploadService:
         A group whose takes are filed under several tasks is one place under each, so that the files beside
         the takes are beside them under every task.
 
-        Those of what there is to send, under the task the plan read, and those of every take and copy
-        ``listed`` as already there, under the task the ledger says it was filed under, whose own directory
-        may be gone. ``among`` keeps of the listed ones only those that are among these trees.
+        Only those of a take or copy ``listed`` as already there, under the task the ledger says it was filed
+        under, whose own directory may be gone: a place with no take of the batch at the storage gets none
+        of its files, whether its takes are still to send, held back or set aside. ``among`` keeps of the
+        listed ones only those that are among these trees.
         """
         root = plan.session_path.parent
-        # A take that is listed is where the ledger says, also when its task on disk is another by now.
-        groups = {
-            (tree.folder, tree.place.rsplit("/", 1)[0], tree.directory.parent, tree.section == ALIGNED)
-            for tree in trees
-            if tree.location not in listed[tree.section]
-        }
+        groups: set[tuple[str, str, Path, bool]] = set()
         wanted = None if among is None else {(tree.section, tree.location) for tree in among}
         for location, entry in listed[TAKES].items():
             if wanted is None or (TAKES, location) in wanted:
@@ -2398,7 +2417,7 @@ class UploadService:
         # is gone are left, nothing can say their files arrived, and the batch is not called complete.
         owed = [
             directory
-            for folder, group, directory, _aligned in self._groups(batch.plan, batch.trees, listed)
+            for folder, group, directory, _aligned in self._groups(batch.plan, listed)
             if not self._ledger.group_sent(session_id, f"{folder}:{group}", here)
         ]
         if owed and not any(directory.is_dir() for directory in owed):

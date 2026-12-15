@@ -679,7 +679,7 @@ TAKES_SET_ASIDE_STEPS = (
 TAKES_SET_ASIDE_WHAT_TO_DO = "They are tried again by themselves; Upload now tries them at once."
 #: Said of a stop that came from several takes failing alike, one after the other.
 SEVERAL_IN_A_ROW = (
-    "Several takes in a row could not be sent for the same reason, with nothing sent between them, so the "
+    "Several takes in a row could not be sent, with nothing sent between them, so the "
     "cause may be this computer's disk or the storage and not the takes. They are set aside: Retry now tries "
     "them again and carries on with the takes behind them."
 )

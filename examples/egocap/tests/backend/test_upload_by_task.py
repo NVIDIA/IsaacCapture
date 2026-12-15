@@ -69,7 +69,7 @@ def test_any_other_task_is_cleaned_and_ends_with_digits_of_its_own_digest(task: 
     assert plan.task_segment(task) == segment
 
 
-@pytest.mark.parametrize("task", ["", "   ", ".", "..", "...", "/", "\x00", "___", None, 7, ["stack_blocks"]])
+@pytest.mark.parametrize("task", ["", "   ", "\t\n", None, 7, ["stack_blocks"]])
 def test_a_take_with_no_usable_task_is_filed_under_one_fixed_folder(task: object):
     assert plan.task_segment(task) == plan.NO_TASK == "_no_task"
 
@@ -449,3 +449,65 @@ def test_a_take_left_part_way_before_is_sent_whole_under_its_task(station: Stati
     assert {
         f"{KEPT}/{FILED}/{session.name}/episode_0/{file}" for file in ("head.mp4", "pico/c/0", "zarr.json")
     } <= set(again)
+
+
+# --- found in review -------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("task", ["é", "タスク", "вода", ".", "..", "/", "___", "\x00"])
+def test_a_task_of_which_no_letter_survives_still_has_a_folder_of_its_own(task: str):
+    segment = plan.task_segment(task)
+    assert segment != plan.NO_TASK and segment[0] not in "._-"
+    assert plan.is_plain_name(segment) and segment.isascii()
+    assert segment == plan.task_segment(f"  {task} ")
+
+
+def test_tasks_of_which_no_letter_survives_are_each_their_own_folder():
+    tasks = ["é", "è", "タスク", "タスク2", "вода", ".", "..", "/", "___"]
+    assert len({plan.task_segment(task) for task in tasks}) == len(tasks)
+    # Typed like the folder of one of them, a task does not land in it.
+    assert plan.task_segment(plan.task_segment("é")) != plan.task_segment("é")
+
+
+def test_a_batch_held_back_mid_send_gets_no_session_files_under_a_task_with_no_take_there(station: Station):
+    session = make_session(station.out)
+    add_take(session, 0, "kept", task="stack_blocks")
+    add_take(session, 1, "kept", task="sort_cups")
+    station.set_up()
+    kept = FOLDERS["kept_folder"]
+
+    def hold_once(method: str, path: str) -> None:
+        if method == "PUT" and "/episode_0/" in path:
+            station.store.on_request = None
+            station.service.hold_batch(session.name)
+
+    station.store.on_request = hold_once
+    _upload(station)
+    # The take in flight was finished with the session's files beside it; the other task has nothing.
+    assert f"{kept}/stack_blocks/{session.name}/config.yaml" in station.sent()
+    assert station.sent(f"{kept}/sort_cups/") == []
+
+
+def test_correcting_one_take_does_not_send_another_take_of_the_batch_twice(station: Station):
+    session = make_session(station.out)
+    add_take(session, 0, "kept", task="stack_blocks", size=30000)
+    add_take(session, 1, "kept", task="sort_cups")
+    station.set_up()
+    kept = FOLDERS["kept_folder"]
+    corrected: list[str] = []
+
+    def correct_once(method: str, path: str) -> None:
+        if method == "PUT" and "/episode_0/head.mp4" in path and not corrected:
+            corrected.append(path)
+            station.correct_task(session, ["episode_1"], "wipe_table")
+
+    station.store.on_request = correct_once
+    _upload(station)
+    station.service.round()
+    assert corrected and station.state() == "up_to_date"
+    # Its video went once: each part of it, or the file whole, was put a single time.
+    puts = [
+        path for method, path, *_ in station.store.requests if method == "PUT" and "/episode_0/head.mp4" in path
+    ]
+    assert len([path for path in puts if "partNumber=" not in path or "partNumber=1&" in f"{path}&"]) == 1, puts
+    assert station.sent(f"{kept}/sort_cups/") == [] and station.sent(f"{kept}/wipe_table/") != []

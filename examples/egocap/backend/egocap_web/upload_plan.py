@@ -95,6 +95,8 @@ NO_TASK = "_no_task"
 _TASK_SEGMENT_CHARS = 80
 #: How many digits of the task's digest a segment ends with when the segment is not the task as it was typed.
 _TASK_DIGEST_DIGITS = 8
+#: What stands for a task's own words in its segment when none of them can be part of a name.
+_UNNAMED_TASK = "task"
 _NOT_IN_A_SEGMENT = re.compile(r"[^A-Za-z0-9._-]+")
 _ENDS_LIKE_A_DIGEST = re.compile(rf"-[0-9a-f]{{{_TASK_DIGEST_DIGITS}}}$")
 
@@ -107,16 +109,18 @@ def task_segment(task: object) -> str:
     underscores and hyphens at either end are dropped, so a segment never begins with a dot; the rest is cut
     to a fixed length. A task that is exactly its segment keeps it. Any other gets ``-`` and the first digits
     of its own SHA-256 appended, and so does one that already ends like that, so two tasks share a segment
-    only if those digits agree too. No task, or one with nothing left of it, is :data:`NO_TASK`.
+    only if those digits agree too. A task with nothing left of it (one in another script, or of marks
+    only) is ``task`` and those digits, so each such task has a folder of its own. Only no task at all, or
+    one of nothing but space, is :data:`NO_TASK`.
     """
     typed = task.strip() if isinstance(task, str) else ""
-    kept = _NOT_IN_A_SEGMENT.sub("_", typed).strip("._-")[:_TASK_SEGMENT_CHARS].rstrip("._-")
-    if not kept:
+    if not typed:
         return NO_TASK
+    kept = _NOT_IN_A_SEGMENT.sub("_", typed).strip("._-")[:_TASK_SEGMENT_CHARS].rstrip("._-")
     if kept == typed and _ENDS_LIKE_A_DIGEST.search(kept) is None:
         return kept
     digest = hashlib.sha256(typed.encode("utf-8", "surrogatepass")).hexdigest()
-    return f"{kept}-{digest[:_TASK_DIGEST_DIGITS]}"
+    return f"{kept or _UNNAMED_TASK}-{digest[:_TASK_DIGEST_DIGITS]}"
 
 
 def place_under(task: object, location: str) -> str:
@@ -391,9 +395,18 @@ def take_files(directory: Path) -> list[tuple[str, Path]]:
     not this take's data. Neither is a file with a second name other than the one the time aligner gives a
     video, nor anything whose name holds a control character; a take that holds one of those is not sent at
     all (:func:`holds_odd_file`), and this listing leaves them out whoever asks.
+
+    Raises ``OSError`` for a folder of the take that cannot be listed: a listing without that folder's files
+    would pass for the whole take. A take whose own directory is gone lists nothing.
     """
     found: list[tuple[str, Path]] = []
-    for current, names, files in os.walk(directory, followlinks=False):
+    if not os.path.lexists(directory):
+        return found
+
+    def refuse(error: OSError) -> None:
+        raise error
+
+    for current, names, files in os.walk(directory, followlinks=False, onerror=refuse):
         names[:] = sorted(
             name for name in names if not (Path(current) / name).is_symlink() and not has_control_character(name)
         )

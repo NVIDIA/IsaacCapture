@@ -176,9 +176,8 @@ def test_a_file_name_that_would_leave_its_take_sets_the_take_aside_and_sends_not
     monkeypatch.setattr(service_module, "take_files", lambda directory: [("../../head.mp4", video)])
     station.service.upload_now()
     station.service.round()
-    # The session's own files go, as for any take set aside; nothing of the take does, under any name.
-    assert station.state() == "takes_held"
-    assert [name for name in station.sent() if "episode_0" in name or "head.mp4" in name] == []
+    # Nothing of the take, and so nothing of its session either: no take of it is at the storage.
+    assert station.state() == "takes_held" and station.sent() == []
 
 
 def test_a_groups_stamp_cannot_point_the_upload_record_at_another_file(station: Station):

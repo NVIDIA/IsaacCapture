@@ -366,3 +366,86 @@ def test_a_batch_held_back_and_a_practice_take_are_not_tried_and_so_never_set_as
     _upload(station)
     assert station.state() == "takes_held"
     assert station.service.take_states(practice.name)[f"{practice.name}/episode_0"]["state"] == "practice"
+
+
+def test_a_take_and_its_time_aligned_copy_count_as_one_take_towards_a_stop(station: Station):
+    first = make_session(station.out)
+    add_take(first, 0, "kept", aligned=True)
+    add_take(first, 1, "kept", aligned=True)
+    later = make_session(station.out, session_name(clock="091500", tail="def456"))
+    add_take(later, 0, "kept")
+    for index in (0, 1):
+        for group in (first, first.with_name(f"{first.name}_aligned")):
+            _unreadable(group / f"episode_{index}" / "head.mp4")
+    station.set_up()
+    _upload(station)
+    # Two takes, each with its copy: four folders, and still two takes. The batch behind them goes.
+    described = station.service.describe(True)
+    assert described["state"] == "takes_held" and described["takes_held"] == {"batches": 1, "takes": 2}
+    assert _takes_at(station, KEPT, later) == [f"{later.name}/episode_0.json"]
+
+
+def test_one_take_with_its_copy_and_one_more_take_are_two_takes_and_no_stop(station: Station):
+    first = make_session(station.out)
+    add_take(first, 0, "kept", aligned=True)
+    second = make_session(station.out, session_name(clock="091500", tail="def456"))
+    add_take(second, 0, "kept")
+    third = make_session(station.out, session_name(clock="101500", tail="aaa111"))
+    add_take(third, 0, "kept")
+    _unreadable(first / "episode_0" / "head.mp4")
+    _unreadable(first.with_name(f"{first.name}_aligned") / "episode_0" / "head.mp4")
+    _unreadable(second / "episode_0" / "head.mp4")
+    station.set_up()
+    _upload(station)
+    assert station.state() == "takes_held"
+    assert _takes_at(station, KEPT, third) == [f"{third.name}/episode_0.json"]
+
+
+def test_takes_that_fail_in_a_row_in_different_ways_are_a_stop_all_the_same(station: Station):
+    session = make_session(station.out)
+    for index in range(5):
+        add_take(session, index, "kept")
+    _unreadable(session / "episode_0" / "head.mp4")
+    _unreadable(session / "episode_2" / "head.mp4")
+    station.set_up()
+    station.store.fail(5, status=400, code="BadDigest", matches=_on("PUT", "episode_1/head.mp4"))
+    _upload(station)
+    described = station.service.describe(True)
+    assert described["state"] == "stopped" and text.SEVERAL_IN_A_ROW in described["detail"]
+    assert _takes_at(station, KEPT, session) == []
+
+
+def test_a_take_set_aside_brings_no_session_files_to_a_task_folder_until_it_is_there(station: Station):
+    session = make_session(station.out)
+    add_take(session, 0, "kept", task="stack_blocks")
+    add_take(session, 1, "kept", task="sort_cups")
+    bad = _unreadable(session / "episode_1" / "head.mp4")
+    station.set_up()
+    _upload(station)
+    assert station.state() == "takes_held"
+    assert f"{KEPT}/stack_blocks/{session.name}/config.yaml" in station.sent()
+    # Nothing of the session lies under the task whose only take is not there.
+    assert station.sent(f"{KEPT}/sort_cups/") == []
+    _readable(bad)
+    _upload(station)
+    assert station.state() == "up_to_date"
+    assert f"{KEPT}/sort_cups/{session.name}/config.yaml" in station.sent()
+
+
+def test_a_folder_of_a_take_that_cannot_be_listed_sets_the_take_aside_and_it_is_not_sent_short(station: Station):
+    session = make_session(station.out)
+    add_take(session, 0, "kept")
+    add_take(session, 1, "kept")
+    folder = next(path for path in sorted((session / "episode_0").iterdir()) if path.is_dir())
+    os.chmod(folder, 0)
+    station.set_up()
+    try:
+        _upload(station)
+        # Never recorded as whole without the files of that folder.
+        assert station.state() == "takes_held"
+        assert _takes_at(station, KEPT, session) == [f"{session.name}/episode_1.json"]
+    finally:
+        os.chmod(folder, 0o755)
+    _upload(station)
+    assert station.state() == "up_to_date"
+    assert any(f"/episode_0/{folder.name}/" in name for name in station.sent())
