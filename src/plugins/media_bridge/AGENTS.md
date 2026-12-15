@@ -10,3 +10,4 @@ SPDX-License-Identifier: Apache-2.0
 - Camera and network outages are isolated to their camera worker; do not terminate other cameras.
 - Remote capture timestamps remain source-clock values, never host capture timestamps.
 - Camera stream IDs are already qualified; preserve them rather than adding a group prefix.
+- Both entry points must accept launcher-supplied arguments, including `--plugin-root-id`, alongside their configuration.

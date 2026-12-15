@@ -43,6 +43,7 @@ struct Stream
     std::unique_ptr<mt::Subscriber> subscriber;
     std::unique_ptr<mc::Decoder> decoder;
     std::optional<mc::Image> image;
+    std::chrono::steady_clock::time_point last_frame = std::chrono::steady_clock::now();
 };
 
 class RemoteCamera final : public camera::CameraSource
@@ -72,7 +73,7 @@ public:
             {
                 auto stream = streams_[i].image->stream;
                 const auto& track = config.tracks[i];
-                stream.id = track.substr(track.find_last_of('/') + 1);
+                stream.id = track;
                 stream.frame_rate = streams_[i].subscriber->config().fps;
                 description_.streams.push_back(std::move(stream));
             }
@@ -141,8 +142,14 @@ private:
             auto frame = stream.subscriber->next(std::chrono::milliseconds(100));
             if (!frame)
             {
+                // An open connection can outlive its sender's capture loop.
+                if (std::chrono::steady_clock::now() - stream.last_frame >= std::chrono::seconds(5))
+                {
+                    throw std::runtime_error("No video frames for five seconds: " + stream.subscriber->config().track);
+                }
                 continue;
             }
+            stream.last_frame = std::chrono::steady_clock::now();
             mc::Packet packet{ frame->data, frame->capture_ns, frame->sequence, frame->keyframe };
             mc::Image image;
             if (stream.decoder->decode(packet, image))
