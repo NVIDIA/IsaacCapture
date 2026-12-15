@@ -147,6 +147,37 @@ def test_the_open_batchs_lock_is_never_asked_for(station: Station, monkeypatch):
     assert station.sent() != [] and asked == []
 
 
+def test_bad_takes_hours_apart_in_one_open_batch_do_not_stop_the_upload(tmp_path: Path, stand_in: StandIn):
+    if os.geteuid() == 0:
+        pytest.skip("the superuser reads whatever the mode says")
+    now = [1000.0]
+    station = Station(tmp_path, stand_in, clock=lambda: now[0])
+    session = make_session(station.out)
+    _open(station, session)
+    _on(station)
+    bad = [session / f"episode_{index}" / "head.mp4" for index in range(3)]
+    try:
+        for index in (0, 1):
+            add_take(session, index, "kept")
+            os.chmod(bad[index], 0)
+            station.service.round()
+        assert station.state() == "takes_held"
+        # The batch stays open all day: a third bad take hours later is no row of them, and what is good
+        # still goes.
+        now[0] += 4 * 3600
+        add_take(session, 2, "kept")
+        os.chmod(bad[2], 0)
+        add_take(session, 3, "kept")
+        station.service.round()
+    finally:
+        for path in bad:
+            if path.exists():
+                os.chmod(path, 0o644)
+    told = station.service.describe(True)
+    assert told["state"] == "takes_held" and told["takes_held"]["takes"] == 3
+    assert f"{KEPT}/{FILED}/{session.name}/episode_3/head.mp4" in station.sent()
+
+
 def test_nothing_of_the_open_batch_is_sent_while_a_take_is_recorded(tmp_path: Path, stand_in: StandIn):
     station = Station(tmp_path, stand_in, look_seconds=0.05)
     session = make_session(station.out)

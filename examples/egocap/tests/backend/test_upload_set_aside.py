@@ -449,3 +449,72 @@ def test_a_folder_of_a_take_that_cannot_be_listed_sets_the_take_aside_and_it_is_
     _upload(station)
     assert station.state() == "up_to_date"
     assert any(f"/episode_0/{folder.name}/" in name for name in station.sent())
+
+
+def test_takes_set_aside_long_ago_do_not_count_towards_a_stop(tmp_path: Path, stand_in):
+    now = [1000.0]
+    station = Station(tmp_path, stand_in, clock=lambda: now[0])
+    for clock, tail in (("081500", "abc123"), ("091500", "def456")):
+        session = make_session(station.out, session_name(clock=clock, tail=tail))
+        add_take(session, 0, "kept")
+        _unreadable(session / "episode_0" / "head.mp4")
+    station.set_up()
+    station.service.set_auto(True)
+    station.service.round()
+    assert station.state() == "takes_held"
+    # Hours later the next take recorded is bad as well: three in a day, not three in a row.
+    now[0] += 4 * 3600
+    later = make_session(station.out, session_name(clock="141500", tail="aaa111"))
+    add_take(later, 0, "kept")
+    _unreadable(later / "episode_0" / "head.mp4")
+    station.service.round()
+    described = station.service.describe(True)
+    assert described["state"] == "takes_held" and described["takes_held"] == {"batches": 3, "takes": 3}
+
+
+def test_a_take_set_aside_as_a_hold_lands_brings_no_changed_session_file_to_the_held_batch(station: Station):
+    session = make_session(station.out)
+    add_take(session, 0, "kept")
+    add_take(session, 1, "kept")
+    _unreadable(session / "episode_1" / "pico" / "c" / "0")
+    station.set_up()
+    _upload(station)
+    config = f"{KEPT}/{FILED}/{session.name}/config.yaml"
+    before = station.store.objects[("example-bucket", config)]
+    (session / "config.yaml").write_text("changed: since\n")
+    (session / "episode_1" / "head.mp4").write_bytes(b"recorded again")
+
+    def hold_once(method: str, path: str) -> None:
+        if method == "PUT" and "/episode_1/head.mp4" in path:
+            station.store.on_request = None
+            station.service.hold_batch(session.name)
+
+    station.store.on_request = hold_once
+    _upload(station)
+    # The take in flight was not finished, so this run sent nothing: a held batch's changed file stays held.
+    assert station.puts("episode_1/head.mp4") >= 1
+    assert station.store.objects[("example-bucket", config)] == before
+
+
+def test_upload_now_pressed_while_the_batches_are_looked_at_still_tries_a_take_set_aside(station: Station):
+    session = make_session(station.out)
+    add_take(session, 0, "kept")
+    bad = _unreadable(session / "episode_0" / "head.mp4")
+    station.set_up()
+    _upload(station)
+    assert station.state() == "takes_held"
+    _readable(bad)
+    looked, pressed = station.service._looked, []
+
+    def look_then_press() -> bool:
+        done = looked()
+        if not pressed:
+            pressed.append(True)
+            station.service.upload_now()
+        return done
+
+    station.service._looked = look_then_press
+    # The press came after the take was judged not due: it is not spent on the list made before it.
+    station.service.round()
+    station.service.round()
+    assert pressed and station.state() == "up_to_date"

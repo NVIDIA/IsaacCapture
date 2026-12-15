@@ -203,3 +203,20 @@ def test_a_damaged_count_reads_as_none_and_an_unwritable_record_is_not_kept(tmp_
     finally:
         (tmp_path / LEDGER_DIR).chmod(0o700)
     assert ledger.entry("batch", TAKES, "x") is None
+
+
+def test_a_copy_left_at_the_storage_is_remembered_when_its_note_cannot_be_written(tmp_path: Path):
+    ledger = Ledger(tmp_path)
+    ledger.record("s", TAKES, "s/episode_0", part_way("s/episode_0", {}, "there", "stack_blocks"))
+    (tmp_path / LEDGER_DIR).chmod(0o500)
+    try:
+        with pytest.raises(OSError):
+            ledger.left_behind("s", TAKES, "s/episode_0", "there", "stack_blocks")
+        # The copy is at the storage whatever the disk says: this run still names it.
+        assert ledger.earlier("s", TAKES, "s/episode_0", "there") == ["stack_blocks"]
+        assert ledger.write_unsaved() == 1
+    finally:
+        (tmp_path / LEDGER_DIR).chmod(0o700)
+    # Written as soon as it can be, so a later run names it too.
+    assert ledger.write_unsaved() == 0
+    assert Ledger(tmp_path).earlier("s", TAKES, "s/episode_0", "there") == ["stack_blocks"]

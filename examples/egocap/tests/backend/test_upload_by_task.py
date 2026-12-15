@@ -8,6 +8,7 @@ uploaded before takes were filed by task does with the records it kept."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -332,9 +333,10 @@ def test_a_take_part_way_under_one_task_is_sent_whole_under_the_task_it_is_corre
 # --- a station that uploaded before takes were filed by task ----------------------------------------------------
 
 
-def _as_recorded_before(station: Station, session: Path) -> dict:
+def _as_recorded_before(station: Station, session: Path, completed=None) -> dict:
     """Rewrite a batch's upload record into what a station kept before takes were filed by task, and move
-    what the storage holds to the names it had then; returns the record."""
+    what the storage holds to the names it had then; returns the record. ``completed`` makes, from that
+    record, what such a station kept of the batch's own record; without it none is kept."""
     path = _ledger_file(station, session)
     held = json.loads(path.read_text())
     for section in ("takes", "aligned"):
@@ -343,6 +345,8 @@ def _as_recorded_before(station: Station, session: Path) -> dict:
     held["groups"] = {name.replace(f":{FILED}/", ":"): group for name, group in held["groups"].items()}
     held.pop("earlier")
     held.pop("complete", None)
+    if completed:
+        held["complete"] = completed(held)
     path.write_text(json.dumps(held))
     for bucket, name in list(station.store.objects):
         if f"/{FILED}/" in name:
@@ -438,7 +442,8 @@ def test_a_take_left_part_way_before_is_sent_whole_under_its_task(station: Stati
     path = _ledger_file(station, session)
     held = json.loads(path.read_text())
     part = held["takes"][f"{session.name}/episode_0"]
-    assert part["state"] == "partial" and part.pop("task") == FILED and part["done"]
+    task = part.pop("task")
+    assert part["state"] == "partial" and task == FILED and part["done"]
     path.write_text(json.dumps(held))
     before = len(_puts(station))
     station.service = station.new_service()
@@ -511,3 +516,104 @@ def test_correcting_one_take_does_not_send_another_take_of_the_batch_twice(stati
     ]
     assert len([path for path in puts if "partNumber=" not in path or "partNumber=1&" in f"{path}&"]) == 1, puts
     assert station.sent(f"{kept}/sort_cups/") == [] and station.sent(f"{kept}/wipe_table/") != []
+
+
+def test_a_take_finished_between_a_corrections_writing_and_its_report_names_the_copy_that_was_left(
+    station: Station,
+):
+    session = make_session(station.out)
+    add_take(session, 0, "kept", task="stack_blocks")
+    station.set_up()
+    name = session.name
+
+    written: list[str] = []
+
+    def write_then_tell(method: str, path: str) -> None:
+        if method != "PUT":
+            return
+        if not written and path.endswith(f"/.upload-records/stack_blocks/{name}/episode_0.json"):
+            # The correction has rewritten the take and has not told the uploader yet.
+            written.append(path)
+            station.correct_task(session, ["episode_0"], "sort_cups", tell=False)
+        elif written and f"/stack_blocks/{name}/episode_0/" in path:
+            # Told only once the route has let go of the batch: by then the take is on its way again,
+            # still under the task it had.
+            station.store.on_request = None
+            station.service.takes_changed(session, ["episode_0"])
+
+    station.store.on_request = write_then_tell
+    _upload(station)
+    assert station.store.on_request is None
+    assert f"{KEPT}/.upload-records/stack_blocks/{name}/episode_0.json" in station.sent()
+    _upload(station)
+    _upload(station)
+    assert station.state() == "up_to_date"
+    whole = _stored(station, f"{KEPT}/.upload-records/{name}.batch.json")
+    assert [take["take"] for take in whole["uploaded"]] == [f"sort_cups/{name}/episode_0"]
+    assert whole["uploaded"][0]["superseded"] == [f"stack_blocks/{name}/episode_0"]
+
+
+def test_a_take_sent_again_after_a_file_of_it_changed_supersedes_nothing(station: Station):
+    session = make_session(station.out)
+    add_take(session, 0, "kept", task="stack_blocks")
+    station.set_up()
+    name = session.name
+
+    def rewrite(method: str, path: str) -> None:
+        if method == "PUT" and path.endswith(f"/.upload-records/stack_blocks/{name}/episode_0.json"):
+            station.store.on_request = None
+            (session / "episode_0" / "head.mp4").write_bytes(b"written again")
+
+    station.store.on_request = rewrite
+    _upload(station)
+    _upload(station)
+    assert station.state() == "up_to_date"
+    whole = _stored(station, f"{KEPT}/.upload-records/{name}.batch.json")
+    assert [take["take"] for take in whole["uploaded"]] == [f"stack_blocks/{name}/episode_0"]
+    assert "superseded" not in whole["uploaded"][0]
+
+
+def _record_kept_before(held: dict) -> dict:
+    """What a station noted of a batch's own record before takes were filed by task, from its upload record:
+    the digest of that record in the form it had then, written out here and not taken from the uploader."""
+
+    def vouched(entry: dict) -> dict:
+        return {"files": entry["files"], "bytes": entry["bytes"], "record_sha256": entry["sha256"]}
+
+    uploaded = []
+    for location in sorted(held["takes"]):
+        entry = held["takes"][location]
+        take = {"take": location, "episode": entry["episode_id"], "outcome": entry["outcome"], **vouched(entry)}
+        if location in held["aligned"]:
+            take["aligned_copy"] = vouched(held["aligned"][location])
+        uploaded.append(take)
+    outcomes = [take["outcome"] for take in uploaded]
+    record = {
+        "egocap_batch_complete": 1,
+        "batch": uploaded[0]["episode"].split("/")[0],
+        "uploaded": uploaded,
+        "counts": {
+            "takes": len(uploaded),
+            "uploaded": {outcome: outcomes.count(outcome) for outcome in sorted(set(outcomes))},
+            "not_sent": {},
+            "aligned_copies": sum("aligned_copy" in take for take in uploaded),
+        },
+    }
+    content = json.dumps(record, indent=1, sort_keys=True).encode()
+    return {"sha256": hashlib.sha256(content).hexdigest()}
+
+
+def test_a_batch_that_was_complete_before_gets_no_new_record_of_its_own(station: Station):
+    session = make_session(station.out)
+    add_take(session, 0, "kept", aligned=True)
+    add_take(session, 1, "flagged")
+    station.set_up()
+    _upload(station)
+    was = json.loads(_ledger_file(station, session).read_text())["complete"]
+    _as_recorded_before(station, session, lambda held: {**was, **_record_kept_before(held)})
+    quiet = len(station.store.requests)
+    station.service = station.new_service()
+    _upload(station)
+    _upload(station)
+    # Nothing at all goes: the record the storage holds is the one this station would send.
+    assert station.state() == "up_to_date" and len(station.store.requests) == quiet
