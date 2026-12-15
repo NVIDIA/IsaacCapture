@@ -174,7 +174,8 @@ def test_no_valid_joint_at_either_endpoint_is_total_loss_for_that_row_only(make_
 
 def test_zero_label_confidence_hides_a_partial_endpoint(make_take, out_dir, delivery):
     spec = synth.Spec(track_phase=PHASE, invalid_samples=(("left", 20, 20, None),), left_confidence=0.0)
-    assert _convert(make_take(spec), out_dir, delivery).ok
+    report = _convert(make_take(spec), out_dir, delivery)
+    assert report.ok
 
 
 def test_both_endpoints_fully_valid_still_deliver_geometry(make_take, out_dir, delivery):

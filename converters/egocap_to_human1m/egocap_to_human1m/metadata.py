@@ -8,6 +8,7 @@ reported as missing evidence and blocks that take before any video is encoded.""
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -32,8 +33,6 @@ R_HEADSET_TO_WORLD = np.array([[0.0, 0.0, -1.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.
 LEGACY_VALIDITY = "legacy_zero_matrix"
 UNAVAILABLE = "unavailable"
 LATENCY_CLICK_REFERENCE = "click_reference"
-#: Latencies (s) used when neither the episode nor the session config records one for a source.
-GMSL_CAMERA_LATENCY_S = 0.083
 #: The persisted availability extension, as the converter's independent verification reads it.
 EXTENSION_KEY = "isaac_capture_extensions"
 UNAVAILABLE_COLUMN = "unavailable_fields"
@@ -100,6 +99,10 @@ class Delivery:
     #: ``None``: ``capture_time`` is used as recorded (plus ``offsets``). ``click_reference``: the historical
     #: calibration timebase, ``receive_time - latency`` applied once (see :func:`source_latency`).
     latency: str | None = None
+    #: ``clock.latency_overrides``: when the session streams a source of type ``when_session_streams``, each source
+    #: whose type is a key of ``latency_by_type`` uses that latency (s) in place of any recorded one.
+    latency_when: str | None = None
+    latency_by_type: dict[str, float] = field(default_factory=dict)
     base: Path | None = None
 
     def policy(self) -> dict[str, Any]:
@@ -119,6 +122,11 @@ class Delivery:
             "max_bracket_s": self.max_bracket_s,
             "alignment_missing_view": self.missing_view,
             "clock_latency": self.latency,
+            "clock_latency_overrides": (
+                {"when_session_streams": self.latency_when, "latency_s": self.latency_by_type}
+                if self.latency_by_type
+                else None
+            ),
             "calibration": "explicit" if isinstance(self.calibration, Mapping) else self.calibration,
             "convention": self.convention,
         }
@@ -167,9 +175,29 @@ def load(path: str | Path | Mapping[str, Any] | None) -> Delivery:
     if clock.get("latency") not in (None, LATENCY_CLICK_REFERENCE):
         raise ValueError(f"clock.latency must be omitted or {LATENCY_CLICK_REFERENCE!r}")
     delivery.latency = clock.get("latency")
+    _load_latency_overrides(delivery, clock.get("latency_overrides"))
     if "max_bracket_s" in clock:
         delivery.max_bracket_s = float(clock["max_bracket_s"])
     return delivery
+
+
+def _load_latency_overrides(delivery: Delivery, spec: Any) -> None:
+    """Parse ``clock.latency_overrides`` (``when_session_streams`` type, ``latency_s`` of type -> seconds)."""
+    if spec is None:
+        return
+    if not isinstance(spec, Mapping):
+        raise ValueError("clock.latency_overrides must be a mapping")  # noqa: TRY004
+    when, table = spec.get("when_session_streams"), spec.get("latency_s")
+    if not isinstance(when, str) or not when:
+        raise ValueError("clock.latency_overrides.when_session_streams must be a nonempty string")
+    if not isinstance(table, Mapping) or not table:
+        raise ValueError("clock.latency_overrides.latency_s must be a nonempty mapping of source type to seconds")
+    for key, value in table.items():
+        ok = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0
+        if not isinstance(key, str) or not key or not ok:
+            raise ValueError(f"clock.latency_overrides.latency_s[{key!r}] must be a finite nonnegative number")
+    delivery.latency_when = when
+    delivery.latency_by_type = {k: float(v) for k, v in table.items()}
 
 
 def rigid(value: Any, shape: tuple[int, ...] = (4, 4)) -> np.ndarray | None:
@@ -288,20 +316,21 @@ def head_T_camera(delivery: Delivery, take: Take) -> tuple[np.ndarray | None, st
 OMITTABLE_FIELDS = frozenset(f"{side}_hand_{kind}" for side in ("left", "right") for kind in ("mask", "confidence"))
 
 
-def source_latency(take: Take, source: str) -> tuple[float | None, str]:
+def source_latency(take: Take, source: str, delivery: Delivery | None = None) -> tuple[float | None, str]:
     """The latency (s) of ``source`` under the historical calibration timebase, and where it came from.
 
-    The episode's recorded ``latency`` mapping wins, then the session ``config.yaml`` entry for the source. A
-    session that streams ``tianji_ipc_camera`` (arrival-stamped GMSL) corrects every camera to 0.083 s and the
-    controller and glove to zero, whatever was recorded. Returns ``(None, reason)`` when none is recorded."""
+    When the delivery's ``clock.latency_overrides`` applies (the session streams a source of type
+    ``when_session_streams``) and ``source``'s own type is a key of ``latency_s``, that latency wins. Otherwise
+    the episode's recorded ``latency`` mapping, then the session ``config.yaml`` entry. Returns
+    ``(None, reason)`` when none is recorded."""
     config = take.session_yaml("config.yaml") or {}
     sources = [*(config.get("video_sources") or []), *(config.get("numeric_sources") or [])]
     entry = next((s for s in sources if isinstance(s, dict) and s.get("name") == source), {})
-    if any(isinstance(s, dict) and s.get("type") == "tianji_ipc_camera" for s in sources):
-        if entry.get("type") == "tianji_ipc_camera":
-            return GMSL_CAMERA_LATENCY_S, "gmsl_override"
-        if entry.get("type") in ("pico", "manus"):
-            return 0.0, "gmsl_override"
+    streams = delivery is not None and any(
+        isinstance(s, dict) and s.get("type") == delivery.latency_when for s in sources
+    )
+    if streams and entry.get("type") in delivery.latency_by_type:
+        return delivery.latency_by_type[entry["type"]], "delivery_override"
     recorded = take.attrs.get("latency")
     if isinstance(recorded, dict) and isinstance(recorded.get(source), (int, float)):
         return float(recorded[source]), "episode"

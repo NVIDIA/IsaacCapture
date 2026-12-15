@@ -416,15 +416,18 @@ def finalize_episode(episode: EpisodeWriter) -> None:
                 expected=[known[0], known[1]],
                 unit="pixels",
             )
-        if not (math.isfinite(info.fps) and info.fps > 0):
+        rate, rate_problem = _rate(info, entry.get("timing"), stamps, shard.config.fps)
+        if rate_problem:
+            block("video.fps", f"{video_id}: {rate_problem}", "video", video_id=video_id)
+        elif not (math.isfinite(rate) and rate > 0):
             shard.emit(
                 "video.fps.unverified", f"{video_id} frame rate could not be read", phase="video", episode=episode,
                 severity="warning", effect="continues", video_id=video_id,
             )  # fmt: skip
-        elif abs(info.fps - shard.config.fps) > FPS_TOLERANCE * shard.config.fps:
+        elif abs(rate - shard.config.fps) > FPS_TOLERANCE * shard.config.fps:
             block(
-                "video.fps", f"{video_id} decodes at {info.fps:g} fps", "video", video_id=video_id,
-                observed=info.fps, expected=shard.config.fps, unit="fps",
+                "video.fps", f"{video_id} decodes at {rate:g} fps", "video", video_id=video_id,
+                observed=rate, expected=shard.config.fps, unit="fps",
             )  # fmt: skip
         if info.codec is None:
             block(
@@ -465,6 +468,31 @@ def finalize_episode(episode: EpisodeWriter) -> None:
     tier, per_frame = _annotations(episode, stamps, block)
     if not episode.blocked:
         shard.sink.add_episode(episode, stamps, tier, per_frame)
+
+
+def _rate(info, timing, stamps, nominal) -> tuple[float, str | None]:
+    """``(frame rate, problem)`` for ``video.fps``: the container's rate, or, when a ``capture`` timing declares
+    omitted exposures, the rate with those intervals restored. The declaration counts only when the presentation
+    times match ``stamps`` and the intervals themselves show that many missing frames."""
+    omitted = getattr(timing, "omitted_frames", 0)
+    if not omitted:
+        return info.fps, None
+    try:
+        pts = sorted(float(line.split(",")[0]) for line in (info.packets or "").splitlines() if line.strip())
+    except ValueError:
+        pts = []
+    if timing.basis != "capture" or len(pts) < 2 or len(pts) != len(stamps) or not np.isfinite(pts).all():
+        return info.fps, "declared omitted frames need capture timing and one presentation time per row"
+    steps = np.diff(pts)
+    if (steps <= 0).any():
+        return info.fps, "declared omitted frames need strictly increasing presentation times"
+    tolerance = 1.5 / 90000 + float(np.abs(stamps).max()) * 2.0**-23
+    if not np.allclose(np.asarray(pts) - pts[0], stamps - stamps[0], rtol=0, atol=tolerance):
+        return info.fps, "the presentation times do not match the row timestamps"
+    seen = int(np.maximum(np.rint(steps * nominal) - 1, 0).sum())
+    if seen != omitted:
+        return info.fps, f"{omitted} omitted frames declared, the presentation intervals show {seen}"
+    return (len(pts) - 1 + omitted) / (pts[-1] - pts[0]), None
 
 
 def _annotations(episode, stamps, err):

@@ -124,7 +124,7 @@ def per_row(
         if record is None:
             missing += 1
             continue
-        if abs(float(record["capture_time"]) - time) > TIME_TOLERANCE_S:
+        if not math.isfinite(time) or abs(float(record["capture_time"]) - time) > TIME_TOLERANCE_S:
             bad_time += 1
             continue
         for side in SIDES:

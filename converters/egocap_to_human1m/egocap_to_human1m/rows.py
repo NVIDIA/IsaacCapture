@@ -57,6 +57,8 @@ class Plan:
     problems: list[tuple[str, str, dict[str, Any]]] = field(default_factory=list)
     warnings: list[tuple[str, str, dict[str, Any]]] = field(default_factory=list)
     origin: float = 0.0
+    #: Reference exposures inside the recording that were omitted; every delivered video keeps their gaps.
+    omitted: int = 0
 
     @property
     def frames(self) -> int:
@@ -83,7 +85,7 @@ def _clock(take: Take, source: str, delivery: Delivery) -> np.ndarray:
     extra = float(delivery.offsets.get(source, 0.0))
     if delivery.latency != LATENCY_CLICK_REFERENCE:
         return take.array(source, "capture_time").astype(np.float64) + extra
-    latency, origin = source_latency(take, source)
+    latency, origin = source_latency(take, source, delivery)
     if latency is None:
         raise MissingEvidence("clock_latency", origin)
     if not take.has(source, "receive_time"):
@@ -259,7 +261,17 @@ def plan_take(take: Take, delivery: Delivery, reference: str, cameras: list[str]
     for name, (i0, i1, _) in brackets.items():
         ledger[name] = {"recorded": int(tracking[name].size), "selected": int(np.union1d(i0, i1).size)}
     plan = Plan(
-        reference, chosen, sel_t - sel_t[0], fps, brackets, omissions, ledger, problems, empty.warnings, float(sel_t[0])
+        reference,
+        chosen,
+        sel_t - sel_t[0],
+        fps,
+        brackets,
+        omissions,
+        ledger,
+        problems,
+        empty.warnings,
+        float(sel_t[0]),
+        int(dropped.size),
     )
     return plan
 
@@ -360,14 +372,22 @@ def _pose(arrays: np.ndarray, plan_b: tuple[np.ndarray, np.ndarray, np.ndarray],
     return a if i0 == i1 else _interp(a, b, w)
 
 
+def _claimed(poses: np.ndarray, valid: np.ndarray, i: int, slots: list[int], side: str):
+    """One sample's joint matrices and validity; a joint claimed valid must be a rigid pose."""
+    mats, ok = np.asarray(poses[i], np.float64)[slots], valid[i][slots]
+    if ok.any() and not _is_rigid(mats[ok]).all():
+        raise MissingEvidence(f"{side}_hand_pose", "a joint claimed valid is not a rigid pose")
+    return mats, ok
+
+
 def _hand(tracking: _Tracking, bracket: tuple[np.ndarray, np.ndarray, np.ndarray], k: int, side: str):
     slots = list(JOINT_SLOTS)
     i0, i1, w = int(bracket[0][k]), int(bracket[1][k]), float(bracket[2][k])
     poses, valid = tracking.glove[f"{side}_hand_pose"], tracking.glove[f"{side}_hand_joint_valid"]
-    a, va = np.asarray(poses[i0], np.float64)[slots], valid[i0][slots]
+    a, va = _claimed(poses, valid, i0, slots, side)
     if i0 == i1:
         return a, va, bool(va.any())  # (poses, valid, any joint tracked at either bracket end)
-    b, vb = np.asarray(poses[i1], np.float64)[slots], valid[i1][slots]
+    b, vb = _claimed(poses, valid, i1, slots, side)
     ok = va & vb
     out = np.zeros_like(a)
     out[:, 3, 3] = 1.0

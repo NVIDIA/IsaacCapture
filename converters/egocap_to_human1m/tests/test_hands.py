@@ -8,8 +8,7 @@ import pytest
 import synth
 import yaml
 
-import egocap_to_human1m as converter
-from egocap_to_human1m import video
+from egocap_to_human1m import convert, video
 
 
 @pytest.fixture
@@ -29,7 +28,7 @@ def _columns(out_dir):
 
 def test_visible_hand_with_failed_glove_is_zero_geometry_confidence_zero_and_warned(make_take, out_dir, delivery):
     take = make_take(synth.Spec(invalid_hand_side="left", left_mask=1, left_confidence=0.8))
-    report = converter.convert(take, out_dir, metadata=delivery)
+    report = convert(take, out_dir, metadata=delivery)
     assert report.ok
     cols = _columns(out_dir)
     assert not np.any(cols["observation.state.hand_left_cam"])
@@ -44,7 +43,7 @@ def test_visible_hand_with_failed_glove_is_zero_geometry_confidence_zero_and_war
 
 def test_offscreen_hand_with_tracked_glove_keeps_geometry_with_mask_zero(make_take, out_dir, delivery):
     take = make_take(synth.Spec(right_mask=0, right_confidence=0.6))
-    report = converter.convert(take, out_dir, metadata=delivery)
+    report = convert(take, out_dir, metadata=delivery)
     assert report.ok
     cols = _columns(out_dir)
     assert np.all(cols["right_hand_mask"] == 0)
@@ -56,7 +55,7 @@ def test_offscreen_hand_with_tracked_glove_keeps_geometry_with_mask_zero(make_ta
 @pytest.mark.parametrize("mask", [0, 1])
 def test_zero_label_confidence_is_zero_sentinel_with_mask_preserved(make_take, out_dir, delivery, mask):
     take = make_take(synth.Spec(left_mask=mask, left_confidence=0.0))
-    report = converter.convert(take, out_dir, metadata=delivery)
+    report = convert(take, out_dir, metadata=delivery)
     assert report.ok
     cols = _columns(out_dir)
     assert not np.any(cols["observation.state.hand_left_cam"])
@@ -69,7 +68,7 @@ def test_zero_label_confidence_is_zero_sentinel_with_mask_preserved(make_take, o
 
 def test_zero_confidence_label_hides_a_partly_valid_glove(make_take, out_dir, delivery):
     take = make_take(synth.Spec(partial_hand_row=5, left_confidence=0.0))
-    assert converter.convert(take, out_dir, metadata=delivery).ok
+    assert convert(take, out_dir, metadata=delivery).ok
 
 
 @pytest.mark.parametrize(
@@ -84,7 +83,7 @@ def test_zero_confidence_label_hides_a_partly_valid_glove(make_take, out_dir, de
 )
 def test_bad_labels_block_before_any_video_is_encoded(make_take, out_dir, delivery, no_encoding, spec):
     take = make_take(spec)
-    report = converter.convert(take, out_dir, metadata=delivery)
+    report = convert(take, out_dir, metadata=delivery)
     assert not report.ok
     findings = [f for f in report.takes[0].findings if f.code == "evidence.missing"]
     assert findings and all(f.detail["evidence"] == "hand_visibility_and_confidence" for f in findings)
@@ -95,13 +94,13 @@ def test_label_for_a_trimmed_row_is_not_needed(make_take, out_dir, delivery):
     take = make_take(
         synth.Spec(frames=14, track_start_frame=2, track_stop_frames=3, margin_s=0.0, label_skip_rows=(0, 1))
     )
-    assert converter.convert(take, out_dir, metadata=delivery).ok
+    assert convert(take, out_dir, metadata=delivery).ok
 
 
 def test_missing_label_file_blocks(make_take, out_dir, delivery, tmp_path, no_encoding):
     take = make_take()
     delivery["hands"]["evidence"] = str(tmp_path / "nope.parquet")
-    report = converter.convert(take, out_dir, metadata=delivery)
+    report = convert(take, out_dir, metadata=delivery)
     assert not report.ok and "evidence.hand_labels" in synth.blocking_codes(report)
     assert not out_dir.exists()
 
@@ -113,14 +112,14 @@ def test_label_file_without_a_column_blocks(make_take, out_dir, delivery, labels
     take = make_take()
     table = pq.read_table(labels_path).drop_columns(["right_mask"])
     pq.write_table(pa.Table.from_pylist(table.to_pylist()), labels_path)
-    report = converter.convert(take, out_dir, metadata=delivery)
+    report = convert(take, out_dir, metadata=delivery)
     assert "evidence.hand_labels" in synth.blocking_codes(report)
 
 
 def test_labels_for_another_episode_block(make_take, out_dir, delivery, no_encoding):
     make_take(synth.Spec(episode_id="other"), session="elsewhere")
     take = make_take(synth.Spec(episode_id="ep-0001", label_skip_rows=tuple(range(12))))
-    report = converter.convert(take, out_dir, metadata=delivery)
+    report = convert(take, out_dir, metadata=delivery)
     assert "evidence.missing" in synth.blocking_codes(report)
 
 
@@ -133,7 +132,7 @@ def test_jsonl_labels_and_relative_path_resolve_against_the_delivery_file(make_t
     delivery["hands"]["evidence"] = "labels.jsonl"
     path = base / "delivery.yaml"
     path.write_text(yaml.safe_dump(delivery))
-    report = converter.convert(take, out_dir, metadata=path)
+    report = convert(take, out_dir, metadata=path)
     assert report.ok
     assert report.policy["hand_evidence"] == "labels.jsonl"
     import json
@@ -145,5 +144,5 @@ def test_jsonl_labels_and_relative_path_resolve_against_the_delivery_file(make_t
 def test_no_confidence_constant_is_accepted_any_more(make_take, out_dir, delivery):
     delivery["hands"]["confidence_when_tracked"] = 1.0
     delivery["hands"].pop("evidence")
-    report = converter.convert(make_take(), out_dir, metadata=delivery)
+    report = convert(make_take(), out_dir, metadata=delivery)
     assert not report.ok and not out_dir.exists()

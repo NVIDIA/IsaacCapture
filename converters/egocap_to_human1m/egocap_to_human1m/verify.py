@@ -29,6 +29,10 @@ AMBIGUOUS_S = 1.0
 DICTIONARY = "meta/chunk_000"
 
 
+#: Largest jump in episode indices tolerated before the table is rejected as malformed.
+MAX_EPISODE_GAP = 1000
+
+
 def _info(shard: Path, report: Report) -> dict[str, Any] | None:
     try:
         info = json.loads((shard / "meta" / "info.json").read_text())
@@ -123,6 +127,8 @@ def _scan_data(
                 stamps = _column(batch, "timestamp")
                 for e in np.unique(index):
                     sel = stamps[index == e]
+                    if not np.isfinite(sel).all():
+                        bad.add(f"episode {int(e)} has non-finite timestamps")
                     counts[int(e)] = counts.get(int(e), 0) + int(sel.size)
                     if (np.diff(sel) <= 0).any() or (int(e) in last and sel[0] <= last[int(e)]):
                         bad.add(f"episode {int(e)} timestamps do not increase")
@@ -162,6 +168,9 @@ def _scan_data(
         return None
     for message in sorted(bad):
         report.add("verify.values", message, shard=shard.name)
+    if counts and (min(counts) < 0 or max(counts) >= len(counts) + MAX_EPISODE_GAP):
+        report.add("verify.rows", "the data table holds out-of-range episode indices", shard=shard.name)
+        return None
     return ([counts.get(i, 0) for i in range(max(counts) + 1)] if counts else []), assigned
 
 
@@ -202,6 +211,9 @@ def _verify_availability(
                 for name in names:
                     isnull = np.asarray(batch.column(name).is_null().to_pylist(), dtype=bool)
                     for e in np.unique(owners[isnull]):
+                        if not 0 <= e < len(lengths):
+                            report.add("verify.availability", f"a row names episode {int(e)}", shard=shard.name)
+                            return
                         nulls[int(e)][name] += int((isnull & (owners == e)).sum())
     except (ValueError, OSError, KeyError) as error:
         report.add("verify.parquet", f"the data table cannot be read: {error}", shard=shard.name)
@@ -261,7 +273,7 @@ def verify_shard(shard: Path, group: Sequence[Prepared] | None, delivery: meta.D
         )
     if sum(lengths) != info["total_frames"] or len(lengths) != info.get("total_episodes"):
         report.add("verify.rows", "info.json totals differ from the episode table", shard=shard.name)
-    _verify_videos(shard, info, table, lengths, report, group)
+    _verify_videos(shard, info, table, lengths, report, group, delivery)
     if group is None or delivery is None:
         return
     if len(group) != len(lengths) or [g.episode_id for g in group] != ids:
@@ -275,14 +287,37 @@ def verify_shard(shard: Path, group: Sequence[Prepared] | None, delivery: meta.D
 
 
 def _verify_videos(
-    shard: Path, info: dict[str, Any], table: Any, lengths: list[int], report: Report, group: Sequence[Prepared] | None
+    shard: Path,
+    info: dict[str, Any],
+    table: Any,
+    lengths: list[int],
+    report: Report,
+    group: Sequence[Prepared] | None,
+    delivery: meta.Delivery | None = None,
 ) -> None:
     fps = float(info["fps"])
-    keys = [
+    # Omit mode delivers each frame at its row's measured timestamp, so the video's own presentation times must
+    # match the rows to one 90 kHz tick plus float32 storage rounding. Only the delivery record enables this.
+    gapped = delivery is not None and delivery.missing_view == "omit"
+    stamps = _timestamps(shard, len(lengths)) if gapped else None
+    ticks = 1.5 / video.TIMESCALE
+    features = info.get("features")
+    keys = (
+        [k for k, f in features.items() if isinstance(f, dict) and f.get("dtype") == "video"]
+        if isinstance(features, dict)
+        else []
+    )
+    keys = keys or [
         c[len("videos/") : -len("/file_index")]
         for c in table.column_names
         if c.startswith("videos/") and c.endswith("/file_index")
     ]
+    required = ("file_index", "chunk_index", "from_timestamp", "to_timestamp")
+    for key in list(keys):
+        absent = [n for n in required if f"videos/{key}/{n}" not in table.column_names]
+        if absent:
+            report.add("verify.video_missing", f"{key} lacks the episode columns {absent}", shard=shard.name)
+            keys.remove(key)
     probed: dict[Path, dict[str, Any]] = {}
     for key in keys:
         columns = {
@@ -293,6 +328,9 @@ def _verify_videos(
             path = shard / info["video_path"].format(
                 video_key=key, chunk_index=columns["chunk_index"][e], file_index=columns["file_index"][e]
             )
+            if not path.resolve().is_relative_to(shard.resolve()):
+                report.add("verify.video_missing", f"{key} names a file outside the shard", shard=shard.name)
+                continue
             if not path.is_file():
                 report.add("verify.video_missing", f"{path.name} of {key} is missing", shard=shard.name)
                 continue
@@ -305,16 +343,18 @@ def _verify_videos(
             start, end = columns["from_timestamp"][e], columns["to_timestamp"][e]
             if facts["codec"] not in ("h264", "hevc"):
                 report.add("verify.codec", f"{key} uses {facts['codec']}", shard=shard.name)
-            if abs((end - start) * fps - length) > 0.5:
+            if stamps is not None and stamps[e] is not None:
+                _verify_timeline(report, shard, key, e, np.asarray(facts["pts"]), stamps[e], start, ticks)
+            elif abs((end - start) * fps - length) > 0.5:
                 report.add(
                     "verify.video_span",
                     f"{key} episode {e} spans {end - start:.3f} s for {length} rows",
                     shard=shard.name,
                 )
-            if facts["frames"] < round(end * fps):
+            if facts["frames"] != length if stamps is not None else facts["frames"] < round(end * fps):
                 report.add(
                     "verify.video_frames",
-                    f"{key} has {facts['frames']} frames, fewer than episode {e} needs",
+                    f"{key} has {facts['frames']} frames, episode {e} has {length} rows",
                     shard=shard.name,
                 )
             if group is not None and e < len(group):
@@ -325,6 +365,42 @@ def _verify_videos(
                         f"{key} is {facts['width']}x{facts['height']}, the source is {group[e].frame_sizes[camera]}",
                         shard=shard.name,
                     )
+
+
+def _timestamps(shard: Path, episodes: int) -> list[np.ndarray | None] | None:
+    """The stored row timestamps of each episode, or ``None`` when the data table cannot be read."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    try:
+        files = sorted((shard / "data").glob("chunk-*/file-*.parquet"))
+        data = pa.concat_tables([pq.read_table(f, columns=["episode_index", "timestamp"]) for f in files])
+        owner = np.asarray(data.column("episode_index").to_pylist())
+        stamp = np.asarray(data.column("timestamp").to_pylist(), dtype=np.float64)
+    except (ValueError, OSError, KeyError):
+        return None  # the data table itself is reported by the scan
+    return [stamp[owner == e] for e in range(episodes)]
+
+
+def _verify_timeline(
+    report: Report, shard: Path, key: str, episode: int, pts: np.ndarray, stamps: np.ndarray, start: float, tol: float
+) -> None:
+    """Each decoded frame must be presented at its row's timestamp (plus the episode's start in the file)."""
+    finite = np.isfinite(pts).all() and np.isfinite(stamps).all() and np.isfinite([start]).all()
+    if pts.size != stamps.size or not finite or (np.diff(pts) <= 0).any():
+        report.add(
+            "verify.video_timing",
+            f"{key} episode {episode}: {pts.size} presentation times for {stamps.size} rows, or not increasing",
+            shard=shard.name,
+        )
+        return
+    offset = float(np.abs(pts - (stamps + start)).max())
+    if offset > tol + float(np.abs(stamps).max()) * 2.0**-23:
+        report.add(
+            "verify.video_timing",
+            f"{key} episode {episode}: a frame is presented {offset:.4f} s from its row timestamp",
+            shard=shard.name,
+        )
 
 
 def _frames(path: Path, indices: Sequence[int]) -> dict[int, np.ndarray]:
@@ -363,11 +439,9 @@ def _verify_content(shard: Path, info: dict[str, Any], table: Any, group: Sequen
     sample whose neighboring source pictures look the same cannot tell a shift from a match, so it is not counted;
     a camera is reported as verified by content only when at least one distinguishing sample passed and none failed.
     Sample coverage is always reported."""
-    fps = float(info["fps"])
     for e, item in enumerate(group):
         for camera in item.cameras:
             key = item.views[camera]
-            first = table.column(f"videos/{key}/from_timestamp")[e].as_py()
             path = shard / info["video_path"].format(
                 video_key=key,
                 chunk_index=table.column(f"videos/{key}/chunk_index")[e].as_py(),
@@ -384,10 +458,10 @@ def _verify_content(shard: Path, info: dict[str, Any], table: Any, group: Sequen
             )
             failed, distinguishing = False, 0
             near_rows = {r for row in picks for r in (row - 1, row, row + 1) if 0 <= r < selected.size}
-            delivered_frames = _frames(path, [round(first * fps) + r for r in picks])
+            delivered_frames = _frames(path, picks)
             source_frames = _frames(item.take.video_path(camera), [int(selected[r]) for r in near_rows])
             for row in picks:
-                delivered = delivered_frames.get(round(first * fps) + row)
+                delivered = delivered_frames.get(row)
                 source = source_frames.get(int(selected[row]))
                 if delivered is None or source is None or delivered.shape != source.shape:
                     item.report.add(
@@ -444,7 +518,6 @@ def _verify_subtasks(
     except (ValueError, OSError, KeyError) as error:
         report.add("verify.subtasks", f"subtasks cannot be read: {error}", shard=shard.name)
         return
-    by_index = {r["subtask_index"]: r for r in stored}
     standard = {"subtask_index", "episode_index", "timestamp_start", "timestamp_end", "source_id", "subtask"}
     for e, item in enumerate(group):
         want = sorted(item.occurrences, key=lambda o: o.start)
@@ -455,8 +528,9 @@ def _verify_subtasks(
             item.report.add("verify.subtasks", "the number of stored subtasks differs from the supplied ones")
             continue
         for row, occurrence in zip(have, want, strict=True):
-            extra = {k: v for k, v in row.items() if k not in standard}
-            wanted = {k: occurrence.attributes.get(k) for k in extra}
+            keys = {k for k in row if k not in standard} | set(occurrence.attributes)
+            extra = {k: row.get(k) for k in keys}
+            wanted = {k: occurrence.attributes.get(k) for k in keys}
             if (
                 row["subtask"] != occurrence.label
                 or row["source_id"] != occurrence.source_id
@@ -474,7 +548,7 @@ def _verify_subtasks(
         stored_ordinal = np.full(picked.size, -1)
         for n, row in enumerate(have):
             stored_ordinal[picked == row["subtask_index"]] = n
-        unknown = (picked != -1) & ~np.isin(picked, list(by_index))
+        unknown = (picked != -1) & ~np.isin(picked, [r["subtask_index"] for r in have])
         if unknown.any() or not np.array_equal(ordinal, stored_ordinal):
             item.report.add("verify.subtasks", "per-frame subtask assignments differ from the trimmed source intervals")
 
@@ -488,6 +562,11 @@ def validate_delivery(output: Path, source: Any) -> Report:
         record = json.loads((output / "delivery.json").read_text())
         if not isinstance(record, dict) or "outputs" not in record:
             raise ValueError("not a delivery record")
+        shapes = {"outputs": dict, "shards": list, "episodes": dict, "takes": list, "delivery_metadata": dict}
+        wrong = [k for k, t in shapes.items() if k in record and not isinstance(record[k], t)]
+        if wrong or not all(isinstance(n, str) and n == Path(n).name for n in record.get("shards", [])):
+            report.add("verify.record", f"delivery.json has malformed members: {wrong or ['shards']}")
+            return report
     except (OSError, ValueError):
         record = None
         report.add(
@@ -498,15 +577,21 @@ def validate_delivery(output: Path, source: Any) -> Report:
     shards = sorted(p for p in output.glob("shard-*") if p.is_dir())
     if record is not None:
         _verify_inventory(output, record, report)
-        shards = [output / n for n in record.get("shards", []) if (output / n).is_dir()]
+        recorded = record.get("shards", [])
+        if sorted(recorded) != sorted(p.name for p in shards):
+            report.add(
+                "verify.shards",
+                f"delivery.json lists shards {sorted(recorded)}, the delivery holds {sorted(p.name for p in shards)}",
+            )
     if not shards:
         report.add("verify.shards", "the delivery has no shard directories")
         return report
     report.shards = [str(s) for s in shards]
     prepared: dict[str, Prepared] = {}
     delivery = None
-    if source is not None and record is not None:
+    if record is not None:
         delivery = meta.load(record["delivery_metadata"])
+    if source is not None and record is not None:
         labels = hands.load_for(delivery, report)
         for path in discover(source):
             take_report, item = prepare_take(path, delivery, labels, fields=False)
@@ -524,7 +609,7 @@ def validate_delivery(output: Path, source: Any) -> Report:
         ]
     for shard in shards:
         group = None
-        if delivery is not None and record is not None:
+        if source is not None and delivery is not None and record is not None:
             wanted = sorted((v["index"], k) for k, v in record["episodes"].items() if v["shard"] == shard.name)
             items = [prepared.get(k) for _, k in wanted]
             if all(i is not None for i in items):

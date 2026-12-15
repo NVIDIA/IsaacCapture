@@ -73,7 +73,8 @@ class Spec:
     track_start_frame: int = 0
     track_stop_frames: int = 0
     gap: tuple[float, float] | None = None
-    drop_wrist_frame: int | None = None
+    drop_wrist_frame: int | tuple[int, ...] | None = None
+    ref_jitter_s: float = 0.0  # reference exposure times off the nominal grid, alternating in sign
     identity_head_row: int | None = None
     partial_hand_row: int | None = None
     invalid_hand_side: str | None = None
@@ -134,7 +135,7 @@ def _json(path: Path, data: dict[str, Any]) -> None:
 
 
 def camera_times(spec: Spec, camera: str) -> np.ndarray:
-    ref = spec.t0 + np.arange(spec.frames) * CAM_DT
+    ref = spec.t0 + np.arange(spec.frames) * CAM_DT + spec.ref_jitter_s * np.where(np.arange(spec.frames) % 2, 1, -1)
     if spec.duplicate_ref_time is not None:
         ref[spec.duplicate_ref_time] = ref[spec.duplicate_ref_time - 1]
     if spec.backward_ref_time is not None:
@@ -144,7 +145,7 @@ def camera_times(spec: Spec, camera: str) -> np.ndarray:
     count = spec.wrist_frames if spec.wrist_frames is not None else spec.frames
     times = spec.t0 + np.arange(count) * CAM_DT + 0.002
     if spec.drop_wrist_frame is not None:
-        times = np.delete(times, spec.drop_wrist_frame)
+        times = np.delete(times, spec.drop_wrist_frame)  # an index or several
     if spec.reverse_wrist_at is not None:
         k = spec.reverse_wrist_at
         times[k], times[k + 1] = times[k + 1], times[k]
