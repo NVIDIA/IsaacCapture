@@ -817,7 +817,7 @@ and never claims that Wi-Fi dropped. Wi-Fi restoration resumes recovery.
 Web client UI has no text (OOB / ``--host-client``)
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-**Cause:** Production webpack emits ``bundle.js`` (main app, including UIKit MSDF text)
+**Cause:** Production webpack emits ``bundle.js`` (main app, including the in-VR panel and its font)
 and ``bundle.emulator.js`` (desktop emulation only). If the static cache under
 ``TELEOP_WEB_CLIENT_STATIC_DIR`` is missing or outdated — especially a truncated
 ``bundle.js`` — in-VR text does not render.
