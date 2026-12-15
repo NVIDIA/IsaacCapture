@@ -16,6 +16,7 @@
 #include <stdexcept>
 #include <system_error>
 #include <unistd.h>
+#include <variant>
 
 namespace plugins::umi
 {
@@ -33,36 +34,39 @@ std::string attribute(const fs::path& path)
     return value;
 }
 
-struct UsbProbe
+struct ProbeError
 {
-    std::string serial;
-    std::string error;
+    std::string message;
 };
 
-UsbProbe probe_usb(dev_t number, const fs::path& sys_dev_char_dir)
+std::variant<std::string, ProbeError> probe_usb(const struct stat& info, const fs::path& sys_dev_char_dir)
 {
+    if (!S_ISCHR(info.st_mode))
+        return ProbeError{ "not a character device" };
     std::error_code ec;
-    const auto id = std::to_string(major(number)) + ":" + std::to_string(minor(number));
+    const auto id = std::to_string(major(info.st_rdev)) + ":" + std::to_string(minor(info.st_rdev));
     const auto iface = fs::canonical(sys_dev_char_dir / id / "device", ec);
     if (ec)
-        return { {}, "cannot resolve USB interface in sysfs: " + ec.message() };
+        return ProbeError{ "cannot resolve USB interface in sysfs: " + ec.message() };
     // The data and debug CDC interfaces share a serial.
     const auto interface_number = attribute(iface / "bInterfaceNumber");
     if (interface_number.empty())
-        return { {}, "cannot read USB interface number" };
+        return ProbeError{ "cannot read USB interface number" };
     if (interface_number != kDataInterface)
-        return { {}, "USB interface " + interface_number + " is not the UMI data interface (" + kDataInterface + ")" };
+        return ProbeError{ "USB interface " + interface_number + " is not the UMI data interface (" + kDataInterface +
+                           ")" };
     const auto board = iface.parent_path();
     const auto vendor = attribute(board / "idVendor");
     const auto product = attribute(board / "idProduct");
     if (vendor.empty() || product.empty())
-        return { {}, "cannot read USB vendor/product ID" };
+        return ProbeError{ "cannot read USB vendor/product ID" };
     if (vendor != kVendorId || product != kProductId)
-        return { {}, "USB ID " + vendor + ":" + product + " does not match UMI (" + kVendorId + ":" + kProductId + ")" };
-    const auto serial = attribute(board / "serial");
+        return ProbeError{ "USB ID " + vendor + ":" + product + " does not match UMI (" + kVendorId + ":" + kProductId +
+                           ")" };
+    auto serial = attribute(board / "serial");
     if (serial.empty())
-        return { {}, "cannot read USB serial" };
-    return { serial, {} };
+        return ProbeError{ "cannot read USB serial" };
+    return serial;
 }
 } // namespace
 
@@ -80,15 +84,14 @@ std::optional<Device> discover(const std::string& port, const std::string& seria
                 throw std::system_error(error, std::generic_category(), path + ": cannot inspect UMI port");
             return std::nullopt;
         }
-        const auto probe = S_ISCHR(info.st_mode) ? probe_usb(info.st_rdev, paths.sys_dev_char_dir) :
-                                                   UsbProbe{ {}, "not a character device" };
-        if (!probe.error.empty())
+        const auto probe = probe_usb(info, paths.sys_dev_char_dir);
+        if (const auto* error = std::get_if<ProbeError>(&probe))
         {
             if (!port.empty())
-                throw std::invalid_argument(path + ": " + probe.error);
+                throw std::invalid_argument(path + ": " + error->message);
             return std::nullopt;
         }
-        return Device{ path, probe.serial, paths.sys_dev_char_dir };
+        return Device{ path, std::get<std::string>(probe), paths.sys_dev_char_dir };
     };
     if (!port.empty())
     {
@@ -132,10 +135,10 @@ Reader::Reader(const Device& device)
         {
         };
         check(::fstat(fd_, &info), "identify UMI data port");
-        const auto probe = probe_usb(info.st_rdev, device.sys_dev_char_dir);
-        if (!probe.error.empty())
-            throw std::system_error(ENODEV, std::generic_category(), path_ + ": " + probe.error);
-        if (probe.serial != serial_)
+        const auto probe = probe_usb(info, device.sys_dev_char_dir);
+        if (const auto* error = std::get_if<ProbeError>(&probe))
+            throw std::system_error(ENODEV, std::generic_category(), path_ + ": " + error->message);
+        if (std::get<std::string>(probe) != serial_)
             throw std::system_error(ENODEV, std::generic_category(), path_ + ": UMI device changed while opening");
         check(::tcgetattr(fd_, &saved_), "read serial settings");
         auto raw = saved_;
