@@ -476,11 +476,15 @@ def _read_json(path: Path) -> dict[str, Any] | None:
 
 
 def _ledger_header_problem(record: Mapping[str, Any]) -> str | None:
-    """Why ``delivery.json`` is not a take ledger this code reads, or None; a record with neither header key is a
-    ledger written before the header existed."""
-    kind, version = record.get("record_kind"), record.get("schema_version")
-    if kind is None and version is None:
+    """Why ``delivery.json`` is not a take ledger this code reads, or None. A record with neither header key
+    present is a ledger written before the header existed; a key present with any value is judged as written."""
+    has_kind, has_version = "record_kind" in record, "schema_version" in record
+    if not has_kind and not has_version:
         return None
+    if has_kind != has_version:
+        missing = "schema_version" if has_kind else "record_kind"
+        return f"the delivery record has a partial header: {missing} is missing"
+    kind, version = record["record_kind"], record["schema_version"]
     if kind != LEDGER_KIND:
         return f"the delivery record is a {kind!r} record, not {LEDGER_KIND!r}"
     if type(version) is not int or version != LEDGER_VERSION:
