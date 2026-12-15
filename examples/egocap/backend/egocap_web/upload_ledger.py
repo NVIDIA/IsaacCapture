@@ -13,6 +13,11 @@ were in force. Files sent part-way, and the files beside a batch's takes, name t
 by the settings' digest of it (``sent_to``), which is keyed with a random value kept elsewhere and confirms no
 guess: what was sent to one destination is never counted for another. A batch whose own record was sent to the
 storage (its takes are all there) keeps that record's digest under ``complete``, so that it is sent once.
+
+A take is known here by its directory relative to the recording output, whatever it is called at the storage.
+A take or copy filed there under its task keeps that task's segment (``task``); a record without one is of a
+take sent before takes were filed by task, which lies under its directory's name alone. When an uploaded take
+is forgotten to be sent again, where it was sent is kept under ``earlier``: nothing here can remove that copy.
 """
 
 from __future__ import annotations
@@ -40,22 +45,27 @@ SENT_TO = "sent_to"
 #: Under this name a batch keeps what was last sent as its own record at the storage: the one that says the
 #: batch is complete there.
 COMPLETE = "complete"
+#: Under this name a take or copy keeps the segment its task filed it under at the storage.
+TASK = "task"
+#: Under this name a batch keeps where the takes and copies it forgot had been uploaded to.
+EARLIER = "earlier"
 
 
-def part_way(episode_id: str, done: dict[str, list[Any]], destination: str) -> dict[str, Any]:
+def part_way(episode_id: str, done: dict[str, list[Any]], destination: str, task: str) -> dict[str, Any]:
     """The record of a take or copy that is part-way: ``done`` are its files already sent, by name with size,
-    time and digest, and ``destination`` is the digest of where they were sent."""
-    return {"state": PARTIAL, "episode_id": episode_id, "done": done, SENT_TO: destination}
+    time and digest, ``destination`` is the digest of where they were sent, and ``task`` the segment they
+    were filed under there."""
+    return {"state": PARTIAL, "episode_id": episode_id, "done": done, SENT_TO: destination, TASK: task}
 
 
-def sent_there(entry: dict[str, Any] | None, destination: str) -> dict[str, list[Any]]:
-    """The files of a part-way take that were sent to ``destination``, from its record ``entry``.
+def sent_there(entry: dict[str, Any] | None, destination: str, task: str) -> dict[str, list[Any]]:
+    """The files of a part-way take that were sent to ``destination`` under ``task``, from its record ``entry``.
 
-    None of them when the record names another destination: those files lie somewhere else. None either when it
-    names no destination at all, as a record written before destinations were noted does: nothing says where its
-    files lie, and a file sent twice is the same object written twice.
+    None of them when the record names another destination or another task, or no task as one written before
+    takes were filed by task does: those files lie somewhere else. None either when it names no destination
+    at all, as a record written before destinations were noted does: nothing says where its files lie.
     """
-    if entry is None or not destination or entry.get(SENT_TO) != destination:
+    if entry is None or not destination or entry.get(SENT_TO) != destination or entry.get(TASK) != task:
         return {}
     done = entry.get("done")
     return done if isinstance(done, dict) else {}
@@ -65,6 +75,19 @@ def _count(batch: dict[str, Any], location: str) -> int:
     """A take's count of changes in a batch's record; a damaged count reads as none."""
     count = batch["changes"].get(location, 0)
     return count if isinstance(count, int) and not isinstance(count, bool) else 0
+
+
+def _keep_earlier(batch: dict[str, Any], name: str, entry: Any) -> None:
+    """Note, in a batch's record, where a take or copy that is being forgotten had been uploaded whole: its
+    destination and the task it was filed under. The storage keeps that copy, and the batch's own record
+    says so when the take is sent again under another task. A part-way one left no take's record there."""
+    if not isinstance(entry, dict) or entry.get("state") != UPLOADED:
+        return
+    sent = {SENT_TO: entry.get(SENT_TO), TASK: entry.get(TASK)}
+    held = batch[EARLIER].get(name)
+    sendings = held if isinstance(held, list) else []
+    if sent not in sendings:
+        batch[EARLIER][name] = [*sendings, sent]
 
 
 class Ledger:
@@ -103,7 +126,7 @@ class Ledger:
                 )
             usable = isinstance(stored, dict) and stored.get("schema") == LEDGER_SCHEMA
             found = stored if usable else {"schema": LEDGER_SCHEMA, "session_id": session_id}
-            for section in (*SECTIONS, "groups", "changes"):
+            for section in (*SECTIONS, "groups", "changes", EARLIER):
                 if not isinstance(found.get(section), dict):
                     found[section] = {}
             self._batches[session_id] = found
@@ -214,6 +237,30 @@ class Ledger:
             self._changed(session_id)
             self._save_or_undo(session_id, held, name, before)
 
+    def earlier(self, session_id: str, section: str, location: str, destination: str) -> list[Any]:
+        """The task segments a take or copy was uploaded under to ``destination`` before it was forgotten to
+        be sent again (see :meth:`send_again`), None among them for a sending from before takes were filed
+        by task. Those copies are still at the storage unless a later sending went to the same name."""
+        with self._guard:
+            held = self._batch(session_id)[EARLIER].get(f"{section}:{location}")
+            sendings = held if isinstance(held, list) else []
+            return [
+                sent.get(TASK)
+                for sent in sendings
+                if isinstance(sent, dict) and bool(destination) and sent.get(SENT_TO) == destination
+            ]
+
+    def left_behind(self, session_id: str, section: str, location: str, destination: str, task: str) -> None:
+        """Note that a take or copy lies whole at ``destination`` under ``task`` although it is not recorded
+        as uploaded: its task was corrected while it was sent, after its own record reached the storage."""
+        with self._guard:
+            batch = self._batch(session_id)
+            name = f"{section}:{location}"
+            before = batch[EARLIER].get(name)
+            _keep_earlier(batch, name, {"state": UPLOADED, SENT_TO: destination, TASK: task})
+            self._changed(session_id)
+            self._save_or_undo(session_id, batch[EARLIER], name, before)
+
     def unlisted(self, session_id: str) -> int:
         """How often, in this run, a take or copy that was recorded as uploaded was forgotten because its
         files were reported as rewritten (see :meth:`send_again`)."""
@@ -292,7 +339,12 @@ class Ledger:
         """
         with self._guard:
             batch = self._batch(session_id)
-            forgotten = [batch[section].pop(location, None) for section in SECTIONS for location in locations]
+            forgotten = []
+            for section in SECTIONS:
+                for location in sorted(locations):
+                    entry = batch[section].pop(location, None)
+                    forgotten.append(entry)
+                    _keep_earlier(batch, f"{section}:{location}", entry)
             dropped = sum(entry is not None for entry in forgotten)
             for location in locations:
                 batch["changes"][location] = _count(batch, location) + 1

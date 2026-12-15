@@ -26,7 +26,7 @@ from egocap_web.session_locks import SessionLocks
 from egocap_web.station_uptime import UptimeLog
 from recording_service import CloseResult
 from tests.backend import qc_takes
-from tests.backend.upload_fakes import FOLDERS, STATION, Station, add_take, make_session, session_name
+from tests.backend.upload_fakes import FILED, FOLDERS, STATION, Station, add_take, make_session, session_name
 from tests.support.s3_stand_in import StandIn
 
 TOKEN = "t" * 43
@@ -364,7 +364,7 @@ def test_a_practice_batch_followed_by_a_real_batch_sends_the_real_one_alone(stat
     station.service.round()
     assert _of(station, practice) == [] and len(_of(station, real)) > 0
     kept = FOLDERS["kept_folder"]
-    assert f"{kept}/{real.name}/episode_0/head.mp4" in station.sent()
+    assert f"{kept}/{FILED}/{real.name}/episode_0/head.mp4" in station.sent()
     described = station.service.describe(True)
     assert described["state"] == "up_to_date" and described["practice_takes"] == 2
     assert [row["state"] for row in described["batches"]] == ["practice", "uploaded"]

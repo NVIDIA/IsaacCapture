@@ -36,7 +36,7 @@ from egocap_web.upload_service import UploadRefused
 from egocap_web.upload_unavailable import UNAVAILABLE, UnavailableUpload, started
 from recording_service import OutputScan
 from tests.backend import qc_takes
-from tests.backend.upload_fakes import FOLDERS, Station, add_take, make_session, session_name
+from tests.backend.upload_fakes import FILED, FOLDERS, Station, add_take, make_session, session_name
 from tests.support.s3_stand_in import UPLOAD_ONLY, Key, StandIn
 
 BUCKET = "example-bucket"
@@ -110,36 +110,36 @@ def test_each_kind_of_take_goes_to_its_own_folder_and_the_rest_nowhere(station: 
     kept, aligned, aside = FOLDERS["kept_folder"], FOLDERS["aligned_folder"], FOLDERS["flagged_folder"]
     assert station.sent() == sorted(
         [
-            f"{kept}/.upload-records/{name}/episode_0.json",
-            f"{kept}/{name}/config.yaml",
-            f"{kept}/{name}/head_camera_intrinsics.json",
-            f"{kept}/{name}/episode_0/head.mp4",
-            f"{kept}/{name}/episode_0/pico/c/0",
-            f"{kept}/{name}/episode_0/zarr.json",
-            f"{aligned}/.upload-records/{name}/episode_0.json",
-            f"{aligned}/{name}/config.yaml",
-            f"{aligned}/{name}/episode_0/head.mp4",
-            f"{aligned}/{name}/episode_0/pico/c/0",
-            f"{aligned}/{name}/episode_0/zarr.json",
-            f"{aside}/.upload-records/{name}/episode_1.json",
-            f"{aside}/.upload-records/_quarantine/{name}/episode_2.json",
-            f"{aside}/{name}/config.yaml",
-            f"{aside}/{name}/head_camera_intrinsics.json",
-            f"{aside}/{name}/episode_1/head.mp4",
-            f"{aside}/{name}/episode_1/pico/c/0",
-            f"{aside}/{name}/episode_1/zarr.json",
-            f"{aside}/_quarantine/{name}/config.yaml",
-            f"{aside}/_quarantine/{name}/zarr.json",
-            f"{aside}/_quarantine/{name}/episode_2/head.mp4",
-            f"{aside}/_quarantine/{name}/episode_2/pico/c/0",
-            f"{aside}/_quarantine/{name}/episode_2/zarr.json",
+            f"{kept}/.upload-records/{FILED}/{name}/episode_0.json",
+            f"{kept}/{FILED}/{name}/config.yaml",
+            f"{kept}/{FILED}/{name}/head_camera_intrinsics.json",
+            f"{kept}/{FILED}/{name}/episode_0/head.mp4",
+            f"{kept}/{FILED}/{name}/episode_0/pico/c/0",
+            f"{kept}/{FILED}/{name}/episode_0/zarr.json",
+            f"{aligned}/.upload-records/{FILED}/{name}/episode_0.json",
+            f"{aligned}/{FILED}/{name}/config.yaml",
+            f"{aligned}/{FILED}/{name}/episode_0/head.mp4",
+            f"{aligned}/{FILED}/{name}/episode_0/pico/c/0",
+            f"{aligned}/{FILED}/{name}/episode_0/zarr.json",
+            f"{aside}/.upload-records/{FILED}/{name}/episode_1.json",
+            f"{aside}/.upload-records/{FILED}/_quarantine/{name}/episode_2.json",
+            f"{aside}/{FILED}/{name}/config.yaml",
+            f"{aside}/{FILED}/{name}/head_camera_intrinsics.json",
+            f"{aside}/{FILED}/{name}/episode_1/head.mp4",
+            f"{aside}/{FILED}/{name}/episode_1/pico/c/0",
+            f"{aside}/{FILED}/{name}/episode_1/zarr.json",
+            f"{aside}/{FILED}/_quarantine/{name}/config.yaml",
+            f"{aside}/{FILED}/_quarantine/{name}/zarr.json",
+            f"{aside}/{FILED}/_quarantine/{name}/episode_2/head.mp4",
+            f"{aside}/{FILED}/_quarantine/{name}/episode_2/pico/c/0",
+            f"{aside}/{FILED}/_quarantine/{name}/episode_2/zarr.json",
         ]
     )
     # What arrived is what was recorded, byte for byte, and the list of a take's files says so.
     video = session / "episode_0" / "head.mp4"
-    assert station.store.objects[(BUCKET, f"{kept}/{name}/episode_0/head.mp4")] == video.read_bytes()
-    listed = json.loads(station.store.objects[(BUCKET, f"{kept}/.upload-records/{name}/episode_0.json")])
-    assert listed["take"] == f"{name}/episode_0" and listed["bytes"] == sum(
+    assert station.store.objects[(BUCKET, f"{kept}/{FILED}/{name}/episode_0/head.mp4")] == video.read_bytes()
+    listed = json.loads(station.store.objects[(BUCKET, f"{kept}/.upload-records/{FILED}/{name}/episode_0.json")])
+    assert listed["take"] == f"{FILED}/{name}/episode_0" and listed["bytes"] == sum(
         file["bytes"] for file in listed["files"]
     )
     assert [file["name"] for file in listed["files"]] == ["head.mp4", "zarr.json", "pico/c/0"]
@@ -204,8 +204,8 @@ def test_a_routed_take_keeps_its_studio_and_group_under_the_folder(station: Stat
     station.service.upload_now()
     station.service.round()
     kept = FOLDERS["kept_folder"]
-    assert f"{kept}/Studio/20261127_081500/episode_0/head.mp4" in station.sent()
-    assert f"{kept}/Studio/20261127_081500/zarr.json" in station.sent()
+    assert f"{kept}/{FILED}/Studio/20261127_081500/episode_0/head.mp4" in station.sent()
+    assert f"{kept}/{FILED}/Studio/20261127_081500/zarr.json" in station.sent()
 
 
 def test_an_open_batch_is_never_uploaded(station: Station):
@@ -381,13 +381,13 @@ def test_a_take_that_starts_mid_file_lets_the_parts_in_flight_finish_and_starts_
         # Twelve parts in all; only the ones already in flight when the take began were sent.
         in_flight = station.puts("head.mp4", "partNumber")
         assert 1 <= in_flight <= 3
-        assert f"{FOLDERS['kept_folder']}/{session.name}/episode_0/head.mp4" not in station.sent()
+        assert f"{FOLDERS['kept_folder']}/{FILED}/{session.name}/episode_0/head.mp4" not in station.sent()
         stand_in.on_request = None
         station.service.observe(recording=False, open_session=None)
         station.wait_for(lambda: station.state() == "up_to_date")
     finally:
         station.service.close()
-    sent = stand_in.objects[(BUCKET, f"{FOLDERS['kept_folder']}/{session.name}/episode_0/head.mp4")]
+    sent = stand_in.objects[(BUCKET, f"{FOLDERS['kept_folder']}/{FILED}/{session.name}/episode_0/head.mp4")]
     assert sent == (session / "episode_0" / "head.mp4").read_bytes()
     assert station.service._state.read()["in_flight"] == []
 
@@ -401,12 +401,12 @@ def test_a_large_file_is_sent_in_parts_and_confirmed(station: Station):
     station.set_up()
     station.service.upload_now()
     station.service.round()
-    name = f"{FOLDERS['kept_folder']}/{session.name}/episode_0/head.mp4"
+    name = f"{FOLDERS['kept_folder']}/{FILED}/{session.name}/episode_0/head.mp4"
     assert stand_in_object(station, name) == (session / "episode_0" / "head.mp4").read_bytes()
     # 23 KB in parts of 5 KB: five parts, the last one short.
     assert station.puts("head.mp4", "partNumber") == 5 and station.store.parts == {}
     listed = json.loads(
-        stand_in_object(station, f"{FOLDERS['kept_folder']}/.upload-records/{session.name}/episode_0.json")
+        stand_in_object(station, f"{FOLDERS['kept_folder']}/.upload-records/{FILED}/{session.name}/episode_0.json")
     )
     assert listed["files"][0] == {
         "name": "head.mp4",
@@ -440,7 +440,7 @@ def test_a_pause_mid_file_abandons_its_parts_and_carry_on_sends_it_whole(station
     station.service.round()
     assert station.state() == "up_to_date"
     assert (
-        stand_in_object(station, f"{FOLDERS['kept_folder']}/{session.name}/episode_0/head.mp4")
+        stand_in_object(station, f"{FOLDERS['kept_folder']}/{FILED}/{session.name}/episode_0/head.mp4")
         == (session / "episode_0" / "head.mp4").read_bytes()
     )
 
@@ -495,7 +495,7 @@ def test_a_file_the_storage_lost_track_of_is_started_over(station: Station):
     station.service.round()
     assert station.state() == "up_to_date"
     assert (
-        stand_in_object(station, f"{FOLDERS['kept_folder']}/{session.name}/episode_0/head.mp4")
+        stand_in_object(station, f"{FOLDERS['kept_folder']}/{FILED}/{session.name}/episode_0/head.mp4")
         == (session / "episode_0" / "head.mp4").read_bytes()
     )
     # A storage that keeps losing it stops the upload after the station's number of tries.
@@ -575,7 +575,7 @@ def test_a_part_that_arrives_damaged_is_sent_again(station: Station):
     station.service.round()
     assert station.state() == "up_to_date"
     assert (
-        stand_in_object(station, f"{FOLDERS['kept_folder']}/{session.name}/episode_0/head.mp4")
+        stand_in_object(station, f"{FOLDERS['kept_folder']}/{FILED}/{session.name}/episode_0/head.mp4")
         == (session / "episode_0" / "head.mp4").read_bytes()
     )
 
@@ -608,7 +608,7 @@ def test_with_a_key_that_may_list_names_and_sizes_are_compared(station: Station)
 
     def shorten(method: str, path: str) -> None:
         if method == "GET" and "episode_1" in path:
-            station.store.objects[(BUCKET, f"{kept}/{session.name}/episode_1/head.mp4")] = b"shorter"
+            station.store.objects[(BUCKET, f"{kept}/{FILED}/{session.name}/episode_1/head.mp4")] = b"shorter"
 
     station.store.on_request = shorten
     station.service.upload_now()
@@ -1044,11 +1044,14 @@ def test_takes_whose_files_were_rewritten_are_sent_again(station: Station):
     station.service.round()
     assert station.state() == "up_to_date"
     # The corrected take and its aligned copy went again, with the group's rewritten file; the other take did not.
-    assert station.puts(f"incoming/bench/{session.name}/episode_0/head.mp4") == 2
-    assert station.puts(f"aligned/bench/{session.name}/episode_0/head.mp4") == 2
-    assert station.puts(f"incoming/bench/{session.name}/episode_1/head.mp4") == 1
+    assert station.puts(f"incoming/bench/{FILED}/{session.name}/episode_0/head.mp4") == 2
+    assert station.puts(f"aligned/bench/{FILED}/{session.name}/episode_0/head.mp4") == 2
+    assert station.puts(f"incoming/bench/{FILED}/{session.name}/episode_1/head.mp4") == 1
     assert station.puts("Studio/20261127_081500/episode_0/head.mp4") == 2
-    assert stand_in_object(station, f"incoming/bench/{session.name}/config.yaml") == b"meta: {corrected: true}\n"
+    assert (
+        stand_in_object(station, f"incoming/bench/{FILED}/{session.name}/config.yaml")
+        == b"meta: {corrected: true}\n"
+    )
 
 
 # --- the worker thread ------------------------------------------------------------------------------------------
@@ -1125,7 +1128,7 @@ def test_closing_does_not_wait_for_a_storage_that_stopped_answering(tmp_path: Pa
     restarted.round()
     assert restarted.describe(True)["state"] == "up_to_date" and restarted._state.read()["in_flight"] == []
     assert (
-        stand_in.objects[(BUCKET, f"{FOLDERS['kept_folder']}/{session.name}/episode_0/head.mp4")]
+        stand_in.objects[(BUCKET, f"{FOLDERS['kept_folder']}/{FILED}/{session.name}/episode_0/head.mp4")]
         == (session / "episode_0" / "head.mp4").read_bytes()
     )
 
@@ -1448,7 +1451,8 @@ def test_a_task_corrected_while_that_take_is_being_sent_is_sent_again(station: S
     station.service.upload_now()
     station.service.round()
     assert corrected == [200]
-    remote = f"{FOLDERS['kept_folder']}/{session.name}/episode_0/zarr.json"
+    # Under the folder of the task it was corrected to: what was on its way under the old one does not count.
+    remote = f"{FOLDERS['kept_folder']}/Pour_juice_corrected-081b7616/{session.name}/episode_0/zarr.json"
     assert _task_at(station, remote) == "Pour juice (corrected)."
     assert json.loads((session / "episode_0" / "zarr.json").read_text())["attributes"][
         "task_description"
@@ -1509,9 +1513,11 @@ def test_a_file_that_changed_while_its_take_was_sent_keeps_the_take_from_being_r
     station.service.upload_now()
     station.service.round()
     assert station.state() == "up_to_date"
-    prefix = f"{FOLDERS['kept_folder']}/{session.name}/episode_0/"
+    prefix = f"{FOLDERS['kept_folder']}/{FILED}/{session.name}/episode_0/"
     listed = json.loads(
-        station.store.objects[(BUCKET, f"{FOLDERS['kept_folder']}/.upload-records/{session.name}/episode_0.json")]
+        station.store.objects[
+            (BUCKET, f"{FOLDERS['kept_folder']}/.upload-records/{FILED}/{session.name}/episode_0.json")
+        ]
     )
     on_disk = sorted(path.relative_to(take).as_posix() for path in take.rglob("*") if path.is_file())
     # The list of the take's files that says it is complete names what is on disk now, no more and no less.

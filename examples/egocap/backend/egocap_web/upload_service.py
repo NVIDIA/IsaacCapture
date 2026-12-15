@@ -53,7 +53,7 @@ from .upload_check import PART_BYTES, UNUSABLE, ConnectionTest, TestOutcome, ref
 from .upload_hold import BatchHolds
 from .upload_keychain import KEYCHAIN as IN_KEYCHAIN
 from .upload_keychain import MEMORY, OLD_ITEM, AccessKey, KeychainFailed, KeyOfAnother, KeyStore
-from .upload_ledger import ALIGNED, SECTIONS, SENT_TO, TAKES, UPLOADED, Ledger, part_way, sent_there
+from .upload_ledger import ALIGNED, SECTIONS, SENT_TO, TAKES, TASK, UPLOADED, Ledger, part_way, sent_there
 from .upload_plan import (
     ALIGNED_GROUP_NAMES,
     FOLDER_OF_OUTCOME,
@@ -70,6 +70,7 @@ from .upload_plan import (
     group_files,
     has_control_character,
     is_plain_name,
+    place_under,
     plan_batch,
     recorder_group_names,
     session_paths,
@@ -98,7 +99,8 @@ except ImportError:  # Windows has no such module; an import that failed here wo
 
 logger = logging.getLogger("isaaccapture.egocap.upload_service")
 
-#: Where each take's list of files goes inside its folder, apart from the takes themselves.
+#: Where each take's list of files goes inside its folder, apart from the takes themselves. No task's folder
+#: can have this name: a task's segment never begins with a dot (``upload_plan.task_segment``).
 RECORDS_AREA = ".upload-records"
 #: How a batch's own record is named there, after the batch's name. It lies directly in the area, where no
 #: take's record does: a take's is named after its directory, which is always inside a session or a group.
@@ -186,13 +188,23 @@ class _Tree:
 
     session_id: str
     section: str
-    #: Which of the destination's folders it goes to, and its name under that folder.
+    #: Which of the destination's folders it goes to, and the take's directory relative to the recording
+    #: output, which the ledger knows it by.
     folder: str
     location: str
     directory: Path
     episode_id: str
     #: What became of the take: ``kept``, ``flagged`` or ``quarantined``.
     outcome: str
+    #: The segment its task files it under, and how many label corrections of its batch had been reported
+    #: when that task was read: after another, the task may be a different one.
+    task: str
+    labels: int = 0
+
+    @property
+    def place(self) -> str:
+        """Its name under its destination folder: its task, then its directory."""
+        return place_under(self.task, self.location)
 
 
 @dataclass
@@ -271,7 +283,9 @@ def _counts_as_listed(section: str, location: str, entry: dict[str, Any], here: 
     the destination whose digest is ``here``, under a location of plain names inside a group, and for a take
     with its outcome and episode as text. The ledger is a file's word: any other shape counts for nothing."""
     plain = "/" in location and all(is_plain_name(piece) for piece in location.split("/"))
-    if not plain or entry.get(SENT_TO) != here:
+    # No task is a take sent before takes were filed by task; any other must be one segment.
+    filed = entry.get(TASK) is None or is_plain_name(entry.get(TASK))
+    if not plain or not filed or entry.get(SENT_TO) != here:
         return False
     if section == ALIGNED:
         return True
@@ -404,7 +418,9 @@ class UploadService:
         #: Each batch's own record as it was last worked out, with what that was worked out from.
         self._records: dict[str, tuple[BatchPlan, tuple[Any, ...], Any]] = {}
         self._older_uploaded = 0
-        self._plans: dict[str, tuple[int, BatchPlan]] = {}
+        self._plans: dict[str, tuple[int, int, BatchPlan]] = {}
+        #: How often a label correction was reported for each batch in this run (:meth:`takes_changed`).
+        self._labels: dict[str, int] = {}
         self._sizes: dict[tuple[str, str], int] = {}
         self._look_again: float | None = None
         #: The session the recorder had open when the batches were last looked at.
@@ -754,6 +770,9 @@ class UploadService:
         except (OSError, ValueError, KeyError, AttributeError):
             # Not a group this uploader can name: nothing of it was recorded as uploaded under that name.
             return
+        with self._guard:
+            # Before the ledger is told: a take planned under the task it had is then not sent under it.
+            self._labels[session_id] = self._labels.get(session_id, 0) + 1
         try:
             self._ledger.send_again(session_id, {f"{prefix}/{name}" for name in names})
         except OSError as error:
@@ -1025,18 +1044,22 @@ class UploadService:
     # --- looking at the batches ------------------------------------------------------------------------------
 
     def _plan(self, session: Path) -> BatchPlan:
-        """A batch's plan, read again only when one of its records was written since the last look."""
+        """A batch's plan, read again only when one of its records was written since the last look, or a
+        label of its takes was corrected: a take's task, which a correction writes into the take and not
+        into its record, is part of the plan."""
+        # Read before the plan is: a correction reported while it is read makes it out of date.
+        labels = self._labels.get(session.name, 0)
         try:
             written = os.stat(session / MANIFEST_DIR).st_mtime_ns
         except OSError:
             written = -1
         cached = self._plans.get(session.name)
-        if cached is None or cached[0] != written:
-            cached = (written, plan_batch(session.parent, session))
+        if cached is None or cached[:2] != (written, labels):
+            cached = (written, labels, plan_batch(session.parent, session))
             self._plans[session.name] = cached
-            for directory, rule in cached[1].held.values():
+            for directory, rule in cached[2].held.values():
                 self._log_held(directory, rule)
-        return cached[1]
+        return cached[2]
 
     def _log_held(self, directory: Path, rule: str) -> None:
         """Name a held take, or a held copy, in the log: its directory and the rule that held it, once in a
@@ -1061,11 +1084,20 @@ class UploadService:
             self._sizes[key] = total
         return self._sizes[key]
 
-    def _trees(self, plan: BatchPlan, planned: list[PlannedTake], with_copies: bool) -> list[_Tree]:
-        """Everything of a batch there is to send: its takes, then the aligned copies the station has made."""
+    def _trees(self, plan: BatchPlan, planned: list[PlannedTake], with_copies: bool, labels: int) -> list[_Tree]:
+        """Everything of a batch there is to send: its takes, then the aligned copies the station has made,
+        each filed under its take's task. ``labels`` is the count of label corrections the plan was read at."""
         takes = [
             _Tree(
-                plan.session_id, TAKES, take.folder, take.location, take.directory, take.episode_id, take.outcome
+                plan.session_id,
+                TAKES,
+                take.folder,
+                take.location,
+                take.directory,
+                take.episode_id,
+                take.outcome,
+                take.task,
+                labels,
             )
             for take in planned
         ]
@@ -1082,6 +1114,8 @@ class UploadService:
                         copy,
                         take.episode_id,
                         take.outcome,
+                        take.task,
+                        labels,
                     )
                 )
         return takes + copies
@@ -1161,6 +1195,8 @@ class UploadService:
         batches: list[_Batch] = []
         older, look_again = 0, None
         for session in session_paths(root):
+            # Read before the plan: the tasks its takes are filed under are no older than this count.
+            labels = self._labels.get(session.name, 0)
             plan = self._plan(session)
             started = plan.started_at
             day = datetime.date.fromisoformat(started[:10]) if started else None
@@ -1175,7 +1211,7 @@ class UploadService:
             never = dict(plan.never)
             if len(planned) < len(plan.takes):
                 never[ODD] = never.get(ODD, 0) + len(plan.takes) - len(planned)
-            trees = self._trees(plan, planned, with_copies) if ended else []
+            trees = self._trees(plan, planned, with_copies, labels) if ended else []
             unsent = [
                 tree
                 for tree in trees
@@ -1704,6 +1740,10 @@ class UploadService:
                 # A take whose files changed while it was sent stays waiting, and is sent again.
                 if self._send_tree(tree, storage, settings, may_list, epoch):
                     self._sent(batch, tree)
+            if any(self._relabelled(tree) for tree in batch.trees):
+                # A label was corrected since the look: where the files beside the takes belong is read
+                # again first, at the next look.
+                return
             # The files beside the takes go with what this run sent, also when a hold then stopped the rest.
             # A batch held back before this run gets only those that were never sent for its uploaded takes,
             # so that a take at the storage is never left without them, and a changed file stays held.
@@ -1722,6 +1762,12 @@ class UploadService:
                 self._ledger.save(batch.plan.session_id)
             except OSError as error:
                 logger.error("the upload record could not be written (%s)", type(error).__name__)
+
+    def _relabelled(self, tree: _Tree) -> bool:
+        """Whether a label correction of the take's batch was reported since its task was read: the task it
+        is filed under may no longer be its own, and nothing is sent under it."""
+        with self._guard:
+            return self._labels.get(tree.session_id, 0) != tree.labels
 
     def _sent(self, batch: _Batch, tree: _Tree) -> None:
         """Count one take or copy as sent, for the page."""
@@ -1761,12 +1807,17 @@ class UploadService:
             # A file with a second name, or a name with a control character, appeared since the batch was
             # looked at: the take is held whole, and its copy with it, from now on.
             return self._hold_tree(tree, rule)
-        prefix = object_name(settings.folder(tree.folder), tree.location)
+        prefix = object_name(settings.folder(tree.folder), tree.place)
         # Read before the first file is looked at: a report that arrives from here on is seen at the end.
         changes = self._ledger.changes(tree.session_id, tree.location)
-        # Where the files go, as the digest the records keep: progress is noted for it and read back for it only.
+        if self._relabelled(tree):
+            # Asked after that count was read, so a correction is seen here or at the end. The take waits
+            # for the next look, which reads its task again.
+            return False
+        # Where the files go, as the digest the records keep: progress is noted for it and read back for it
+        # only, and only under the task the take is filed under.
         here = settings.destination_digest()
-        done = sent_there(self._ledger.entry(tree.session_id, tree.section, tree.location), here)
+        done = sent_there(self._ledger.entry(tree.session_id, tree.section, tree.location), here, tree.task)
         listed: list[dict[str, Any]] = []
         saved_at = time.monotonic()
         for name, path in take_files(tree.directory):
@@ -1783,7 +1834,7 @@ class UploadService:
                 digest = self._send_file(storage, object_name(prefix, name), path, found.st_size, settings, epoch)
                 done[name] = [found.st_size, found.st_mtime_ns, digest]
                 due = time.monotonic() - saved_at >= _PROGRESS_SAVE_SECONDS
-                self._note(tree, part_way(tree.episode_id, done, here), save=due)
+                self._note(tree, part_way(tree.episode_id, done, here, tree.task), save=due)
                 saved_at = time.monotonic() if due else saved_at
             listed.append({"name": name, "bytes": found.st_size, "sha256": digest})
         if not listed:
@@ -1793,14 +1844,19 @@ class UploadService:
             self._compare_listing(storage, prefix, listed, tree, here, epoch)
         total = sum(file["bytes"] for file in listed)
         manifest = json.dumps(
-            {"take": tree.location, "files": listed, "bytes": total}, indent=1, sort_keys=True
+            {"take": tree.place, "files": listed, "bytes": total}, indent=1, sort_keys=True
         ).encode()
-        record_name = object_name(settings.folder(tree.folder), RECORDS_AREA, f"{tree.location}.json")
+        record_name = object_name(settings.folder(tree.folder), RECORDS_AREA, f"{tree.place}.json")
+        if self._relabelled(tree):
+            # Corrected while its files went: no record calls what lies under the task it had a take.
+            self._note(tree, part_way(tree.episode_id, {}, here, tree.task))
+            return False
         self._retrying(lambda: storage.put(record_name, manifest), epoch)
         still, same = self._still_as_sent(tree, done)
         if not same:
             # A file was rewritten, added or removed while the take was sent: what did not change is kept.
-            self._note(tree, part_way(tree.episode_id, still, here))
+            self._note(tree, part_way(tree.episode_id, still, here, tree.task))
+            self._left_behind(tree, here)
             return False
         uploaded = {
             "state": UPLOADED,
@@ -1815,6 +1871,9 @@ class UploadService:
             # once the take's data is gone from this computer.
             SENT_TO: here,
             "outcome": tree.outcome,
+            # The segment it is filed under there: its name at the storage is made from this, not from the
+            # task the take has on disk by then.
+            TASK: tree.task,
         }
         try:
             recorded = self._ledger.record_uploaded(
@@ -1825,8 +1884,22 @@ class UploadService:
             raise _LocalFailure(RECORD) from None
         if not recorded:
             # Reported as rewritten while it was sent: nothing of it is taken as sent, and it goes again whole.
-            self._note(tree, part_way(tree.episode_id, {}, here))
+            self._note(tree, part_way(tree.episode_id, {}, here, tree.task))
+            self._left_behind(tree, here)
         return recorded
+
+    def _left_behind(self, tree: _Tree, here: str) -> None:
+        """Note, for a take or copy whose record reached the storage and is not kept, that it lies there
+        under the task it had, when a label was corrected meanwhile: the batch's record must name that copy.
+        Without a correction it is sent again to the same name. A ledger that cannot be written stops the
+        upload."""
+        if not self._relabelled(tree):
+            return
+        try:
+            self._ledger.left_behind(tree.session_id, tree.section, tree.location, here, tree.task)
+        except OSError as error:
+            logger.error("the upload record could not be written (%s)", type(error).__name__)
+            raise _LocalFailure(RECORD) from None
 
     def _hold_tree(self, tree: _Tree, rule: str | None) -> bool:
         """Hold a take or a copy that turned out, at its send, not to be sendable as it is; returns False, as
@@ -1867,7 +1940,7 @@ class UploadService:
         of where it was sent, which its record keeps."""
         found = self._retrying(lambda: storage.sizes(f"{prefix}/"), epoch)
         if any(found.get(f"{prefix}/{file['name']}") != file["bytes"] for file in listed):
-            self._note(tree, part_way(tree.episode_id, {}, destination))
+            self._note(tree, part_way(tree.episode_id, {}, destination, tree.task))
             raise client.StorageError(client.DAMAGED, "ListingDiffers")
 
     def _read(self, path: Path, offset: int, length: int) -> bytes:
@@ -1981,18 +2054,15 @@ class UploadService:
     def _group_states(
         self, plan: BatchPlan, trees: list[_Tree], here: str, with_uploads_only: bool = False
     ) -> Iterator[tuple[str, str, str, dict[str, str], list[tuple[str, Path]]]]:
-        """Each group of a batch that is on this computer: its name in the record, its folder and location,
-        the digests last sent to ``here`` and its files on disk. They are those of :meth:`_groups`;
-        ``with_uploads_only`` takes only the groups of what there is to send that hold a take or copy
-        recorded as uploaded to ``here``."""
+        """Each group of a batch that is on this computer, once for each task its takes are filed under: its
+        name in the record, its folder and its place there, the digests last sent to ``here`` and its files
+        on disk. They are those of :meth:`_groups`; ``with_uploads_only`` takes only the groups of what there
+        is to send that hold a take or copy recorded as uploaded to ``here``."""
+        listed = self._listed(plan.session_id, here)
         if with_uploads_only:
-            groups = {
-                (tree.folder, tree.location.rsplit("/", 1)[0], tree.directory.parent, tree.section == ALIGNED)
-                for tree in trees
-                if self._ledger.uploaded_to(plan.session_id, tree.section, tree.location, here)
-            }
+            groups = self._groups(plan, [], listed, among=trees)
         else:
-            groups = self._groups(plan, trees, self._listed(plan.session_id, here))
+            groups = self._groups(plan, trees, listed)
         # Only what the recorder itself wrote beside the takes, by its own record; for aligned copies, what the
         # aligner carries over. A note or any other file someone put there is not sent.
         written = recorder_group_names(plan.session_path)
@@ -2058,22 +2128,37 @@ class UploadService:
         }
 
     def _groups(
-        self, plan: BatchPlan, trees: list[_Tree], listed: dict[str, dict[str, dict[str, Any]]]
+        self,
+        plan: BatchPlan,
+        trees: list[_Tree],
+        listed: dict[str, dict[str, dict[str, Any]]],
+        among: list[_Tree] | None = None,
     ) -> set[tuple[str, str, Path, bool]]:
-        """Every group whose files belong with a batch at the storage: the folder it goes to, its name there,
-        its directory, and whether it is a group of time-aligned copies. Those of what there is to send, and
-        those of every take and copy ``listed`` as already there, whose own directory may be gone."""
+        """Every place whose files belong with a batch at the storage: the folder it is in, its name there
+        (a task, then the group), the group's directory, and whether it is a group of time-aligned copies.
+        A group whose takes are filed under several tasks is one place under each, so that the files beside
+        the takes are beside them under every task.
+
+        Those of what there is to send, under the task the plan read, and those of every take and copy
+        ``listed`` as already there, under the task the ledger says it was filed under, whose own directory
+        may be gone. ``among`` keeps of the listed ones only those that are among these trees.
+        """
         root = plan.session_path.parent
+        # A take that is listed is where the ledger says, also when its task on disk is another by now.
         groups = {
-            (tree.folder, tree.location.rsplit("/", 1)[0], tree.directory.parent, tree.section == ALIGNED)
+            (tree.folder, tree.place.rsplit("/", 1)[0], tree.directory.parent, tree.section == ALIGNED)
             for tree in trees
+            if tree.location not in listed[tree.section]
         }
+        wanted = None if among is None else {(tree.section, tree.location) for tree in among}
         for location, entry in listed[TAKES].items():
-            group = location.rsplit("/", 1)[0]
-            groups.add((FOLDER_OF_OUTCOME[entry["outcome"]], group, root / group, False))
-        for location in listed[ALIGNED]:
-            group = location.rsplit("/", 1)[0]
-            groups.add((ALIGNED_FOLDER, group, root / f"{group}_aligned", True))
+            if wanted is None or (TAKES, location) in wanted:
+                place = place_under(entry.get(TASK), location).rsplit("/", 1)[0]
+                groups.add((FOLDER_OF_OUTCOME[entry["outcome"]], place, root / location.rsplit("/", 1)[0], False))
+        for location, entry in listed[ALIGNED].items():
+            if wanted is None or (ALIGNED, location) in wanted:
+                place = place_under(entry.get(TASK), location).rsplit("/", 1)[0]
+                groups.add((ALIGNED_FOLDER, place, root / f"{location.rsplit('/', 1)[0]}_aligned", True))
         return groups
 
     def _still_open(
@@ -2146,10 +2231,15 @@ class UploadService:
         uploaded = []
         for location in sorted(takes):
             entry = takes[location]
-            take = {"take": location, "episode": entry["episode_id"], "outcome": entry["outcome"]}
-            take.update(_vouched(entry))
+            take = {"episode": entry["episode_id"], "outcome": entry["outcome"]}
+            take.update(self._filed(batch, TAKES, location, entry))
             if location in copies:
-                take["aligned_copy"] = _vouched(copies[location])
+                copy = self._filed(batch, ALIGNED, location, copies[location])
+                if copy["take"] == take["take"]:
+                    # Named as its take is, in the folder for the copies: said once.
+                    del copy["take"]
+                    copy.pop("task", None)
+                take["aligned_copy"] = copy
             uploaded.append(take)
         # Of the takes that stay on the station only how many, by why: nothing that names one leaves it.
         sent = {take["episode"] for take in uploaded}
@@ -2171,6 +2261,20 @@ class UploadService:
             {ALIGNED_FOLDER} if copied else set()
         )
         return json.dumps(record, indent=1, sort_keys=True).encode(), sorted(folders)
+
+    def _filed(self, batch: _Batch, section: str, location: str, entry: dict[str, Any]) -> dict[str, Any]:
+        """What a batch's record says of where one uploaded take or copy lies and what vouches for it: its
+        name under its folder (``take``), the task segment in it when it has one (``task``), and under
+        ``superseded`` the names an earlier sending of it was left at, which the station cannot remove."""
+        here, task = entry.get(SENT_TO), entry.get(TASK)
+        said = {"take": place_under(task, location), **_vouched(entry)}
+        if task is not None:
+            said["task"] = task
+        earlier = self._ledger.earlier(batch.plan.session_id, section, location, here)
+        left = sorted({place_under(was, location) for was in earlier} - {said["take"]})
+        if left:
+            said["superseded"] = left
+        return said
 
     def _record_now(
         self, batch: _Batch, settings: UploadSettings, held: bool, awaited: int

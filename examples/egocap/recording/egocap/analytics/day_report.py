@@ -211,6 +211,19 @@ def _studio(session_path: Path, manifest: EpisodeManifest, attributes: dict[str,
     return session_studio(holder, fallback=manifest.studio)
 
 
+def episode_task(manifest: EpisodeManifest, attributes: dict[str, Any]) -> str:
+    """A take's task, given its finalized episode's ``attributes``: the episode's own when it has one, since a
+    task corrected after recording is written there, else what the manifest froze when the take started."""
+    corrected = attributes.get("task_description")
+    return corrected if isinstance(corrected, str) and corrected else manifest.task
+
+
+def take_task(session_path: Path, manifest: EpisodeManifest) -> str:
+    """A take's task as the report shows it, read from the disk: the one reading for whatever files a take by
+    its task (see :func:`episode_task`)."""
+    return episode_task(manifest, _final_attributes(session_path, manifest))
+
+
 def _episode_record(
     session_path: Path,
     manifest: EpisodeManifest,
@@ -221,14 +234,13 @@ def _episode_record(
     """One take as the report lists it. The task and the studio are the finalized episode's own when it has
     them: a label corrected after recording is written there, while the manifest keeps what the take was
     started with."""
-    corrected = attributes.get("task_description")
     reasons, warnings = take_reasons(manifest)
     return {
         "index": manifest.episode_index,
         "episode_id": manifest.episode_id,
         "disposition": disposition,
         "duration_seconds": float(manifest.duration_seconds),
-        "task": corrected if isinstance(corrected, str) and corrected else manifest.task,
+        "task": episode_task(manifest, attributes),
         "studio": _studio(session_path, manifest, attributes),
         "task_details": manifest.task_details,
         "operator": manifest.operator,

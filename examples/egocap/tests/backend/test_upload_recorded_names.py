@@ -22,7 +22,7 @@ from egocap_web import upload_plan as plan
 from egocap_web import upload_service as service_module
 from egocap_web import upload_text as text
 from egocap_web.upload_ledger import LEDGER_DIR
-from tests.backend.upload_fakes import FOLDERS, Station, add_take, make_session, session_name
+from tests.backend.upload_fakes import FILED, FOLDERS, Station, add_take, make_session, session_name
 from tests.support.s3_stand_in import StandIn
 
 
@@ -122,12 +122,12 @@ def test_nothing_outside_a_session_is_uploaded_on_the_word_of_its_record(station
     assert station.sent() == sorted(
         [
             f"{kept}/.upload-records/{name}.batch.json",
-            f"{kept}/.upload-records/{name}/episode_0.json",
-            f"{kept}/{name}/config.yaml",
-            f"{kept}/{name}/head_camera_intrinsics.json",
-            f"{kept}/{name}/episode_0/head.mp4",
-            f"{kept}/{name}/episode_0/pico/c/0",
-            f"{kept}/{name}/episode_0/zarr.json",
+            f"{kept}/.upload-records/{FILED}/{name}/episode_0.json",
+            f"{kept}/{FILED}/{name}/config.yaml",
+            f"{kept}/{FILED}/{name}/head_camera_intrinsics.json",
+            f"{kept}/{FILED}/{name}/episode_0/head.mp4",
+            f"{kept}/{FILED}/{name}/episode_0/pico/c/0",
+            f"{kept}/{FILED}/{name}/episode_0/zarr.json",
         ]
     )
     # No object is named after a path of this computer, and none holds what was outside the session.
@@ -369,7 +369,10 @@ def test_files_beside_the_takes_are_taken_by_their_own_spelling_and_never_with_a
     station.service.round()
     beside = [name for name in station.sent() if "/episode_0/" not in name and ".upload-records" not in name]
     kept = FOLDERS["kept_folder"]
-    assert beside == [f"{kept}/{session.name}/config.yaml", f"{kept}/{session.name}/head_camera_intrinsics.json"]
+    assert beside == [
+        f"{kept}/{FILED}/{session.name}/config.yaml",
+        f"{kept}/{FILED}/{session.name}/head_camera_intrinsics.json",
+    ]
     assert not any(b"PRIVATE" in body for body in station.store.objects.values())
 
 

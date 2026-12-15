@@ -293,13 +293,49 @@ it: it is never uploaded. The time-aligned copies are the only copies that are. 
 copy are uploaded separately, each whole, so the videos of a kept and aligned take leave the station twice: once
 in the folder for kept takes and once in the folder for the copies.
 
-**Two stations may share a folder.** An uploaded take is named `<folder>/<session>/<take>`, with no station in
-the name. A session's name holds the second it was started and a random part, so two stations that upload into
-the same folder do not write to each other's names.
+**Takes are filed by task, then by session.** An uploaded take is named `<folder>/<task>/<session>/<take>`, in
+each of the three folders (kept, time-aligned copies, flagged). `<session>/<take>` is where the take lies under
+the recording output, so for a take filed into a studio's group it is `<studio>/<group>/<take>`, and for a
+quarantined one `_quarantine/<session>/<take>`. The task is the take's own, as the day's report shows it. A
+session whose takes have several tasks appears under each of those tasks, holding only that task's takes there,
+with the session's own files (its configuration, the calibration files) beside them under every one.
+
+`<task>` is one folder name made from the task as it was typed:
+
+- Letters, digits, `.`, `_` and `-` (ASCII) stay. Every run of anything else (a space, a slash, an accent, a
+  control character) becomes one `_`. Dots, underscores and hyphens at either end are dropped, so the name never
+  begins with a dot and cannot be `.upload-records` or `.upload-check`. What is left is cut to 80 characters.
+- A task that is already exactly such a name is its own folder: `stack_blocks` is filed under `stack_blocks`.
+- Any other task gets `-` and the first 8 digits of the SHA-256 of the task as typed: `Stack the blocks.` is
+  filed under `Stack_the_blocks-` and 8 digits. So does a task that already ends in `-` and 8 such digits. Two
+  tasks that differ at all (a capital, a space, a full stop) are therefore two folders. Two tasks would share
+  one only if they clean to the same words and their digits agree as well; their takes would then lie side by
+  side in that folder, each still under its own session and take name, and nothing would be written over.
+- A take with no task, or a task with no letter or digit in it, is filed under `_no_task`. No task can be
+  filed there: a task's own folder never begins with an underscore.
+
+**Takes uploaded before takes were filed by task stay where they are.** They lie at `<folder>/<session>/<take>`,
+with no task in the name. They are not moved and not sent again, and the station's records of them read as
+before: a batch uploaded then is still complete, and its record at the storage is not sent again. A take of such
+a batch that is uploaded from now on (a new take, or one corrected at End of day) goes under its task, beside
+the old ones. A take that was part-way then is sent whole under its task; the files of it that had arrived
+stay under the old name, with no record that calls them a take. A build from before this change does not know
+the new names: after a rollback it sends the files beside a batch's takes to the old place again, and the
+batch's record in the old form.
+
+**Two stations may share a folder.** No station is in a take's name. A session's name holds the second it was
+started and a random part, so two stations that upload into the same folder do not write to each other's names.
 
 **A corrected label is sent again.** When a take's task or a session's studio is corrected at End of day, the
 takes it changed are uploaded again with their time-aligned copies, whether they had been uploaded or were
 being sent at that moment. A session is not uploaded while a correction is being written into it.
+
+**A corrected task moves nothing at the storage.** The take is sent again under the folder of the task it was
+corrected to, with the session's files beside it there. The copy that was uploaded before stays under the
+earlier task, with its record: an upload-only key cannot remove it, and the station does not try. It is not
+left unsaid: the batch's record lists the take under its new name and names the earlier copy under
+`superseded` (see [The batch's record](#the-batchs-record)), and the station's own record keeps where it was
+sent. Whoever reads the data goes by the batch's record, or removes the copies it names.
 
 **A take that is held.** A take is held when one of its files cannot be sent as it is: a file that also has a
 name somewhere else (a hard link), or a file or folder with a control character in its name. The recorder never
@@ -526,7 +562,8 @@ can hold recording.
 **The first upload**
 
 16. Record a short batch, end it (New batch), and press **Upload now** with "Upload automatically" still off.
-17. Have whoever reads the uploaded data confirm that the takes arrived in the right folders and that their
+17. Have whoever reads the uploaded data confirm that the takes arrived in the right folders, each under its
+    task's name (`<folder>/<task>/<session>/<take>`), and that their
     tools accept what upload adds beside them: a `.upload-records/` area in each folder with one small record
     for each take and one for each batch that arrived whole (`<session>.batch.json`), and a `.upload-check/`
     area with the connection test's files.
@@ -565,7 +602,12 @@ large files. There is no second process, so the key exists in one memory only.
 What holds everywhere:
 
 - **Which takes, and where.** A take's outcome is the day report's own, so upload and the report cannot
-  disagree. A batch has ended when it is not the recorder's open session, its lock is free, and two looks a
+  disagree, and so is its task (`day_report.take_task`). What a task's folder is called has one rule,
+  `upload_plan.task_segment`, and a take's name under its folder one maker, `upload_plan.place_under`. The
+  station's records know a take by its directory, never by that name, and keep the task's folder beside it:
+  what lies where is always read from the record, not worked out again from the take on disk. The task is
+  part of a batch's plan, so `takes_changed` makes the plan be read again, and a take is not sent under a
+  task read before a correction was reported. A batch has ended when it is not the recorder's open session, its lock is free, and two looks a
   watch time apart found its beat unchanged. A label correction holds that lock while it checks and writes, so
   a session being corrected is not ended to upload; afterwards the correction, of a task or of a studio, hands
   the takes it rewrote to `takes_changed`, and one that failed with a label it could not put back hands over
@@ -613,9 +655,9 @@ What holds everywhere:
 | Upload's state | `state.json` beside it | The switch, the pause, when and by whom the key was saved, the last test, and digests that tie the key and the test to the settings they were made for. While a large file is being sent in parts it also names that file |
 | The digests' random value | `digest-salt` beside it | A random value of this station's own, private to the login, mixed into every digest, so that the state file alone confirms no guessed address or bucket. It is never in the state file. When it is lost, damaged or not private, a new one is made at the next start: every digest made before is then another's, so the key is forgotten (the state is `key_dropped`, with sentences of its own that say a file beside the settings was lost and that no storage setting was changed) and the last test no longer counts. That is the safe side: the operator enters the key and tests again |
 | The access key | The operating system's keychain, one item | Through `keyring`, and only the operating systems' own keychains, by name: `keyring`'s configuration cannot point it at a file store. With no usable keychain, this process's memory. Beside the key the item holds a digest of the server the key was entered for and the id of the station's record, so the item says whose it is. The item's name is the configuration directory's own (`access-key-` and sixteen digits derived from the directory's random value, which they do not give away), and the key's record names its item: two configuration directories of one login neither share an item nor remove each other's |
-| What was uploaded | `.egocap/uploads/<session>.json` under the recording output | Private. It names no address, bucket or folder: an uploaded take names the random revision of the settings that were in force, and it, files sent part-way and the batch's own record name their destination by its digest, which without the random value above confirms no guess |
+| What was uploaded | `.egocap/uploads/<session>.json` under the recording output | Private. It names no address, bucket or folder: an uploaded take names the random revision of the settings that were in force, and it, files sent part-way and the batch's own record name their destination by its digest, which without the random value above confirms no guess. A take is known there by its directory under the recording output; the folder its task filed it under is kept with it (`task`), and a record with none is of a take uploaded before takes were filed by task. Where a take that was forgotten to be sent again had been uploaded is kept under `earlier` |
 | Which batches are held back | `.egocap/held-batches/<session>` under the recording output | One small private file for each held batch, there for as long as the batch is held. Written whole (beside its place, synced, renamed) and removed at a release; it names nothing but the session |
-| On the storage, beside the takes | `.upload-records/` in each folder | One small record for each take, `<take>.json`: its files' names relative to the take, their sizes and SHA-256. It is what says a take arrived whole. And one for each batch that arrived whole, `<session>.batch.json`: see [The batch's record](#the-batchs-record) |
+| On the storage, beside the takes | `.upload-records/` in each folder | One small record for each take, `<task>/<session>/<take>.json`, named as the take is: its name under the folder (`take`), its files' names relative to the take, their sizes and SHA-256. It is what says a take arrived whole. And one for each batch that arrived whole, `<session>.batch.json`: see [The batch's record](#the-batchs-record) |
 | On the storage, the test's files | `.upload-check/` in each folder | An upload-only key cannot remove them, so they stay: about 6 MB for each test, in a new area each time |
 
 There is no second place for any of these: no environment variable, command-line flag, station-file field or
@@ -650,9 +692,10 @@ meanwhile cannot be read back by it (listed, recovered, checked) until the newer
 
 A take's record says that one take arrived whole. Nothing in it says whether more takes of its batch are still
 to come. The batch's own record does: `<folder>/.upload-records/<session>.batch.json`, written to every folder
-something of the batch lies in, with the same content in each. A take's record is named after the take's
-directory, which always lies inside a session or a group, so no take's record lies directly in
-`.upload-records/` and none can have this name.
+something of the batch lies in, with the same content in each. It is one record for the batch, whatever
+tasks its takes are filed under. A take's record is named after the take, which always lies inside a task's
+folder and a session or a group, so no take's record lies directly in `.upload-records/` and none can have
+this name.
 
 ```json
 {
@@ -660,7 +703,8 @@ directory, which always lies inside a session or a group, so no take's record li
   "batch": "session_20260102-081500_abc123",
   "uploaded": [
     {
-      "take": "session_20260102-081500_abc123/episode_0",
+      "take": "stack_blocks/session_20260102-081500_abc123/episode_0",
+      "task": "stack_blocks",
       "episode": "session_20260102-081500_abc123/episode_0",
       "outcome": "kept",
       "files": 3,
@@ -674,7 +718,9 @@ directory, which always lies inside a session or a group, so no take's record li
 ```
 
 - **What it holds.** Under `uploaded`, each take of the batch that was sent: its name under the folder
-  (`take`), what became of it (`outcome`: `kept`, `flagged` or `quarantined`, which says which folder it is
+  (`take`: the task's folder, then the session and the take), that task's folder by itself (`task`; absent
+  for a take uploaded before takes were filed by task, whose `take` has no task in it), the take as the
+  recorder knows it (`episode`), what became of it (`outcome`: `kept`, `flagged` or `quarantined`, which says which folder it is
   in), its files and bytes, and the SHA-256 of its own record in `.upload-records/`; with `aligned_copy` when
   its time-aligned copy was sent too. Under `counts`, how many takes the batch has, how many were uploaded by
   outcome, how many copies, and how many stay on the station by why (`rejected`, `discarded`, `calibration`,
@@ -720,6 +766,12 @@ directory, which always lies inside a session or a group, so no take's record li
   earlier record, so between the first corrected take and the new record the storage holds the earlier one:
   its `record_sha256` of a corrected take then differs from that take's record. A correction of a take that
   was never sent changes nothing at the storage and sends no record.
+- **A take sent again under another task names the copy it left.** Such a take is listed once, under its new
+  name, with `superseded`: the names under the same folder at which an earlier sending of it still lies (its
+  `aligned_copy` has a `superseded` of its own for the folder of the copies). Those copies and their take
+  records are not removed by the station; a reader leaves them out. A take sent again under the same name
+  wrote over itself and supersedes nothing. A take that was only part-way under the earlier task left files
+  there and no take record, and is not named.
 - **A changed destination.** A batch is called complete at one destination, and the destination is everything
   that decides where data goes: the storage, the bucket and each folder, also a folder for time-aligned copies
   that is added or taken away. Takes that were uploaded whole are not sent again after such a change, so a

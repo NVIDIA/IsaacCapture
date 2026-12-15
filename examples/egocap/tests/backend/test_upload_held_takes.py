@@ -23,7 +23,7 @@ from egocap_web import upload_plan as plan
 from egocap_web import upload_service as service_module
 from egocap_web import upload_text as text
 from tests.backend.conftest import STAND_IN_BUCKET
-from tests.backend.upload_fakes import FOLDERS, Station, add_take, make_session, session_name
+from tests.backend.upload_fakes import FILED, FOLDERS, Station, add_take, make_session, session_name
 from tests.support.s3_stand_in import StandIn
 
 LOGGER = "isaaccapture.egocap.upload_service"
@@ -201,7 +201,7 @@ def test_a_take_none_of_whose_files_can_be_listed_is_never_recorded_as_uploaded(
     assert told["state"] == "takes_held" and told["takes_held"] == {"batches": 1, "takes": 1}
     assert not station.service._ledger.is_uploaded(session.name, "takes", f"{session.name}/episode_0")
     records = [name for name in station.sent() if ".upload-records" in name]
-    assert records == [f"{FOLDERS['kept_folder']}/.upload-records/{session.name}/episode_1.json"]
+    assert records == [f"{FOLDERS['kept_folder']}/.upload-records/{FILED}/{session.name}/episode_1.json"]
     assert _held_lines(caplog) == [f"a take is held and not uploaded (no file to send): {session / 'episode_0'}"]
     # Held, not tried again and again.
     requests = len(stand_in.requests)
@@ -252,7 +252,7 @@ def test_a_file_system_that_reports_a_link_count_of_0_has_its_takes_uploaded_wit
     station.service.round()
     monkeypatch.undo()
     assert station.state() == "up_to_date"
-    record = f"{FOLDERS['kept_folder']}/.upload-records/{session.name}/episode_0.json"
+    record = f"{FOLDERS['kept_folder']}/.upload-records/{FILED}/{session.name}/episode_0.json"
     listed = json.loads(stand_in.objects[(STAND_IN_BUCKET, record)])["files"]
     # The list of the take's files at the storage names every file, and every file is there.
     assert [file["name"] for file in listed] == ["head.mp4", "zarr.json", "pico/c/0"]

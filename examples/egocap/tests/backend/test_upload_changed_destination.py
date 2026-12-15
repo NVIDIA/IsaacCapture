@@ -19,7 +19,7 @@ import pytest
 
 from egocap_web.upload_ledger import LEDGER_DIR
 from tests.backend.conftest import STAND_IN_BUCKET, STAND_IN_KEY_ID, STAND_IN_SECRET
-from tests.backend.upload_fakes import FOLDERS, Station, add_take, make_session
+from tests.backend.upload_fakes import FILED, FOLDERS, Station, add_take, make_session
 from tests.support.s3_stand_in import EVERYTHING, UPLOAD_ONLY, Key, StandIn
 
 OTHER_BUCKET = "example-other-bucket"
@@ -67,8 +67,10 @@ def _whole_at(store: StandIn, bucket: str, folder: str, take: str, directory: Pa
     """Every file of a take lies under ``folder`` of ``bucket`` with its content, and the list that says the
     take is complete names exactly those files."""
     for name in TAKE_FILES:
-        assert store.objects.get((bucket, f"{folder}/{take}/{name}")) == (directory / name).read_bytes(), name
-    listed = json.loads(store.objects[(bucket, f"{folder}/.upload-records/{take}.json")])
+        assert store.objects.get((bucket, f"{folder}/{FILED}/{take}/{name}")) == (directory / name).read_bytes(), (
+            name
+        )
+    listed = json.loads(store.objects[(bucket, f"{folder}/.upload-records/{FILED}/{take}.json")])
     assert sorted(file["name"] for file in listed["files"]) == sorted(TAKE_FILES)
 
 
@@ -94,7 +96,7 @@ def test_a_take_part_way_goes_whole_to_a_changed_destination(station: Station, m
     assert _ledger(station, session)["takes"][take]["state"] == "uploaded"
     _whole_at(station.store, bucket, folder, take, session / "episode_0")
     # The file beside the takes went there too, though nothing of it changed.
-    assert (bucket, f"{folder}/{session.name}/config.yaml") in station.store.objects
+    assert (bucket, f"{folder}/{FILED}/{session.name}/config.yaml") in station.store.objects
 
 
 def test_a_take_part_way_goes_whole_to_another_storage(station: Station, stand_in: StandIn):
@@ -141,10 +143,10 @@ def test_the_files_beside_the_takes_are_not_taken_as_sent_to_a_changed_destinati
     assert station.state() == "up_to_date"
     # The take that goes again arrives whole with the file that describes its group, which did not change.
     _whole_at(station.store, STAND_IN_BUCKET, OTHER_FOLDER, f"{session.name}/episode_1", session / "episode_1")
-    assert (STAND_IN_BUCKET, f"{OTHER_FOLDER}/{session.name}/config.yaml") in station.store.objects
+    assert (STAND_IN_BUCKET, f"{OTHER_FOLDER}/{FILED}/{session.name}/config.yaml") in station.store.objects
     # The take that was uploaded whole before the change stays where it went, and is not sent again.
     assert station.puts(f"{session.name}/episode_0/head.mp4") == 1
-    assert not station.sent(f"{OTHER_FOLDER}/{session.name}/episode_0/")
+    assert not station.sent(f"{OTHER_FOLDER}/{FILED}/{session.name}/episode_0/")
 
 
 def test_settings_that_change_how_and_not_where_keep_what_was_sent(station: Station):
@@ -173,11 +175,11 @@ def test_a_destination_changed_and_changed_back_trusts_only_what_it_was_recorded
     station.store.fail(5, status=503, code="SlowDown", matches=_on("PUT", "pico/c/0"))
     _point_elsewhere(station, kept_folder=OTHER_FOLDER)
     assert station.state() == "stopped"
-    assert station.puts(f"{OTHER_FOLDER}/{take}/head.mp4") == 1
+    assert station.puts(f"{OTHER_FOLDER}/{FILED}/{take}/head.mp4") == 1
     # Back at the first folder, what is recorded is the second folder's progress: it is not counted there.
     _point_elsewhere(station, kept_folder=FOLDERS["kept_folder"])
     assert station.state() == "up_to_date"
-    assert station.puts(f"{FOLDERS['kept_folder']}/{take}/head.mp4") == 2
+    assert station.puts(f"{FOLDERS['kept_folder']}/{FILED}/{take}/head.mp4") == 2
     _whole_at(station.store, STAND_IN_BUCKET, FOLDERS["kept_folder"], take, session / "episode_0")
 
 
@@ -225,9 +227,12 @@ def test_records_written_before_progress_named_its_destination_are_still_read(st
     assert station.state() == "up_to_date"
     # The finished take stays finished; the part-way take and the group's file are sent whole, since nothing
     # says they lie where the settings point.
-    assert not station.sent(f"{FOLDERS['kept_folder']}/{session.name}/episode_0/")
+    assert not [name for name in station.sent() if "/episode_0/" in name]
     _whole_at(station.store, STAND_IN_BUCKET, FOLDERS["kept_folder"], f"{session.name}/episode_1", second)
-    assert (STAND_IN_BUCKET, f"{FOLDERS['kept_folder']}/{session.name}/config.yaml") in station.store.objects
+    assert (
+        STAND_IN_BUCKET,
+        f"{FOLDERS['kept_folder']}/{FILED}/{session.name}/config.yaml",
+    ) in station.store.objects
     kept = _ledger(station, session)
     assert kept["takes"][f"{session.name}/episode_0"]["destination"] == "an-earlier-revision"
     assert first.is_dir()

@@ -152,6 +152,10 @@ before any file is written. An existing derived episode is refused, never replac
   was seen). Anything that sends a batch starts from the worker's list of what waits, which leaves a held batch
   out; of a held batch only files beside takes already at the storage, never sent there, still go. The status
   is put together on the event loop and reads no disk: it goes by the rows.
+- An uploaded take is filed by its task, then its directory: `upload_plan.task_segment` is the one rule for a
+  task's folder and `upload_plan.place_under` the one maker of a take's name there. The ledger knows a take by
+  its directory and keeps the folder beside it: read where a take lies from the ledger, never from the task the
+  take has on disk, and do not change the rule, which would file an uploaded task under a second folder.
 - The time aligner links a take's videos into its aligned copy. Upload holds a take for a file with a second
   name, and knows that one (`upload_plan._aligned_twin`). Anything else that gives a recorded file a second
   name gets its takes held: copy, or teach upload the place in that one function, with its tests.

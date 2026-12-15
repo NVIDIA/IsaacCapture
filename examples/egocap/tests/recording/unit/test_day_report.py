@@ -303,6 +303,8 @@ def test_a_task_corrected_after_recording_is_the_one_reported(tmp_path):
     (session / "episode_1" / "zarr.json").write_text(json.dumps({"attributes": attributes}))
     tasks = [e["task"] for e in build_day_report(tmp_path, DAY)["sessions"][0]["episodes"]]
     assert tasks == ["Pour water.", "Place the cup on the shelf."]
+    # The same reading, asked of one take at a time.
+    assert [day_report.take_task(session, _manifest(index, "FINALIZED")) for index in (0, 1)] == tasks
 
 
 def test_a_studio_corrected_after_recording_is_the_one_reported_for_a_session_and_for_a_routed_group(tmp_path):
