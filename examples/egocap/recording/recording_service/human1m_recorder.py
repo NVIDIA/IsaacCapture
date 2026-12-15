@@ -227,6 +227,9 @@ class Human1MDataRecorder:
         }
         if features:
             config["calibration_features"] = features
+        if manifest.synthetic_capture is True:
+            logger.warning("this take is recorded with mock data; its shard is marked as such")
+            config["recorded_with_mock_data"] = True
         self._shard = begin(self.container / SHARD_DIR, config, on_validation=self._on_finding)
         if self._shard is None:
             raise Human1MError("the writer refused the shard: " + self._refusals())
