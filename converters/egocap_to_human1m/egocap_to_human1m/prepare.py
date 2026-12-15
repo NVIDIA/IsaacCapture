@@ -83,6 +83,8 @@ def prepare_take(
         report.add("source.aligned", "an aligned copy is not a raw take; convert the raw recording")
     if take.quarantined:
         report.add("source.quarantined", "the take was marked bad or quarantined by capture checks")
+    if take.mock:
+        report.add("source.mock_data", "the take was recorded with mock data; its shard is marked as such", "warning")
     cameras, reference, problems = meta.expected_cameras(delivery, take)
     for problem in problems:
         report.add("evidence.missing", problem)

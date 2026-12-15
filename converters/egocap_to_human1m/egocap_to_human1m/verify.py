@@ -181,7 +181,14 @@ def _verify_availability(
     pattern of the four omittable columns in the data table, independently of the writer."""
     import pyarrow.parquet as pq
 
-    marker = info.get(meta.EXTENSION_KEY)
+    extensions = info.get(meta.EXTENSION_KEY)
+    marker = None
+    if isinstance(extensions, dict):
+        marker = {k: v for k, v in extensions.items() if k != meta.MOCK_DATA_KEY} or None
+        if extensions.get(meta.MOCK_DATA_KEY, True) is not True:
+            report.add("verify.availability", "recorded_with_mock_data must be true when present", shard=shard.name)
+    elif extensions is not None:
+        marker = extensions
     has_column = meta.UNAVAILABLE_COLUMN in table.column_names
     if (marker is not None) != has_column:
         report.add("verify.availability", "the availability marker and the episode column disagree", shard=shard.name)
