@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -23,6 +24,8 @@ from .errors import (
     StaleReferenceError,
     UnsupportedVersionError,
 )
+
+_DICTIONARIES = ("tasks", "environments", "scenes", "subtasks")
 
 
 @dataclass(frozen=True)
@@ -82,7 +85,7 @@ class Shard:
         self.features: Mapping[str, Any] = MappingProxyType(self.info.get("features") or {})
         self._lock = threading.RLock()
         self._files: dict[Path, Any] = {}
-        self._bounds: dict[Path, tuple[list[int], int]] = {}
+        self._bounds: dict[Path, tuple[list[int], list[int], int]] = {}  # row-group starts, ends, base index
         self._media: dict[Path, Any] = {}  # packet timing per video file, filled by the optional video module
         self._tables: dict[str, Any] = {}
         self._episode_files = sorted((self.path / "meta" / "episodes").glob("chunk-*/file-*.parquet"))
@@ -249,22 +252,28 @@ class Shard:
     def tables(self) -> Mapping[str, Any]:
         """The metadata tables as Arrow tables (loaded on first use): ``episodes``, ``tasks``, ``environments``,
         ``scenes`` and ``subtasks``."""
+        with self._lock:
+            for name in ("episodes", *_DICTIONARIES):
+                self._table(name)
+            return MappingProxyType(dict(self._tables))
+
+    def _table(self, name: str) -> Any:
+        """One metadata table, read on first use."""
         import pyarrow as pa
         import pyarrow.parquet as pq
 
         with self._lock:
-            if "episodes" not in self._tables:
-                self._tables["episodes"] = self._read_episode_table()
-            for name in ("tasks", "environments", "scenes", "subtasks"):
-                if name not in self._tables:
-                    path = self.path / schema.DICTIONARY_DIR / f"{name}.parquet"
+            if name not in self._tables:
+                if name == "episodes":
+                    self._tables[name] = self._read_episode_table()
+                else:
                     try:
-                        self._tables[name] = pq.read_table(path)
+                        self._tables[name] = pq.read_table(self.path / schema.DICTIONARY_DIR / f"{name}.parquet")
                     except (OSError, pa.ArrowException) as error:
                         raise ShardFormatError(
                             f"{name}.parquet cannot be read: {error}", shard=self.path
                         ) from error
-            return MappingProxyType(dict(self._tables))
+            return self._tables[name]
 
     def episodes(self, filter: Callable[[EpisodeRef], bool] | None = None) -> Iterator[EpisodeRef]:  # noqa: A002
         """Frozen references to the shard's episodes, in stored order, from metadata only."""
@@ -319,7 +328,7 @@ class Shard:
         """``{index: label}`` of a dictionary table (``tasks``, ``environments`` or ``scenes``), built once."""
         with self._lock:
             if table not in self._labels:
-                rows = self.tables[table]
+                rows = self._table(table)
                 self._labels[table] = dict(
                     zip(rows.column(f"{column}_index").to_pylist(), rows.column(column).to_pylist(), strict=True)
                 )
@@ -330,7 +339,7 @@ class Shard:
         with self._lock:
             if self._subtasks is None:
                 rows: dict[int, list[dict[str, Any]]] = {}
-                for row in self.tables["subtasks"].to_pylist():
+                for row in self._table("subtasks").to_pylist():
                     rows.setdefault(row.get("episode_index"), []).append(row)
                 self._subtasks = rows
             return [dict(r) for r in self._subtasks.get(episode_index, [])]
@@ -364,23 +373,26 @@ class Shard:
                 ) from error
             if base is None:
                 raise ShardFormatError(f"{path.name} has a null first row index", **{"shard": self.path, **where})
-            sizes = [pf.metadata.row_group(g).num_rows for g in range(pf.num_row_groups)]
-            self._bounds[path] = (sizes, base)
-        sizes, base = self._bounds[path]
+            starts, ends = [], []
+            total = 0
+            for g in range(pf.num_row_groups):
+                starts.append(total)
+                total += pf.metadata.row_group(g).num_rows
+                ends.append(total)
+            self._bounds[path] = (starts, ends, base)
+        starts, ends, base = self._bounds[path]
         start = first_index - base
-        total = sum(sizes)
+        total = ends[-1] if ends else 0
         if start < 0 or start + count > total:
             raise ShardFormatError(
                 f"rows {first_index}..{first_index + count} lie outside {path.name} "
                 f"(global indices {base}..{base + total})",
                 **{"shard": self.path, **where},
             )
-        groups, before, begin = [], 0, None
-        for g, size in enumerate(sizes):
-            if before + size > start and before < start + count:
-                groups.append(g)
-                begin = before if begin is None else begin
-            before += size
+        # Groups that end after `start` and begin before `start + count`.
+        low, high = bisect_right(ends, start), bisect_left(starts, start + count)
+        groups = list(range(low, high))
+        begin = starts[low] if groups else None
         return pf, groups, begin, start
 
     def read_rows(self, path: Path, first_index: int, count: int, columns: list[str], where: dict[str, Any]):
