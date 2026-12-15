@@ -171,6 +171,13 @@ def prepare_take(
         report.add(code, message, **detail)
     for code, message, detail in plan.warnings:
         report.add(code, message, "warning", **detail)
+    if delivery.convention == meta.LEGACY_CONVENTION:
+        report.add(
+            "hand.geometry_unverified",
+            "hand geometry comes from the historical legacy_umi chain, which has been seen to place hands well "
+            "away from their position in the image and whose cause is unresolved; the delivery does not verify it",
+            "warning",
+        )
     report.frames, report.omissions = plan.frames, plan.omissions
     report.streams["ledger"] = plan.ledger
     if not report.ok:

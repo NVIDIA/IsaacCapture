@@ -804,7 +804,7 @@ _r(
     why="Unreadable output cannot be verified, so the shard is not published as verified.",
 )
 
-_fam("Skipped checks", "Checks that could not run because their input is unavailable")
+_fam("Skipped checks", "Checks skipped for missing input")
 _r(
     "validation.skipped",
     "integrity",
@@ -814,9 +814,9 @@ _r(
     "episode, side and check; checks whose inputs are present still run.",
     "``unavailable_fields`` of ``begin_episode``.",
     "",
-    "Episode; ``field`` is the unavailable input, ``source_id`` the hand and ``expected`` the ID of the check "
-    "that was not evaluated.",
-    "field left_hand_confidence; source_id left_hand; expected hand.zero_confidence_sentinel.",
+    "Episode; ``field`` is the unavailable input, ``source_id`` the hand and ``expected`` the code of the "
+    "rule whose check was not evaluated.",
+    "field left_hand_confidence; source_id left_hand; expected observation.invalid.",
 )
 
 

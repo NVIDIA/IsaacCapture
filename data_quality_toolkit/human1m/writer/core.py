@@ -282,8 +282,8 @@ class ShardWriter:
     ) -> None:
         """Deliver one finding. A raising handler never affects files or the shard's outcome.
 
-        An ``error`` defaults to ``input_rejected`` and a ``warning`` to ``continues``; ``publication_blocked``
-        also marks the shard (and the episode) as not publishable."""
+        An ``error`` defaults to ``input_rejected``; a ``warning`` or ``info`` to ``continues``;
+        ``publication_blocked`` also marks the shard (and the episode) as not publishable."""
         rule = RULES.get(code)
         if rule is not None and rule.rank > self._rank:
             return
@@ -443,7 +443,7 @@ class ShardWriter:
             )
         episode = EpisodeWriter(self, len(self.episodes), dict(metadata), calibration, unavailable)
         self.validator.episode_started(episode)
-        for side, check, missing in checks.skipped_checks(unavailable):
+        for side, code, check, missing in checks.skipped_checks(unavailable):
             self.emit(
                 "validation.skipped",
                 f"{check} was not evaluated for the {side} hand: {missing} is unavailable for this episode",
@@ -453,7 +453,7 @@ class ShardWriter:
                 field=missing,
                 source_id=f"{side}_hand",
                 observed="unavailable",
-                expected=check,
+                expected=code,
             )
         for issue in (*issues, *cal_issues):
             self.emit_issue(issue, episode)

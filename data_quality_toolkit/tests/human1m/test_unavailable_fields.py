@@ -24,11 +24,6 @@ from support import (
 COUNT = 4
 LEFT_CONF, RIGHT_CONF = "left_hand_confidence", "right_hand_confidence"
 LEFT_MASK, RIGHT_MASK = "left_hand_mask", "right_hand_mask"
-XFAIL_NON_ITERABLE = pytest.mark.xfail(
-    raises=TypeError,
-    strict=True,
-    reason="begin_episode builds frozenset() before validating: TypeError, not UsageError",
-)
 ALL_OMITTABLE = (LEFT_MASK, RIGHT_MASK, LEFT_CONF, RIGHT_CONF)
 
 
@@ -49,7 +44,7 @@ def run_episode(world, episode_id, unavailable=(), overrides=None, count=COUNT):
 def publish(world, *episodes):
     path = close(world, *episodes)
     assert path is not None, world.rules(None)
-    assert world.rules(None) == []
+    assert [f.code for f in world.findings if f.severity != "info"] == []  # info findings are not problems
     return read_shard(path)
 
 
@@ -166,7 +161,7 @@ def test_writing_a_declared_field_raises(tmp_path):
     frame = episode.begin_frame(0, timestamps(1)[0])
     with pytest.raises(UsageError, match="declared unavailable"):
         frame.write(LEFT_MASK, 1)
-    assert world.rules(None) == []
+    assert world.rules(None) == ["validation.skipped"]  # only the notice that a check cannot run
 
 
 @pytest.mark.parametrize(
@@ -178,8 +173,8 @@ def test_writing_a_declared_field_raises(tmp_path):
         [LEFT_MASK, "timestamp"],
         "left_hand_confidence",
         b"left_hand_confidence",
-        pytest.param(5, marks=XFAIL_NON_ITERABLE),
-        pytest.param(None, marks=XFAIL_NON_ITERABLE),
+        5,
+        None,
     ],
 )
 def test_invalid_unavailable_fields_raise_usage_error(tmp_path, bad):

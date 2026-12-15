@@ -148,17 +148,17 @@ def normalize_unavailable(names: Any) -> frozenset[str]:
 
 #: Checks that need an observation field: ``(check ID, required field kind)``.
 _FIELD_CHECKS = (
-    ("hand.zero_confidence_sentinel", "confidence"),
-    ("hand.mask_range", "mask"),
+    ("observation.invalid", "confidence", "the zero-confidence hand sentinel check"),
+    ("observation.invalid", "mask", "the hand mask range check"),
 )
 
 
-def skipped_checks(unavailable: frozenset[str]) -> list[tuple[str, str, str]]:
-    """``(side, check ID, missing field)`` for each check whose input the episode declares unavailable."""
+def skipped_checks(unavailable: frozenset[str]) -> list[tuple[str, str, str, str]]:
+    """``(side, rule code, what is not checked, missing field)`` for each check whose input is unavailable."""
     return [
-        (side, check, f"{side}_hand_{kind}")
+        (side, code, what, f"{side}_hand_{kind}")
         for side in schema.SIDES
-        for check, kind in _FIELD_CHECKS
+        for code, kind, what in _FIELD_CHECKS
         if f"{side}_hand_{kind}" in unavailable
     ]
 
