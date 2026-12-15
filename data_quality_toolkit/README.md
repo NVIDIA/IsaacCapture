@@ -89,7 +89,8 @@ The two criteria judge different evidence and are never substituted for each oth
   fraction of clean rows. Level 2 whenever it completes: defects lower the score and are listed in `advisories`,
   never as a lower level. It says nothing about when a sensor sampled.
 - **`minimum_camera_rate` (scope: acquisition):** needs each camera's acquisition timing summary (the optional
-  `camera_timing.parquet` of a shard: samples recorded and first and last capture time) and a configured rate from
+  `camera_timing.parquet` of a shard: samples recorded and first and last capture time; format in
+  [human1m/ACQUISITION.md](human1m/ACQUISITION.md)) and a configured rate from
   the profile. A delivery without acquisition evidence is `unavailable` with that reason and the coverage
   (cameras declared, cameras with qualified acquisition times, cameras assessed); delivered rows, video playback times and
   nominal frame rates are not substituted. For each declared camera with a qualified summary, the measured rate is

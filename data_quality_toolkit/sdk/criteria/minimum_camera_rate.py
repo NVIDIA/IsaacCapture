@@ -96,6 +96,8 @@ def compute(data: EpisodeData, profile: Profile) -> dict[str, Any]:
         if timing is None:
             cameras.append({**entry, "assessed": False, "reason": "no acquisition timing summary for this camera"})
             continue
+        # Known as soon as a row exists, so an unqualified clock or an absent target keeps what is known.
+        entry.update(sample_count=timing.sample_count, basis=timing.basis)
         if timing.basis == UNAVAILABLE:
             cameras.append(
                 {**entry, "assessed": False, "reason": f"capture times are not qualified: {timing.reason}"}
@@ -110,8 +112,6 @@ def compute(data: EpisodeData, profile: Profile) -> dict[str, Any]:
             {
                 **entry,
                 "assessed": True,
-                "basis": timing.basis,
-                "sample_count": timing.sample_count,
                 "measured_hz": rate,
                 "configured_hz": float(target),
                 "target_source": f"profile:{profile.profile_id}",
