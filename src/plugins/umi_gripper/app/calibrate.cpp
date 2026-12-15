@@ -32,8 +32,6 @@ double measure_endpoint_angle(const Device& device, const char* pose)
     {
         for (const auto& frame : reader.read_frames())
         {
-            if (!frame.board.empty() && frame.board != device.serial)
-                throw std::runtime_error("UMI packet identity does not match USB serial");
             if (!frame.encoder_healthy() || !clock.observe(frame) || steady_clock::now() - start < milliseconds(200))
                 continue;
             const auto angle = frame.angle_deg;

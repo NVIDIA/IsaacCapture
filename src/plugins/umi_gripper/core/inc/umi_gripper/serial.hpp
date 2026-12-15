@@ -5,6 +5,7 @@
 
 #include "protocol.hpp"
 
+#include <filesystem>
 #include <termios.h>
 
 namespace plugins::umi
@@ -13,6 +14,7 @@ struct Device
 {
     std::string path;
     std::string serial;
+    std::filesystem::path sys_dev_char_dir = "/sys/dev/char";
 };
 
 std::optional<Device> discover(const std::string& port, const std::string& serial);
@@ -25,7 +27,7 @@ public:
     Reader(const Reader&) = delete;
     Reader& operator=(const Reader&) = delete;
 
-    // Empty on poll timeout. A lost connection raises std::system_error.
+    // Empty on timeout. A lost connection raises std::system_error; a foreign board ID is fatal.
     std::vector<Frame> read_frames();
     size_t rejected() const
     {
@@ -33,6 +35,7 @@ public:
     }
 
 private:
+    std::string serial_;
     int fd_;
     termios saved_{};
     Decoder decoder_;

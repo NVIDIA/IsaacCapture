@@ -6,7 +6,6 @@
 #include <log_bridge/logger.hpp>
 
 #include <algorithm>
-#include <stdexcept>
 #include <system_error>
 #include <utility>
 
@@ -83,8 +82,6 @@ void UmiGripperConnection::close_device()
 
 void UmiGripperConnection::process_frame(const Frame& frame)
 {
-    if (!frame.board.empty() && frame.board != calibration_.serial)
-        throw std::runtime_error("UMI packet identity does not match calibration");
     const auto device_ns = clock_.observe(frame);
     if (!device_ns)
         return;

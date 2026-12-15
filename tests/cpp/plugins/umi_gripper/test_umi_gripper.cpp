@@ -3,6 +3,9 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers.hpp>
+#include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <umi_gripper/calibration.hpp>
 #include <umi_gripper/serial.hpp>
 #include <umi_gripper/umi_gripper_connection.hpp>
@@ -10,7 +13,9 @@
 #include <charconv>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <limits>
 #include <optional>
 #include <pty.h>
@@ -36,6 +41,7 @@ std::vector<uint8_t> bytes(std::string_view hex)
     return data;
 }
 
+constexpr auto kV10 = "a55a1010e110000008000100040000003442b54b";
 constexpr auto kV12 = "a55a12100102030405060708e110000018000100040000003442f0000c00010000000000000000000000a1eb";
 // Same encoder reading, 4329 ms instead of 4321 ms.
 constexpr auto kNextV12 = "a55a12100102030405060708e910000018000100040000003442f0000c0001000000000000000000000059a3";
@@ -50,7 +56,7 @@ TEST_CASE("UMI layouts preserve board ID and timestamp units at every read bound
         std::optional<uint8_t> health;
     };
     constexpr Fixture fixtures[] = {
-        { "a55a1010e110000008000100040000003442b54b", std::nullopt },
+        { kV10, std::nullopt },
         { "a55a11100102030405060708e110000008000100040000003442cc8c", std::nullopt },
         { kV12, 0 },
         { "a55a13100102030405060708040000000100000018000100040000003442f0000c00010000000000000000000000e66f", 0 },
@@ -184,37 +190,32 @@ TEST_CASE("UMI calibration measures full separation in metres in either directio
     CHECK_THROWS(Calibration::load(path));
 }
 
-TEST_CASE("UMI serial reader releases its port on shutdown and detects unplug", "[umi][unit]")
-{
-    int master, slave;
-    char path[128];
-    REQUIRE(openpty(&master, &slave, path, nullptr, nullptr) == 0);
-    close(slave);
-    const Device device{ path, "" };
-    {
-        Reader reader(device);
-        CHECK_THROWS_AS(Reader{ device }, std::system_error);
-        const auto packet = bytes(kV12);
-        REQUIRE(write(master, packet.data(), packet.size()) == static_cast<ssize_t>(packet.size()));
-        REQUIRE(reader.read_frames().at(0).angle_deg == 45);
-        CHECK(reader.read_frames().empty());
-    }
-    Reader reopened(device);
-    close(master);
-    CHECK_THROWS_AS(reopened.read_frames(), std::system_error);
-}
-
 // Only USB discovery and host time are substituted. The connection owns a real serial reader.
 struct TestGripper
 {
     int master = -1;
     char path[128]{};
+    std::filesystem::path sysfs;
     int64_t now_ns = 0;
     int discoveries = 0;
+
+    TestGripper()
+    {
+        auto dir = (std::filesystem::temp_directory_path() / "umi-sysfs-XXXXXX").string();
+        REQUIRE(mkdtemp(dir.data()) != nullptr);
+        sysfs = dir;
+    }
 
     ~TestGripper()
     {
         unplug();
+        std::error_code ec;
+        std::filesystem::remove_all(sysfs, ec);
+    }
+
+    Device descriptor() const
+    {
+        return { path, kSerial, sysfs };
     }
 
     void plug_in()
@@ -222,6 +223,19 @@ struct TestGripper
         int slave;
         REQUIRE(openpty(&master, &slave, path, nullptr, nullptr) == 0);
         close(slave);
+
+        // Give the pseudo-terminal a USB identity for Reader's post-open check.
+        struct stat info
+        {
+        };
+        REQUIRE(stat(path, &info) == 0);
+        const auto id = std::to_string(major(info.st_rdev)) + ":" + std::to_string(minor(info.st_rdev));
+        const auto board = sysfs / id;
+        std::filesystem::create_directories(board / "device");
+        std::ofstream(board / "device/bInterfaceNumber") << "03";
+        std::ofstream(board / "idVendor") << "2e8a";
+        std::ofstream(board / "idProduct") << "000a";
+        std::ofstream(board / "serial") << kSerial;
     }
 
     void unplug()
@@ -248,10 +262,46 @@ struct TestGripper
                 ++discoveries;
                 if (master < 0)
                     return std::nullopt;
-                return Device{ path, "" }; // A pseudo-terminal has no USB serial in sysfs.
+                return descriptor();
             });
     }
 };
+
+TEST_CASE("UMI serial reader releases its port on shutdown and detects unplug", "[umi][unit]")
+{
+    TestGripper gripper;
+    gripper.plug_in();
+    {
+        Reader reader(gripper.descriptor());
+        CHECK_THROWS_AS(Reader{ gripper.descriptor() }, std::system_error);
+        gripper.send(kV12);
+        REQUIRE(reader.read_frames().at(0).angle_deg == 45);
+        CHECK(reader.read_frames().empty());
+    }
+    Reader reopened(gripper.descriptor());
+    gripper.unplug();
+    CHECK_THROWS_AS(reopened.read_frames(), std::system_error);
+}
+
+TEST_CASE("UMI serial reader checks board identity before returning frames", "[umi][unit]")
+{
+    TestGripper gripper;
+    gripper.plug_in();
+    auto other = gripper.descriptor();
+    other.serial = "0002030405060708";
+    CHECK_THROWS_AS(Reader{ other }, std::system_error);
+
+    Reader reader(gripper.descriptor());
+    gripper.send(kV10);
+    CHECK(reader.read_frames().at(0).board.empty());
+    gripper.send(kV12);
+    CHECK(reader.read_frames().at(0).board == kSerial);
+
+    // A CRC-valid packet from another board after a matching packet in the same write.
+    constexpr auto foreign = "a55a12100002030405060708e110000018000100040000003442f0000c000100000000000000000000003a0f";
+    gripper.send(std::string(kV12) + foreign);
+    CHECK_THROWS_WITH(reader.read_frames(), "UMI packet identity does not match USB serial");
+}
 
 TEST_CASE("UMI retries missing and busy devices, then reads without restarting", "[umi][unit]")
 {
@@ -270,7 +320,7 @@ TEST_CASE("UMI retries missing and busy devices, then reads without restarting",
     CHECK(device.discoveries == 1);
     CHECK(connection.retry_delay() == 1ns);
     {
-        Reader busy({ device.path, "" });
+        Reader busy(device.descriptor());
         ++device.now_ns;
         CHECK(connection.poll().empty());
         CHECK(status.state == core::PluginDeviceState_FAILED);

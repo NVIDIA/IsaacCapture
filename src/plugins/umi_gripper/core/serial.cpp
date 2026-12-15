@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <fstream>
 #include <poll.h>
+#include <stdexcept>
 #include <system_error>
 #include <unistd.h>
 
@@ -29,11 +30,11 @@ std::string attribute(const fs::path& path)
     return value;
 }
 
-std::string data_serial(dev_t number)
+std::string data_serial(dev_t number, const fs::path& sys_dev_char_dir)
 {
     std::error_code ec;
     const auto id = std::to_string(major(number)) + ":" + std::to_string(minor(number));
-    const auto iface = fs::canonical(fs::path("/sys/dev/char") / id / "device", ec);
+    const auto iface = fs::canonical(sys_dev_char_dir / id / "device", ec);
     // The two CDC functions share a serial. Interface 03 is data, not the debug console.
     if (ec || attribute(iface / "bInterfaceNumber") != "03")
         return {};
@@ -59,10 +60,11 @@ std::optional<Device> discover(const std::string& port, const std::string& seria
         };
         if (::stat(path.c_str(), &info) != 0 || !S_ISCHR(info.st_mode))
             return std::nullopt;
-        auto id = data_serial(info.st_rdev);
-        if (id.empty())
+        Device device{ path, {} };
+        device.serial = data_serial(info.st_rdev, device.sys_dev_char_dir);
+        if (device.serial.empty())
             return std::nullopt;
-        return Device{ path, id };
+        return device;
     };
     if (!port.empty())
     {
@@ -86,7 +88,8 @@ std::optional<Device> discover(const std::string& port, const std::string& seria
     return selected;
 }
 
-Reader::Reader(const Device& device) : fd_(::open(device.path.c_str(), O_RDONLY | O_NOCTTY | O_NONBLOCK | O_CLOEXEC))
+Reader::Reader(const Device& device)
+    : serial_(device.serial), fd_(::open(device.path.c_str(), O_RDONLY | O_NOCTTY | O_NONBLOCK | O_CLOEXEC))
 {
     check(fd_, "open UMI data port");
     try
@@ -96,7 +99,7 @@ Reader::Reader(const Device& device) : fd_(::open(device.path.c_str(), O_RDONLY 
         {
         };
         check(::fstat(fd_, &info), "identify UMI data port");
-        if (!device.serial.empty() && data_serial(info.st_rdev) != device.serial)
+        if (serial_.empty() || data_serial(info.st_rdev, device.sys_dev_char_dir) != serial_)
             throw std::system_error(ENODEV, std::generic_category(), "UMI device changed while opening");
         check(::tcgetattr(fd_, &saved_), "read serial settings");
         auto raw = saved_;
@@ -133,6 +136,13 @@ std::vector<Frame> Reader::read_frames()
     check(static_cast<int>(count), "read UMI data port");
     if (!count)
         throw std::system_error(ENODEV, std::generic_category(), "UMI disconnected");
-    return decoder_.feed({ buf.data(), static_cast<size_t>(count) });
+    auto frames = decoder_.feed({ buf.data(), static_cast<size_t>(count) });
+    for (const auto& frame : frames)
+    {
+        // Protocol v0x10 has no board ID.
+        if (!frame.board.empty() && frame.board != serial_)
+            throw std::runtime_error("UMI packet identity does not match USB serial");
+    }
+    return frames;
 }
 } // namespace plugins::umi
