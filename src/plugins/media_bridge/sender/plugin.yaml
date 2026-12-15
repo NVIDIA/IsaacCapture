@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+name: media_bridge_sender
+description: "Send camera streams over a video transport"
+command: "./media_bridge_sender"
+version: "0.1.0"
+devices: []
