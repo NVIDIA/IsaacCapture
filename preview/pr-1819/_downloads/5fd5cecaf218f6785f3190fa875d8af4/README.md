@@ -9,8 +9,10 @@ Run Franka stacking through virtual XR controllers and the native WebXR → Clou
 
 ## Run with a coding agent
 
-Run this prompt in a terminal-capable coding agent opened in this repository
-checkout on the simulation host:
+Install the [latest stable Isaac Lab release](https://github.com/isaac-sim/IsaacLab/releases/latest)
+on the simulation host using that release's installation instructions. Then run
+this prompt in a terminal-capable coding agent opened in this repository checkout
+on the simulation host:
 
 ```text
 Use skills/record-synthetic-xr/SKILL.md to record one Franka
@@ -26,21 +28,14 @@ License, certificate-trust or administrator decisions may still require input.
 
 ## Supported setup
 
-This integration targets **one local Linux x86-64 simulation environment** with Isaac Capture built from this branch, Lab `cb9628bee016c532feb5fc36c3b012fe707bed1b`, task `IsaacContrib-Stack-Cube-Franka-IK-Abs`, and the CloudXR version selected by this checkout's SDK build. See [VALIDATION.txt](VALIDATION.txt) for historical executed identities and results.
+This integration targets **one local Linux x86-64 simulation environment** with Isaac Capture built from this branch, the latest stable Isaac Lab release, task `IsaacContrib-Stack-Cube-Franka-IK-Abs`, and the CloudXR version selected by this checkout's SDK build. See [VALIDATION.txt](VALIDATION.txt) for historical executed identities and results.
 
-**SDK 1.9 compatibility blocker:** the pinned Lab revision imports
-`isaacteleop`, which SDK 1.9 no longer provides. The setup below does not yet
-form a supported fresh SDK 1.9 environment. Stop before launching; a compatible
-Lab revision and a clean-environment recording must be validated first. Do not
-copy an alias from SDK 1.8 or change the native task to bypass this mismatch.
-An earlier prepared-host recording resolved its alias from an SDK 1.8 environment;
-that recording does not validate fresh SDK 1.9 installation.
 
 You need a supported NVIDIA GPU/driver, a graphical desktop, Chrome with its normal sandbox enabled, and the product's CloudXR network and license prerequisites. The Python driver and observer share a local filesystem. Keep CDP and observations on loopback; no headset or ADB is required.
 
 ### Install in a fresh environment
 
-Use this candidate's complete source checkout or source archive as `CAPTURE_ROOT`. The public prebuilt client does not contain this feature. Install Git, Git LFS, [uv](https://docs.astral.sh/uv/getting-started/installation/), Node.js 20 or later, and the [Isaac Capture source-build prerequisites](../../docs/source/development/build_from_source/index.rst). Use a new directory for Lab:
+Use this candidate's complete source checkout or source archive as `CAPTURE_ROOT`. The public prebuilt client does not contain this feature. Install Git, Git LFS, curl, [uv](https://docs.astral.sh/uv/getting-started/installation/), Node.js 20 or later, and the [Isaac Capture source-build prerequisites](../../docs/source/development/build_from_source/index.rst). Use a new directory for Lab:
 
 ```bash
 export CAPTURE_ROOT=/absolute/path/to/IsaacCapture
@@ -48,14 +43,17 @@ export LAB_ROOT=/absolute/path/to/IsaacLab
 export CLOUDXR_INSTALL_DIR=/absolute/path/to/cloudxr
 export SYNTHETIC_RUN=/absolute/path/to/a/new/run
 
-git clone https://github.com/isaac-sim/IsaacLab.git "$LAB_ROOT"
-git -C "$LAB_ROOT" checkout cb9628bee016c532feb5fc36c3b012fe707bed1b
+# Resolve the latest stable release once, then record its tag and commit.
+LAB_RELEASE_URL="$(curl --fail --silent --show-error --location --output /dev/null --write-out '%{url_effective}' https://github.com/isaac-sim/IsaacLab/releases/latest)"
+export LAB_RELEASE="${LAB_RELEASE_URL##*/}"
+git clone --branch "$LAB_RELEASE" --depth 1 https://github.com/isaac-sim/IsaacLab.git "$LAB_ROOT"
+git -C "$LAB_ROOT" rev-parse HEAD
 cd "$LAB_ROOT"
 uv sync --locked --extra teleop --extra isaacsim --extra ov
 source .venv/bin/activate
 ```
 
-The pinned Lab checkout manages its own native dependencies and explicit dependency overrides. Use its locked environment rather than combining packages from an existing installation. Install this branch's SDK **after** Lab setup; another `uv sync` would restore Lab's older SDK selection.
+The released Lab checkout manages its own native dependencies and explicit dependency overrides. Follow its release installation instructions; the `uv sync` command above applies to the release checked here. Use its locked environment rather than combining packages from an existing installation. Verify that this checkout's SDK is compatible before replacing Lab's SDK dependency. Install this branch's SDK **after** Lab setup; another `uv sync` would restore Lab's older SDK selection.
 
 Build the SDK wheels, or use the matching prebuilt Linux/Python 3.12 wheels distributed with this candidate:
 
@@ -72,7 +70,7 @@ uv pip install "isaaccapture[retargeters-lite,cloudxr,ui]==$(cut -d. -f1,2 VERSI
 uv pip install './examples/synthetic_xr[franka]'
 ```
 
-A local build is versioned `X.Y+local`, where `X.Y` is the first two numbers of the `VERSION` file; the `cut` above reads them. The `isaaccapture` wheel must be available in `install/wheels`. The feature's `[franka]` extra supplies its browser transport and numerical dependencies. This recipe builds the SDK without the visualization module; the Franka example uses Lab's Kit viewport.
+A local build is versioned `X.Y+local`, where `X.Y` is the first two numbers of the `VERSION` file; the `cut` above reads them. Keep all matching build-produced wheels together in `install/wheels` so installation can resolve this checkout's dependencies. The feature's `[franka]` extra supplies its browser transport and numerical dependencies. This recipe builds the SDK without the visualization module; the Franka example uses Lab's Kit viewport.
 
 Build the client with its committed dependency lockfile:
 
@@ -211,7 +209,7 @@ python -m isaaccapture_examples.synthetic_xr.franka.pick_place_logic \
   --output "$SYNTHETIC_RUN/logic"
 ```
 
-This example requires `--num_demos 1`: the pinned Lab recorder exits after export before its reset branch, retaining the completed episode for final observations. The driver and callback share a fixed destination `(0.45, -0.20)` metres in XY and reject a scene where it is occupied or too close. The callback requires a lifted object, placement, open fingers and at least 0.16 m vertical retreat toward the 0.18 m target. Use 300 consecutive success steps to leave margin for the remaining retreat, command latency and the three-second neutral wait. This count is a conservative example setting, not a general timing guarantee. The adapter independently requires the full three-second neutral wait and rejects premature export. Observer `steps` and `simulation_dt` both describe environment steps (`env.step_dt`), so the wait uses that same timebase. Keep this recorder count for the example; the default stacking count can export too early.
+This example requires `--num_demos 1`: the recorder in the historically validated Lab revision exits after export before its reset branch, retaining the completed episode for final observations. The driver and callback share a fixed destination `(0.45, -0.20)` metres in XY and reject a scene where it is occupied or too close. The callback requires a lifted object, placement, open fingers and at least 0.16 m vertical retreat toward the 0.18 m target. Use 300 consecutive success steps to leave margin for the remaining retreat, command latency and the three-second neutral wait. This count is a conservative example setting, not a general timing guarantee. The adapter independently requires the full three-second neutral wait and rejects premature export. Observer `steps` and `simulation_dt` both describe environment steps (`env.step_dt`), so the wait uses that same timebase. Keep this recorder count for the example; the default stacking count can export too early.
 
 [`NativeBackend`](python/isaaccapture_examples/synthetic_xr/franka/native_backend.py) contains the corresponding **Lab-native integration adapters**, with bounded target settling, reset/staleness checks and input release on failure. These are callback-based adapters, not Capture keyboard/gamepad devices or a ready-to-run native launcher. The application owns its Lab observer, OS input device and shutdown:
 
@@ -234,6 +232,6 @@ The session context releases controller input and requests observer shutdown on 
 - **Stale observation / no XR frame:** check Lab's terminal, CONNECT state and the matching client build; do not reuse a previous run's files.
 - **Target not acknowledged:** inspect command/native receipts and connection state. The driver fails instead of silently moving the robot directly.
 - **No native export:** inspect the success callback or native criterion. A log saying the script ended is insufficient.
-- **Observer hook/configuration mismatch:** use the supported Lab revision. The adapter depends on native recording hooks and Franka scene names.
+- **Observer hook/configuration mismatch:** check the selected stable release against the historical validation record. The adapter depends on native recording hooks and Franka scene names; a newly selected release requires validation, not local task edits.
 
 This release covers simulated controller input. Physical headset sensing, other robots, hand/body/glove input and real-robot safety are separate scopes.

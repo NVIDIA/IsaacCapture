@@ -57,16 +57,11 @@ Trigger values close or open the gripper, just as a physical trigger would.
 Run with a coding agent
 -----------------------
 
-.. important::
-
-   SDK 1.9 is currently blocked with this example's pinned Lab revision because
-   Lab imports the removed ``isaacteleop`` namespace. Check the
-   :code-file:`example compatibility status <examples/synthetic_xr/README.md>`
-   before running the prompt. A compatible Lab dependency and a clean recording
-   must be validated before this pairing is supported.
-
-Run this prompt in a terminal-capable coding agent opened in this repository
-checkout on the simulation host:
+Install the `latest stable Isaac Lab release
+<https://github.com/isaac-sim/IsaacLab/releases/latest>`_ on the simulation host
+using that release's installation instructions. Then run this prompt in a
+terminal-capable coding agent opened in this repository checkout on the
+simulation host:
 
 .. code-block:: text
 
