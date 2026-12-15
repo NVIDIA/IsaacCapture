@@ -690,8 +690,13 @@ class ShardSink:
             "data_path": schema.DATA_PATH, "video_path": schema.VIDEO_PATH, "delivery_layout": shard.config.layout,
             "features": schema.features(self.views, shard.config.fps, shard.extra, shard.declared),
         }  # fmt: skip
+        extensions: dict[str, Any] = {}
         if any(r["unavailable"] for r in self.records):
-            info[schema.EXTENSION_KEY] = {schema.UNAVAILABLE_COLUMN: schema.EXTENSION_VERSION}
+            extensions[schema.UNAVAILABLE_COLUMN] = schema.EXTENSION_VERSION
+        if shard.config.recorded_with_mock_data:
+            extensions[schema.MOCK_DATA_KEY] = True
+        if extensions:
+            info[schema.EXTENSION_KEY] = extensions
         (root / "meta").mkdir(exist_ok=True)
         (root / "meta" / "info.json").write_text(json.dumps(info, indent=2, sort_keys=True))
 
