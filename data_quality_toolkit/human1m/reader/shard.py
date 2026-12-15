@@ -179,7 +179,8 @@ class Shard:
         )
         c = self._columns
         for chunk, file in {*zip(c["data/chunk_index"], c["data/file_index"], strict=True)}:
-            files.add(self.path / schema.DATA_PATH.format(chunk_index=chunk, file_index=file))
+            if isinstance(chunk, int) and isinstance(file, int):  # a null is reported when the episode is opened
+                files.add(self.path / schema.DATA_PATH.format(chunk_index=chunk, file_index=file))
         for name in self.video_names:
             keys = (f"videos/{name}/chunk_index", f"videos/{name}/file_index")
             if all(k in c for k in keys):
@@ -290,6 +291,13 @@ class Shard:
             raise StaleReferenceError(
                 f"episode {ref.episode_index} no longer matches its reference", shard=self.path
             )
+        locators = (ref.data_chunk, ref.data_file, ref.dataset_from, ref.dataset_to, ref.frame_count)
+        if not all(isinstance(v, int) and not isinstance(v, bool) and v >= 0 for v in locators):
+            raise ShardFormatError(
+                f"the episode table holds a null or negative data locator or length: {locators}",
+                shard=self.path,
+                episode=ref.episode_index,
+            )
         if ref.dataset_to - ref.dataset_from != ref.frame_count:
             raise ShardFormatError(
                 "the episode's row bounds disagree with its length", shard=self.path, episode=ref.episode_index
@@ -325,6 +333,8 @@ class Shard:
         pf = self._parquet(path)
         if path not in self._bounds:
             base = pf.read_row_group(0, columns=["index"]).column("index")[0].as_py() if pf.num_row_groups else 0
+            if base is None:
+                raise ShardFormatError(f"{path.name} has a null first row index", **{"shard": self.path, **where})
             sizes = [pf.metadata.row_group(g).num_rows for g in range(pf.num_row_groups)]
             self._bounds[path] = (sizes, base)
         sizes, base = self._bounds[path]

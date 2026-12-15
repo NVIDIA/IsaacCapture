@@ -155,6 +155,9 @@ def test_metadata_reads_one_row_of_the_few_context_columns(many_groups, calls):
     assert meta["task"] == "wipe" and meta["scene_id"] == "scene-1"
     assert [g for g, _ in calls.groups] == [[2]]
     assert set(calls.groups[0][1]) <= {
+        "index",
+        "episode_index",
+        "frame_index",  # the row keys that verify ownership
         "task_index",
         "environment_index",
         "scene_index",
