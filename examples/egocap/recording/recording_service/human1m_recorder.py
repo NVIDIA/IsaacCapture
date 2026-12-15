@@ -59,6 +59,7 @@ from .human1m_fields import (
     hand_joints,
     in_camera,
     pose_at,
+    source_gaps,
 )
 from .models import NumericSample, PixelFormat, VideoSample
 from .recorder import DataRecorder, TakeContext
@@ -167,15 +168,50 @@ class Human1MDataRecorder:
         mapped = self._inputs.view_ids.get(name)
         return mapped or VIDEO_PREFIX + ("main" if name == self._reference else name)
 
+    @property
+    def calibration(self) -> dict[str, Any] | None:
+        """What the take's calibration was read from, for the service to keep in the take's manifest evidence."""
+        return dict(self._inputs.provenance) or None
+
+    def _intrinsics(self) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Each view's calibration entry (None without intrinsics) and the features binding it to its frame."""
+        views: dict[str, Any] = {}
+        features: dict[str, Any] = {}
+        raw = (self._inputs.calibration or {}).get("views") or {}
+        for name, spec in self._views.items():
+            video_id, given = self._video_id(name), self._inputs.intrinsics.get(name)
+            if given is None:
+                views[video_id] = None
+                continue
+            if video_id in raw:
+                # Two statements of one camera's intrinsics could disagree with the size and shape checked here.
+                raise Human1MError(f"{name}: intrinsics are given both typed and in the raw calibration views")
+            # They describe the delivered pixels, so another size is refused before anything is written.
+            if (given.width, given.height) != (spec.width, spec.height):
+                raise Human1MError(
+                    f"{name}: the intrinsics describe {given.width}x{given.height} pixels, "
+                    f"the camera delivers {spec.width}x{spec.height}"
+                )
+            views[video_id] = {
+                "model": given.model,
+                "parameter_names": list(given.parameter_names),
+                "intrinsics": list(given.values),
+            }
+            features[f"camera_intrinsics/{video_id.removeprefix(VIDEO_PREFIX)}"] = {
+                "shape": [len(given.values)],
+                "frame": {"width": spec.width, "height": spec.height},
+            }
+        return views, features
+
     def start(self) -> None:
         """Open the shard and episode and start one encoder per camera at the writer's reserved paths."""
-        missing = self._inputs.missing()
+        # Direct construction can skip admission, so the inputs and sources are held to the same rules here.
+        missing = self._inputs.missing() + source_gaps(
+            (s.name for s in self._ctx.numeric_sources), self._views, self._reference
+        )
         if missing:
             # Take-invariant inputs are checked once, before the writer or any encoder exists.
             raise Human1MError("missing: " + ", ".join(missing))
-        sources = {s.name for s in self._ctx.numeric_sources}
-        if not {PICO, MANUS} <= sources:
-            raise Human1MError(f"the take must record {PICO} and {MANUS}")
         inputs = self._inputs
         self._head_T_camera = np.asarray(inputs.head_T_camera, dtype=np.float64)
         self._glove = {s: np.asarray(inputs.controller_T_glove[s], dtype=np.float64) for s in SIDES}
@@ -183,19 +219,25 @@ class Human1MDataRecorder:
         manifest = self._ctx.manifest
         begin = self._begin_shard or _writer().begin_shard
         fps = self._views[self._reference].fps
+        views, features = self._intrinsics()
         config = {
             "layout": "collection",
             "fps": int(round(fps)),
             "views": [self._video_id(n) for n in self._views],
         }
+        if features:
+            config["calibration_features"] = features
         self._shard = begin(self.container / SHARD_DIR, config, on_validation=self._on_finding)
         if self._shard is None:
             raise Human1MError("the writer refused the shard: " + self._refusals())
         metadata = {key: None for key in REQUIRED_METADATA}
         metadata.update({"task": manifest.task, **dict(self._inputs.metadata)})
         metadata["episode_id"] = manifest.episode_id
-        calibration = self._inputs.calibration or {"views": {}, "extrinsics": {}}
-        self._episode = self._shard.begin_episode(metadata, calibration)
+        calibration = {"extrinsics": {}, **(self._inputs.calibration or {})}
+        calibration["views"] = {**views, **dict(calibration.get("views") or {})}
+        self._episode = self._shard.begin_episode(
+            metadata, calibration, unavailable_fields=sorted(self._inputs.unavailable_fields)
+        )
         if self._episode is None:
             self._discard_shard()
             raise Human1MError("the writer refused the episode: " + self._refusals())
@@ -233,8 +275,12 @@ class Human1MDataRecorder:
     def _deliver(self, row: Row) -> None:
         """Write one row: the camera pose, both hands, then the images."""
         pico, glove, exposure = row.numeric[PICO], row.numeric[MANUS], row.reference
-        label = self._inputs.hand_evidence(self._reference, exposure.continuity, exposure.source_sequence)
-        if label is None or any(s not in label.mask or s not in label.confidence for s in SIDES):
+        label = None
+        if not self._inputs.labels_unavailable:
+            label = self._inputs.hand_evidence(self._reference, exposure.continuity, exposure.source_sequence)
+        if not self._inputs.labels_unavailable and (
+            label is None or any(s not in label.mask or s not in label.confidence for s in SIDES)
+        ):
             self._reject(
                 "observation.label",
                 f"no hand label for exposure {exposure.continuity}/{exposure.source_sequence}",
@@ -248,11 +294,18 @@ class Human1MDataRecorder:
                 frame, row, "observation.state.camera_rotation", Rotation.from_matrix(camera[:3, :3]).as_quat()
             )
             for side in SIDES:
-                confidence = label.confidence[side]
+                confidence = 1.0 if label is None else label.confidence[side]
                 try:
                     joints = hand_joints(glove, side) if confidence != 0.0 else None
                 except ValueError as error:
                     self._reject("observation.tracking", str(error), MANUS)
+                if joints is None and label is None:
+                    # No confidence exists to carry a failed hand as the zero sentinel.
+                    self._reject(
+                        "observation.tracking",
+                        f"{side}_hand_joints: tracking failed and no confidence is recorded to carry it",
+                        MANUS,
+                    )
                 if joints is None:
                     # The format's sentinel: no geometry, whatever the glove reported or lost.
                     positions, rotations, confidence = _NO_POSITIONS, _NO_ROTATIONS, 0.0
@@ -261,8 +314,9 @@ class Human1MDataRecorder:
                     positions, rotations = in_camera(chain, joints, self._basis)
                 self._write(frame, row, f"observation.state.hand_{side}_cam", positions)
                 self._write(frame, row, f"observation.state.hand_{side}_cam_rotation", rotations)
-                self._write(frame, row, f"{side}_hand_mask", label.mask[side])
-                self._write(frame, row, f"{side}_hand_confidence", confidence)
+                if label is not None:
+                    self._write(frame, row, f"{side}_hand_mask", label.mask[side])
+                    self._write(frame, row, f"{side}_hand_confidence", confidence)
             if not frame.end():
                 raise Human1MError(f"the writer refused row {row.index}: {self._refusals()}")
         except BaseException:
@@ -458,6 +512,8 @@ class Human1MFormat:
     def __init__(self, inputs_for: Callable[[EpisodeManifest], Human1MInputs] | None = None) -> None:
         """Hold the provider of each take's :class:`Human1MInputs`; none supplies no inputs."""
         self._inputs_for = inputs_for or (lambda manifest: Human1MInputs())
+        # The one admitted-but-not-yet-opened take's inputs: a service runs one take at a time.
+        self._admitted: tuple[str, Human1MInputs] | None = None
 
     # -- paths ------------------------------------------------------------------------------------------------
     @staticmethod
@@ -470,16 +526,37 @@ class Human1MFormat:
 
     def unavailable(self, manifest: EpisodeManifest) -> list[str]:
         """What the take's take-invariant inputs lack, so it is refused before anything is written."""
-        return self._inputs_for(manifest).missing()
+        # Cleared first, so a refused or failed preparation leaves nothing for a later take to pick up.
+        self._admitted = None
+        inputs = self._inputs_for(manifest)
+        # Judged on the manifest, before it is written; the inputs are kept so the take records what was checked.
+        sources = manifest.sources
+        missing = inputs.missing() + source_gaps(
+            (d["name"] for d in sources if d["kind"] != "video"),
+            (d["name"] for d in sources if d["kind"] == "video"),
+            inputs.reference_view,
+        )
+        if not missing:
+            self._admitted = (manifest.episode_id, inputs)
+        return missing
 
     def open_recorder(self, context: TakeContext) -> DataRecorder:
         """Create the container with its identity, and the recorder that fills it."""
         manifest = context.manifest
+        # Consumed before any write, so the take is recorded against the read it was admitted with. A provider
+        # failure, incomplete inputs or an unrecorded reference view are all refused before the container exists.
+        admitted, self._admitted = self._admitted, None
+        inputs = admitted[1] if admitted and admitted[0] == manifest.episode_id else self._inputs_for(manifest)
+        missing = inputs.missing()
+        if missing:
+            raise Human1MError("missing: " + ", ".join(missing))
+        # Built first: its constructor refuses a reference view the take does not record.
+        recorder = Human1MDataRecorder(context, inputs)
         context.pending_dir.mkdir()
         write_json_atomic(context.pending_dir / IDENTITY_FILE, {IDENTITY_ATTR: manifest.episode_id})
         fsync_tree(context.pending_dir)
         fsync_dir(context.pending_dir.parent)
-        return Human1MDataRecorder(context, self._inputs_for(manifest))
+        return recorder
 
     # -- checks -----------------------------------------------------------------------------------------------
     def check_integrity(
