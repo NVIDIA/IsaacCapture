@@ -35,14 +35,13 @@ from egocap.calibration.wrist_offset import (
 )
 from egocap.recording.episode_store import VideoSourceSpec
 from egocap_web import human1m_station as station
-from egocap_web.human1m_station import StationInputsError
 from egocap_web.operator_settings import EPISODE_WRITER_ENV
 from egocap_web.recording_adapter import MANUS_GLOVE_SPEC, PICO_CONTROLLER_SPEC
 from egocap_web.recording_session import RecordingSessionCoordinator
 from recording_service import NumericSample, PixelFormat, ServiceConfig, StateError, VideoSample
 from recording_service.human1m_fields import HAND_LABEL_FIELDS, ViewIntrinsics
 from recording_service.human1m_recorder import Human1MDataRecorder
-from recording_service.recorder import TakeContext
+from recording_service.recorder import FormatInputsError, TakeContext
 
 from .test_recording_session import ALWAYS_READY
 
@@ -106,7 +105,7 @@ def test_head_extrinsics_returns_the_record_from_the_same_read(tmp_path):
 
 def test_head_extrinsics_refuses_no_camera_and_names_the_file(tmp_path):
     path = _write(tmp_path / HEAD_EXTRINSICS, _head_record())
-    with pytest.raises(StationInputsError, match=rf"{HEAD_EXTRINSICS}.*assign it"):
+    with pytest.raises(FormatInputsError, match=rf"{HEAD_EXTRINSICS}.*assign it"):
         station.head_extrinsics(path, None)
 
 
@@ -159,7 +158,7 @@ def test_head_extrinsics_refuses_a_consistent_pair_that_is_not_rigid(tmp_path, b
         }
     )
     path = _write(tmp_path / HEAD_EXTRINSICS, _head_record(**pair))
-    with pytest.raises(StationInputsError, match="not a rigid 4x4 pose; calibrate again"):
+    with pytest.raises(FormatInputsError, match="not a rigid 4x4 pose; calibrate again"):
         station.head_extrinsics(path, "cam0")
 
 
@@ -192,12 +191,12 @@ def test_head_extrinsics_refuses_a_consistent_pair_that_is_not_rigid(tmp_path, b
 )
 def test_head_extrinsics_refuses_a_file_it_cannot_trust(tmp_path, record, camera, match):
     path = _write(tmp_path / HEAD_EXTRINSICS, record)
-    with pytest.raises(StationInputsError, match=match):
+    with pytest.raises(FormatInputsError, match=match):
         station.head_extrinsics(path, camera)
 
 
 def test_head_extrinsics_refuses_a_missing_file(tmp_path):
-    with pytest.raises(StationInputsError, match="calibrate again"):
+    with pytest.raises(FormatInputsError, match="calibrate again"):
         station.head_extrinsics(tmp_path / HEAD_EXTRINSICS, "cam0")
 
 
@@ -232,19 +231,19 @@ def test_glove_offsets_put_take_joints_where_the_calibration_puts_them(tmp_path,
 
 def test_glove_offsets_refuse_another_pose_source(tmp_path):
     path = _write(tmp_path / WRIST_OFFSETS, _wrist_record(**{POSE_SOURCE_KEY: "other"}))
-    with pytest.raises(StationInputsError, match="another tracking source.*calibrate again"):
+    with pytest.raises(FormatInputsError, match="another tracking source.*calibrate again"):
         station.glove_offsets(path)
 
 
 def test_glove_offsets_refuse_a_missing_hand_entry(tmp_path):
     record = _wrist_record()
     del record["left"]
-    with pytest.raises(StationInputsError, match="left hand's entry is missing.*calibrate again"):
+    with pytest.raises(FormatInputsError, match="left hand's entry is missing.*calibrate again"):
         station.glove_offsets(_write(tmp_path / WRIST_OFFSETS, record))
 
 
 def test_glove_offsets_refuse_a_missing_file(tmp_path):
-    with pytest.raises(StationInputsError, match="calibrate again"):
+    with pytest.raises(FormatInputsError, match="calibrate again"):
         station.glove_offsets(tmp_path / WRIST_OFFSETS)
 
 
@@ -304,7 +303,7 @@ def test_station_inputs_reads_the_files_again_on_every_call(tmp_path):
 def test_station_inputs_raises_the_station_refusal_for_a_file_it_will_not_build_on(tmp_path):
     _calibration_dir(tmp_path)
     (tmp_path / WRIST_OFFSETS).unlink()
-    with pytest.raises(StationInputsError, match="calibrate again"):
+    with pytest.raises(FormatInputsError, match="calibrate again"):
         station.station_inputs(lambda: tmp_path, lambda: "cam0")(_MANIFEST)
 
 
@@ -366,7 +365,7 @@ def test_station_inputs_use_the_ego_camera_as_the_reference_view_and_hold_the_fi
     _calibration_dir(tmp_path)
     assert station.station_inputs(lambda: tmp_path, lambda: "cam0")(_MANIFEST).reference_view == "cam0"
     # The head-camera file is stamped cam0, so a different ego camera, even one called head, is refused.
-    with pytest.raises(StationInputsError, match="cam0.*calibrate"):
+    with pytest.raises(FormatInputsError, match="cam0.*calibrate"):
         station.station_inputs(lambda: tmp_path, lambda: "head")(_MANIFEST)
 
 
@@ -441,7 +440,7 @@ def test_an_unusable_lag_rule_failure_is_a_station_refusal(tmp_path, monkeypatch
         raise CameraLagError("latency unknown")
 
     monkeypatch.setattr(station, "camera_lag_of_take", refuse)
-    with pytest.raises(StationInputsError, match="latency unknown"):
+    with pytest.raises(FormatInputsError, match="latency unknown"):
         _lag_inputs(tmp_path, **{CAMERA_LAG_KEY: 0.03})
 
 
@@ -537,25 +536,25 @@ def test_ego_intrinsics_is_none_without_a_file_and_without_a_corrected_record(tm
 def test_ego_intrinsics_refuses_a_file_that_cannot_be_read(tmp_path):
     path = tmp_path / HEAD_INTRINSICS
     path.write_text("{not json")
-    with pytest.raises(StationInputsError, match=rf"{HEAD_INTRINSICS}.*calibrate again"):
+    with pytest.raises(FormatInputsError, match=rf"{HEAD_INTRINSICS}.*calibrate again"):
         station.ego_intrinsics(path, "cam0", _SIZE, None)
 
 
 def test_ego_intrinsics_refuses_a_file_that_is_not_intrinsics(tmp_path):
     path = _write(tmp_path / HEAD_INTRINSICS, _intrinsics_record(K="nope"))
-    with pytest.raises(StationInputsError, match="K is not numeric; calibrate again"):
+    with pytest.raises(FormatInputsError, match="K is not numeric; calibrate again"):
         station.ego_intrinsics(path, "cam0", _SIZE, None)
 
 
 def test_ego_intrinsics_refuses_an_unreadable_path_that_is_not_absent(tmp_path):
     (tmp_path / HEAD_INTRINSICS).mkdir()
-    with pytest.raises(StationInputsError, match="calibrate again"):
+    with pytest.raises(FormatInputsError, match="calibrate again"):
         station.ego_intrinsics(tmp_path / HEAD_INTRINSICS, "cam0", _SIZE, None)
 
 
 def test_ego_intrinsics_refuses_a_file_stamped_for_another_camera(tmp_path):
     path = _write(tmp_path / HEAD_INTRINSICS, _intrinsics_record(camera="cam1"))
-    with pytest.raises(StationInputsError, match="was solved for camera 'cam1'.*calibrate this camera"):
+    with pytest.raises(FormatInputsError, match="was solved for camera 'cam1'.*calibrate this camera"):
         station.ego_intrinsics(path, "cam0", _SIZE, None)
 
 
@@ -568,7 +567,7 @@ def test_ego_intrinsics_accepts_an_unstamped_file(tmp_path):
 def test_ego_intrinsics_refuses_a_file_for_another_picture_size(tmp_path):
     path = _write(tmp_path / HEAD_INTRINSICS, _intrinsics_record(size=(128, 96)))
     with pytest.raises(
-        StationInputsError, match="128x96 picture and 'cam0' delivers 64x48: calibrate this camera again"
+        FormatInputsError, match="128x96 picture and 'cam0' delivers 64x48: calibrate this camera again"
     ):
         station.ego_intrinsics(path, "cam0", _SIZE, None)
 
@@ -591,7 +590,7 @@ def test_corrected_video_is_used_even_when_a_station_file_stands_there(tmp_path)
 
 def test_a_corrected_video_of_another_size_than_the_camera_delivers_is_refused(tmp_path):
     with pytest.raises(
-        StationInputsError, match="corrected video of 'cam0' is 128x96 and it delivers 64x48: restart"
+        FormatInputsError, match="corrected video of 'cam0' is 128x96 and it delivers 64x48: restart"
     ):
         station.ego_intrinsics(tmp_path / HEAD_INTRINSICS, "cam0", _SIZE, _corrected((128, 96)))
 
@@ -673,13 +672,13 @@ def test_a_corrected_record_that_cannot_be_read_is_a_station_refusal(tmp_path):
         raise CalibrationFileError("streams state: image_size_wh is missing")
 
     with pytest.raises(
-        StationInputsError, match="corrected video of 'cam0' is not described by the launcher: .*streams state"
+        FormatInputsError, match="corrected video of 'cam0' is not described by the launcher: .*streams state"
     ):
         _provided(tmp_path, corrected)
 
 
 def test_a_corrected_record_of_another_size_than_the_manifest_declares_is_refused(tmp_path):
-    with pytest.raises(StationInputsError, match="restart the capture"):
+    with pytest.raises(FormatInputsError, match="restart the capture"):
         _provided(tmp_path, lambda camera: _corrected((128, 96)))
 
 

@@ -119,7 +119,7 @@ from .models import (
 )
 from .native_recorder import NativeFormat
 from .output_scan import OutputScan
-from .recorder import DataRecorder, EpisodeFormat, TakeContext
+from .recorder import DataRecorder, EpisodeFormat, FormatInputsError, TakeContext
 from .stage_clock import StageClock
 
 logger = logging.getLogger(__name__)
@@ -1548,7 +1548,7 @@ class RecordingService:
         )
         try:
             missing = self._format.unavailable(manifest)
-        except ValueError as exc:
+        except FormatInputsError as exc:
             # A format's own refusal (a calibration file it will not build on) is worded for the operator.
             raise StateError(f"the {self._format.kind} format cannot record: {exc}") from exc
         if missing:
