@@ -33,6 +33,7 @@ from egocap.calibration.frames import R_OPENXR_FROM_FLU, homogeneous
 from egocap.calibration.take import TRACKING_SOURCE
 from egocap.calibration.wrist_offset import SIDES, SKELETON_IN_WRIST, offsets_from_record, wrist_in_controller
 from recording_service.human1m_fields import HAND_LABEL_FIELDS, Human1MInputs, ViewIntrinsics
+from recording_service.recorder import FormatInputsError
 
 #: The head-camera file's pose in the headset's OpenXR axes, which is the frame the recorded head pose uses.
 _OPENXR_KEY = "T_headset_camera_openxr"
@@ -44,10 +45,6 @@ _TOL = 1e-6
 
 #: The name a corrected video's camera record carries in a take's hashes: it is a record, not a station file.
 RECTIFIED_CAMERA = "rectified_camera"
-
-
-class StationInputsError(ValueError):
-    """The calibration cannot supply a take's inputs; the message names the file and what to do."""
 
 
 @dataclass(frozen=True)
@@ -66,7 +63,7 @@ def _rigid4(record: dict[str, Any], key: str, name: str) -> np.ndarray:
     try:
         pose = np.asarray(record[key], dtype=np.float64)
     except (KeyError, TypeError, ValueError, OverflowError) as exc:
-        raise StationInputsError(f"{name}: {key} is missing or not a matrix; calibrate again") from exc
+        raise FormatInputsError(f"{name}: {key} is missing or not a matrix; calibrate again") from exc
     rotation = pose[:3, :3] if pose.shape == (4, 4) else None
     if (
         rotation is None
@@ -75,7 +72,7 @@ def _rigid4(record: dict[str, Any], key: str, name: str) -> np.ndarray:
         or not np.allclose(rotation @ rotation.T, np.eye(3), rtol=0, atol=_TOL)
         or np.linalg.det(rotation) <= 0.0
     ):
-        raise StationInputsError(f"{name}: {key} is not a rigid 4x4 pose; calibrate again")
+        raise FormatInputsError(f"{name}: {key} is not a rigid 4x4 pose; calibrate again")
     return pose
 
 
@@ -85,7 +82,7 @@ def _read(path: Path) -> tuple[dict[str, Any], str]:
         record, digest = read_json_object_with_sha256(path)
         refuse_newer_layout(record, path.name)
     except CalibrationFileError as exc:
-        raise StationInputsError(f"{exc}; calibrate again") from exc
+        raise FormatInputsError(f"{exc}; calibrate again") from exc
     return record, digest
 
 
@@ -96,17 +93,17 @@ def head_extrinsics(path: Path, camera: str | None) -> tuple[np.ndarray, dict[st
     or tracking source is wrong by a fixed transform nothing else shows.
     """
     if camera is None:
-        raise StationInputsError(f"no camera fills the ego role, so {path.name} cannot be held to one; assign it")
+        raise FormatInputsError(f"no camera fills the ego role, so {path.name} cannot be held to one; assign it")
     record, digest = _read(path)
     problem = pose_source_problem(record, path.name) or other_camera_problem(record, camera, path.name)
     if problem:
-        raise StationInputsError(problem)
+        raise FormatInputsError(problem)
     # Both spellings are required: the OpenXR one is what is applied, the other is the file's own record of the
     # pose it was solved as, so agreement of the two shows neither was edited alone (it is not a qualification).
     openxr = _rigid4(record, _OPENXR_KEY, path.name)
     flu = _rigid4(record, _FLU_KEY, path.name)
     if not np.allclose(openxr, _OPENXR_FROM_FLU @ flu, rtol=0, atol=_TOL):
-        raise StationInputsError(f"{path.name}: {_OPENXR_KEY} and {_FLU_KEY} disagree; calibrate again")
+        raise FormatInputsError(f"{path.name}: {_OPENXR_KEY} and {_FLU_KEY} disagree; calibrate again")
     return openxr, record, digest
 
 
@@ -115,11 +112,11 @@ def glove_offsets(path: Path) -> tuple[dict[str, np.ndarray], str]:
     record, digest = _read(path)
     problem = pose_source_problem(record, path.name)
     if problem:
-        raise StationInputsError(problem)
+        raise FormatInputsError(problem)
     try:
         offsets = offsets_from_record(record, path.name)
     except CalibrationFileError as exc:
-        raise StationInputsError(f"{exc}; calibrate again") from exc
+        raise FormatInputsError(f"{exc}; calibrate again") from exc
     # The calibration works on controller poses conjugated into forward-left-up axes, so against recorded OpenXR
     # poses the wrist is ``P @ wrist_in_controller`` for the axis turn ``P``; the skeleton seat follows it.
     return {
@@ -154,7 +151,7 @@ def ego_intrinsics(
     """
     if corrected is not None:
         if corrected.image_size_wh != delivered_wh:
-            raise StationInputsError(
+            raise FormatInputsError(
                 f"the corrected video of {camera!r} is {corrected.image_size_wh[0]}x{corrected.image_size_wh[1]} "
                 f"and it delivers {delivered_wh[0]}x{delivered_wh[1]}: restart the capture so the two agree"
             )
@@ -165,7 +162,7 @@ def ego_intrinsics(
     try:
         found, digest = load_intrinsics_with_sha256(path)
     except CalibrationFileError as exc:
-        raise StationInputsError(f"{exc}; calibrate again") from exc
+        raise FormatInputsError(f"{exc}; calibrate again") from exc
     problem = other_camera_problem(found.record, camera, path.name)
     if problem is None and found.image_size_wh != delivered_wh:
         problem = (
@@ -173,7 +170,7 @@ def ego_intrinsics(
             f"delivers {delivered_wh[0]}x{delivered_wh[1]}: calibrate this camera again at that size"
         )
     if problem:
-        raise StationInputsError(problem)
+        raise FormatInputsError(problem)
     return _view_intrinsics(found, delivered_wh), (path.name, digest)
 
 
@@ -217,14 +214,14 @@ def station_inputs(
         try:
             lag = camera_lag_of_take(station.head_record, recorded_under)
         except CameraLagError as exc:
-            raise StationInputsError(str(exc)) from exc
+            raise FormatInputsError(str(exc)) from exc
         # The aligner adds its offset to capture times and the lag is what comes off a camera's times.
         sizes = {d["name"]: (d["width"], d["height"]) for d in manifest.sources if d["kind"] == "video"}
         offsets = {name: -lag.seconds for name in sizes} if lag.stated else {}
         try:
             corrected = corrected_camera(ego)
         except CalibrationFileError as exc:
-            raise StationInputsError(
+            raise FormatInputsError(
                 f"the corrected video of {ego!r} is not described by the launcher: {exc}"
             ) from exc
         # An ego camera the take does not record is refused at admission for that reason, not for its lens.
