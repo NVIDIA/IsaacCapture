@@ -614,7 +614,8 @@ TEST_CASE("UMI retries missing and busy devices, then reads without restarting",
     device.send(make_packet());
     const auto samples = connection.poll();
     REQUIRE(samples.size() == 1);
-    CHECK(samples.front().opening_m.value() == Approx(0.0408407045));
+    CHECK(samples.front().valid);
+    CHECK(samples.front().opening_m == Approx(0.0408407045));
     CHECK(samples.front().device_ns == 4'321'000'000);
     CHECK(samples.front().local_ns == device.now_ns);
     CHECK(status.state == core::PluginDeviceState_CONNECTED);
@@ -648,7 +649,11 @@ TEST_CASE("UMI invalidates a cached reading once on timeout or unplug and recove
     CHECK(connection.poll().empty());
     device.now_ns = 100'000'000;
     device.send(make_packet());
-    REQUIRE(connection.poll().size() == 1);
+    const auto initial = connection.poll();
+    REQUIRE(initial.size() == 1);
+    REQUIRE(initial.front().valid);
+    const auto opening = initial.front().opening_m;
+    REQUIRE(opening > 0);
 
     SECTION("duplicates do not refresh the deadline")
     {
@@ -666,7 +671,8 @@ TEST_CASE("UMI invalidates a cached reading once on timeout or unplug and recove
 
     const auto invalid = connection.poll();
     REQUIRE(invalid.size() == 1);
-    CHECK_FALSE(invalid.front().opening_m);
+    CHECK_FALSE(invalid.front().valid);
+    CHECK(invalid.front().opening_m == opening);
     CHECK(invalid.front().local_ns == device.now_ns);
     if (device.master < 0)
     {
@@ -684,12 +690,55 @@ TEST_CASE("UMI invalidates a cached reading once on timeout or unplug and recove
     CHECK(connection.retry_delay() == 250ms);
     device.now_ns += 250'000'000;
     CHECK(connection.poll().empty());
-    device.send(make_packet({ .ticks = 4329 }));
+    // A silent reopen must not invalidate the same reading again.
+    device.now_ns += 250'000'000;
+    CHECK(connection.poll().empty());
+    device.now_ns += 250'000'000;
+    CHECK(connection.poll().empty());
+    device.send(make_packet({ .ticks = 4329, .angle_deg = 0 }));
     const auto recovered = connection.poll();
     REQUIRE(recovered.size() == 1);
-    CHECK(recovered.front().opening_m.has_value());
+    CHECK(recovered.front().valid);
+    CHECK(recovered.front().opening_m == 0.0);
     CHECK(connection.status().state == core::PluginDeviceState_CONNECTED);
     CHECK(connection.stats().samples == 2);
+}
+
+TEST_CASE("UMI invalid frames retain the latest valid opening until recovery", "[umi][unit]")
+{
+    TestGripper device;
+    device.plug_in();
+    auto connection = device.connection();
+    REQUIRE(connection.poll().empty());
+    device.send(make_packet());
+    const auto first = connection.poll();
+    REQUIRE(first.size() == 1);
+    REQUIRE(first.front().valid);
+    const auto opening = first.front().opening_m;
+    REQUIRE(opening > 0);
+
+    for (const auto& packet : { make_packet({ .ticks = 4329, .angle_deg = 10, .health_codes = {} }),
+                                make_packet({ .ticks = 4337, .angle_deg = 20, .health_codes = { 2 } }),
+                                make_packet({ .ticks = 4345, .angle_deg = -10 }) })
+    {
+        device.send(packet);
+        const auto invalid = connection.poll();
+        REQUIRE(invalid.size() == 1);
+        CHECK_FALSE(invalid.front().valid);
+        CHECK(invalid.front().opening_m == opening);
+        CHECK(connection.status().state == core::PluginDeviceState_DEGRADED);
+    }
+
+    device.send(make_packet({ .ticks = 4353, .angle_deg = 0 }));
+    const auto closed = connection.poll();
+    REQUIRE(closed.size() == 1);
+    CHECK(closed.front().valid);
+    CHECK(closed.front().opening_m == 0.0);
+    device.send(make_packet({ .ticks = 4361, .health_codes = {} }));
+    const auto invalid = connection.poll();
+    REQUIRE(invalid.size() == 1);
+    CHECK_FALSE(invalid.front().valid);
+    CHECK(invalid.front().opening_m == 0.0);
 }
 
 TEST_CASE("UMI reports degraded encoder health and recovers on the next healthy frame", "[umi][unit]")
@@ -698,19 +747,19 @@ TEST_CASE("UMI reports degraded encoder health and recovers on the next healthy 
     device.plug_in();
     auto connection = device.connection();
     CHECK(connection.poll().empty());
-    SECTION("missing health invalidates the reading")
+    SECTION("missing health before the first usable reading only updates status")
     {
         device.send(make_packet({ .health_codes = {} }));
-        const auto samples = connection.poll();
-        REQUIRE(samples.size() == 1);
-        CHECK_FALSE(samples.front().opening_m);
+        CHECK(connection.poll().empty());
+        CHECK(connection.stats().samples == 0);
     }
     SECTION("code 1 preserves the reading")
     {
         device.send(make_packet({ .health_codes = { 1 } }));
         const auto samples = connection.poll();
         REQUIRE(samples.size() == 1);
-        CHECK(samples.front().opening_m.value() == Approx(0.0408407045));
+        CHECK(samples.front().valid);
+        CHECK(samples.front().opening_m == Approx(0.0408407045));
     }
     CHECK(connection.status().state == core::PluginDeviceState_DEGRADED);
     CHECK(connection.status().reason == core::PluginDeviceReason_DEVICE_ERROR);
@@ -719,7 +768,7 @@ TEST_CASE("UMI reports degraded encoder health and recovers on the next healthy 
     device.send(make_packet({ .ticks = 4329 }));
     const auto recovered = connection.poll();
     REQUIRE(recovered.size() == 1);
-    CHECK(recovered.front().opening_m.has_value());
+    CHECK(recovered.front().valid);
     CHECK(connection.status().state == core::PluginDeviceState_CONNECTED);
     CHECK(connection.status().error.empty());
 }
@@ -731,10 +780,10 @@ TEST_CASE("UMI distinguishes out-of-travel readings from encoder faults", "[umi]
     auto connection = device.connection(Calibration::measure(kSerial, 60, 90, 26));
     CHECK(connection.poll().empty());
     device.send(make_packet());
-    const auto samples = connection.poll();
-    REQUIRE(samples.size() == 1);
-    CHECK_FALSE(samples.front().opening_m);
+    CHECK(connection.poll().empty());
     CHECK(connection.status().state == core::PluginDeviceState_DEGRADED);
     CHECK(connection.status().reason == core::PluginDeviceReason_CALIBRATION_FAILED);
+    device.unplug();
+    CHECK(connection.poll().empty());
 }
 } // namespace

@@ -21,7 +21,8 @@ namespace plugins::umi
 {
 struct GripperSample
 {
-    std::optional<double> opening_m;
+    double opening_m;
+    bool valid;
     int64_t local_ns;
     int64_t device_ns;
 };
@@ -67,7 +68,8 @@ private:
     core::PluginDeviceStatusT status_;
     int64_t next_open_ns_ = 0;
     int64_t sample_deadline_ns_ = 0;
-    bool has_sample_ = false;
+    std::optional<double> last_valid_opening_m_;
+    bool received_frame_since_open_ = false;
     size_t sample_count_ = 0;
     size_t rejected_ = 0;
     std::vector<GripperSample> samples_;

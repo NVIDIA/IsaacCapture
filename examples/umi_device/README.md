@@ -43,8 +43,9 @@ openings without a device, calibration file or running XR service.
 The only output is the MCAP. It contains the device ID, calibrated openings,
 validity and timestamps, **not the calibration parameters**. Retain the YAML
 separately if you need to trace how the openings were calculated.
-Invalid readings stay in the recording and replay prints `invalid` rather
-than a zero opening. A change of device ID is an error.
+Joint samples start with the first usable reading. Subsequent invalid samples
+retain the last valid opening with `valid=false`; replay prints `invalid`
+instead of displaying the held value. A change of device ID is an error.
 
 The MCU clock is in nanoseconds. Local sample time estimates host
 receipt; it is **not synchronized** to the MCU or another gripper. No fixed

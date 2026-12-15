@@ -87,8 +87,8 @@ Options parse(int argc, char** argv)
 void publish(core::ISchemaPushChannel& channel, const std::string& serial, const GripperSample& sample)
 {
     flatbuffers::FlatBufferBuilder buffer(256);
-    const auto joint = core::CreateJointStateDirect(
-        buffer, "gripper", static_cast<float>(sample.opening_m.value_or(0.0)), 0, 0, sample.opening_m.has_value());
+    const auto joint =
+        core::CreateJointStateDirect(buffer, "gripper", static_cast<float>(sample.opening_m), 0, 0, sample.valid);
     const auto joints = buffer.CreateVector(&joint, 1);
     buffer.Finish(core::CreateJointStateOutput(buffer, joints, buffer.CreateString(serial)));
     channel.push_buffer(buffer.GetBufferPointer(), buffer.GetSize(), sample.local_ns, sample.device_ns);

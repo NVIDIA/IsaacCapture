@@ -54,12 +54,15 @@ serial, even on reconnect. An explicit port must match that device.
 
 The `joint_state` tensor in collection `umi_gripper` by default carries
 `JointStateOutput` with the USB serial as `device_id` and one joint named
-`gripper`. Its position is in **metres**. Always check `valid`: a genuine
-closed reading can be zero. Frames without encoder health are excluded
-from calibration and published with `valid=false` and `DEGRADED` device
-status. A disconnect or 250 ms without fresh samples
-invalidates the last reading and closes the port. The plugin retries after
-250 ms, even if the device never sent its first sample.
+`gripper`. Its position is in **metres**. The plugin reports device status
+but publishes no joint position until the first usable reading. After that,
+invalid samples retain the last valid opening with `valid=false`. Always
+check `valid` before using the position, even when it is nonzero.
+
+Missing encoder health excludes a frame from calibration and results in
+`DEGRADED` device status. A disconnect or 250 ms without fresh samples
+invalidates the last reading once and closes the port. The plugin retries
+after 250 ms, even if the device never sent its first sample.
 
 MCU timestamps are in nanoseconds (millisecond counters are unwrapped;
 a reboot starts a new epoch). Local sample time estimates host receipt,

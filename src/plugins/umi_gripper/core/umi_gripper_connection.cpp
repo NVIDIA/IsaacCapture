@@ -80,9 +80,9 @@ void UmiGripperConnection::close_device()
     const auto now = now_ns_();
     next_open_ns_ = now + kRetryIntervalNs;
     // The live tracker caches its final sample when the collection goes quiet.
-    if (has_sample_)
-        samples_.push_back({ std::nullopt, now, 0 });
-    has_sample_ = false;
+    if (received_frame_since_open_ && last_valid_opening_m_)
+        samples_.push_back({ *last_valid_opening_m_, false, now, 0 });
+    received_frame_since_open_ = false;
 }
 
 void UmiGripperConnection::process_frame(const Frame& frame)
@@ -94,9 +94,15 @@ void UmiGripperConnection::process_frame(const Frame& frame)
     const auto opening = frame.can_stream_angle() ? calibration_.opening_m(frame.angle_deg) : std::nullopt;
     const auto received_ns = now_ns_();
     sample_deadline_ns_ = received_ns + kSampleTimeoutNs;
-    samples_.push_back({ opening, received_ns, *device_ns });
-    has_sample_ = true;
-    ++sample_count_;
+    received_frame_since_open_ = true;
+    if (opening)
+        last_valid_opening_m_ = opening;
+    if (last_valid_opening_m_)
+    {
+        samples_.push_back({ *last_valid_opening_m_, opening.has_value(), received_ns, *device_ns });
+        ++sample_count_;
+    }
+
     if (!frame.health)
         set_status(core::PluginDeviceState_DEGRADED, core::PluginDeviceReason_DEVICE_ERROR, "Missing encoder health");
     else if (!frame.encoder_healthy())
