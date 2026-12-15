@@ -23,6 +23,7 @@ struct Device
     std::filesystem::path sys_dev_char_dir;
 };
 
+// Scans skip unrelated devices. An explicit port must match or discovery throws with the reason.
 std::optional<Device> discover(const std::string& port, const std::string& serial, const DiscoveryPaths& paths = {});
 
 class Reader

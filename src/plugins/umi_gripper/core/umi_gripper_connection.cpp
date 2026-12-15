@@ -6,6 +6,7 @@
 #include <log_bridge/logger.hpp>
 
 #include <algorithm>
+#include <stdexcept>
 #include <system_error>
 #include <utility>
 
@@ -58,9 +59,16 @@ void UmiGripperConnection::open_device()
         set_status(core::PluginDeviceState_DISCONNECTED, core::PluginDeviceReason_NO_HARDWARE_SIGNAL,
                    "Waiting for UMI data interface");
     }
-    catch (const std::system_error& e)
+    catch (const std::invalid_argument& e)
     {
         set_status(core::PluginDeviceState_FAILED, core::PluginDeviceReason_DEVICE_ERROR, e.what());
+    }
+    catch (const std::system_error& e)
+    {
+        if (e.code() == std::errc::no_such_file_or_directory)
+            set_status(core::PluginDeviceState_DISCONNECTED, core::PluginDeviceReason_NO_HARDWARE_SIGNAL, e.what());
+        else
+            set_status(core::PluginDeviceState_FAILED, core::PluginDeviceReason_DEVICE_ERROR, e.what());
     }
     next_open_ns_ = now_ns_() + kRetryIntervalNs;
 }

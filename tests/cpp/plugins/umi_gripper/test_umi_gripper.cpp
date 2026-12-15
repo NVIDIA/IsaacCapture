@@ -377,28 +377,67 @@ TEST_CASE("UMI discovery selects only the gripper data interface", "[umi][unit]"
     CHECK(found->path == port);
     CHECK(found->serial == kSerial);
 
+    std::string expected;
     SECTION("debug console with the same serial")
     {
         std::ofstream(board / "device/bInterfaceNumber") << "01";
+        expected = "USB interface 01 is not the UMI data interface (03)";
     }
     SECTION("unrelated vendor")
     {
         std::ofstream(board / "idVendor") << "ffff";
+        expected = "USB ID ffff:000a does not match UMI (2e8a:000a)";
     }
     SECTION("unrelated product")
     {
         std::ofstream(board / "idProduct") << "ffff";
+        expected = "USB ID 2e8a:ffff does not match UMI (2e8a:000a)";
     }
     SECTION("missing serial")
     {
         std::filesystem::remove(board / "serial");
+        expected = "cannot read USB serial";
     }
-    SECTION("unplugged port")
+    SECTION("missing sysfs interface")
+    {
+        std::filesystem::remove_all(board / "device");
+        expected = "cannot resolve USB interface in sysfs";
+    }
+    SECTION("regular file")
     {
         gripper.unplug();
+        std::ofstream(port) << "not a device";
+        expected = "not a character device";
     }
     CHECK_FALSE(discover("", "", paths));
-    CHECK_FALSE(discover(port, kSerial, paths));
+    UmiGripperConnection connection(
+        Calibration::measure(kSerial, 0, 90, 26), port, [] { return 0; }, paths);
+    CHECK(connection.poll().empty());
+    CHECK(connection.status().state == core::PluginDeviceState_FAILED);
+    CHECK(connection.status().reason == core::PluginDeviceReason_DEVICE_ERROR);
+    CHECK_THAT(connection.status().error, ContainsSubstring(port.string() + ": " + expected));
+    CHECK(connection.retry_delay() == 250ms);
+}
+
+TEST_CASE("UMI reports a missing explicit port and recovers when it appears", "[umi][unit]")
+{
+    TestGripper gripper;
+    const auto port = gripper.paths.dev_dir / "ttyACM0";
+    UmiGripperConnection connection(
+        Calibration::measure(kSerial, 0, 90, 26), port, [&gripper] { return gripper.now_ns; }, gripper.paths);
+    CHECK(connection.poll().empty());
+    CHECK(connection.status().state == core::PluginDeviceState_DISCONNECTED);
+    CHECK(connection.status().reason == core::PluginDeviceReason_NO_HARDWARE_SIGNAL);
+    CHECK_THAT(connection.status().error, ContainsSubstring(port.string() + ": cannot inspect UMI port"));
+    CHECK(connection.retry_delay() == 250ms);
+
+    gripper.plug_in();
+    gripper.now_ns += 250'000'000;
+    CHECK(connection.poll().empty());
+    CHECK(connection.status().error.empty());
+    gripper.send(kV12);
+    REQUIRE(connection.poll().size() == 1);
+    CHECK(connection.status().state == core::PluginDeviceState_CONNECTED);
 }
 
 TEST_CASE("UMI discovery disambiguates grippers by serial or explicit port", "[umi][unit]")
@@ -415,7 +454,8 @@ TEST_CASE("UMI discovery disambiguates grippers by serial or explicit port", "[u
     CHECK(discover("", kSerial, paths).value().path == paths.dev_dir / "ttyACM0");
     CHECK(discover("", other, paths).value().path == port);
     CHECK(discover(port, "", paths).value().serial == other);
-    CHECK_THROWS_AS(discover(port, kSerial, paths), std::invalid_argument);
+    CHECK_THROWS_WITH(discover(port, kSerial, paths),
+                      port.string() + ": USB serial " + other + " does not match requested " + kSerial);
 
     auto connection = gripper.connection();
     CHECK(connection.poll().empty());
