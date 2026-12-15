@@ -254,21 +254,15 @@ def labelled(tmp_path):
 
 @pytest.fixture
 def table_reads(monkeypatch):
-    """The dictionary tables looked up through ``Shard.tables`` while a test runs."""
+    """The metadata tables looked up through ``Shard._table`` while a test runs."""
     reads = []
-    real = reader.Shard.tables
+    real = reader.Shard._table
 
-    def recording(self):
-        tables = real.fget(self)
+    def recording(self, name):
+        reads.append(name)
+        return real(self, name)
 
-        class Spy:
-            def __getitem__(self, name):
-                reads.append(name)
-                return tables[name]
-
-        return Spy()
-
-    monkeypatch.setattr(reader.Shard, "tables", property(recording))
+    monkeypatch.setattr(reader.Shard, "_table", recording)
     return reads
 
 

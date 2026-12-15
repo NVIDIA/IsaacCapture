@@ -58,31 +58,35 @@ def _file_timing(ref: VideoRef) -> tuple[np.ndarray, Any, np.ndarray]:
     """Sorted packet ticks of the whole file, the stream time base and the ticks in seconds (no pixel decoding)."""
     shard = ref._shard
     cache = shard._media
-    if ref.filename not in cache:
-        av = _av()
-        container, stream = _open(ref)
-        try:
-            ticks = []
-            for packet in container.demux(stream):
-                if packet.size == 0 and packet.pts is None:
-                    continue  # end-of-stream flush
-                if packet.pts is None:
-                    raise MediaError(
-                        "a packet has no presentation time, so frame order is ambiguous", **_location(ref)
-                    )
-                ticks.append(packet.pts)
-            base = stream.time_base
-        except av.error.FFmpegError as error:
-            raise MediaError(f"the video timing cannot be read: {error}", **_location(ref)) from error
-        finally:
-            container.close()
-        ordered = np.sort(np.asarray(ticks, dtype=np.int64))
-        if len(ordered) > 1 and np.any(np.diff(ordered) == 0):
-            raise MediaError(
-                "two pictures share a presentation time, so frame order is ambiguous", **_location(ref)
-            )
-        cache[ref.filename] = (ordered, base, ordered * float(base))
-    return cache[ref.filename]
+    # The shard lock makes concurrent first callers wait for one demux instead of each running their own.
+    with shard._lock:
+        if ref.filename not in cache:
+            cache[ref.filename] = _demux_timing(ref)
+        return cache[ref.filename]
+
+
+def _demux_timing(ref: VideoRef) -> tuple[np.ndarray, Any, np.ndarray]:
+    av = _av()
+    container, stream = _open(ref)
+    try:
+        ticks = []
+        for packet in container.demux(stream):
+            if packet.size == 0 and packet.pts is None:
+                continue  # end-of-stream flush
+            if packet.pts is None:
+                raise MediaError(
+                    "a packet has no presentation time, so frame order is ambiguous", **_location(ref)
+                )
+            ticks.append(packet.pts)
+        base = stream.time_base
+    except av.error.FFmpegError as error:
+        raise MediaError(f"the video timing cannot be read: {error}", **_location(ref)) from error
+    finally:
+        container.close()
+    ordered = np.sort(np.asarray(ticks, dtype=np.int64))
+    if len(ordered) > 1 and np.any(np.diff(ordered) == 0):
+        raise MediaError("two pictures share a presentation time, so frame order is ambiguous", **_location(ref))
+    return ordered, base, ordered * float(base)
 
 
 def segment(ref: VideoRef) -> tuple[np.ndarray, Any]:
