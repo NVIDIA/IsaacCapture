@@ -92,15 +92,13 @@ def _read(path: Path) -> tuple[dict[str, Any], str]:
 def head_extrinsics(path: Path, camera: str | None) -> tuple[np.ndarray, dict[str, Any], str]:
     """The ego camera's pose in the headset's OpenXR frame, the file's record and its hash.
 
-    The file must state the OpenXR pose source and be stamped for ``camera``: a pose made for another camera
+    The file must state the OpenXR pose source and, when stamped, name ``camera``: a pose made for another camera
     or tracking source is wrong by a fixed transform nothing else shows.
     """
     if camera is None:
         raise StationInputsError(f"no camera fills the ego role, so {path.name} cannot be held to one; assign it")
     record, digest = _read(path)
     problem = pose_source_problem(record, path.name) or other_camera_problem(record, camera, path.name)
-    if problem is None and record.get("camera") != camera:
-        problem = f"{path.name} is not stamped for camera {camera!r}: calibrate this camera to replace it"
     if problem:
         raise StationInputsError(problem)
     # Both spellings are required: the OpenXR one is what is applied, the other is the file's own record of the
@@ -169,8 +167,6 @@ def ego_intrinsics(
     except CalibrationFileError as exc:
         raise StationInputsError(f"{exc}; calibrate again") from exc
     problem = other_camera_problem(found.record, camera, path.name)
-    if problem is None and found.record.get("camera") != camera:
-        problem = f"{path.name} is not stamped for camera {camera!r}: calibrate this camera to replace it"
     if problem is None and found.image_size_wh != delivered_wh:
         problem = (
             f"{path.name} is for a {found.image_size_wh[0]}x{found.image_size_wh[1]} picture and {camera!r} "
