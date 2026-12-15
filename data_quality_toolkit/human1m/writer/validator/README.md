@@ -30,7 +30,7 @@ Omitting the callback changes no decision: rejections and publication gates beha
 Capture thresholds (free-space floor, stall time, stale age and so on) have defaults. Override any of them with the `capture_policy` mapping in the shard configuration; the supported names, units and defaults are tabulated at the end of the rule reference, and each rule's entry in the rule reference names its threshold.
 
 ```python
-config = {"layout": "collection", "fps": 30, "views": {...}, "capture_policy": {"stall_s": 5.0}}
+config = {"layout": "collection", "fps": 30, "views": ["main"], "capture_policy": {"stall_s": 5.0}}
 ```
 
 ## Errors and refused data

@@ -44,11 +44,13 @@ def test_collection_requires_task_diversity_id(tmp_path):
     world = make_world(tmp_path)
     meta = metadata("ep-1")
     del meta["task_diversity_id"]
-    assert world.shard.begin_episode(meta, calibration()) is None
+    result = world.shard.begin_episode(meta, calibration())
+    assert result is None
     assert "episode.metadata" in world.rules()
     assert {f.effect for f in world.of(code="episode.metadata")} == {"input_rejected"}
     meta["task_diversity_id"] = "td-1"
-    assert world.shard.begin_episode(meta, calibration()) is not None  # nothing was consumed
+    result = world.shard.begin_episode(meta, calibration())
+    assert result is not None  # nothing was consumed
 
 
 def test_packaging_without_vendor_id_is_rejected(tmp_path):
@@ -86,12 +88,14 @@ def test_declared_per_frame_feature_must_be_written(tmp_path):
     frame = ep.begin_frame(0, 0.0)
     for name, value in values(0).items():
         frame.write(name, value)
-    assert frame.end() is False  # refused: the frame stays open
+    result = frame.end()
+    assert result is False  # refused: the frame stays open
     assert "observation.missing" in world.rules()
     assert [f.effect for f in world.of(code="observation.missing")] == ["input_rejected"]
     accepted = frame.write(EXTR_FRAME, np.eye(4))
     assert accepted is True
-    assert frame.end() is True
+    result = frame.end()
+    assert result is True
 
 
 def test_undeclared_per_frame_feature_is_unknown(tmp_path):
@@ -138,7 +142,8 @@ def test_missing_key_is_an_error_not_a_backfill(tmp_path):
     world = make_world(tmp_path)
     meta = metadata("ep-1")
     del meta["rig_id"]
-    assert world.shard.begin_episode(meta, calibration()) is None
+    result = world.shard.begin_episode(meta, calibration())
+    assert result is None
     assert world.rules() == ["episode.metadata"]
     assert [f.effect for f in world.of(code="episode.metadata")] == ["input_rejected"]
 
@@ -155,7 +160,9 @@ def test_missing_key_is_an_error_not_a_backfill(tmp_path):
 )
 def test_malformed_metadata_is_rejected(tmp_path, override):
     world = make_world(tmp_path)
-    assert world.shard.begin_episode(metadata("ep-1", **override), calibration()) is None
+    result = world.shard.begin_episode(metadata("ep-1", **override), calibration())
+    assert result is None
     assert world.rules() == ["episode.metadata"]
     assert [f.effect for f in world.of(code="episode.metadata")] == ["input_rejected"]
-    assert world.shard.begin_episode(metadata("ep-1"), calibration()) is not None  # nothing was consumed
+    result = world.shard.begin_episode(metadata("ep-1"), calibration())
+    assert result is not None  # nothing was consumed

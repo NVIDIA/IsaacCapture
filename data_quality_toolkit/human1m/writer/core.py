@@ -107,9 +107,9 @@ def begin_shard(
         Final shard directory. It must not exist and its parent must be a writable directory. Staging lives in
         ``<destination>.partial`` until the shard is published by an atomic rename.
     config : ShardConfig or mapping
-        Layout (``collection`` or ``packaging``), nominal ``fps``, the delivered ``views`` and optional
-        ``vendor_id``, ``subtask_columns`` and ``calibration_features``. A mapping uses the same keys, with
-        each view given as ``{"width": w, "height": h}``.
+        Layout (``collection`` or ``packaging``), nominal ``fps``, the delivered ``views`` (camera names; each
+        camera's size and codec come from its first usable file) and optional ``vendor_id``,
+        ``subtask_columns`` and ``calibration_features``. A mapping uses the same keys.
     validation_level : {"integrity", "capture", "audit"}, optional
         Fixed for the shard's life and cumulative. ``integrity`` (default) keeps the input, media and
         publication checks; ``capture`` adds recording-health rules; ``audit`` adds readback of the stored
@@ -250,7 +250,6 @@ class ShardWriter:
         self._owner = uuid.uuid4().hex
         (self.staging / ".rows").mkdir()
         (self.staging / ".rows" / ".owner").write_text(self._owner)
-        self._findings.spill_to(self.staging / ".rows")
         self.extra, self.declared = tables.calibration_columns(self.config.calibration_features)
         self.unwritten = 0
         #: ``(width, height, codec)`` of each camera, set by its first usable verified file in episode order.
@@ -522,10 +521,11 @@ class ShardWriter:
             if waiter is not None:
                 waiter.failed = True
 
-    def _release_waiters(self) -> None:
+    def _release_waiters(self, *, failed: bool = False) -> None:
         with self._lock:
             waiters, self._waiters = list(self._waiters.values()), {}
         for waiter in waiters:
+            waiter.failed = waiter.failed or failed
             waiter.event.set()
 
     def _wait_for(self, event: threading.Event) -> bool:
@@ -884,6 +884,9 @@ class EpisodeWriter:
                 path=str(entry["path"].relative_to(self.shard.staging)),
             )
         if timing is not None:
+            if isinstance(timing, VideoTiming) and isinstance(timing.segments, Sequence):
+                # A snapshot, so the caller may reuse its list after the call.
+                timing = VideoTiming(timing.basis, tuple(timing.segments))
             problem = check_timing(timing, frame_count)
             if problem:
                 raise self._refuse("timing.invalid", problem, phase="video", video_id=video_id)
@@ -1083,8 +1086,17 @@ class EpisodeWriter:
         if ok:
             try:
                 handed = self.shard.validator.rows_written(self, rows)
-            except Exception:  # noqa: BLE001 - a rule must never break recording
+            except Exception as error:  # noqa: BLE001 - a rule must never break recording
                 logger.exception("tracking rules failed")
+                ok = False  # the rules will not see these rows, so publication must not pass without them
+                self.shard.emit(
+                    "writer.io_failed",
+                    f"tracking rules could not take the rows: {type(error).__name__}: {error}",
+                    phase="observation",
+                    effect="publication_blocked",
+                    episode=self,
+                    frame_index=rows[0]["frame_index"],
+                )
         if not handed:
             for row in rows:
                 if not ok:

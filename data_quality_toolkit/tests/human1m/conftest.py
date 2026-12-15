@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import importlib
 import shutil
+import threading
 
 import pytest
 import support
@@ -68,4 +69,9 @@ def finding_contract():
         ):
             assert world.published is None, world.blocked()
             assert not (world.destination / "meta" / "info.json").exists()
+    for world in support.ALL_WORLDS:  # release the workers of a shard the test left open
+        if not world.published and world.shard._thread.is_alive():
+            closer = threading.Thread(target=world.shard.discard, daemon=True)
+            closer.start()
+            closer.join(10)
     support.ALL_WORLDS.clear()

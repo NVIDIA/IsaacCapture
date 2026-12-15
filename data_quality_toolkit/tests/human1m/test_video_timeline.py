@@ -189,7 +189,8 @@ def parked_handler():
 
 def refuse_a_call_parked_in_handler(episode, entered):
     """The refusal returns ``None`` at once; its finding reaches the handler on the findings thread and parks."""
-    assert episode.begin_frame(N, -1.0) is None
+    result = episode.begin_frame(N, -1.0)
+    assert result is None
     assert entered.wait(30)
 
 
@@ -214,7 +215,7 @@ def test_close_waits_for_a_queued_handler_call(tmp_path, closer):
         finally:
             finished.set()
 
-    thread = threading.Thread(target=run)
+    thread = threading.Thread(target=run, daemon=True)
     thread.start()
     assert not finished.wait(0.5)  # still waiting for the in-flight handler call
     gate.set()
@@ -321,7 +322,8 @@ def test_timestamp_not_strictly_increasing_at_float32_is_refused(tmp_path, stamp
     world = make_world(tmp_path)
     episode = world.shard.begin_episode(metadata("ep-1"), calibration())
     write_frame_at(episode, 0, 1.0)
-    assert episode.begin_frame(1, stamp) is None
+    result = episode.begin_frame(1, stamp)
+    assert result is None
     (finding,) = world.settle()
     assert (finding.code, finding.severity, finding.effect, finding.phase) == (
         "frame.timestamp",
@@ -345,7 +347,8 @@ def test_timestamp_not_strictly_increasing_at_float32_is_refused(tmp_path, stamp
 def test_overflowing_first_timestamp_is_refused(tmp_path):
     world = make_world(tmp_path)
     episode = world.shard.begin_episode(metadata("ep-1"), calibration())
-    assert episode.begin_frame(0, 1e39) is None
+    result = episode.begin_frame(0, 1e39)
+    assert result is None
     assert [(f.code, f.effect, f.frame_index) for f in world.settle()] == [
         ("frame.timestamp", "input_rejected", 0)
     ]

@@ -60,7 +60,8 @@ def test_cameras_of_different_sizes_publish_and_info_json_carries_each_shape(tmp
     sizes = {MAIN: (64, 48), WRIST_L: (32, 24), WRIST_R: (48, 36)}
     episode_with(world, "ep-1", sizes)
     episode_with(world, "ep-2", sizes)
-    assert world.shard.end_shard() is True and world.blocked() == []
+    result = world.shard.end_shard()
+    assert result is True and world.blocked() == []
     assert {v: g[:2] for v, g in world.shard.geometry.items()} == sizes
     features = read_shard(world.destination).info["features"]
     for video_id, (width, height) in sizes.items():
@@ -72,7 +73,8 @@ def test_a_later_episode_at_another_size_is_blocked_and_the_shard_is_not_publish
     world = make_world(tmp_path)
     episode_with(world, "ep-1")
     episode_with(world, "ep-2", {WRIST_R: (32, 24)})
-    assert world.shard.end_shard() is False
+    result = world.shard.end_shard()
+    assert result is False
     (finding,) = world.of(code="video.resolution")
     assert (finding.video_id, finding.episode_index, finding.effect, finding.phase) == (
         WRIST_R,
@@ -89,7 +91,8 @@ def test_a_codec_change_between_episodes_is_blocked(tmp_path):
     world = make_world(tmp_path)
     episode_with(world, "ep-1")
     episode_with(world, "ep-2", codec="libx265")
-    assert world.shard.end_shard() is False
+    result = world.shard.end_shard()
+    assert result is False
     changed = world.of(code="video.codec")
     assert {f.video_id for f in changed} == set(VIEWS) and {f.episode_index for f in changed} == {1}
     assert {(f.observed, f.expected, f.effect) for f in changed} == {("h265", "h264", "publication_blocked")}
@@ -109,7 +112,8 @@ def test_a_file_that_is_not_usable_never_sets_the_cameras_size_and_a_later_one_d
     assert MAIN not in world.shard.geometry and WRIST_L in world.shard.geometry
     episode_with(world, "ep-2")
     assert world.shard.geometry[MAIN][:2] == (WIDTH, HEIGHT)  # seeded by the valid file only
-    assert world.shard.end_shard() is False  # the earlier failure still blocks the shard
+    result = world.shard.end_shard()
+    assert result is False  # the earlier failure still blocks the shard
     assert world.published is None
     assert not {"video.inconsistent", "video.resolution", "video.codec"} & set(world.rules(None))
     assert any(f.episode_index == 0 and f.effect == "publication_blocked" for f in world.settle())
@@ -120,7 +124,8 @@ def test_a_valid_later_file_never_clears_an_earlier_failure(tmp_path):
     world = make_world(tmp_path)
     episode_with(world, "ep-1", fail=(MAIN,))
     episode_with(world, "ep-2")
-    assert world.shard.end_shard() is False
+    result = world.shard.end_shard()
+    assert result is False
     assert world.blocked(0) == ["video.capture_failed"] and world.blocked(1) == []
     assert world.published is None
 
@@ -130,7 +135,8 @@ def test_the_first_usable_file_wins_even_when_later_files_differ_from_each_other
     episode_with(world, "ep-1", {MAIN: (48, 36)})
     episode_with(world, "ep-2", {MAIN: (32, 24)})
     episode_with(world, "ep-3", {MAIN: (48, 36)})
-    assert world.shard.end_shard() is False
+    result = world.shard.end_shard()
+    assert result is False
     assert [(f.episode_index, f.expected) for f in world.of(code="video.resolution")] == [(1, [48, 36])]
     assert world.shard.geometry[MAIN][:2] == (48, 36)
 
@@ -170,7 +176,8 @@ def test_a_matching_calibration_frame_publishes_and_info_json_keeps_it(tmp_path)
     world = make_world(tmp_path, calibration_features=declared(width=WIDTH, height=HEIGHT))
     episode_with(world, "ep-1")
     episode_with(world, "ep-2")
-    assert world.shard.end_shard() is True and world.blocked() == []
+    result = world.shard.end_shard()
+    assert result is True and world.blocked() == []
     info = read_shard(world.destination).info
     assert info["features"][INTRINSICS]["frame"] == {"width": WIDTH, "height": HEIGHT}
 
@@ -179,7 +186,8 @@ def test_a_calibration_frame_that_differs_from_the_decoded_size_blocks_every_epi
     world = make_world(tmp_path, calibration_features=declared(width=100, height=HEIGHT))
     episode_with(world, "ep-1")
     episode_with(world, "ep-2")
-    assert world.shard.end_shard() is False
+    result = world.shard.end_shard()
+    assert result is False
     found = world.of(code="video.resolution")
     assert [(f.episode_index, f.video_id) for f in found] == [(0, MAIN), (1, MAIN)]
     for f in found:
@@ -196,7 +204,8 @@ def test_a_calibration_frame_that_differs_from_the_decoded_size_blocks_every_epi
 def test_a_calibration_frame_may_carry_one_dimension(tmp_path, frame, blocked):
     world = make_world(tmp_path, calibration_features={INTRINSICS: {"shape": [4], "frame": frame}})
     episode_with(world, "ep-1")
-    assert world.shard.end_shard() is (not blocked)
+    result = world.shard.end_shard()
+    assert result is (not blocked)
     assert (world.published is None) is blocked
     found = world.of(code="video.resolution")
     if blocked:
@@ -210,7 +219,8 @@ def test_a_calibration_frame_may_carry_one_dimension(tmp_path, frame, blocked):
 def test_a_calibration_frame_applies_to_its_own_camera_only(tmp_path):
     world = make_world(tmp_path, calibration_features=declared(width=32, height=24))
     episode_with(world, "ep-1", {MAIN: (32, 24)})
-    assert world.shard.end_shard() is True and world.blocked() == []
+    result = world.shard.end_shard()
+    assert result is True and world.blocked() == []
 
 
 @pytest.mark.parametrize(

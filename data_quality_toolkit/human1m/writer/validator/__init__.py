@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from . import closing
-from .backlog import Backlog
+from .backlog import Backlog, BacklogLost
 from .policy import CapturePolicy
 from .rules import DEFAULT_LEVEL, LEVELS, RULES, Rule, level_rank
 from .tracking import EpisodeTracking, compact_row
@@ -79,7 +79,14 @@ class Validator:
 
     def _track(self) -> None:
         backlog = self._backlog
-        while (item := backlog.get()) is not None:
+        while True:
+            try:
+                item = backlog.get()
+            except BacklogLost as gone:
+                self._tracking_lost(gone)
+                continue
+            if item is None:
+                break
             owner, payload = item  # an episode index and a row batch, or None and a mark id (both picklable)
             if owner is None:
                 try:
@@ -102,6 +109,23 @@ class Validator:
                         frame_index=row["frame_index"],
                     )
                 self.shard._frame_validated(owner, row["frame_index"])
+
+    def _tracking_lost(self, gone: BacklogLost) -> None:
+        """Rows or marks were lost from the spill: block publication and release everything that waits."""
+        logger.exception("tracking rules lost queued rows")
+        try:
+            self.shard.emit(
+                "writer.io_failed",
+                f"tracking rules lost queued rows: {gone}",
+                phase="observation",
+                effect="publication_blocked",
+            )
+        finally:
+            for key in list(self._marks):
+                mark = self._marks.pop(key, None)
+                if mark is not None:
+                    mark.set()
+            self.shard._release_waiters(failed=True)
 
     # -- setup -------------------------------------------------------------------------------------------------
     def free_gib(self, parent: Path) -> float | None:

@@ -55,7 +55,8 @@ def test_omitting_the_level_behaves_exactly_as_integrity(tmp_path):
         world = open_world(tmp_path, level, name=f"s{index}", policy={"min_free_gib": 1e12})
         episode = begin(world)
         write_rows(episode, 3, fields=lambda i: support.values(i))
-        assert episode.begin_frame(3, -1.0) is None  # a data refusal: a finding and no frame
+        result = episode.begin_frame(3, -1.0)
+        assert result is None  # a data refusal: a finding and no frame
         outcomes.append((world.shard.level, [(f.code, f.phase, f.effect) for f in world.settle()]))
         world.shard.discard()
     assert outcomes[0] == outcomes[1] == ("integrity", [("frame.timestamp", "observation", "input_rejected")])
@@ -165,7 +166,8 @@ def test_omitting_the_callback_keeps_rejections(tmp_path, level):
     kwargs = {"validation_level": level}
     shard = begin_shard(tmp_path / "shard", make_config(), **kwargs)
     episode = shard.begin_episode(metadata("ep-1"), support.calibration())
-    assert episode.begin_frame(0, -1.0) is None  # a rejection still refuses the call
+    result = episode.begin_frame(0, -1.0)
+    assert result is None  # a rejection still refuses the call
     with pytest.raises(UsageError):  # an episode is already open: misuse raises, with or without a callback
         shard.begin_episode(metadata("ep-2"), support.calibration())
     assert shard.level == level

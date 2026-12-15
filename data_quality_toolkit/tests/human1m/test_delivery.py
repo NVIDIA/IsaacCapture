@@ -203,6 +203,24 @@ def test_a_finding_that_cannot_be_spilled_is_logged_counted_lost_and_drain_retur
     assert held.received == [0, 1]
 
 
+def test_findings_that_cannot_be_read_back_are_counted_lost_and_drain_returns(dispatchers, tmp_path):
+    d, held = make(dispatchers, memory=1)
+    d.spill_to(tmp_path / "spill")
+    d.post(finding(0))
+    assert held.entered.wait(TIMEOUT)  # parked inside the first finding
+    for n in range(1, 5):
+        d.post(finding(n))  # one stays in memory; the rest spill
+    d._backlog._spill.seek(0)
+    d._backlog._spill.write(b"\x00garbage")  # the spill file can no longer be unpickled
+    held.release()
+    drained, _ = in_thread(d.drain)
+    assert drained.wait(TIMEOUT)  # the unreadable findings are not waited for
+    assert d.lost == 3 and held.received == [0, 1]
+    d.post(finding(9))  # delivery carries on afterwards
+    drained, _ = in_thread(d.drain)
+    assert drained.wait(TIMEOUT) and held.received == [0, 1, 9]
+
+
 def test_drain_waits_only_for_what_was_posted_before_it_was_called(dispatchers):
     seen, gates = [], {n: threading.Event() for n in (0, 1)}
     entered = {n: threading.Event() for n in (0, 1)}
@@ -313,9 +331,12 @@ def test_a_lost_finding_makes_every_waiting_call_return_false(tmp_path, monkeypa
         frame = episode.begin_frame(0, timestamps(1)[0])
         for name, value in values(0).items():
             frame.write(name, value)
-        assert frame.end(wait_for_validation=True) is False  # the row was fine; delivery was not
-        assert episode.end_episode(wait_for_validation=True) is False
-        assert world.shard.end_shard() is False
+        result = frame.end(wait_for_validation=True)
+        assert result is False  # the row was fine; delivery was not
+        result = episode.end_episode(wait_for_validation=True)
+        assert result is False
+        result = world.shard.end_shard()
+        assert result is False
     finally:
         held.release()
         world.shard.discard()

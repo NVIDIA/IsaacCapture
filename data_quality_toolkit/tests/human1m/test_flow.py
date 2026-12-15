@@ -263,7 +263,8 @@ def test_duplicate_episode_id(tmp_path):
     world = make_world(tmp_path)
     episode = finished_episode(world)
     episode.end_episode()
-    assert world.shard.begin_episode(metadata("ep-1"), calibration()) is None
+    result = world.shard.begin_episode(metadata("ep-1"), calibration())
+    assert result is None
     assert world.rules() == ["episode.duplicate"]
     assert [f.effect for f in world.of(code="episode.duplicate")] == ["input_rejected"]
 
@@ -289,9 +290,11 @@ def test_submit_without_reservation_or_twice(tmp_path):
     with pytest.raises(UsageError):
         episode.submit_video_file(MAIN, 3)
     path = episode.reserve_video_path(MAIN)
-    assert episode.submit_video_file(MAIN, 3) is False  # nothing encoded yet
+    result = episode.submit_video_file(MAIN, 3)
+    assert result is False  # nothing encoded yet
     path.write_bytes(b"x")
-    assert episode.submit_video_file(MAIN, 3) is True  # the refusal consumed nothing: the reservation stands
+    result = episode.submit_video_file(MAIN, 3)
+    assert result is True  # the refusal consumed nothing: the reservation stands
     with pytest.raises(UsageError):
         episode.submit_video_file(MAIN, 3)
     assert world.rules() == ["video.missing"]
@@ -324,7 +327,8 @@ def test_end_shard_with_open_episode_and_twice(tmp_path):
     assert world.rules() == []
     assert world.published is None
     episode.end_episode()
-    assert world.shard.end_shard() is True
+    result = world.shard.end_shard()
+    assert result is True
     assert world.published is not None
     with pytest.raises(UsageError):
         world.shard.end_shard()

@@ -48,12 +48,14 @@ def run(tmp_path, name, *, reject: bool):
     episode = world.shard.begin_episode(metadata("ep-1"), calibration())
     if reject:
         assert episode.write_subtask("a", start=1.0, end=0.5, source_id="s") is False
-        assert episode.begin_frame(0, -1.0) is None
+        result = episode.begin_frame(0, -1.0)
+        assert result is None
     for i in range(N):
         frame = episode.begin_frame(i, STAMPS[i])
         for field, value in values(i).items():
             if reject and i == 1 and field == "left_hand_mask":
-                assert frame.write(field, 2) is False
+                result = frame.write(field, 2)
+                assert result is False
             frame.write(field, value)
         if reject and i == 2:
             with pytest.raises(UsageError):  # misuse: raises, no finding
@@ -95,7 +97,8 @@ def test_findings_carry_destination_and_zero_based_locations(tmp_path):
     world = make_world(tmp_path)
     episode = world.shard.begin_episode(metadata("ep-1"), calibration())
     frame = episode.begin_frame(0, STAMPS[0])
-    assert frame.write("right_hand_confidence", 1.4) is False
+    result = frame.write("right_hand_confidence", 1.4)
+    assert result is False
     (finding,) = world.settle()
     assert finding.effect == "input_rejected"
     assert finding.destination == world.destination
@@ -236,7 +239,8 @@ def test_submit_needs_a_count_or_a_nonblank_reason_else_usage_error(tmp_path, kw
     with pytest.raises(UsageError):
         episode.submit_video_file(MAIN, **kwargs)
     assert world.settle() == []  # misuse is not a finding and blocks nothing
-    assert episode.submit_video_file(MAIN, N) is True  # the reservation stands
+    result = episode.submit_video_file(MAIN, N)
+    assert result is True  # the reservation stands
 
 
 # -- mapping config -------------------------------------------------------------------------------------------

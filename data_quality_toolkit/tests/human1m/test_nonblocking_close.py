@@ -288,7 +288,8 @@ def test_a_paused_handler_never_delays_producers_or_completion_of_writes(tmp_pat
     put_frames(episode, BURST, counter=counter)
     assert counter.done.wait(TIMEOUT) and counter.count == BURST  # slots were released, callbacks fired
     put_videos(episode, BURST)
-    assert episode.end_episode() is True
+    result = episode.end_episode()
+    assert result is True
     probe_call = world.shard.end_shard(on_complete=probe.complete)
     assert probe_call is True
     assert not probe.done.wait(BRIEF)  # the findings are not delivered yet, so completion waits
@@ -315,8 +316,10 @@ def test_paused_tracking_never_delays_producers_and_completion_waits(tmp_path, m
     assert tracker.entered.wait(TIMEOUT)
     assert probe.tracking() == []
     put_videos(episode, BURST)
-    assert episode.end_episode() is True
-    assert world.shard.end_shard(on_complete=probe.complete) is True
+    result = episode.end_episode()
+    assert result is True
+    result = world.shard.end_shard(on_complete=probe.complete)
+    assert result is True
     assert not probe.done.wait(BRIEF)
 
     tracker.release()
@@ -341,7 +344,8 @@ def test_completion_waits_for_both_the_handler_and_the_rules(tmp_path, monkeypat
     put_frames(episode, BURST)
     put_videos(episode, BURST)
     episode.end_episode()
-    assert world.shard.end_shard(on_complete=probe.complete) is True
+    result = world.shard.end_shard(on_complete=probe.complete)
+    assert result is True
 
     gate_a, gate_b = (probe.gate, tracker) if first == "handler" else (tracker, probe.gate)
     gate_a.release()
@@ -365,7 +369,8 @@ def test_a_small_memory_limit_spills_without_losing_or_reordering_rows(tmp_path,
     assert world.shard.validator.peak_backlog > 8  # rows really spilled while the rules were parked
     put_videos(episode, BURST)
     episode.end_episode()
-    assert world.shard.end_shard(on_complete=probe.complete) is True
+    result = world.shard.end_shard(on_complete=probe.complete)
+    assert result is True
     tracker.release()
     assert_completed_once(probe, world)
     assert seen == list(range(BURST))  # every spilled row was read back, in order
@@ -391,7 +396,8 @@ def test_a_tracking_mark_queued_behind_spilled_rows_is_released_only_after_they_
     assert seen == list(range(last + 1))  # the mark was released after every row before it
     put_videos(episode, last + 1)
     episode.end_episode()
-    assert world.shard.end_shard() is True
+    result = world.shard.end_shard()
+    assert result is True
 
 
 def test_the_default_memory_limit_is_exceeded_without_blocking_producers(tmp_path, monkeypatch, gates):
@@ -406,7 +412,8 @@ def test_the_default_memory_limit_is_exceeded_without_blocking_producers(tmp_pat
     assert tracker.entered.wait(TIMEOUT)
     put_videos(episode, count)
     episode.end_episode()
-    assert world.shard.end_shard(on_complete=probe.complete) is True
+    result = world.shard.end_shard(on_complete=probe.complete)
+    assert result is True
     tracker.release()
     assert_completed_once(probe, world)
     assert world.shard.validator.peak_backlog > backlog_module.MEMORY_ROWS
@@ -472,7 +479,8 @@ def test_a_write_failure_is_delivered_before_the_single_completion(tmp_path, mon
     called = Counter(2)
     put_frames(episode, 2, counter=called)
     episode.end_episode()
-    assert world.shard.end_shard(on_complete=probe.complete) is True
+    result = world.shard.end_shard(on_complete=probe.complete)
+    assert result is True
     assert_completed_once(probe, world)
     failures = [f for f in probe.findings if f.code == "writer.io_failed"]
     assert failures and all(f.effect == "publication_blocked" for f in failures)
@@ -490,7 +498,8 @@ def test_success_completes_once_after_its_findings_and_publishes(tmp_path, gates
     put_frames(episode, 40)
     put_videos(episode, 40)
     episode.end_episode()
-    assert world.shard.end_shard(on_complete=probe.complete) is True
+    result = world.shard.end_shard(on_complete=probe.complete)
+    assert result is True
     assert_completed_once(probe, world)
     assert world.published is not None and world.destination.is_dir()
     assert not world.destination.with_name("shard.partial").exists()
@@ -505,7 +514,8 @@ def test_a_blocked_shard_completes_once_after_its_findings_and_is_not_published(
     put_frames(episode, 40)
     fail_main_video(episode, 40, "camera unplugged")
     episode.end_episode()
-    assert world.shard.end_shard(on_complete=probe.complete) is True
+    result = world.shard.end_shard(on_complete=probe.complete)
+    assert result is True
     assert_completed_once(probe, world)
     assert "video.capture_failed" in probe.codes()
     assert world.published is None and not world.destination.exists()
@@ -581,7 +591,8 @@ def test_close_calls_from_a_handler_thread_raise_usage_error(tmp_path, gates):
     put_frames(episode, 40)
     put_videos(episode, 40)
     episode.end_episode()
-    assert world.shard.end_shard() is True  # the shard was never closed by the refused calls
+    result = world.shard.end_shard()
+    assert result is True  # the shard was never closed by the refused calls
 
 
 def test_close_and_wait_from_on_complete_raise_usage_error(tmp_path, gates):
@@ -633,12 +644,15 @@ def test_waiting_from_a_frame_callback_raises_usage_error(tmp_path, gates):
                 outcome.append(error)
         callback_done.set()
 
-    assert frame.end(on_complete=from_the_writer_thread) is True
+    result = frame.end(on_complete=from_the_writer_thread)
+    assert result is True
     assert callback_done.wait(TIMEOUT)
     assert len(outcome) == 3 and all(isinstance(o, UsageError) for o in outcome), outcome
     put_videos(episode, 1)
-    assert episode.end_episode() is True
-    assert world.shard.end_shard() is True  # the refused calls closed nothing
+    result = episode.end_episode()
+    assert result is True
+    result = world.shard.end_shard()
+    assert result is True  # the refused calls closed nothing
 
 
 def test_a_non_callable_on_complete_is_refused_without_closing_the_shard(tmp_path, gates):
@@ -650,7 +664,8 @@ def test_a_non_callable_on_complete_is_refused_without_closing_the_shard(tmp_pat
     for bad in (5, "done", object()):
         with pytest.raises(UsageError):
             world.shard.end_shard(on_complete=bad)
-    assert world.shard.end_shard() is True and world.published is not None
+    result = world.shard.end_shard()
+    assert result is True and world.published is not None
 
 
 # -- 9. discard and a handler-less shard -----------------------------------------------------------------------
@@ -661,7 +676,8 @@ def test_discard_after_a_blocked_end_shard_still_delivers_its_findings(tmp_path,
     episode = start(world)
     put_frames(episode, 2)
     episode.end_episode()
-    assert world.shard.end_shard(on_complete=probe.complete) is True
+    result = world.shard.end_shard(on_complete=probe.complete)
+    assert result is True
     assert_completed_once(probe, world)
     assert world.shard._findings.thread is None  # a blocked shard keeps no idle delivery thread
 
@@ -695,7 +711,8 @@ def test_a_shard_without_a_handler_completes_and_has_no_delivery_thread(tmp_path
     put_videos(episode, 40)
     episode.end_episode()
     assert "human1m-findings" not in worker_names(before)
-    assert world.shard.end_shard(on_complete=done.set) is True
+    result = world.shard.end_shard(on_complete=done.set)
+    assert result is True
     assert done.wait(TIMEOUT)
     world.shard._completer.join(TIMEOUT)
     assert world.published is not None
@@ -739,7 +756,8 @@ def test_waiting_on_a_frame_returns_after_its_tracking_finding_reached_the_handl
     assert ("tracking.freeze", at) in [(f.code, f.frame_index) for f in probe.findings]
     put_videos(episode, at + 1)
     episode.end_episode()
-    assert world.shard.end_shard() is True
+    result = world.shard.end_shard()
+    assert result is True
 
 
 def test_waiting_on_a_frame_blocks_while_the_rules_are_paused(tmp_path, monkeypatch, gates):
@@ -756,7 +774,8 @@ def test_waiting_on_a_frame_blocks_while_the_rules_are_paused(tmp_path, monkeypa
     assert ("tracking.freeze", at) in [(f.code, f.frame_index) for f in probe.findings]
     put_videos(episode, at + 1)
     episode.end_episode()
-    assert world.shard.end_shard() is True
+    result = world.shard.end_shard()
+    assert result is True
 
 
 def test_waiting_on_a_frame_blocks_while_the_handler_is_paused(tmp_path, gates):
@@ -773,7 +792,8 @@ def test_waiting_on_a_frame_blocks_while_the_handler_is_paused(tmp_path, gates):
     assert ("tracking.freeze", at) in [(f.code, f.frame_index) for f in probe.findings]
     put_videos(episode, at + 1)
     episode.end_episode()
-    assert world.shard.end_shard() is True
+    result = world.shard.end_shard()
+    assert result is True
 
 
 @pytest.mark.parametrize("paused", [False, True])
@@ -792,7 +812,8 @@ def test_waiting_on_a_frame_at_integrity_returns_once_the_row_is_flushed(tmp_pat
     assert flushed.is_set()  # the row group was written before the wait ended
     put_videos(episode, 1)
     episode.end_episode()
-    assert world.shard.end_shard() is True
+    result = world.shard.end_shard()
+    assert result is True
 
 
 def test_waiting_on_a_frame_returns_false_when_its_row_could_not_be_written(tmp_path, monkeypatch, gates):
@@ -803,7 +824,8 @@ def test_waiting_on_a_frame_returns_false_when_its_row_could_not_be_written(tmp_
     assert put_frame(episode, 0, wait_for_validation=True) is False
     assert [f.frame_index for f in probe.findings if f.code == "writer.io_failed"] == [0]
     episode.end_episode()
-    assert world.shard.end_shard() is False
+    result = world.shard.end_shard()
+    assert result is False
 
 
 def test_waiting_on_a_later_frame_of_a_failed_batch_returns_false(tmp_path, monkeypatch, gates):
@@ -841,12 +863,14 @@ def test_end_episode_default_returns_before_the_close_findings(tmp_path, monkeyp
     episode = start(world)
     put_frames(episode, 6)
     put_videos(episode, 5)
-    assert episode.end_episode() is True
+    result = episode.end_episode()
+    assert result is True
     assert verify.entered.wait(TIMEOUT)
     world.shard._await_deliveries()
     assert "video.frame_parity" not in probe.codes()
     verify.release()
-    assert world.shard.end_shard() is False
+    result = world.shard.end_shard()
+    assert result is False
     assert "video.frame_parity" in probe.codes()
 
 
@@ -864,7 +888,8 @@ def test_end_episode_waiting_returns_only_after_its_close_findings_and_reports_a
     verify.release()
     assert waiting.get() is False  # frame parity blocks publication
     assert "video.frame_parity" in probe.codes()
-    assert world.shard.end_shard() is False
+    result = world.shard.end_shard()
+    assert result is False
 
 
 def test_end_episode_waiting_returns_false_for_a_failed_video(tmp_path, gates):
@@ -873,9 +898,11 @@ def test_end_episode_waiting_returns_false_for_a_failed_video(tmp_path, gates):
     episode = start(world)
     put_frames(episode, 6)
     fail_main_video(episode, 6, "lens cap on")
-    assert episode.end_episode(wait_for_validation=True) is False
+    result = episode.end_episode(wait_for_validation=True)
+    assert result is False
     assert "video.capture_failed" in probe.codes()
-    assert world.shard.end_shard() is False
+    result = world.shard.end_shard()
+    assert result is False
 
 
 @pytest.mark.parametrize("level", LEVELS)
@@ -885,11 +912,13 @@ def test_end_episode_waiting_returns_true_for_a_clean_episode_with_warnings(tmp_
     episode = start(world)
     put_frames(episode, 40)
     put_videos(episode, 40)
-    assert episode.end_episode(wait_for_validation=True) is True
+    result = episode.end_episode(wait_for_validation=True)
+    assert result is True
     assert "backfill.country" in probe.codes() and world.blocked() == []
     if level != "integrity":
         assert "tracking.freeze" in probe.codes()  # the rules finished before the wait returned
-    assert world.shard.end_shard() is True
+    result = world.shard.end_shard()
+    assert result is True
 
 
 @pytest.mark.parametrize("level", TRACKED)
@@ -906,7 +935,8 @@ def test_end_episode_waiting_waits_for_the_paused_rules(tmp_path, monkeypatch, g
     tracker.release()
     assert waiting.get() is True
     assert probe.tracking() == expected
-    assert world.shard.end_shard() is True
+    result = world.shard.end_shard()
+    assert result is True
 
 
 @pytest.mark.parametrize("level", LEVELS)
@@ -916,14 +946,16 @@ def test_end_shard_result_is_true_when_published_and_false_when_blocked(tmp_path
     put_frames(episode, 6)
     put_videos(episode, 6)
     episode.end_episode()
-    assert good.shard.end_shard() is True and good.published is not None
+    result = good.shard.end_shard()
+    assert result is True and good.published is not None
 
     bad = open_probe(tmp_path, level, Probe(gates), name="bad")
     episode = start(bad)
     put_frames(episode, 6)
     put_videos(episode, 5)
     episode.end_episode()
-    assert bad.shard.end_shard() is False and bad.published is None
+    result = bad.shard.end_shard()
+    assert result is False and bad.published is None
     settle(bad)
 
 
@@ -935,7 +967,8 @@ def test_end_shard_without_waiting_returns_at_once_and_still_publishes(tmp_path,
     put_videos(episode, 40)
     episode.end_episode()
     assert verify.entered.wait(TIMEOUT)
-    assert world.shard.end_shard(wait_for_validation=False) is True  # verification is still parked
+    result = world.shard.end_shard(wait_for_validation=False)
+    assert result is True  # verification is still parked
     assert world.published is None
     with pytest.raises(UsageError):
         world.shard.end_shard()  # admission is closed
@@ -966,7 +999,8 @@ def test_end_shard_with_on_complete_and_no_waiting_defaults_to_background(tmp_pa
     put_frames(episode, 3)
     put_videos(episode, 3)
     episode.end_episode()
-    assert world.shard.end_shard(on_complete=probe.complete) is True
+    result = world.shard.end_shard(on_complete=probe.complete)
+    assert result is True
     assert not probe.done.is_set()
     verify.release()
     assert_completed_once(probe, world)
@@ -1034,8 +1068,10 @@ def test_a_tracking_rule_that_raises_blocks_the_shard_when_its_frame_was_waited_
     put_frames(episode, 4, first=1)  # the tracking thread keeps running: later frames still validate
     assert put_frame(episode, 5, wait_for_validation=True) is True
     put_videos(episode, 6)  # one image per frame in every view
-    assert episode.end_episode(wait_for_validation=True) is False
-    assert world.shard.end_shard() is False
+    result = episode.end_episode(wait_for_validation=True)
+    assert result is False
+    result = world.shard.end_shard()
+    assert result is False
     assert world.published is None and not world.destination.exists()
     assert world.destination.with_name("shard.partial").is_dir()
     assert_tracking_failure_is_blocking(world)
@@ -1051,8 +1087,10 @@ def test_a_tracking_rule_that_raises_blocks_the_shard_with_no_one_waiting(tmp_pa
     assert put_frame(episode, 0) is True  # nobody waits, so the failure cannot reach this return value
     put_frames(episode, 4, first=1)
     put_videos(episode, 5)
-    assert episode.end_episode(wait_for_validation=True) is False
-    assert world.shard.end_shard() is False
+    result = episode.end_episode(wait_for_validation=True)
+    assert result is False
+    result = world.shard.end_shard()
+    assert result is False
     assert world.published is None and not world.destination.exists()
     assert_tracking_failure_is_blocking(world)
     assert seen == list(range(5))
@@ -1068,8 +1106,10 @@ def test_a_tracking_rule_that_raises_on_a_later_frame_blocks_only_through_that_f
     assert put_frame(episode, 3, wait_for_validation=True) is False
     assert put_frame(episode, 4, wait_for_validation=True) is True
     put_videos(episode, 5)
-    assert episode.end_episode() is True  # the immediate check passed; the block shows when waiting
-    assert world.shard.end_shard() is False
+    result = episode.end_episode()
+    assert result is True  # the immediate check passed; the block shows when waiting
+    result = world.shard.end_shard()
+    assert result is False
     assert_tracking_failure_is_blocking(world, 3)
     settle(world)
 
@@ -1112,8 +1152,10 @@ def test_the_tracking_thread_gets_one_backlog_item_per_flushed_batch(tmp_path, m
     assert waiting.get() is True
     assert handoffs == [(1, 1), (4, 4)]  # one item per batch, weighing its rows
     put_videos(episode, 5)
-    assert episode.end_episode(wait_for_validation=True) is True
-    assert world.shard.end_shard() is True
+    result = episode.end_episode(wait_for_validation=True)
+    assert result is True
+    result = world.shard.end_shard()
+    assert result is True
     assert sorted(validated) == [(0, i) for i in range(5)]  # every row was still signaled to its waiter
     assert world.shard.validator.peak_backlog >= 1
 
@@ -1133,7 +1175,8 @@ def test_a_blocked_shard_leaves_no_delivery_thread_without_discard_and_a_late_fi
     put_frames(episode, 5)
     fail_main_video(episode, 5, "encoder died")
     episode.end_episode()
-    assert world.shard.end_shard() is False
+    result = world.shard.end_shard()
+    assert result is False
     assert [t for t in findings_threads() if t not in before] == []  # no discard() was ever called
     assert world.shard._findings.thread is None and "video.capture_failed" in world.rules()
     delivered = len(world.settle())
@@ -1151,7 +1194,8 @@ def test_a_blocked_shard_leaves_no_delivery_thread_without_discard_and_a_late_fi
     accepted = world.shard.discard()
     assert accepted is False
     assert [f.code for f in world.settle()[delivered:]] == ["shard.discard"]  # a new thread delivered it
-    assert world.shard.discard() is True
+    result = world.shard.discard()
+    assert result is True
     assert [t for t in findings_threads() if t not in before] == []
     assert not world.destination.with_name("shard.partial").exists()
 
@@ -1170,8 +1214,10 @@ def test_a_lost_finding_blocks_publication_of_an_otherwise_good_shard(tmp_path, 
     assert world.shard._findings.lost == 1
     put_frames(episode, 5)
     put_videos(episode, 5)
-    assert episode.end_episode() is True
-    assert world.shard.end_shard(wait_for_validation=True) is False
+    result = episode.end_episode()
+    assert result is True
+    result = world.shard.end_shard(wait_for_validation=True)
+    assert result is False
     assert world.shard.published is False and not world.destination.exists()
     blocking = [f for f in world.settle() if f.code == "writer.io_failed" and f.effect == "publication_blocked"]
     assert blocking, world.findings

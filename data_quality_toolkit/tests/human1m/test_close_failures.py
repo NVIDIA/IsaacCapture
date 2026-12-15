@@ -92,7 +92,8 @@ def test_reserved_but_never_encoded_video(tmp_path):
         write_frames(episode, N)
         good_videos(episode, skip=(WRIST_L,))
         episode.reserve_video_path(WRIST_L)
-        assert episode.submit_video_file(WRIST_L, N) is False
+        result = episode.submit_video_file(WRIST_L, N)
+        assert result is False
 
     world, ereport, path = run_one(tmp_path, build)
     assert "episode.required_source" in ereport_rules(

@@ -24,8 +24,10 @@ Call sequence
    :meth:`~data_quality_toolkit.human1m.writer.ShardWriter.end_shard`. Use
    :meth:`~data_quality_toolkit.human1m.writer.ShardWriter.discard` to abandon an unpublished shard.
 
-Every call returns immediately except ``end_shard`` and ``discard``, which wait for queued work and for
-pending validation callbacks. ``end_shard(on_complete=callback)`` does not wait: it closes admission, returns at
+Every call returns immediately, except that ``discard`` waits and ``end_shard`` waits unless ``on_complete`` is
+given. :meth:`~data_quality_toolkit.human1m.writer.FrameWriter.end`, ``end_episode`` and ``end_shard`` accept
+``wait_for_validation=True`` to wait until their checks have run and every finding raised so far was
+delivered. ``end_shard(on_complete=callback)`` does not wait: it closes admission, returns at
 once and calls ``callback`` once on a background thread after the shard is published or failed and every
 finding has been delivered. Validation callbacks run on a writer-owned thread, never on the capture thread. A full observation buffer raises ``BlockingIOError`` from
 ``begin_frame`` and consumes nothing.

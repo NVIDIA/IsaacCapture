@@ -119,7 +119,8 @@ def test_malformed_timing_is_refused_at_every_level(tmp_path, level):
         {"left_hand": 0.5},
     ]
     for source in bad_sources:
-        assert episode.begin_frame(0, stamps[0], source_timing=source) is None
+        result = episode.begin_frame(0, stamps[0], source_timing=source)
+        assert result is None
     write_rows(episode)
     put_videos(episode, skip=(MAIN,))
     path = episode.reserve_video_path(MAIN)
@@ -130,8 +131,10 @@ def test_malformed_timing_is_refused_at_every_level(tmp_path, level):
         VideoTiming("capture", [ClockSegment(0, CLEAN, 0.0, 0.0, rate=-1.0)]),
         "capture",
     ):
-        assert episode.submit_video_file(MAIN, CLEAN, timing=timing) is False
-    assert episode.submit_video_file(MAIN, CLEAN, timing=capture()) is True  # nothing was consumed
+        result = episode.submit_video_file(MAIN, CLEAN, timing=timing)
+        assert result is False
+    result = episode.submit_video_file(MAIN, CLEAN, timing=capture())
+    assert result is True  # nothing was consumed
     assert finish(world, episode) is not None
     codes = [(f.code, f.phase, f.effect) for f in world.settle()]
     assert codes.count(("timing.invalid", "observation", "input_rejected")) == 3
@@ -146,7 +149,8 @@ def test_timing_on_a_failed_video_is_a_usage_error(tmp_path, level):
     with pytest.raises(UsageError):  # misuse of the arguments: raised, no finding, nothing consumed
         episode.submit_video_file(MAIN, failure_reason="encoder died", timing=capture())
     assert world.settle() == []
-    assert episode.submit_video_file(MAIN, failure_reason="encoder died") is True
+    result = episode.submit_video_file(MAIN, failure_reason="encoder died")
+    assert result is True
     assert world.blocked() == ["video.capture_failed"]
 
 
@@ -475,7 +479,8 @@ def test_handler_exceptions_never_change_a_decision(tmp_path, level):
     def scenario(world):
         episode = world.shard.begin_episode(metadata("ep-1", country=None), support.calibration())
         write_rows(episode, 3)
-        assert episode.begin_frame(3, -1.0) is None  # a rejection still returns None, not the handler's error
+        result = episode.begin_frame(3, -1.0)
+        assert result is None  # a rejection still returns None, not the handler's error
         write_rows(episode, CLEAN - 3, first=3)
         put_videos(episode, skip=(WRIST_L,))  # one required source is never delivered: publication is blocked
         finish(world, episode)

@@ -3,7 +3,7 @@
 
 """The registry of every finding code: its minimum level, severity, outcomes and documentation.
 
-``checks.md`` is generated from this table (``python -m data_quality_toolkit.human1m.writer.validator.rules``)
+``checks.md`` is generated from this table (``python -m data_quality_toolkit.human1m.writer.validator``)
 and a test keeps the two equal, so the rule reference cannot drift from the code.
 """
 

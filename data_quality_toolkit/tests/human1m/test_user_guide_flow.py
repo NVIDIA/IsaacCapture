@@ -6,59 +6,39 @@
 
 from __future__ import annotations
 
-import logging
+import ast
+import re
 import threading
+import time
+from pathlib import Path
 from queue import SimpleQueue
+from types import SimpleNamespace
 
 import pytest
 import support
-from data_quality_toolkit.human1m.writer import begin_shard
+from data_quality_toolkit.human1m.writer import begin_shard, core
 from support import MAIN, encode_mp4, hand, pattern, read_shard, timestamps, values
 
 N = 5
 CAMERA = MAIN
 
 
-# -- the guide's code, verbatim apart from the names the guide leaves to the application -------------------------
-def write_frame(episode, frame_index, timestamp_s, fields) -> bool:
-    """Write one observation row; False means it was refused and nothing was kept."""
-    frame = episode.begin_frame(frame_index, timestamp_s)
-    if frame is None:
-        return False
-    for name, value in fields.items():
-        if not frame.write(name, value):
-            frame.discard()
-            return False
-    if not frame.end():
-        frame.discard()
-        return False
-    return True
+# -- the guide's code, executed from the guide itself ----------------------------------------------------------
+def _guide_functions(*names):
+    """The named top-level functions of the guide's Python blocks, compiled as written."""
+    guide = Path(__file__).parents[2] / "human1m" / "USER_GUIDE.md"
+    namespace = {"time": time, "begin_shard": begin_shard}
+    wanted = set(names)
+    for block in re.findall(r"```python\n(.*?)```", guide.read_text(), re.S):
+        for node in ast.parse(block).body:
+            if isinstance(node, ast.FunctionDef) and node.name in wanted:
+                exec(ast.get_source_segment(block, node), namespace)  # noqa: S102 - our own documentation
+                wanted.discard(node.name)
+    assert not wanted, f"the guide no longer defines {sorted(wanted)}"
+    return [namespace[name] for name in names]
 
 
-def record_shard(destination, camera, episodes, findings) -> bool:
-    shard = begin_shard(
-        destination, {"layout": "collection", "fps": 30, "views": [camera]}, on_validation=findings.put
-    )
-    if shard is None:
-        return False
-    try:
-        for metadata, calibration, frames, encode in episodes:
-            episode = shard.begin_episode(metadata, calibration)
-            if episode is None:
-                return False
-            path = episode.reserve_video_path(camera)
-            for index, (timestamp_s, fields) in enumerate(frames):
-                if not write_frame(episode, index, timestamp_s, fields):
-                    return False
-            frame_count = encode(path)  # your encoder writes and closes the MP4 at `path`
-            if not episode.submit_video_file(camera, frame_count):
-                return False
-            if not episode.end_episode(wait_for_validation=True):
-                return False
-        return shard.end_shard()
-    finally:
-        if not shard.published and not shard.discard():
-            logging.error("could not remove %s.partial; discard again once the cause is fixed", destination)
+write_frame, record_shard = _guide_functions("write_frame", "record_shard")
 
 
 # -- synthetic inputs ------------------------------------------------------------------------------------------
@@ -113,6 +93,48 @@ def test_the_complete_caller_discards_an_unpublished_shard_and_the_destination_c
     assert record_shard(destination, CAMERA, [episode_args()], SimpleQueue()) is True
 
 
+def test_write_frame_retries_the_same_index_while_the_writer_buffer_is_full(tmp_path):
+    shard = begin_shard(tmp_path / "shard-001", {"layout": "collection", "fps": 30, "views": [CAMERA]})
+    episode = shard.begin_episode(support.metadata("take-1"), one_camera_calibration())
+    real, refused = episode.begin_frame, []
+
+    def begin_frame(index, timestamp_s):
+        if len(refused) < 3:
+            refused.append(index)
+            raise BlockingIOError("the writer buffer is full")
+        return real(index, timestamp_s)
+
+    episode.begin_frame = begin_frame
+    timestamp_s, fields = frames()[0]
+    assert write_frame(episode, 0, timestamp_s, fields) is True
+    assert refused == [0, 0, 0]  # the same index each time, so nothing was skipped
+    shard.discard()
+
+
+def test_write_frame_gives_up_with_the_error_once_its_wait_is_spent(tmp_path):
+    shard = begin_shard(tmp_path / "shard-001", {"layout": "collection", "fps": 30, "views": [CAMERA]})
+    episode = shard.begin_episode(support.metadata("take-1"), one_camera_calibration())
+
+    def full(index, timestamp_s):
+        raise BlockingIOError("the writer buffer is full")
+
+    episode.begin_frame = full
+    timestamp_s, fields = frames()[0]
+    with pytest.raises(BlockingIOError):
+        write_frame(episode, 0, timestamp_s, fields, timeout_s=0.05)
+    shard.discard()
+
+
+def test_the_complete_caller_raises_when_the_cleanup_keeps_failing(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        core,
+        "shutil",
+        SimpleNamespace(rmtree=lambda path, onexc=None, **_: onexc(None, str(path), OSError("busy"))),
+    )
+    with pytest.raises(OSError, match="could not remove"):
+        record_shard(tmp_path / "shard-001", CAMERA, [episode_args(inconsistent_hand)], SimpleQueue())
+
+
 def test_write_frame_refuses_a_zero_confidence_hand_with_joints_and_the_rebuilt_frame_publishes(tmp_path):
     findings = SimpleQueue()
     shard = begin_shard(
@@ -128,9 +150,12 @@ def test_write_frame_refuses_a_zero_confidence_hand_with_joints_and_the_rebuilt_
             assert write_frame(episode, index, timestamp_s, fields) is True  # the same index, consistent values
         else:
             assert write_frame(episode, index, timestamp_s, fields) is True
-    assert episode.submit_video_file(CAMERA, encode(path)) is True
-    assert episode.end_episode(wait_for_validation=True) is True
-    assert shard.end_shard() is True and shard.published is True
+    result = episode.submit_video_file(CAMERA, encode(path))
+    assert result is True
+    result = episode.end_episode(wait_for_validation=True)
+    assert result is True
+    result = shard.end_shard()
+    assert result is True and shard.published is True
     refused = []
     while not findings.empty():
         refused.append(findings.get())
@@ -150,9 +175,11 @@ def test_on_complete_reads_shard_published(tmp_path, blocked):
     for index, (timestamp_s, fields) in enumerate(frames()):
         assert write_frame(episode, index, timestamp_s, fields) is True
     if blocked:
-        assert episode.submit_video_file(CAMERA, failure_reason="encoder died") is True
+        result = episode.submit_video_file(CAMERA, failure_reason="encoder died")
+        assert result is True
     else:
-        assert episode.submit_video_file(CAMERA, encode(path)) is True
+        result = episode.submit_video_file(CAMERA, encode(path))
+        assert result is True
     episode.end_episode()
     seen, done = [], threading.Event()
 
@@ -160,8 +187,10 @@ def test_on_complete_reads_shard_published(tmp_path, blocked):
         seen.append(shard.published)
         done.set()
 
-    assert shard.end_shard(on_complete=on_complete) is True  # not waiting: True says nothing about the outcome
+    result = shard.end_shard(on_complete=on_complete)
+    assert result is True  # not waiting: True says nothing about the outcome
     assert done.wait(30)
     assert seen == [not blocked]
     if blocked:
-        assert shard.discard() is True
+        result = shard.discard()
+        assert result is True

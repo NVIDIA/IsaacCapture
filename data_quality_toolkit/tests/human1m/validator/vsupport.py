@@ -127,6 +127,13 @@ INVENTORY: list[tuple[int, str, str, tuple[str, ...]]] = [
 ]
 
 
+@cache
+def _passthrough() -> list[str]:
+    """ffmpeg's flag that keeps every frame's timestamp: ``-fps_mode`` from 5.1, ``-vsync`` before it."""
+    help_text = subprocess.run(["ffmpeg", "-hide_banner", "-h", "full"], capture_output=True, text=True).stdout
+    return ["-fps_mode", "passthrough"] if "-fps_mode" in help_text else ["-vsync", "passthrough"]
+
+
 def covers(*items: str):
     """Tag a test with the finding codes (optionally ``code@phase/effect``) it proves; read statically by
     ``coverage_map`` and checked by ``test_validator_coverage``."""
@@ -162,8 +169,7 @@ def _timed_mp4(path: Path, frames: list[np.ndarray], rate: float, gaps: tuple[tu
         "-",
         "-vf",
         f"setpts=(N{extra})/({rate}*TB)",
-        "-fps_mode",
-        "passthrough",
+        *_passthrough(),
         "-video_track_timescale",
         "90000",
         "-c:v",

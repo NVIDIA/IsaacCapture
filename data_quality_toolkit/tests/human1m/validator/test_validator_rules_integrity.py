@@ -114,7 +114,8 @@ def _bad_intrinsics(tmp_path, level):
     world = open_world(tmp_path, level)
     cal = calibration()
     cal["views"][MAIN]["intrinsics"] = [50.0, 51.0, 32.0]  # three values for four declared parameters
-    assert world.shard.begin_episode(support.metadata("ep-1"), cal) is None
+    result = world.shard.begin_episode(support.metadata("ep-1"), cal)
+    assert result is None
     return world
 
 
@@ -122,7 +123,8 @@ def _bad_transform(tmp_path, level):
     world = open_world(tmp_path, level)
     cal = calibration()
     cal["extrinsics"]["T_main_wrist_right"] = [[2.0, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]
-    assert world.shard.begin_episode(support.metadata("ep-1"), cal) is None
+    result = world.shard.begin_episode(support.metadata("ep-1"), cal)
+    assert result is None
     return world
 
 
@@ -282,7 +284,9 @@ def test_a_failed_footer_close_reports_before_a_waiting_caller_returns(tmp_path,
     world = open_world(tmp_path, level)
     episode = clean_episode(world)
     returned = []
-    caller = threading.Thread(target=lambda: returned.append(episode.end_episode(wait_for_validation=wait)))
+    caller = threading.Thread(
+        target=lambda: returned.append(episode.end_episode(wait_for_validation=wait)), daemon=True
+    )
     caller.start()
     caller.join(10)
     assert not caller.is_alive(), "a failed footer close left the waiting caller blocked"
@@ -316,7 +320,8 @@ def test_a_failed_verification_is_posted_before_a_waiting_caller_returns(tmp_pat
 
     monkeypatch.setattr(world.shard, "emit", slow_emit)
     episode = clean_episode(world)
-    assert episode.end_episode(wait_for_validation=True) is False
+    result = episode.end_episode(wait_for_validation=True)
+    assert result is False
     assert world.of(code="writer.io_failed")
     world.shard.discard()
 
@@ -392,10 +397,13 @@ def _invalid_shape(tmp_path, level):
     episode = begin(world)
     stamps = write_rows(episode, CLEAN - 1, stamps=timestamps(CLEAN))
     frame = episode.begin_frame(CLEAN - 1, stamps[CLEAN - 1])
-    assert frame.write("observation.state.camera_position", [0.0, 0.0]) is False
+    result = frame.write("observation.state.camera_position", [0.0, 0.0])
+    assert result is False
     for name, value in pose(CLEAN - 1).items():  # the corrected value is accepted: nothing was consumed
-        assert frame.write(name, value) is True
-    assert frame.end() is True
+        result = frame.write(name, value)
+        assert result is True
+    result = frame.end()
+    assert result is True
     put_videos(episode)
     return world, episode
 
@@ -447,7 +455,8 @@ def test_frame_timestamp_repeated(tmp_path, level):
     world = open_world(tmp_path, level)
     episode = begin(world)
     stamps = write_rows(episode, 4, stamps=timestamps(CLEAN))
-    assert episode.begin_frame(4, stamps[3]) is None  # the previous timestamp again
+    result = episode.begin_frame(4, stamps[3])
+    assert result is None  # the previous timestamp again
     write_rows(episode, CLEAN - 4, stamps=stamps, first=4)
     expect(
         world,
@@ -474,10 +483,13 @@ def _missing_field(tmp_path, level):
     fields = pose(CLEAN - 1)
     for name in written:
         frame.write(name, fields[name])
-    assert frame.end() is False
+    result = frame.end()
+    assert result is False
     for name in set(fields) - written:  # the frame stays open and can be completed
-        assert frame.write(name, fields[name]) is True
-    assert frame.end() is True
+        result = frame.write(name, fields[name])
+        assert result is True
+    result = frame.end()
+    assert result is True
     put_videos(episode)
     return world, episode, sorted(set(support.SUPPLIED) - written)[0]
 
@@ -546,7 +558,8 @@ def test_video_missing_at_submission(tmp_path, level):
     write_rows(episode)
     put_videos(episode, skip=(MAIN,))
     path = episode.reserve_video_path(MAIN)
-    assert episode.submit_video_file(MAIN, CLEAN) is False  # nothing was written at the reserved path
+    result = episode.submit_video_file(MAIN, CLEAN)
+    assert result is False  # nothing was written at the reserved path
     expect(
         world,
         "video.missing",

@@ -51,7 +51,7 @@ def snapshot(root: Path) -> dict[str, bytes]:
     return {str(p.relative_to(root)): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()}
 
 
-def in_thread(fn, name=None, *, daemon=False):
+def in_thread(fn, name=None, *, daemon=True):
     """Run ``fn`` on a thread; return ``(thread, outcome)`` where outcome holds ``error`` once done."""
     outcome = SimpleNamespace(error=None, done=threading.Event())
 
@@ -637,7 +637,8 @@ def test_interrupted_discard_cannot_remove_a_successor_reservation(tmp_path, mon
     sentinel = partial(successor) / "keep.bin"
     sentinel.write_bytes(b"successor recording")
     try:
-        assert world.shard.discard() is True
+        result = world.shard.discard()
+        assert result is True
         assert sentinel.read_bytes() == b"successor recording"
         assert successor.shard._thread.is_alive() and successor.shard._verifier.is_alive()
     finally:
@@ -651,7 +652,8 @@ def test_a_retried_discard_leaves_a_later_reservation_of_the_same_path_alone(tmp
         "shutil",
         SimpleNamespace(rmtree=lambda path, onexc=None, **_: onexc(None, str(path), OSError("busy"))),
     )
-    assert world.shard.discard() is False  # reported as a shard.discard finding
+    result = world.shard.discard()
+    assert result is False  # reported as a shard.discard finding
     monkeypatch.undo()
     shutil.rmtree(
         partial(world)
@@ -660,7 +662,8 @@ def test_a_retried_discard_leaves_a_later_reservation_of_the_same_path_alone(tmp
     sentinel = partial(successor) / "keep.bin"
     sentinel.write_bytes(b"successor recording")
     try:
-        assert world.shard.discard() is True
+        result = world.shard.discard()
+        assert result is True
         assert sentinel.read_bytes() == b"successor recording"
     finally:
         successor.shard.discard()
@@ -673,10 +676,12 @@ def test_a_retried_discard_of_a_tree_that_is_already_gone_succeeds(tmp_path, mon
         "shutil",
         SimpleNamespace(rmtree=lambda path, onexc=None, **_: onexc(None, str(path), OSError("busy"))),
     )
-    assert world.shard.discard() is False  # reported as a shard.discard finding
+    result = world.shard.discard()
+    assert result is False  # reported as a shard.discard finding
     monkeypatch.undo()
     shutil.rmtree(partial(world))
-    assert world.shard.discard() is True
+    result = world.shard.discard()
+    assert result is True
 
 
 def test_a_destination_created_after_open_is_never_replaced_by_publication(tmp_path):
