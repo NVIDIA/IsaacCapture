@@ -122,8 +122,10 @@ void stream(const Options& options, const Calibration& calibration, core::IPlugi
 int main(int argc, char** argv)
 try
 {
-    if (argc == 2 && std::string_view(argv[1]) == "--help")
+    for (int i = 1; i < argc; ++i)
     {
+        if (std::string_view(argv[i]) != "--help")
+            continue;
         std::cout << "umi_gripper_plugin [calibrate [--gear-radius-mm=26]] --config=PATH "
                      "[--gripper-serial=ID] [--port=PATH] [--collection-id=ID] [--plugin-root-id=ID]\n";
         return 0;

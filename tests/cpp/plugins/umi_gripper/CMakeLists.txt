@@ -16,6 +16,10 @@ function(umi_cli_test name expected)
     )
 endfunction()
 
+umi_cli_test(help_after_calibrate "umi_gripper_plugin .*--config=PATH" calibrate --help)
+umi_cli_test(help_before_options "umi_gripper_plugin .*--config=PATH" --help --gear-radius-mm=0)
+umi_cli_test(help_after_options "umi_gripper_plugin .*--config=PATH" --gear-radius-mm=0 --help)
+
 foreach(radius IN ITEMS 0 -1 nan inf 1001)
     umi_cli_test(rejects_radius_${radius} "Gear radius must be" calibrate --gear-radius-mm=${radius})
 endforeach()
