@@ -41,6 +41,12 @@ with reader.open_shard(shard_path) as shard:  # or: for path in reader.discover_
   as a masked array whose mask is true everywhere, and `field.nullable` is true. A stored zero, such as a
   zero-confidence hand sentinel, is data and is not masked. A null in a field that is not declared nullable raises
   `ShardFormatError`.
+- **Masked values and writability.** Masked entries hold 0 underneath, so dropping a mask (`.data`, `.filled()`)
+  reads 0, e.g. a hand confidence of 0.0; keep the mask when it matters. Arrays may be read-only views of Arrow
+  buffers; copy before writing in place.
+- **Reference portability.** A reference holds the shard's resolved absolute path and a revision derived from file
+  modification times, so it is valid only for the same location and unmodified files; copying or moving the shard
+  makes it raise `StaleReferenceError`.
 - **Revision scope.** A reference's `revision` covers `info.json` and the size and modification time of the metadata tables, dictionaries, data files and video files (stat only; no content is hashed or opened), so it detects a changed or replaced shard, not a same-size edit with an unchanged time.
 - **Videos.** `episode.videos` maps each full feature key to an immutable `VideoRef` (`name`, `filename`, `start_s`,
   `end_s`, `frame_count`, `width`, `height`, `fps`, `codec`). Frame k of every view is the k-th presented image of
