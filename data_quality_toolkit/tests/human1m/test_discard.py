@@ -191,7 +191,8 @@ def test_cleanup_failure_is_a_finding_and_a_retry_succeeds(tmp_path, monkeypatch
             onexc(None, str(path), PermissionError("denied"))
 
     monkeypatch.setattr(core, "shutil", SimpleNamespace(rmtree=stuck))
-    assert world.shard.discard() is False
+    accepted = world.shard.discard()
+    assert accepted is False
     (finding,) = world.of(code="shard.discard")
     assert (finding.severity, finding.effect, finding.phase) == ("error", "publication_blocked", "shard_close")
     assert finding.path == partial(world).name
@@ -201,10 +202,12 @@ def test_cleanup_failure_is_a_finding_and_a_retry_succeeds(tmp_path, monkeypatch
     assert partial(world).is_dir() and not world.destination.exists()
 
     monkeypatch.undo()
-    assert world.shard.discard() is True  # a later attempt may succeed
+    accepted = world.shard.discard()
+    assert accepted is True  # a later attempt may succeed
     assert_gone(world)
     assert len(world.of(code="shard.discard")) == 1
-    assert world.shard.discard() is True
+    accepted = world.shard.discard()
+    assert accepted is True
 
 
 # -- idempotence and protection -------------------------------------------------------------------------------

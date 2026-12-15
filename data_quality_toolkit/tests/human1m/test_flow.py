@@ -211,7 +211,8 @@ def test_raising_handler_still_returns_false_for_rejections(tmp_path):
     world = make_world(tmp_path, handler=record_then_raise)
     episode = world.shard.begin_episode(metadata("ep-1"), calibration())
     frame = episode.begin_frame(0, 0.0)
-    assert frame.write("left_hand_mask", 2) is False  # the handler's error never reaches the caller
+    accepted = frame.write("left_hand_mask", 2)
+    assert accepted is False  # the handler's error never reaches the caller
     world.shard._await_deliveries()  # delivery is on the findings thread, shortly after the call returned
     assert [f.code for f in seen] == ["observation.invalid"]
     assert seen[0].effect == "input_rejected"
