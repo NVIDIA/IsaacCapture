@@ -237,7 +237,9 @@ class Human1MDataRecorder:
         frame = self._begin_frame(row)
         try:
             self._write(frame, row, "observation.state.camera_position", camera[:3, 3])
-            self._write(frame, row, "observation.state.camera_rotation", Rotation.from_matrix(camera[:3, :3]).as_quat())
+            self._write(
+                frame, row, "observation.state.camera_rotation", Rotation.from_matrix(camera[:3, :3]).as_quat()
+            )
             for side in SIDES:
                 confidence = label.confidence[side]
                 try:
