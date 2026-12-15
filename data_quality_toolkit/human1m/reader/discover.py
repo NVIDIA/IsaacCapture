@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from .errors import ReaderError
@@ -19,14 +19,21 @@ def _is_shard(path: Path) -> bool:
     return (path / "meta" / "info.json").is_file()
 
 
-def _search(root: Path, depth: int) -> Iterator[Path]:
-    if _is_shard(root):
-        yield root
+def _search(root: Path, depth: int, on_error: Callable[[Path, OSError], None] | None = None) -> Iterator[Path]:
+    try:
+        if _is_shard(root):
+            yield root
+            return
+        if depth == 0:
+            return
+        children = sorted(p for p in root.iterdir() if p.is_dir() and not p.name.endswith(".partial"))
+    except OSError as exc:
+        if on_error is None:
+            raise
+        on_error(root, exc)
         return
-    if depth == 0:
-        return
-    for child in sorted(p for p in root.iterdir() if p.is_dir() and not p.name.endswith(".partial")):
-        yield from _search(child, depth - 1)
+    for child in children:
+        yield from _search(child, depth - 1, on_error)
 
 
 def _version_key(name: str) -> tuple:
@@ -34,13 +41,19 @@ def _version_key(name: str) -> tuple:
     return tuple((0, int(part)) if part.isdigit() else (1, part) for part in re.split(r"(\d+)", name) if part)
 
 
-def discover_shards(delivery_path: str | Path, version: str | None = None) -> Iterator[Path]:
+def discover_shards(
+    delivery_path: str | Path,
+    version: str | None = None,
+    on_error: Callable[[Path, OSError], None] | None = None,
+) -> Iterator[Path]:
     """The shard directories of a delivery, in sorted order.
 
     ``delivery_path`` may itself be a shard. ``version`` selects the delivery's version directory
     (``"latest_complete"`` picks the last version directory, in natural order, that is not a ``.partial`` staging
     directory and holds at least one shard; it is resolved once, here). ``.partial`` staging directories are
-    skipped. A problem with the path or version raises ``ReaderError`` at the call, not on first iteration."""
+    skipped. A problem with the path or version raises ``ReaderError`` at the call, not on first iteration.
+    A directory that cannot be listed raises ``OSError`` during iteration, unless ``on_error`` is given: it is then
+    called with the directory and the error, that subtree is skipped and the other shards are still found."""
     root = Path(delivery_path)
     if not root.is_dir():
         raise ReaderError("the delivery path is not a directory", path=root)
@@ -50,7 +63,7 @@ def discover_shards(delivery_path: str | Path, version: str | None = None) -> It
                 (
                     p
                     for p in root.iterdir()
-                    if p.is_dir() and not p.name.endswith(".partial") and any(_search(p, MAX_DEPTH))
+                    if p.is_dir() and not p.name.endswith(".partial") and any(_search(p, MAX_DEPTH, on_error))
                 ),
                 key=lambda p: _version_key(p.name),
             )
@@ -61,7 +74,7 @@ def discover_shards(delivery_path: str | Path, version: str | None = None) -> It
             root = root / version
             if not root.is_dir():
                 raise ReaderError(f"the delivery has no version {version!r}", path=delivery_path)
-    return _search(root, MAX_DEPTH)
+    return _search(root, MAX_DEPTH, on_error)
 
 
 def discover_episodes(delivery_path: str | Path, version: str | None = None) -> list:
