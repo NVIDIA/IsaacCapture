@@ -4,10 +4,13 @@
 #include "inc/umi_gripper/protocol.hpp"
 
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
-#include <fstream>
+#include <cstdlib>
 #include <numbers>
 #include <stdexcept>
+#include <system_error>
+#include <unistd.h>
 
 #include <yaml-cpp/yaml.h>
 
@@ -51,11 +54,34 @@ void Calibration::save(const std::string& path) const
     config["distance_zero_angle"] = zero_deg;
     config["directions"] = direction > 0 ? "+" : "-";
     config["gear_radius"] = radius_mm;
-    std::ofstream out;
-    out.exceptions(std::ios::badbit | std::ios::failbit);
-    out.open(path);
-    out << config << '\n';
-    out.close();
+    const auto yaml = YAML::Dump(config) + '\n';
+    auto temporary = path + ".XXXXXX";
+    const int fd = ::mkstemp(temporary.data());
+    if (fd < 0)
+        throw std::system_error(errno, std::generic_category(), "Cannot create calibration beside " + path);
+
+    int error = 0;
+    size_t written = 0;
+    while (written < yaml.size())
+    {
+        const auto count = ::write(fd, yaml.data() + written, yaml.size() - written);
+        if (count < 0 && errno == EINTR)
+            continue;
+        if (count <= 0)
+        {
+            error = count < 0 ? errno : EIO;
+            break;
+        }
+        written += static_cast<size_t>(count);
+    }
+    if (::close(fd) != 0 && !error)
+        error = errno;
+    // Another calibration may have finished while the operator was measuring the endpoints.
+    if (!error && ::link(temporary.c_str(), path.c_str()) != 0)
+        error = errno;
+    ::unlink(temporary.c_str());
+    if (error)
+        throw std::system_error(error, std::generic_category(), "Cannot save calibration to " + path);
 }
 
 std::optional<double> Calibration::opening_m(double angle_deg) const

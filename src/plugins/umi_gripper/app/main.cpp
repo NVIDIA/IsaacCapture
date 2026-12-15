@@ -24,6 +24,7 @@ using namespace std::chrono_literals;
 volatile std::sig_atomic_t stopping = 0;
 constexpr auto kLogger = "isaaccapture.plugins.umi_gripper";
 constexpr auto kPath = "/gripper";
+constexpr int64_t kSampleTimeoutNs = 250'000'000;
 
 struct Options
 {
@@ -114,15 +115,18 @@ void stream(const Options& options, const Calibration& calibration, core::IPlugi
 
     std::optional<Reader> reader;
     Clock clock;
-    int64_t last_sample = 0;
+    int64_t sample_deadline_ns = 0;
+    bool has_sample = false;
     size_t rejected = 0;
     size_t pushed = 0;
-    auto invalidate = [&]
+    auto close_reader = [&]
     {
+        rejected += reader->rejected();
+        reader.reset();
         // The live tracker caches its final sample when the collection goes quiet.
-        if (last_sample)
+        if (has_sample)
             publish(*channel, calibration.serial, std::nullopt, core::os_monotonic_now_ns(), 0);
-        last_sample = 0;
+        has_sample = false;
     };
     while (!stopping)
     {
@@ -134,6 +138,7 @@ void stream(const Options& options, const Calibration& calibration, core::IPlugi
                 if (auto device = discover(options.port, calibration.serial))
                 {
                     reader.emplace(*device);
+                    sample_deadline_ns = core::os_monotonic_now_ns() + kSampleTimeoutNs;
                     logger->info("Reading {} on {}; host arrival estimates sample time", device->serial, device->path);
                     report(core::PluginDeviceState_DEGRADED, core::PluginDeviceReason_NO_CURRENT_DATA);
                 }
@@ -149,13 +154,11 @@ void stream(const Options& options, const Calibration& calibration, core::IPlugi
             // The session monitor pairs DISCONNECTED only with NO_HARDWARE_SIGNAL.
             if (reader)
             {
-                rejected += reader->rejected();
+                close_reader();
                 report(core::PluginDeviceState_DISCONNECTED, core::PluginDeviceReason_NO_HARDWARE_SIGNAL, e.what());
             }
             else
                 report(core::PluginDeviceState_UNKNOWN, core::PluginDeviceReason_DEVICE_ERROR, e.what());
-            reader.reset();
-            invalidate();
         }
 
         for (const auto& frame : frames)
@@ -166,8 +169,10 @@ void stream(const Options& options, const Calibration& calibration, core::IPlugi
             if (!raw_ns)
                 continue;
             const auto opening = frame.health <= 1 ? calibration.opening_m(frame.angle_deg) : std::nullopt;
-            last_sample = core::os_monotonic_now_ns();
-            publish(*channel, calibration.serial, opening, last_sample, *raw_ns);
+            const auto received_ns = core::os_monotonic_now_ns();
+            sample_deadline_ns = received_ns + kSampleTimeoutNs;
+            publish(*channel, calibration.serial, opening, received_ns, *raw_ns);
+            has_sample = true;
             ++pushed;
             if (frame.health)
                 report(core::PluginDeviceState_DEGRADED, core::PluginDeviceReason_DEVICE_ERROR,
@@ -179,9 +184,9 @@ void stream(const Options& options, const Calibration& calibration, core::IPlugi
                 report(core::PluginDeviceState_CONNECTED, core::PluginDeviceReason_NONE);
         }
         const auto now = core::os_monotonic_now_ns();
-        if (last_sample && now - last_sample > 250'000'000)
+        if (reader && now >= sample_deadline_ns)
         {
-            invalidate();
+            close_reader();
             report(core::PluginDeviceState_DEGRADED, core::PluginDeviceReason_NO_CURRENT_DATA, "Stale UMI data");
         }
         if (monitor)

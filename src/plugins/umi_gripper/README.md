@@ -56,7 +56,8 @@ The `joint_state` tensor in collection `umi_gripper` by default carries
 `JointStateOutput` with the USB serial as `device_id` and one joint named
 `gripper`. Its position is in **metres**. Always check `valid`: a genuine
 closed reading can be zero. A disconnect or 250 ms without fresh samples
-invalidates the last reading. Check device status for degraded operation.
+invalidates the last reading and closes the port. The plugin retries after
+250 ms, even if the device never sent its first sample.
 
 MCU timestamps are in nanoseconds (millisecond counters are unwrapped;
 a reboot starts a new epoch). Local sample time estimates host receipt,

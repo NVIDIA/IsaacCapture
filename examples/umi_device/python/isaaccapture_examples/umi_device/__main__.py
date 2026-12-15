@@ -7,8 +7,11 @@ import argparse
 import hashlib
 import json
 import math
+import os
 import time
+from contextlib import suppress
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 import yaml
 from mcap.reader import make_reader
@@ -56,19 +59,17 @@ def sample_counts(path: Path, collection: str) -> tuple[int, int]:
 
 
 def record(args: argparse.Namespace) -> None:
-    from isaaccapture.oxr import OpenXRSession
-    from isaaccapture.plugin_manager import PluginManager
-    from isaaccapture.teleop_session_manager import BUNDLED_PLUGINS_DIR
+    path = args.mcap
+    sidecar = path.with_suffix(path.suffix + ".json")
+    for output in (path, sidecar):
+        if output.exists() or output.is_symlink():
+            raise FileExistsError(output)
 
-    config = args.config.resolve()
-    snapshot = config.read_bytes()
+    snapshot = args.config.read_bytes()
     # Preserve leading zeros in serial numbers; the plugin interprets calibration.
     calibration = yaml.load(snapshot, Loader=yaml.BaseLoader)
     serial = calibration["gripper_serial"]
     collection = args.collection_id
-    plugin_args = [f"--config={config}", f"--collection-id={collection}"]
-    if args.port:
-        plugin_args.append(f"--port={args.port}")
 
     metadata = {
         "complete": False,
@@ -86,18 +87,48 @@ def record(args: argparse.Namespace) -> None:
             "fixed_offset_ns": None,
         },
     }
-    path = args.mcap
     path.parent.mkdir(parents=True, exist_ok=True)
-    if path.exists():
-        raise FileExistsError(path)
-    sidecar = path.with_suffix(path.suffix + ".json")
     with sidecar.open("x", encoding="utf-8") as stream:
-        json.dump(metadata, stream, indent=2)
+        try:
+            json.dump(metadata, stream, indent=2)
+            stream.flush()
+            # The plugin must read the bytes we hashed, even if the source YAML changes.
+            with NamedTemporaryFile(suffix=".yaml") as config:
+                config.write(snapshot)
+                config.flush()
+                metadata["device_id"] = _capture(args, config.name, serial)
+            raw, tracked = sample_counts(path, collection)
+            metadata.update(complete=True, raw_samples=raw, tracked_samples=tracked)
+            stream.seek(0)
+            json.dump(metadata, stream, indent=2)
+            stream.write("\n")
+            stream.truncate()
+        finally:
+            # Keep incomplete metadata with a partial MCAP, but allow startup retries.
+            if not path.exists():
+                with suppress(FileNotFoundError):
+                    if os.path.samefile(stream.fileno(), sidecar):
+                        sidecar.unlink()
+    print(f"Recorded {raw} samples to {path}; provenance: {sidecar}")
+
+
+def _capture(args: argparse.Namespace, config: str, serial: str) -> str:
+    from isaaccapture.oxr import OpenXRSession
+    from isaaccapture.plugin_manager import PluginManager
+    from isaaccapture.teleop_session_manager import BUNDLED_PLUGINS_DIR
+
+    collection = args.collection_id
+    plugin_args = [f"--config={config}", f"--collection-id={collection}"]
+    if args.port:
+        plugin_args.append(f"--port={args.port}")
 
     manager = PluginManager([str(BUNDLED_PLUGINS_DIR)])
     tracker = JointStateTracker(collection)
-    recording = McapRecordingConfig(str(path), tracker_names=[(tracker, collection)])
+    recording = McapRecordingConfig(
+        str(args.mcap), tracker_names=[(tracker, collection)]
+    )
     extensions = DeviceIOSession.get_required_extensions([tracker])
+    device_id = None
     with (
         CloudXRLauncher.launch_context(args),
         manager.start(PLUGIN, collection, plugin_args) as plugin,
@@ -111,21 +142,16 @@ def record(args: argparse.Namespace) -> None:
             data = tracker.get_data(session)
             if data is not None:
                 distance = gripper_distance(data, serial)
-                if metadata["device_id"] is None:
+                if device_id is None:
                     print(f"Recording {data.device_id}: gripper={distance:.6f} m")
-                    metadata["device_id"] = data.device_id
-            elif metadata["device_id"] is not None:
+                    device_id = data.device_id
+            elif device_id is not None:
                 raise RuntimeError(f"Lost gripper collection {collection!r}")
             time.sleep(0.005)
 
-    if metadata["device_id"] is None:
+    if device_id is None:
         raise RuntimeError(f"No valid gripper data received for {collection!r}")
-    if config.read_bytes() != snapshot:
-        raise RuntimeError("Calibration changed during recording")
-    raw, tracked = sample_counts(path, collection)
-    metadata.update(complete=True, raw_samples=raw, tracked_samples=tracked)
-    sidecar.write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
-    print(f"Recorded {raw} samples to {path}; provenance: {sidecar}")
+    return device_id
 
 
 def replay(args: argparse.Namespace) -> None:

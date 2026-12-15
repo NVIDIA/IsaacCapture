@@ -126,6 +126,9 @@ TEST_CASE("UMI calibration measures full separation in metres in either directio
 
     const auto path = std::filesystem::temp_directory_path() / ("umi-" + std::to_string(getpid()) + ".yaml");
     cal.save(path);
+    // A second operator could have started calibration before the first save.
+    const auto other = Calibration::measure(kSerial, 355, 85, 26);
+    CHECK_THROWS_AS(other.save(path), std::system_error);
     const auto loaded = Calibration::load(path);
     std::filesystem::remove(path);
     CHECK(loaded.serial == kSerial);

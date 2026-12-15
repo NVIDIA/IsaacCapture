@@ -51,12 +51,15 @@ python -m isaaccapture_examples.umi_device replay right.mcap --collection-id umi
 openings without a device, calibration file or running XR service.
 
 Keep `run.mcap.json` with `run.mcap`. It records the collection, device ID,
-calibration scalars, SHA-256 of the original YAML bytes, timing and sample
-counts. The MCU clock is in nanoseconds. Local sample time estimates host
+calibration scalars, SHA-256, timing and sample counts. The plugin reads a
+temporary copy of the exact YAML bytes hashed at startup. Edits to the
+original file apply only to subsequent runs.
+
+The MCU clock is in nanoseconds. Local sample time estimates host
 receipt; it is **not synchronized** to the MCU or another gripper. No fixed
 offset is applied. MCAP log time is the runtime's availability time.
 
-Use a fresh output path. `complete` starts as `false` and becomes `true` only
-after clean shutdown, valid data and nonempty channels. An interrupted or
-failed run can leave partial files. Recording exits with an error if no
-valid gripper data arrives during the requested duration.
+Use a fresh path for both files. If startup fails before the MCAP is created,
+the recorder removes its sidecar so you can retry. If a partial MCAP exists,
+keep both files and choose a new output path. `complete` becomes `true` only
+after clean shutdown, valid data and nonempty channels.
