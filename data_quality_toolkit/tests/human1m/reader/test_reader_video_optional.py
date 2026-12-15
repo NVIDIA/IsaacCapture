@@ -4,12 +4,11 @@
 
 """Video access without the optional decoder: nothing imports PyAV until pixels or packet timing are requested.
 
-PyAV was not installed in the test environment, so decoding itself (frame equality, timestamps, corrupt media) is
-not covered here; the tests that need its absence skip when it is importable."""
+Decoding itself (frame equality, timestamps, corrupt media) is not covered here. The install-hint tests hide PyAV
+with ``sys.modules["av"] = None``, so they run whether or not it is installed."""
 
 from __future__ import annotations
 
-import importlib.util
 import shutil
 import subprocess
 import sys
@@ -20,8 +19,6 @@ import pytest
 from data_quality_toolkit.human1m import reader
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
-HAVE_AV = importlib.util.find_spec("av") is not None
-without_av = pytest.mark.skipif(HAVE_AV, reason="PyAV is installed")
 
 
 def video_of(shard, view="observation.images.main", index=0):
@@ -29,7 +26,6 @@ def video_of(shard, view="observation.images.main", index=0):
     return shard.open_episode(ref).videos[view]
 
 
-@without_av
 @pytest.mark.parametrize(
     "call",
     [
@@ -40,7 +36,8 @@ def video_of(shard, view="observation.images.main", index=0):
         lambda v: next(v.scan()),
     ],
 )
-def test_decoding_without_pyav_raises_media_error_with_the_install_hint(rich, call):
+def test_decoding_without_pyav_raises_media_error_with_the_install_hint(rich, call, monkeypatch):
+    monkeypatch.setitem(sys.modules, "av", None)
     with reader.open_shard(rich.path) as shard:
         with pytest.raises(reader.MediaError, match="pip install av"):
             call(video_of(shard))

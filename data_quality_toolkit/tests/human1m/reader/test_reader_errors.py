@@ -225,6 +225,15 @@ def test_info_that_is_not_json(rich, copy_of):
     assert_located(caught.value, copy)
 
 
+@pytest.mark.parametrize("text", ["[]", "3", "null", '"x"'])
+def test_info_that_is_not_a_json_object(rich, copy_of, text):
+    copy = copy_of(rich.path)
+    (copy / "meta" / "info.json").write_text(text)
+    with pytest.raises(reader.ShardFormatError) as caught:
+        reader.open_shard(copy)
+    assert_located(caught.value, copy)
+
+
 def test_a_missing_episode_table(rich, copy_of):
     copy = copy_of(rich.path)
     shutil.rmtree(copy / "meta" / "episodes")
