@@ -190,7 +190,7 @@ public:
         livekit::VideoFrameMetadata metadata;
         metadata.frame_id = static_cast<std::uint32_t>(frame.sequence);
         metadata.user_timestamp_us = frame.capture_ns / 1000;
-        std::vector<std::uint8_t> descriptor{ 'M', 'V', 'C', '1' };
+        std::vector<std::uint8_t> descriptor{ 'M', 'V', 'C', '2' };
         const auto append = [&](std::uint64_t value, unsigned bytes)
         {
             for (unsigned i = 0; i < bytes; ++i)
@@ -203,6 +203,7 @@ public:
         append(config.fps, 4);
         append(config.bitrate_bps, 4);
         append(frame.sequence, 8);
+        append(frame.generation, 8);
         metadata.user_data = std::move(descriptor);
         out.metadata = metadata;
         const bool accepted = source->captureFrame(out);

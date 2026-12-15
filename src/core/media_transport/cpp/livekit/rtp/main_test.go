@@ -197,41 +197,132 @@ func TestOverflowPLIOutsideLock(t *testing.T) {
 }
 
 func TestLowFrameRateDoesNotExpireBetweenFrames(t *testing.T) {
-	sb := samplebuilder.New(1024, &codecs.H264Packet{}, 90000)
-	pending := packetAge{}
+	q := newPacketQueue(func() { t.Fatal("unexpected drop") })
 	start := time.Now()
 	for frame := 0; frame < 5; frame++ {
 		now := start.Add(time.Duration(frame) * 200 * time.Millisecond)
-		if pending.expired(now) {
-			t.Fatal("idle interval treated as packet loss")
+		if q.expired(now) {
+			t.Fatal("idle interval treated as loss")
 		}
 		for fragment := 0; fragment < 2; fragment++ {
-			seq := uint16(frame*2 + fragment)
 			payload := []byte{0x7c, 0x81, 1}
 			if fragment == 1 {
 				payload = []byte{0x7c, 0x41, 2}
 			}
-			pending.push(seq, now)
-			sb.Push(&rtp.Packet{Header: rtp.Header{SequenceNumber: seq, Timestamp: uint32(frame * 18000), Marker: fragment == 1}, Payload: payload})
-			packets := sb.PopPackets()
-			if pending.expired(now) {
-				t.Fatal("fresh low-rate fragment expired")
-			}
-			for _, p := range packets {
-				pending.remove(p.SequenceNumber)
+			q.push(&rtp.Packet{Header: rtp.Header{SequenceNumber: uint16(frame*2 + fragment), Timestamp: uint32(frame * 18000), Marker: fragment == 1}, Payload: payload}, now)
+			q.pop(false)
+			if q.expired(now) {
+				t.Fatal("fresh fragment expired")
 			}
 		}
-		if len(pending) != 0 {
-			t.Fatal("completed frame retained packet timer")
+		if len(q.pending) != 0 {
+			t.Fatal("completed frame retained timer")
 		}
 	}
-	pending.push(11, start)
-	if !pending.expired(start.Add(101 * time.Millisecond)) {
-		t.Fatal("stalled fragment not detected")
+}
+
+func TestConsumedDuplicatesAndInternalDrops(t *testing.T) {
+	q := newPacketQueue(func() {})
+	now := time.Now()
+	packet := func(seq uint16) *rtp.Packet {
+		return &rtp.Packet{Header: rtp.Header{SequenceNumber: seq, Timestamp: uint32(seq), Marker: true}, Payload: []byte{0x65, 1}}
 	}
-	pending.clear()
-	if pending.expired(start.Add(time.Second)) {
-		t.Fatal("recovery timer not cleared")
+	q.push(packet(10), now)
+	q.pop(false)
+	q.push(packet(10), now)
+	if q.expired(now.Add(time.Second)) {
+		t.Fatal("consumed duplicate retained timer")
+	}
+	q.push(packet(11), now)
+	q.push(packet(5000), now.Add(time.Second)) // builder releases the old window
+	q.pop(true)
+	if len(q.pending) != 0 {
+		t.Fatal("internally released packets retained timers")
+	}
+}
+
+func TestForcedRecoveryKeepsCompleteIDR(t *testing.T) {
+	q := newPacketQueue(func() {})
+	now := time.Now()
+	for _, p := range []*rtp.Packet{
+		{Header: rtp.Header{SequenceNumber: 1, Timestamp: 10}, Payload: []byte{0x7c, 0x81, 1}},
+		{Header: rtp.Header{SequenceNumber: 3, Timestamp: 10, Marker: true}, Payload: []byte{0x7c, 0x41, 3}},
+		{Header: rtp.Header{SequenceNumber: 4, Timestamp: 20, Marker: true}, Payload: []byte{0x65, 4}},
+		{Header: rtp.Header{SequenceNumber: 5, Timestamp: 30, Marker: true}, Payload: []byte{0x61, 5}},
+	} {
+		q.push(p, now)
+	}
+	if !q.expired(now.Add(time.Second)) {
+		t.Fatal("missing timeout")
+	}
+	recovered := q.pop(true)
+	if len(recovered) != 1 || recovered[0].Timestamp != 20 || q.damaged == 20 {
+		t.Fatal("discarded intact recovery IDR")
+	}
+	a := assembler{have: true, next: 1, timestamp: 5}
+	q.prepare(&a, recovered[0].Timestamp)
+	if data, _, err := a.push(recovered[0]); err != nil || !isIDR(data) {
+		t.Fatal("assembly discarded intact recovery IDR")
+	}
+	if next := q.pop(false); len(next) != 1 || next[0].Timestamp != 30 {
+		t.Fatal("stranded next AU")
+	}
+	if len(q.pending) != 0 {
+		t.Fatal("stale timer")
+	}
+}
+
+func TestFragmentBudgetAndTransitions(t *testing.T) {
+	for _, payload := range [][]byte{{0x7c, 0x05, 1}, {0x7c, 0xc5, 1}, {0x7c, 0x85}} {
+		var a assembler
+		if _, _, err := a.push(&rtp.Packet{Payload: payload}); err == nil {
+			t.Fatalf("accepted invalid FU-A %x", payload)
+		}
+	}
+	var a assembler
+	large := make([]byte, maxAU-4)
+	large[0], large[1] = 0x7c, 0x85
+	if _, _, err := a.push(&rtp.Packet{Header: rtp.Header{SequenceNumber: 1, Timestamp: 1}, Payload: large}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := a.push(&rtp.Packet{Header: rtp.Header{SequenceNumber: 2, Timestamp: 1}, Payload: []byte{0x7c, 0x05, 1}}); err == nil {
+		t.Fatal("unbounded FU-A accepted")
+	}
+	if data, _, _ := a.push(&rtp.Packet{Header: rtp.Header{SequenceNumber: 3, Timestamp: 1, Marker: true}, Payload: []byte{0x7c, 0x45, 2}}); data != nil {
+		t.Fatal("emitted rejected access unit")
+	}
+	if data, _, err := a.push(&rtp.Packet{Header: rtp.Header{SequenceNumber: 4, Timestamp: 2, Marker: true}, Payload: []byte{0x65, 3}}); err != nil || !isIDR(data) {
+		t.Fatal("failed recovery")
+	}
+}
+func TestSocketPath(t *testing.T) {
+	for _, s := range []string{"", "@abstract", "relative", "\x00hidden"} {
+		if validateSocket(s) == nil {
+			t.Fatalf("accepted %q", s)
+		}
+	}
+	if err := validateSocket("/tmp/private/rtp.sock"); err != nil {
+		t.Fatal(err)
+	}
+}
+func TestReplacementAndRetirementCloseReaders(t *testing.T) {
+	old, current := &webrtc.TrackRemote{}, &webrtc.TrackRemote{}
+	closed := 0
+	b := &bridge{tracks: map[string]*webrtc.TrackRemote{"left": old}, plis: map[string]func(){}, sinks: map[string]*sink{
+		"left": {close: func() { closed++ }}, "right": {close: func() { closed++ }},
+	}}
+	b.registerTrack("left", current, func() {})
+	if closed != 2 || len(b.sinks) != 0 {
+		t.Fatal("replacement reused old sockets")
+	}
+	b.sinks["left"] = &sink{close: func() { closed++ }}
+	b.retireTrack("left", old)
+	if closed != 2 {
+		t.Fatal("retired reader closed replacement")
+	}
+	b.retireTrack("left", current)
+	if closed != 3 {
+		t.Fatal("terminal loss left socket open")
 	}
 }
 
