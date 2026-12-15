@@ -98,6 +98,7 @@ class Shard:
         every = frozenset().union(*self._unavailable) if self._unavailable else frozenset()
         self.observations: Mapping[str, Field] = self._fields(every)
         self._subtasks: dict[int, list[dict[str, Any]]] | None = None
+        self._labels: dict[str, dict[Any, Any]] = {}
 
     # -- context -------------------------------------------------------------------------------------------
     def __enter__(self) -> Shard:
@@ -114,6 +115,7 @@ class Shard:
             self._bounds.clear()
             self._media.clear()
             self._subtasks = None
+            self._labels.clear()
 
     # -- open ------------------------------------------------------------------------------------------------
     def _check_versions(self) -> None:
@@ -305,6 +307,16 @@ class Shard:
         return Episode(self, row, ref)
 
     # -- rows ----------------------------------------------------------------------------------------------------
+    def labels(self, table: str, column: str) -> dict[Any, Any]:
+        """``{index: label}`` of a dictionary table (``tasks``, ``environments`` or ``scenes``), built once."""
+        with self._lock:
+            if table not in self._labels:
+                rows = self.tables[table]
+                self._labels[table] = dict(
+                    zip(rows.column(f"{column}_index").to_pylist(), rows.column(column).to_pylist(), strict=True)
+                )
+            return self._labels[table]
+
     def subtasks_of(self, episode_index: int) -> list[dict[str, Any]]:
         """The stored subtask occurrences of one episode, in stored order, with every column."""
         with self._lock:
