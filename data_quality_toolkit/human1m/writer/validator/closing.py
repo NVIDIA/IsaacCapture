@@ -199,14 +199,17 @@ def _owner_runs(owners: np.ndarray, at: np.ndarray | None = None):
         yield int(keys[lo]), rows[lo:hi]
 
 
-def _declared(owners: np.ndarray, name: str, episode_of) -> np.ndarray:
-    """Per row: whether the owning episode declared ``name`` unavailable."""
-    out = np.zeros(owners.shape, dtype=bool)
-    for owner, rows in _owner_runs(owners):
-        episode = episode_of(owner)
-        if episode is not None and name in episode.unavailable:
-            out[rows] = True
-    return out
+def _declarations(owners: np.ndarray, episode_of):
+    """A function ``name -> per-row mask`` of rows whose owning episode declared ``name`` unavailable.
+    Owners are grouped once, however many columns ask."""
+    uniq, inverse = np.unique(owners, return_inverse=True)
+    episodes = [episode_of(int(o)) for o in uniq]
+
+    def declared(name: str) -> np.ndarray:
+        per_owner = np.array([e is not None and name in e.unavailable for e in episodes], dtype=bool)
+        return per_owner[inverse.reshape(-1)] if len(uniq) else np.zeros(owners.shape, dtype=bool)
+
+    return declared
 
 
 def _read_failed(shard, episode, rel, phase, error) -> None:
@@ -265,6 +268,7 @@ def _scan(shard, pq_file, rel, phase, episode_of, counts, owner_default=0, layou
         if layout is not None:
             layout.update(batch, owners, frames)
         problems: list[tuple[str, np.ndarray, str]] = []
+        declared_rows = _declarations(owners, episode_of)
         for name in names:
             column = batch.column(name)
             if name.startswith(("camera_intrinsics/", "camera_extrinsics/")):
@@ -272,7 +276,7 @@ def _scan(shard, pq_file, rel, phase, episode_of, counts, owner_default=0, layou
             kind = column.type.value_type if pa.types.is_fixed_size_list(column.type) else column.type
             if name in schema.OMITTABLE_FIELDS and pa.types.is_integer(kind):
                 null = column.is_null().to_numpy(zero_copy_only=False)
-                declared = _declared(owners, name, episode_of)
+                declared = declared_rows(name)
                 problems.append((name, null & ~declared, "missing required"))
                 problems.append((name, ~null & declared, "nonnull unavailable"))
                 continue
@@ -283,7 +287,7 @@ def _scan(shard, pq_file, rel, phase, episode_of, counts, owner_default=0, layou
                 # Nulls are judged against each episode's declaration below, never as nonfinite values.
                 null = column.is_null().to_numpy(zero_copy_only=False)
                 bad &= ~null
-                declared = _declared(owners, name, episode_of)
+                declared = declared_rows(name)
                 problems.append((name, null & ~declared, "missing required"))
                 problems.append((name, ~null & declared, "nonnull unavailable"))
             problems.append((name, bad, "nonfinite"))

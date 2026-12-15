@@ -69,7 +69,7 @@ def test_declared_matches_the_per_owner_mask_result(make):
     owners = make()
     flagged = {i: SimpleNamespace(unavailable={"left_hand_mask"}) for i in range(0, EPISODES, 3)}
     new_calls, old_calls = [], []
-    got = closing._declared(owners, "left_hand_mask", lambda i: new_calls.append(i) or flagged.get(i))
+    got = closing._declarations(owners, lambda i: new_calls.append(i) or flagged.get(i))("left_hand_mask")
     want = old_declared(owners, "left_hand_mask", lambda i: old_calls.append(i) or flagged.get(i))
     assert (got == want).all()
     assert new_calls == old_calls  # one lookup per distinct owner, in the same order
