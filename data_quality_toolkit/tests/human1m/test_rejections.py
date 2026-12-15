@@ -99,8 +99,10 @@ def test_each_bad_write_is_refused_then_corrected(tmp_path):
         frame = episode.begin_frame(i, stamps[i])
         for name, value in values(i).items():
             if name == field:
-                assert frame.write(name, bad) is False
-            assert frame.write(name, value) is True
+                result = frame.write(name, bad)
+                assert result is False
+            result = frame.write(name, value)
+            assert result is True
         frame.end()
     refusals = [(f.code, f.effect, f.frame_index, f.field) for f in world.settle()]
     assert refusals == [(rule, "input_rejected", i, field) for i, (_c, field, _b, rule) in enumerate(BAD_WRITES)]
@@ -281,7 +283,8 @@ def test_frame_count_wrong_type(tmp_path, count):
     with pytest.raises(UsageError):
         episode.submit_video_file(MAIN, count)
     assert world.rules(None) == []
-    assert episode.submit_video_file(MAIN, 2) is True  # a correct retry is still accepted
+    result = episode.submit_video_file(MAIN, 2)
+    assert result is True  # a correct retry is still accepted
 
 
 # -- malformed calibration and metadata containers ---------------------------------------------------------
@@ -333,17 +336,20 @@ MALFORMED_CALIBRATION = {
 @pytest.mark.parametrize("cal", MALFORMED_CALIBRATION.values(), ids=MALFORMED_CALIBRATION.keys())
 def test_malformed_calibration_is_an_error_finding(tmp_path, cal):
     world = make_world(tmp_path)
-    assert world.shard.begin_episode(metadata("ep-1"), cal) is None
+    result = world.shard.begin_episode(metadata("ep-1"), cal)
+    assert result is None
     assert world.rules() == ["episode.metadata"]
     assert [f.effect for f in world.of(code="episode.metadata")] == ["input_rejected"]
     # the failed call opened nothing: a valid episode can begin
-    assert world.shard.begin_episode(metadata("ep-1"), calibration()) is not None
+    result = world.shard.begin_episode(metadata("ep-1"), calibration())
+    assert result is not None
 
 
 @pytest.mark.parametrize("bad", [None, "ep-1", ["episode_id", "ep-1"], 5])
 def test_metadata_not_a_mapping(tmp_path, bad):
     world = make_world(tmp_path)
-    assert world.shard.begin_episode(bad, calibration()) is None
+    result = world.shard.begin_episode(bad, calibration())
+    assert result is None
     assert world.rules() == ["episode.metadata"]
     assert [f.effect for f in world.of(code="episode.metadata")] == ["input_rejected"]
 
@@ -376,81 +382,33 @@ def write_frames_for(episode):
 
 # -- malformed shard-level declarations ---------------------------------------------------------------------
 BAD_DECLARATIONS = {
-    "features_not_mapping": (
-        {"calibration_features": ["camera_intrinsics/main"]},
-        {},
-        "config.calibration_features",
-    ),
-    "features_unsupported_name": ({"calibration_features": {"bogus": {}}}, {}, "config.calibration_features"),
-    "intrinsics_missing_shape": (
-        {"calibration_features": {"camera_intrinsics/main": {"dtype": "float64"}}},
-        {},
-        "config.calibration_features",
-    ),
-    "intrinsics_str_shape": (
-        {"calibration_features": {"camera_intrinsics/main": {"shape": "4"}}},
-        {},
-        "config.calibration_features",
-    ),
-    "intrinsics_2d_shape": (
-        {"calibration_features": {"camera_intrinsics/main": {"shape": [2, 2]}}},
-        {},
-        "config.calibration_features",
-    ),
-    "intrinsics_zero_shape": (
-        {"calibration_features": {"camera_intrinsics/main": {"shape": [0]}}},
-        {},
-        "config.calibration_features",
-    ),
-    "intrinsics_bool_shape": (
-        {"calibration_features": {"camera_intrinsics/main": {"shape": [True]}}},
-        {},
-        "config.calibration_features",
-    ),
+    "features_not_mapping": ({"calibration_features": ["camera_intrinsics/main"]}, {}),
+    "features_unsupported_name": ({"calibration_features": {"bogus": {}}}, {}),
+    "intrinsics_missing_shape": ({"calibration_features": {"camera_intrinsics/main": {"dtype": "float64"}}}, {}),
+    "intrinsics_str_shape": ({"calibration_features": {"camera_intrinsics/main": {"shape": "4"}}}, {}),
+    "intrinsics_2d_shape": ({"calibration_features": {"camera_intrinsics/main": {"shape": [2, 2]}}}, {}),
+    "intrinsics_zero_shape": ({"calibration_features": {"camera_intrinsics/main": {"shape": [0]}}}, {}),
+    "intrinsics_bool_shape": ({"calibration_features": {"camera_intrinsics/main": {"shape": [True]}}}, {}),
     "extrinsics_without_per_frame": (
         {"calibration_features": {"camera_extrinsics/T_a_b": {"dtype": "float64"}}},
         {},
-        "config.calibration_features",
     ),
     "extrinsics_per_frame_false": (
         {"calibration_features": {"camera_extrinsics/T_a_b": {"per_frame": False}}},
         {},
-        "config.calibration_features",
     ),
-    "descriptor_not_mapping": (
-        {"calibration_features": {"camera_intrinsics/main": [4]}},
-        {},
-        "config.calibration_features",
-    ),
-    "intrinsics_no_camera": (
-        {"calibration_features": {"camera_intrinsics/": {"shape": [4]}}},
-        {},
-        "config.calibration_features",
-    ),
-    "subtask_columns_not_mapping": ({"subtask_columns": ["confidence"]}, {}, "config.subtask_columns"),
-    "subtask_standard_name": (
-        {"subtask_columns": {"source_id": {"type": "string"}}},
-        {},
-        "config.subtask_columns",
-    ),
-    "subtask_missing_type": ({"subtask_columns": {"confidence": {}}}, {}, "config.subtask_columns"),
-    "subtask_unknown_type": (
-        {"subtask_columns": {"confidence": {"type": "float16"}}},
-        {},
-        "config.subtask_columns",
-    ),
-    "subtask_descriptor_not_mapping": (
-        {"subtask_columns": {"confidence": "string"}},
-        {},
-        "config.subtask_columns",
-    ),
+    "descriptor_not_mapping": ({"calibration_features": {"camera_intrinsics/main": [4]}}, {}),
+    "intrinsics_no_camera": ({"calibration_features": {"camera_intrinsics/": {"shape": [4]}}}, {}),
+    "subtask_columns_not_mapping": ({"subtask_columns": ["confidence"]}, {}),
+    "subtask_standard_name": ({"subtask_columns": {"source_id": {"type": "string"}}}, {}),
+    "subtask_missing_type": ({"subtask_columns": {"confidence": {}}}, {}),
+    "subtask_unknown_type": ({"subtask_columns": {"confidence": {"type": "float16"}}}, {}),
+    "subtask_descriptor_not_mapping": ({"subtask_columns": {"confidence": "string"}}, {}),
 }
 
 
-@pytest.mark.parametrize(
-    ("config_kwargs", "begin_kwargs", "rule"), BAD_DECLARATIONS.values(), ids=BAD_DECLARATIONS.keys()
-)
-def test_malformed_shard_declarations_are_refused_cleanly(tmp_path, config_kwargs, begin_kwargs, rule):
+@pytest.mark.parametrize(("config_kwargs", "begin_kwargs"), BAD_DECLARATIONS.values(), ids=BAD_DECLARATIONS.keys())
+def test_malformed_shard_declarations_are_refused_cleanly(tmp_path, config_kwargs, begin_kwargs):
     parent = tmp_path / "parent"
     parent.mkdir()
     findings = []

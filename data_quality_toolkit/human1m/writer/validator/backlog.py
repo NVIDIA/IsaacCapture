@@ -22,6 +22,14 @@ from typing import Any
 MEMORY_ROWS = 2048
 
 
+class BacklogLost(Exception):
+    """The spill file could not be read; ``items`` queued items (the one being read and all after it) are gone."""
+
+    def __init__(self, items: int) -> None:
+        super().__init__(f"{items} queued item(s) could not be read back from the spill file")
+        self.items = items
+
+
 class Backlog:
     """A first-in, first-out queue with one producer and one consumer."""
 
@@ -63,7 +71,9 @@ class Backlog:
         self._spilled_weight += weight
 
     def get(self) -> Any | None:
-        """The next item in order, waiting for one; ``None`` once closed and empty."""
+        """The next item in order, waiting for one; ``None`` once closed and empty.
+
+        Raises ``BacklogLost`` when the spill cannot be read; the backlog then continues with new items."""
         with self._cv:
             while not self._memory and not self._spilled:
                 if self._closed:
@@ -73,8 +83,15 @@ class Backlog:
                 item, weight = self._memory.popleft()
                 self._weight -= weight
                 return item
-            self._spill.seek(self._read_at)
-            item, weight = pickle.load(self._spill)  # noqa: S301 - our own file, written by this process
+            try:
+                self._spill.seek(self._read_at)
+                item, weight = pickle.load(self._spill)  # noqa: S301 - our own file, written by this process
+            except Exception as error:  # noqa: BLE001 - the rest of the file cannot be trusted
+                lost = self._spilled
+                self._spilled = self._spilled_weight = self._write_at = self._read_at = 0
+                self._spill.seek(0)
+                self._spill.truncate()
+                raise BacklogLost(lost) from error
             self._read_at = self._spill.tell()
             self._spilled -= 1
             self._spilled_weight -= weight

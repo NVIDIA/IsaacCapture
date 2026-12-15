@@ -28,6 +28,13 @@ collect_ignore_glob = ["test_*.py"] if _missing() else []
 
 
 @pytest.fixture(autouse=True)
+def ample_free_space(monkeypatch):
+    """Keep the free-space floor independent of the host: report a large disk unless a test overrides it."""
+    real = shutil.disk_usage
+    monkeypatch.setattr(shutil, "disk_usage", lambda path: real(path)._replace(free=2**40))
+
+
+@pytest.fixture(autouse=True)
 def no_leaked_threads():
     """Every shard a test opened is closed: no writer or validator thread outlives the test."""
     before = {t for t in threading.enumerate() if t.name.startswith("human1m-")}

@@ -34,6 +34,7 @@ LONG = 600  # more rows than the default 256-row buffer
 def write_rows(episode, count, stamps=None, on_complete_last=None, retry_blocked=False):
     stamps = stamps or timestamps(count)
     blocked = 0
+    deadline = time.monotonic() + TIMEOUT
     for i in range(count):
         while True:
             try:
@@ -42,6 +43,7 @@ def write_rows(episode, count, stamps=None, on_complete_last=None, retry_blocked
             except BlockingIOError:
                 blocked += 1
                 assert retry_blocked
+                assert time.monotonic() < deadline, "the writer stopped releasing buffer slots"
                 time.sleep(0.0005)
         for name, value in values(i).items():
             frame.write(name, value)
@@ -125,7 +127,7 @@ def test_discard_blocks_until_a_parked_verification_returns(tmp_path, monkeypatc
         finally:
             outcome.done.set()
 
-    thread = threading.Thread(target=run)
+    thread = threading.Thread(target=run, daemon=True)
     thread.start()
     assert not outcome.done.wait(0.4)  # bounded wait: discard cannot return while verification runs
     assert world.destination.with_name("shard.partial").exists()

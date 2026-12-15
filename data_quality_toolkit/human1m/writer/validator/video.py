@@ -177,10 +177,21 @@ class VideoWorker:
             try:
                 if not self._cancelled:
                     self._analyse(episode, video_id, entry)
-            except Exception:  # noqa: BLE001 - a rule must never break recording
+            except Exception as error:  # noqa: BLE001 - a rule must never break recording
                 logger.exception("video timing analysis failed for %s", video_id)
-            finally:
-                entry["capture_done"].set()
+                try:  # a skipped analysis must not let the shard publish as if it had passed
+                    self.shard.emit(
+                        "writer.io_failed",
+                        f"video analysis of {video_id} failed: {type(error).__name__}: {error}",
+                        phase="episode_close",
+                        effect="publication_blocked",
+                        episode=episode,
+                        video_id=video_id,
+                    )
+                finally:
+                    entry["capture_done"].set()
+                continue
+            entry["capture_done"].set()
 
     def _watch_files(self) -> None:
         while not self._ended.wait(self.policy.monitor_interval_s):
@@ -254,6 +265,8 @@ class VideoWorker:
             return
         pts = np.asarray(raw)
         segments = sorted(timing.segments, key=lambda s: s.start_index)
+        if any(not 0 <= s.start_index < s.end_index <= len(pts) for s in segments):
+            return  # the file holds fewer images than reported; video.frame_count_mismatch already blocks it
         times, mapped = map_times(pts, segments)
         # A mapping with any segment of unknown uncertainty has unknown uncertainty: it is never taken as zero.
         known = [s.uncertainty for s in segments if s.uncertainty is not None]

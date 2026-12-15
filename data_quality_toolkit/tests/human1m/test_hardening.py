@@ -59,13 +59,15 @@ def test_intrinsics_feature_for_an_undeclared_view_is_refused(tmp_path):
 
 def test_intrinsics_length_must_match_the_declared_shape(tmp_path):
     world = make_world(tmp_path, calibration_features={"camera_intrinsics/main": {"shape": [6]}})
-    assert world.shard.begin_episode(metadata("ep-1"), calibration()) is None  # four values for a declared six
+    result = world.shard.begin_episode(metadata("ep-1"), calibration())
+    assert result is None  # four values for a declared six
     (finding,) = world.settle()
     assert (finding.severity, finding.effect, finding.phase) == ("error", "input_rejected", "declaration")
     assert "declared shape" in finding.message and "6" in finding.message
     cal = calibration()
     cal["views"][MAIN].update(parameter_names=list("abcdef"), intrinsics=[1, 2, 3, 4, 5, 6])
-    assert world.shard.begin_episode(metadata("ep-1"), cal) is not None  # the matching length is accepted
+    result = world.shard.begin_episode(metadata("ep-1"), cal)
+    assert result is not None  # the matching length is accepted
 
 
 # -- subtask attribute values ----------------------------------------------------------------------------------

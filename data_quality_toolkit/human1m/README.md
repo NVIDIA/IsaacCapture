@@ -15,7 +15,7 @@ presentation interval and the keyframe-spacing check.
 - [Reference](../../docs/source/references/human1m_writer.rst): parameters, units, exceptions and the
   `ValidationFinding` contract.
 
-Every call returns immediately except `end_shard` and `discard`, which wait for queued work and pending validation
-callbacks.
+Every call returns immediately, except that `discard` waits and `end_shard` waits unless `on_complete` is given. `FrameWriter.end`, `end_episode` and `end_shard` accept `wait_for_validation=True` to wait until their checks have run and every finding raised so far has been delivered.
+
 - [Validation API guide](writer/validator/README.md): validation levels, the finding fields and thread guarantees.
 - [Validation rules](writer/validator/checks.md): every rule code with its level, thresholds and evidence.

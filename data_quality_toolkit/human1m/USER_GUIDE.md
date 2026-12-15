@@ -75,9 +75,17 @@ Open your H.264 or H.265 MP4 encoder at `path`, at your camera's own resolution.
 For each presented image, open a frame at its zero-based index and measured episode-relative time in seconds. The example uses application variables for the ten measured fields. Supply camera position in meters and rotation as an XYZW unit quaternion. Each hand has 21 joint positions and 21 joint rotations. The visibility mask is 0 or 1 and confidence ranges from 0 to 1.
 
 ```python
-def write_frame(episode, frame_index, timestamp_s, fields) -> bool:
+def write_frame(episode, frame_index, timestamp_s, fields, timeout_s=5.0) -> bool:
     """Write one observation row; False means it was refused and nothing was kept."""
-    frame = episode.begin_frame(frame_index, timestamp_s)
+    deadline = time.monotonic() + timeout_s
+    while True:
+        try:
+            frame = episode.begin_frame(frame_index, timestamp_s)
+            break
+        except BlockingIOError:  # the writer's buffer is full and nothing was consumed: retry the same index
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(0.005)
     if frame is None:
         return False
     for name, value in fields.items():
@@ -112,7 +120,7 @@ Each row must stay paired with its image in every view. If you encoded an image 
 
 A refused `frame.end()` leaves the frame open. If a field was only missing, write it and call `end()` again. If a field you already wrote is inconsistent with another (for example zero hand confidence with nonzero joint positions), you cannot overwrite it: call `frame.discard()` and rebuild the frame at the same index, as `write_frame` does. An accepted `end()` closes the frame, even if `frame.end(wait_for_validation=True)` later returns `False` because a check blocked publication, so do not rebuild that index. Use an explicit `end()` rather than a `with` block: leaving a `with` block discards a frame whose end was refused without telling you.
 
-If `begin_frame` raises `BlockingIOError`, retain the measurements and retry the same index once the writer has capacity. To receive a staging notification for a completed frame, pass a zero-argument callable to `frame.end(on_complete=...)`. It runs after that frame’s row group flushes successfully.
+`write_frame` retries `begin_frame` on `BlockingIOError` for the same index, with a bounded wait, because the writer has no capacity at that moment. To receive a staging notification for a completed frame, pass a zero-argument callable to `frame.end(on_complete=...)`. It runs after that frame’s row group flushes successfully.
 
 ## Close the video and publish
 

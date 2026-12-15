@@ -45,7 +45,8 @@ def open_episode(tmp_path, **kwargs):
 def write_all(frame, i=0, skip=None):
     for name, value in values(i).items():
         if name != skip:
-            assert frame.write(name, value) is True
+            result = frame.write(name, value)
+            assert result is True
 
 
 # -- one row per return value -----------------------------------------------------------------------------------
@@ -61,10 +62,12 @@ def test_begin_shard_existing_destination_raises_usage_error(tmp_path):
 
 def test_begin_episode_refused_returns_none_and_a_corrected_call_opens(tmp_path):
     world = make_world(tmp_path)
-    assert world.shard.begin_episode(metadata("ep-1", country="us"), calibration()) is None
+    result = world.shard.begin_episode(metadata("ep-1", country="us"), calibration())
+    assert result is None
     (finding,) = rejected(world, "episode.metadata")
     assert "country" in finding.message
-    assert world.shard.begin_episode(metadata("ep-1"), calibration()) is not None
+    result = world.shard.begin_episode(metadata("ep-1"), calibration())
+    assert result is not None
 
 
 def test_begin_frame_refused_returns_none_and_the_index_stays_next(tmp_path):
@@ -72,7 +75,8 @@ def test_begin_frame_refused_returns_none_and_the_index_stays_next(tmp_path):
     with pytest.raises(UsageError):
         episode.begin_frame(1, STAMPS[0])  # not the next index: misuse, no finding
     assert world.of(effect="input_rejected") == []
-    assert episode.begin_frame(0, float("nan")) is None  # a bad timestamp is a finding
+    result = episode.begin_frame(0, float("nan"))
+    assert result is None  # a bad timestamp is a finding
     rejected(world, "frame.timestamp")
     frame = episode.begin_frame(0, STAMPS[0])
     assert frame is not None
@@ -82,7 +86,8 @@ def test_begin_frame_refused_returns_none_and_the_index_stays_next(tmp_path):
     for name, value in values(0).items():
         frame.write(name, value)
     frame.end()
-    assert episode.begin_frame(1, STAMPS[1]) is not None  # the corrected call works
+    result = episode.begin_frame(1, STAMPS[1])
+    assert result is not None  # the corrected call works
 
 
 def test_reserve_video_path_misuse_raises_and_the_view_stays_reservable(tmp_path):
@@ -99,8 +104,10 @@ def test_reserve_video_path_misuse_raises_and_the_view_stays_reservable(tmp_path
 def test_write_refused_returns_false_then_the_corrected_write_is_true(tmp_path):
     world, episode = open_episode(tmp_path)
     frame = episode.begin_frame(0, STAMPS[0])
-    assert frame.write("left_hand_mask", 2) is False
-    assert frame.write("left_hand_mask", 1) is True
+    result = frame.write("left_hand_mask", 2)
+    assert result is False
+    result = frame.write("left_hand_mask", 1)
+    assert result is True
     rejected(world, "observation.invalid")
     with pytest.raises(UsageError):
         frame.write("left_hand_mask", 0)  # a duplicate keeps the first value
@@ -111,13 +118,15 @@ def test_write_refused_returns_false_then_the_corrected_write_is_true(tmp_path):
 def test_submit_video_file_refused_returns_false_and_keeps_the_reservation(tmp_path):
     world, episode = open_episode(tmp_path)
     path = episode.reserve_video_path(MAIN)
-    assert episode.submit_video_file(MAIN, 3) is False  # no closed file yet
+    result = episode.submit_video_file(MAIN, 3)
+    assert result is False  # no closed file yet
     rejected(world, "video.missing")
     path.write_bytes(b"x")
     with pytest.raises(UsageError):
         episode.submit_video_file(MAIN, -1)  # an invalid count is misuse
     assert [f.code for f in world.of(effect="input_rejected")] == ["video.missing"]
-    assert episode.submit_video_file(MAIN, 3) is True
+    result = episode.submit_video_file(MAIN, 3)
+    assert result is True
 
 
 def test_write_subtask_refused_returns_false_and_records_nothing(tmp_path):
@@ -133,14 +142,18 @@ def test_frame_end_refused_leaves_the_frame_open_until_completed(tmp_path):
     world, episode = open_episode(tmp_path)
     frame = episode.begin_frame(0, STAMPS[0])
     write_all(frame, skip="left_hand_mask")
-    assert frame.end() is False
+    result = frame.end()
+    assert result is False
     (finding,) = rejected(world, "observation.missing")
     assert finding.field == "left_hand_mask" and finding.frame_index == 0
     with pytest.raises(UsageError):
         episode.begin_frame(1, STAMPS[1])  # still the open frame
-    assert frame.write("left_hand_mask", 1) is True
-    assert frame.end() is True
-    assert episode.begin_frame(1, STAMPS[1]) is not None
+    result = frame.write("left_hand_mask", 1)
+    assert result is True
+    result = frame.end()
+    assert result is True
+    result = episode.begin_frame(1, STAMPS[1])
+    assert result is not None
 
 
 def test_end_shard_with_an_open_episode_raises_usage_error_then_succeeds_after_end_episode(tmp_path):
@@ -154,7 +167,8 @@ def test_end_shard_with_an_open_episode_raises_usage_error_then_succeeds_after_e
     assert world.of(effect="input_rejected") == []
     assert world.published is None and not world.destination.exists()
     episode.end_episode()
-    assert world.shard.end_shard() is True
+    result = world.shard.end_shard()
+    assert result is True
     assert world.published is not None
     assert read_shard(world.destination).data.num_rows == 3
 

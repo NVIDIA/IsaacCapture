@@ -19,7 +19,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from .validator.backlog import Backlog
+from .validator.backlog import Backlog, BacklogLost
 
 logger = logging.getLogger("isaaccapture.human1m.writer")
 
@@ -118,7 +118,17 @@ class Dispatcher:
 
     def _run(self) -> None:
         while True:
-            finding = self._backlog.get()
+            try:
+                finding = self._backlog.get()
+            except BacklogLost as gone:
+                logger.exception("validation findings could not be read back")
+                with self._cv:
+                    self.lost += gone.items
+                    self._done += gone.items  # they will never be delivered; drain must not wait for them
+                    self._cv.notify_all()
+                    if self._thread is not threading.current_thread():
+                        return  # retired: the stop marker may be among the lost items
+                continue
             if isinstance(finding, str) and finding == _STOP:
                 return
             try:

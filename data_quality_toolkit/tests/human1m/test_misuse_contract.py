@@ -50,7 +50,8 @@ def test_begin_episode_while_another_is_open_raises(tmp_path):
         world.shard.begin_episode(metadata("ep-2"), calibration())
     assert world.rules(None) == []
     episode.end_episode()
-    assert world.shard.begin_episode(metadata("ep-2"), calibration()) is not None
+    result = world.shard.begin_episode(metadata("ep-2"), calibration())
+    assert result is not None
 
 
 def test_end_shard_with_an_open_episode_raises_and_closes_nothing(tmp_path):
@@ -58,7 +59,8 @@ def test_end_shard_with_an_open_episode_raises_and_closes_nothing(tmp_path):
     with pytest.raises(UsageError):
         world.shard.end_shard()
     assert world.rules(None) == [] and not world.shard._closed
-    assert episode.begin_frame(0, STAMPS[0]) is not None  # the episode still takes input
+    result = episode.begin_frame(0, STAMPS[0])
+    assert result is not None  # the episode still takes input
 
 
 def test_begin_episode_after_end_shard_raises(tmp_path):
@@ -88,7 +90,8 @@ def test_begin_frame_while_a_frame_is_open_raises(tmp_path):
         episode.begin_frame(1, STAMPS[1])
     assert world.rules(None) == []
     fill(frame)
-    assert frame.end() is True
+    result = frame.end()
+    assert result is True
 
 
 @pytest.mark.parametrize("index", [1, -1, 7, 0.0, 1.5, "0", None, True, False, [0], np.float64(0)])
@@ -97,7 +100,8 @@ def test_frame_index_that_is_not_the_next_int_raises(tmp_path, index):
     with pytest.raises(UsageError):
         episode.begin_frame(index, STAMPS[0])
     assert world.rules(None) == []
-    assert episode.begin_frame(0, STAMPS[0]) is not None  # nothing was consumed
+    result = episode.begin_frame(0, STAMPS[0])
+    assert result is not None  # nothing was consumed
 
 
 @pytest.mark.parametrize("stamp", ["0.1", None, True, [0.1], b"1", 1j])
@@ -106,15 +110,18 @@ def test_non_real_timestamp_raises(tmp_path, stamp):
     with pytest.raises(UsageError):
         episode.begin_frame(0, stamp)
     assert world.rules(None) == []
-    assert episode.begin_frame(0, STAMPS[0]) is not None
+    result = episode.begin_frame(0, STAMPS[0])
+    assert result is not None
 
 
 @pytest.mark.parametrize("stamp", [float("nan"), float("inf"), -float("inf"), -0.5, -1e-9])
 def test_non_finite_or_negative_timestamp_is_a_finding(tmp_path, stamp):
     world, episode = open_episode(tmp_path)
-    assert episode.begin_frame(0, stamp) is None
+    result = episode.begin_frame(0, stamp)
+    assert result is None
     assert world.rules() == ["frame.timestamp"]
-    assert episode.begin_frame(0, STAMPS[0]) is not None
+    result = episode.begin_frame(0, STAMPS[0])
+    assert result is not None
 
 
 def test_a_non_increasing_timestamp_is_a_finding(tmp_path):
@@ -122,9 +129,11 @@ def test_a_non_increasing_timestamp_is_a_finding(tmp_path):
     with episode.begin_frame(0, 1.0) as frame:
         fill(frame)
     for stamp in (1.0, 0.5):
-        assert episode.begin_frame(1, stamp) is None
+        result = episode.begin_frame(1, stamp)
+        assert result is None
     assert world.rules() == ["frame.timestamp"] * 2
-    assert episode.begin_frame(1, 2.0) is not None
+    result = episode.begin_frame(1, 2.0)
+    assert result is not None
 
 
 @pytest.mark.parametrize("field", ["observation.state.bogus", "", None, 3, b"left_hand_mask", ("left_hand_mask",)])
@@ -153,7 +162,8 @@ def test_a_finished_frame_rejects_every_call(tmp_path):
     world, episode = open_episode(tmp_path)
     frame = episode.begin_frame(0, STAMPS[0])
     fill(frame)
-    assert frame.end() is True
+    result = frame.end()
+    assert result is True
     with pytest.raises(UsageError):
         frame.write("left_hand_mask", 1)
     with pytest.raises(UsageError):
@@ -169,7 +179,8 @@ def test_frame_end_with_a_non_bool_wait_raises_and_keeps_the_frame_open(tmp_path
     with pytest.raises(UsageError):
         frame.end(wait_for_validation=bad)
     assert not frame._finished and world.rules(None) == []
-    assert frame.end() is True
+    result = frame.end()
+    assert result is True
 
 
 @pytest.mark.parametrize("bad", [1, "cb", [print], {}])
@@ -180,7 +191,8 @@ def test_frame_end_with_a_non_callable_on_complete_raises(tmp_path, bad):
     with pytest.raises(UsageError):
         frame.end(on_complete=bad)
     assert not frame._finished and world.rules(None) == []
-    assert frame.end() is True
+    result = frame.end()
+    assert result is True
 
 
 # -- videos ----------------------------------------------------------------------------------------------------
@@ -219,7 +231,8 @@ def test_submit_without_a_reservation_or_after_a_submission_raises(tmp_path):
         with pytest.raises(UsageError):
             episode.submit_video_file(video_id, 3)
     episode.reserve_video_path(MAIN)
-    assert episode.submit_video_file(MAIN, failure_reason="encoder died") is True
+    result = episode.submit_video_file(MAIN, failure_reason="encoder died")
+    assert result is True
     for kwargs in ({"frame_count": 3}, {"failure_reason": "again"}):
         with pytest.raises(UsageError):
             episode.submit_video_file(MAIN, **kwargs)
@@ -233,7 +246,8 @@ def test_submit_with_an_invalid_frame_count_raises(tmp_path, count):
     with pytest.raises(UsageError):
         episode.submit_video_file(MAIN, count)
     assert world.rules(None) == []
-    assert episode.submit_video_file(MAIN, 2) is True
+    result = episode.submit_video_file(MAIN, 2)
+    assert result is True
 
 
 @pytest.mark.parametrize(
@@ -253,7 +267,8 @@ def test_submit_needs_exactly_a_count_or_a_nonblank_reason(tmp_path, kwargs):
     with pytest.raises(UsageError):
         episode.submit_video_file(MAIN, **kwargs)
     assert world.rules(None) == []
-    assert episode.submit_video_file(MAIN, 2) is True
+    result = episode.submit_video_file(MAIN, 2)
+    assert result is True
 
 
 def test_timing_with_a_failure_report_raises(tmp_path):
@@ -338,7 +353,8 @@ def test_end_shard_with_a_non_bool_wait_raises_and_closes_nothing(tmp_path, bad)
     with pytest.raises(UsageError):
         world.shard.end_shard(wait_for_validation=bad)
     assert not world.shard._closed and world.rules(None) == []
-    assert world.shard.end_shard() is False  # the shard has no episode, so it cannot publish
+    result = world.shard.end_shard()
+    assert result is False  # the shard has no episode, so it cannot publish
     assert "shard.empty" in world.rules()
 
 
@@ -366,26 +382,32 @@ def test_end_episode_with_an_open_frame_returns_false_in_both_wait_modes(tmp_pat
         fill(frame)
     encode_episode_videos(episode, 1)
     episode.begin_frame(1, STAMPS[1])  # begun and never ended
-    assert episode.end_episode(wait_for_validation=wait) is False
+    result = episode.end_episode(wait_for_validation=wait)
+    assert result is False
     (finding,) = world.of(code="frame.abandoned")
     assert (finding.effect, finding.phase, finding.frame_index) == ("publication_blocked", "episode_close", 1)
-    assert world.shard.end_shard() is False and world.published is None
+    result = world.shard.end_shard()
+    assert result is False and world.published is None
 
 
 @pytest.mark.parametrize("wait", [False, True])
 def test_end_episode_without_an_open_frame_returns_true_in_both_wait_modes(tmp_path, wait):
     world = make_world(tmp_path)
     episode = add_episode(world, "ep-1", 3)
-    assert episode.end_episode(wait_for_validation=wait) is True
-    assert world.shard.end_shard() is True and world.published is not None
+    result = episode.end_episode(wait_for_validation=wait)
+    assert result is True
+    result = world.shard.end_shard()
+    assert result is True and world.published is not None
 
 
 def test_end_episode_waiting_is_false_for_a_blocked_episode_and_true_for_a_clean_one(tmp_path):
     world = make_world(tmp_path)
     clean = add_episode(world, "ep-1", 3)
-    assert clean.end_episode(wait_for_validation=True) is True
+    result = clean.end_episode(wait_for_validation=True)
+    assert result is True
     undelivered = world.shard.begin_episode(metadata("ep-2"), calibration())  # no rows and no videos
-    assert undelivered.end_episode(wait_for_validation=True) is False
+    result = undelivered.end_episode(wait_for_validation=True)
+    assert result is False
     assert {f.episode_index for f in world.settle() if f.effect == "publication_blocked"} == {1}
 
 
