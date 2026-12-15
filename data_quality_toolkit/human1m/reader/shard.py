@@ -242,6 +242,11 @@ class Shard:
         return sum(self._columns["length"])
 
     @property
+    def recorded_with_mock_data(self) -> bool:
+        """Whether the shard says it holds mock data; a shard without the entry holds none."""
+        return (self.info.get(schema.EXTENSION_KEY) or {}).get(schema.MOCK_DATA_KEY) is True
+
+    @property
     def tables(self) -> Mapping[str, Any]:
         """The metadata tables as Arrow tables (loaded on first use): ``episodes``, ``tasks``, ``environments``,
         ``scenes`` and ``subtasks``."""
