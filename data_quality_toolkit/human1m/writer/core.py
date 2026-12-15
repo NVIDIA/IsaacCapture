@@ -242,21 +242,14 @@ class ShardWriter:
                 expected=self.validator.policy.min_free_gib,
                 unit="GiB",
             )
-        try:
-            self.staging.mkdir()
-            reserved = self.staging.lstat()
-            self._staging_id = (reserved.st_dev, reserved.st_ino)
-            # Names this handle's tree, so a retried discard never deletes a later reservation of the same path.
-            # It sits in .rows, which publication removes.
-            self._owner = uuid.uuid4().hex
-            (self.staging / ".rows").mkdir()
-            (self.staging / ".rows" / ".owner").write_text(self._owner)
-        except OSError as error:
-            raise self._refuse(
-                "shard.staging",
-                f"cannot reserve {self.staging.name}: {type(error).__name__}: {error}",
-                phase="declaration",
-            ) from None
+        self.staging.mkdir()
+        reserved = self.staging.lstat()
+        self._staging_id = (reserved.st_dev, reserved.st_ino)
+        # Names this handle's tree, so a retried discard never deletes a later reservation of the same path.
+        # It sits in .rows, which publication removes.
+        self._owner = uuid.uuid4().hex
+        (self.staging / ".rows").mkdir()
+        (self.staging / ".rows" / ".owner").write_text(self._owner)
         self._findings.spill_to(self.staging / ".rows")
         self.extra, self.declared = tables.calibration_columns(self.config.calibration_features)
         self.unwritten = 0

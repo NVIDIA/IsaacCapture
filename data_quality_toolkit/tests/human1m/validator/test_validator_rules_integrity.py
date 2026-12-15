@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import math
-import os
 from pathlib import Path
 
 import pyarrow as pa
@@ -292,14 +291,14 @@ def test_writer_io_failed_on_the_shard_data_file(tmp_path, level, monkeypatch):
 @pytest.mark.parametrize("level", LEVELS)
 @covers("shard.publish@shard_close/publication_blocked")
 def test_shard_publish_rename_failure(tmp_path, level, monkeypatch):
-    real = os.rename
+    real = tables._publish
 
-    def renaming(src, dst, *args, **kwargs):
-        if Path(dst).name == "shard":  # the publication rename only
-            raise OSError(18, "Invalid cross-device link", str(dst))
-        return real(src, dst, *args, **kwargs)
+    def renaming(staging, destination):
+        if Path(destination).name == "shard":  # the publication rename only
+            raise OSError(18, "Invalid cross-device link", str(destination))
+        return real(staging, destination)
 
-    monkeypatch.setattr(os, "rename", renaming)
+    monkeypatch.setattr(tables, "_publish", renaming)
     world = open_world(tmp_path, level)
     episode = clean_episode(world)
     assert finish(world, episode) is None
