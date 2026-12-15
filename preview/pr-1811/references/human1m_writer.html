@@ -872,12 +872,15 @@ validation level <code class="docutils literal notranslate"><span class="pre">ca
 <dl>
 <dd><em class="sig-param"><span class="n"><span class="pre">basis</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em>,</dd>
 <dd><em class="sig-param"><span class="n"><span class="pre">segments</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Sequence</span><span class="p"><span class="pre">[</span></span><a class="reference internal" href="#data_quality_toolkit.human1m.types.ClockSegment" title="data_quality_toolkit.human1m.types.ClockSegment"><span class="pre">ClockSegment</span></a><span class="p"><span class="pre">]</span></span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">()</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">omitted_frames</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">0</span></span></em>,</dd>
 </dl>
 
 <span class="sig-paren">)</span><a class="headerlink" href="#data_quality_toolkit.human1m.types.VideoTiming" title="Link to this definition">#</a></dt>
 <dd><p>What the submitted MP4’s presentation times mean.</p>
 <p><code class="docutils literal notranslate"><span class="pre">basis</span></code> is <code class="docutils literal notranslate"><span class="pre">&quot;capture&quot;</span></code> when they preserve measured capture spacing, including gaps, and
-<code class="docutils literal notranslate"><span class="pre">&quot;playback&quot;</span></code> for a generated timeline. <code class="docutils literal notranslate"><span class="pre">segments</span></code> map image indices to the episode clock.</p>
+<code class="docutils literal notranslate"><span class="pre">&quot;playback&quot;</span></code> for a generated timeline. <code class="docutils literal notranslate"><span class="pre">segments</span></code> map image indices to the episode clock.
+<code class="docutils literal notranslate"><span class="pre">omitted_frames</span></code> is the count of internal exposures removed before submission, whose gaps the presentation
+times keep; it lets the <code class="docutils literal notranslate"><span class="pre">video.fps</span></code> rule restore those intervals and is checked against the row timestamps.</p>
 </dd></dl>
 
 <dl class="py class">
