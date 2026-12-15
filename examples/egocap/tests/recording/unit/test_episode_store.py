@@ -616,6 +616,20 @@ def test_evidence_that_is_not_an_object_reads_as_none_and_a_damaged_block_is_dro
         assert read_manifest(file).evidence == expected
 
 
+def test_a_calibration_evidence_block_is_kept_when_an_object_and_dropped_when_damaged(tmp_path: Path) -> None:
+    manifest = _manifest(0)
+    manifest.evidence = {"timing": {"a": 1}, "calibration": {"calibration_sha256": {"f.json": "ab"}}}
+    write_manifest(tmp_path, manifest)
+    file = manifest_path(tmp_path, 0)
+    assert read_manifest(file).evidence == manifest.evidence
+    data = json.loads(file.read_text())
+    for damaged in ("damaged", [1], None):
+        file.write_text(json.dumps({**data, "evidence": {"timing": {"a": 1}, "calibration": damaged}}))
+        assert read_manifest(file).evidence == {"timing": {"a": 1}}
+    file.write_text(json.dumps({**data, "evidence": {"calibration": "damaged"}}))
+    assert read_manifest(file).evidence is None
+
+
 def test_a_version_five_record_reads_whichever_of_its_two_writers_wrote_it(tmp_path: Path) -> None:
     """Version 5 was reached twice, by the capture checks and by the interruption evidence, each adding fields
     the other did not have. Every such field is optional, so a record of either reads here with the other's
