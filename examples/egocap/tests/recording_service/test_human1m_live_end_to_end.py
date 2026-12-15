@@ -233,6 +233,8 @@ async def test_a_take_through_the_launcher_path_publishes_the_stations_geometry(
         name: file_sha256(calibration / name) for name in (HEAD_EXTRINSICS, WRIST_OFFSETS, HEAD_INTRINSICS)
     }
     assert stated["camera_lag_taken_off_s"] == 0.0
+    assert stated["camera_lag_stated_s"] is None
+    assert stated["camera_offsets_s"] == {}
 
     # The validator's findings carry nothing that blocked or refused the take.
     (delivery,) = delivery_spy
@@ -367,7 +369,10 @@ async def test_a_nonzero_camera_lag_is_taken_off_once_so_each_row_is_the_world_a
     result = await _record(coordinator, _samples(world, camera_delay=lag))
     await coordinator.close()
     assert result.disposition.name == "KEPT", result
-    assert _evidence(root)["calibration"]["camera_lag_taken_off_s"] == pytest.approx(lag)
+    stated = _evidence(root)["calibration"]
+    assert stated["camera_lag_taken_off_s"] == pytest.approx(lag)
+    assert stated["camera_lag_stated_s"] == pytest.approx(0.050)
+    assert stated["camera_offsets_s"] == {EGO: pytest.approx(-lag), OTHER: pytest.approx(-lag)}
     data = pq.read_table(result.final_path / "data/chunk-000/file-000.parquet")
     assert data.num_rows == ROWS
     position = _column(data, "observation.state.camera_position")

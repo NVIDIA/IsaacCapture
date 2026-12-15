@@ -54,7 +54,8 @@ class Human1MInputs:
     """Everything a take needs beyond its samples. Supplied privately; nothing here is operator input.
 
     Unavailable metadata is left out or None and becomes an explicit null in the shard. A missing transform or
-    label makes row delivery impossible and is reported by :meth:`missing`. Supplied transforms are the
+    label that is neither supplied nor declared unavailable is reported by :meth:`missing`, and the take is
+    refused before anything is written. Supplied transforms are the
     qualified ones: nothing here defaults an unknown transform to identity.
     """
 

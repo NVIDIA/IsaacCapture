@@ -243,7 +243,12 @@ def station_inputs(
             joint_basis=JOINT_BASIS.copy(),
             unavailable_fields=HAND_LABEL_FIELDS,
             offsets=offsets,
-            provenance={"calibration_sha256": hashes, "camera_lag_taken_off_s": lag.seconds},
+            provenance={
+                "calibration_sha256": hashes,
+                "camera_lag_taken_off_s": lag.seconds,
+                "camera_lag_stated_s": lag.stored_s,
+                "camera_offsets_s": dict(offsets),
+            },
         )
 
     return provide
