@@ -250,6 +250,8 @@ def _pa():
 
 
 def _staging_schema(shard: ShardWriter):
+    if shard.staging_schema is not None:
+        return shard.staging_schema
     pa = _pa()
     fields = [pa.field("frame_index", pa.int64()), pa.field("timestamp", pa.float64())]
     for col in schema.SUPPLIED_COLUMNS:
@@ -258,7 +260,8 @@ def _staging_schema(shard: ShardWriter):
     for name, d in shard.declared.items():
         if d.get("per_frame"):
             fields.append(pa.field(name, pa.list_(pa.float64(), 16)))
-    return pa.schema(fields)
+    shard.staging_schema = pa.schema(fields)
+    return shard.staging_schema
 
 
 def _vector(values: list[np.ndarray], length: int, typ) -> Any:
@@ -753,7 +756,9 @@ class ShardSink:
         data = root / schema.DATA_PATH.format(chunk_index=0, file_index=0)
         if pq.ParquetFile(data).metadata.num_rows != self.total_frames:
             return "data file row count differs from the written total"
-        eps = pq.read_table(root / schema.EPISODES_PATH.format(chunk_index=0, file_index=0))
-        if eps.num_rows != len(self.records):
+        eps_rows = pq.ParquetFile(
+            root / schema.EPISODES_PATH.format(chunk_index=0, file_index=0)
+        ).metadata.num_rows
+        if eps_rows != len(self.records):
             return "episode table row count differs from the written episodes"
         return None
