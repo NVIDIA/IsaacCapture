@@ -1443,3 +1443,44 @@ def test_mock_take_marks_its_shard_and_a_real_take_does_not(tmp_path):
     real, real_holder = scripted(tmp_path / "real")
     real.start()
     assert "recorded_with_mock_data" not in real_holder.shard.config
+
+
+@real_writer
+def test_the_take_ledger_has_a_header_and_a_legacy_ledger_is_still_read(tmp_path, real_take):
+    fmt, recorder = real_take
+    feed(recorder)
+    consumed = recorder.seal()
+    path = recorder.container / DELIVERY_FILE
+    ledger = json.loads(path.read_text())
+    assert (ledger["record_kind"], ledger["schema_version"]) == ("take_ledger", 1)
+    assert all(isinstance(f["rule_version"], int) for f in ledger["findings"])
+    ledger.pop("record_kind"), ledger.pop("schema_version")
+    path.write_text(json.dumps(ledger))
+    check = fmt.check_integrity(
+        recorder.container, (pico_spec(), glove_spec()), video_specs(), (PICO, MANUS), consumed
+    )
+    assert check.outcome is Outcome.PASSED, check.issues
+
+
+@real_writer
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"record_kind": "converter_delivery"},
+        {"schema_version": 2},
+        {"schema_version": True},
+        {"record_kind": None},
+    ],
+)
+def test_a_ledger_of_another_kind_or_version_fails_integrity(tmp_path, real_take, change):
+    fmt, recorder = real_take
+    feed(recorder)
+    consumed = recorder.seal()
+    path = recorder.container / DELIVERY_FILE
+    ledger = json.loads(path.read_text())
+    ledger.update(change)
+    path.write_text(json.dumps(ledger))
+    check = fmt.check_integrity(
+        recorder.container, (pico_spec(), glove_spec()), video_specs(), (PICO, MANUS), consumed
+    )
+    assert check.outcome is Outcome.FAILED and any("delivery record" in i for i in check.issues)
