@@ -235,20 +235,13 @@ def test_invalid_duration_fails_before_starting_runtime(example, duration):
 
 @pytest.fixture
 def umi_printer(module, monkeypatch, tmp_path):
-    class Source:
-        def __init__(self, name):
-            self.name = name
-
     module("isaaccapture").__path__ = []
     module("isaaccapture.cloudxr", CloudXRLauncher=MagicMock())
-    module("isaaccapture.deviceio", JointStateTracker=MagicMock())
     module("isaaccapture.retargeting_engine").__path__ = []
     module(
         "isaaccapture.retargeting_engine.deviceio_source_nodes",
-        DeviceIOJointStateOutputTracked=MagicMock(),
-        IDeviceIOSource=Source,
+        JointStateSource=MagicMock(RAW="raw"),
     )
-    module("isaaccapture.retargeting_engine.interface", TensorGroup=lambda _: [None])
     module(
         "isaaccapture.teleop_session_manager",
         BUNDLED_PLUGINS_DIR=tmp_path,
@@ -284,7 +277,7 @@ def test_umi_printer_launch_and_refresh(umi_printer, monkeypatch, tmp_path, caps
         ],
     )
     session = umi_printer.TeleopSession.return_value.__enter__.return_value
-    session.step.side_effect = [{"sample": [sample]}] * 3 + [KeyboardInterrupt()]
+    session.step.side_effect = [{"raw": [sample]}] * 3 + [KeyboardInterrupt()]
     session.get_device_status.return_value.status = umi_printer.DeviceState.CONNECTED
     clock = MagicMock()
     clock.monotonic.side_effect = [0, 0, 0.01, 0.11]
@@ -302,7 +295,13 @@ def test_umi_printer_launch_and_refresh(umi_printer, monkeypatch, tmp_path, caps
         "--port=/dev/ttyUSB1",
         "--gripper-serial=SN42",
     }
-    umi_printer.JointStateTracker.assert_called_once_with("left")
+    umi_printer.JointStateSource.assert_called_once_with(
+        name="umi_gripper",
+        collection_id="left",
+        joint_names=["gripper"],
+        include_raw=True,
+    )
+    assert config.pipeline is umi_printer.JointStateSource.return_value
     session.get_device_status.assert_called_with("left/gripper")
     output = capsys.readouterr().out
     assert output.count("device_id=umi-SN42 gap=32.50 mm valid=true") == 2
@@ -313,11 +312,6 @@ def test_umi_printer_suppresses_unusable_gaps(umi_printer):
     connected = SimpleNamespace(status=umi_printer.DeviceState.CONNECTED)
     joint = SimpleNamespace(name="gripper", position=0.025, valid=False)
     sample = SimpleNamespace(device_id="SN42", joints=[joint])
-    source = umi_printer.GripperSource("umi_gripper")
-    source.get_tracker().get_data.return_value = sample
-    result = {}
-    source._compute_fn(source.poll_tracker(object()), result, None)
-    assert result["sample"][0] is sample
 
     def check(data, status, reason):
         line = umi_printer._format_reading(1.0, data, status)

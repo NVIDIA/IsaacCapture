@@ -9,12 +9,7 @@ import time
 from pathlib import Path
 
 from isaaccapture.cloudxr import CloudXRLauncher
-from isaaccapture.deviceio import JointStateTracker
-from isaaccapture.retargeting_engine.deviceio_source_nodes import (
-    DeviceIOJointStateOutputTracked,
-    IDeviceIOSource,
-)
-from isaaccapture.retargeting_engine.interface import TensorGroup
+from isaaccapture.retargeting_engine.deviceio_source_nodes import JointStateSource
 from isaaccapture.teleop_session_manager import (
     BUNDLED_PLUGINS_DIR,
     DeviceState,
@@ -26,31 +21,6 @@ from isaaccapture.teleop_session_manager import (
 from ._example_loop import add_duration_argument, run_example_loop
 
 PLUGIN_NAME = "umi_gripper"
-
-
-class GripperSource(IDeviceIOSource):
-    """Keep the device ID and joint validity that JointStateSource discards."""
-
-    def __init__(self, collection_id: str):
-        self._tracker = JointStateTracker(collection_id)
-        super().__init__(PLUGIN_NAME)
-
-    def get_tracker(self):
-        return self._tracker
-
-    def poll_tracker(self, deviceio_session):
-        group = TensorGroup(DeviceIOJointStateOutputTracked())
-        group[0] = self._tracker.get_data(deviceio_session)
-        return {"sample": group}
-
-    def input_spec(self):
-        return {"sample": DeviceIOJointStateOutputTracked()}
-
-    def output_spec(self):
-        return self.input_spec()
-
-    def _compute_fn(self, inputs, outputs, context):
-        outputs["sample"] = inputs["sample"]
 
 
 def _format_reading(elapsed, sample, device):
@@ -100,7 +70,12 @@ def main():
     )
     session_config = TeleopSessionConfig(
         app_name="UmiGripperPrinterExample",
-        pipeline=GripperSource(args.collection_id),
+        pipeline=JointStateSource(
+            name=PLUGIN_NAME,
+            collection_id=args.collection_id,
+            joint_names=["gripper"],
+            include_raw=True,
+        ),
         plugins=[plugin],
     )
     with CloudXRLauncher.launch_context(args), TeleopSession(session_config) as session:
@@ -110,7 +85,7 @@ def main():
 
         def step():
             nonlocal next_print, width
-            sample = session.step()["sample"][0]
+            sample = session.step()[JointStateSource.RAW][0]
             elapsed = time.monotonic() - start
             if elapsed < next_print:
                 return
