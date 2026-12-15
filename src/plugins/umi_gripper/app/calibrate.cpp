@@ -32,7 +32,7 @@ double measure_endpoint_angle(const Device& device, const char* pose)
         {
             if (!frame.board.empty() && frame.board != device.serial)
                 throw std::runtime_error("UMI packet identity does not match USB serial");
-            if (frame.health != 0 || !clock.observe(frame) || steady_clock::now() - start < milliseconds(200))
+            if (!frame.encoder_healthy() || !clock.observe(frame) || steady_clock::now() - start < milliseconds(200))
                 continue;
             const auto angle = frame.angle_deg;
             // Center the samples about the first observation before taking the median at 0/360.

@@ -17,7 +17,18 @@ struct Frame
     std::string board;
     int64_t raw_ns;
     double angle_deg;
-    uint8_t health;
+    std::optional<uint8_t> health;
+
+    bool encoder_healthy() const
+    {
+        return health == 0;
+    }
+
+    bool can_stream_angle() const
+    {
+        // Code 1 permits a degraded reading, but not a calibration sample.
+        return encoder_healthy() || health == 1;
+    }
 };
 
 class Decoder

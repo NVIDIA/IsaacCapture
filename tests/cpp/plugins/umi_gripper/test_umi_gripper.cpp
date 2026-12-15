@@ -9,6 +9,7 @@
 #include <cmath>
 #include <filesystem>
 #include <limits>
+#include <optional>
 #include <pty.h>
 #include <string_view>
 #include <unistd.h>
@@ -36,9 +37,18 @@ constexpr auto kSerial = "0102030405060708";
 
 TEST_CASE("UMI layouts preserve board ID and timestamp units at every read boundary", "[umi][unit]")
 {
-    for (auto hex :
-         { "a55a1010e110000008000100040000003442b54b", "a55a11100102030405060708e110000008000100040000003442cc8c", kV12,
-           "a55a13100102030405060708040000000100000018000100040000003442f0000c00010000000000000000000000e66f" })
+    struct Fixture
+    {
+        std::string_view hex;
+        std::optional<uint8_t> health;
+    };
+    constexpr Fixture fixtures[] = {
+        { "a55a1010e110000008000100040000003442b54b", std::nullopt },
+        { "a55a11100102030405060708e110000008000100040000003442cc8c", std::nullopt },
+        { kV12, 0 },
+        { "a55a13100102030405060708040000000100000018000100040000003442f0000c00010000000000000000000000e66f", 0 },
+    };
+    for (const auto& [hex, health] : fixtures)
     {
         const auto packet = bytes(hex);
         const auto input = std::span(packet);
@@ -52,7 +62,7 @@ TEST_CASE("UMI layouts preserve board ID and timestamp units at every read bound
             CHECK(frame.version == packet[2]);
             CHECK(frame.board == (packet[2] == 0x10 ? "" : kSerial));
             CHECK(frame.raw_ns == (packet[2] == 0x13 ? 4294967300LL : 4321000000LL));
-            CHECK(frame.health == 0);
+            CHECK(frame.health == health);
             CHECK(frame.angle_deg == 45.0);
         }
     }
@@ -77,6 +87,37 @@ TEST_CASE("UMI resynchronizes after corrupt and unsupported input within one rea
         CHECK(decoder.feed(batch).size() == 2);
         CHECK(decoder.rejected == 1);
     }
+}
+
+TEST_CASE("UMI distinguishes missing encoder health from a healthy reading on each frame", "[umi][unit]")
+{
+    Decoder decoder;
+    const auto healthy = decoder.feed(bytes(kV12)).at(0);
+    CHECK(healthy.health == 0);
+    CHECK(healthy.encoder_healthy());
+    CHECK(healthy.can_stream_angle());
+
+    const auto missing = decoder.feed(bytes("a55a12100102030405060708e110000008000100040000003442c9d5")).at(0);
+    CHECK_FALSE(missing.health.has_value());
+    CHECK_FALSE(missing.encoder_healthy());
+    CHECK_FALSE(missing.can_stream_angle());
+
+    const auto degraded =
+        decoder.feed(bytes("a55a12100102030405060708e110000018000100040000003442f0000c00010100000000000000000000e833"))
+            .at(0);
+    CHECK_FALSE(degraded.encoder_healthy());
+    CHECK(degraded.can_stream_angle());
+    CHECK(decoder.rejected == 0);
+}
+
+TEST_CASE("UMI rejects duplicate health fields even when the first code is zero", "[umi][unit]")
+{
+    Decoder decoder;
+    const auto duplicate = bytes(
+        "a55a12100102030405060708e110000028000100040000003442"
+        "f0000c00010000000000000000000000f0000c00010000000000000000000000664d");
+    CHECK(decoder.feed(duplicate).empty());
+    CHECK(decoder.rejected == 1);
 }
 
 TEST_CASE("UMI exposes both fault and unknown sensor health codes", "[umi][unit]")

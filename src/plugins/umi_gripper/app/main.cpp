@@ -168,15 +168,17 @@ void stream(const Options& options, const Calibration& calibration, core::IPlugi
             const auto raw_ns = clock.observe(frame);
             if (!raw_ns)
                 continue;
-            const auto opening = frame.health <= 1 ? calibration.opening_m(frame.angle_deg) : std::nullopt;
+            const auto opening = frame.can_stream_angle() ? calibration.opening_m(frame.angle_deg) : std::nullopt;
             const auto received_ns = core::os_monotonic_now_ns();
             sample_deadline_ns = received_ns + kSampleTimeoutNs;
             publish(*channel, calibration.serial, opening, received_ns, *raw_ns);
             has_sample = true;
             ++pushed;
-            if (frame.health)
+            if (!frame.health)
+                report(core::PluginDeviceState_DEGRADED, core::PluginDeviceReason_DEVICE_ERROR, "Missing encoder health");
+            else if (!frame.encoder_healthy())
                 report(core::PluginDeviceState_DEGRADED, core::PluginDeviceReason_DEVICE_ERROR,
-                       "Encoder health code " + std::to_string(frame.health));
+                       "Encoder health code " + std::to_string(*frame.health));
             else if (!opening)
                 report(core::PluginDeviceState_DEGRADED, core::PluginDeviceReason_CALIBRATION_FAILED,
                        "Angle outside calibrated travel");

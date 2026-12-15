@@ -40,7 +40,7 @@ uint16_t checksum(Bytes bytes)
 std::optional<Frame> decode(Bytes header, Bytes payload)
 {
     const auto version = header[2];
-    Frame frame{ version, {}, 0, 0, 0 };
+    Frame frame{ version, {}, 0, 0, std::nullopt };
     if (version != 0x10)
     {
         constexpr char digits[] = "0123456789ABCDEF";
@@ -56,7 +56,6 @@ std::optional<Frame> decode(Bytes header, Bytes payload)
     frame.raw_ns = static_cast<int64_t>(ticks) * (version == 0x13 ? 1 : kMs);
 
     bool angle_seen = false;
-    bool health_seen = false;
     while (!payload.empty())
     {
         if (payload.size() < 4)
@@ -83,10 +82,9 @@ std::optional<Frame> decode(Bytes header, Bytes payload)
                 return std::nullopt;
             if (body[0] != 1)
                 continue;
-            if (health_seen)
+            if (frame.health.has_value())
                 return std::nullopt;
             frame.health = body[1];
-            health_seen = true;
         }
     }
     if (!angle_seen || !std::isfinite(frame.angle_deg))
