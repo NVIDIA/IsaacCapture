@@ -15,7 +15,24 @@ namespace
 {
 using Bytes = std::span<const uint8_t>;
 constexpr std::array<uint8_t, 2> kSync{ 0xa5, 0x5a };
+constexpr size_t kVersionOffset = kSync.size();
+constexpr size_t kSourceOffset = kVersionOffset + 1;
+constexpr uint8_t kSourceTypeMask = 0xf0;
+constexpr uint8_t kGripperSourceType = 0x10;
+// Bound the wait for a complete packet after a false sync.
+constexpr size_t kMaxPayloadBytes = 256;
+
+constexpr size_t kTlvHeaderSize = 4;
+constexpr uint8_t kEncoderType = 0x01;
+constexpr uint8_t kHealthType = 0xf0;
+constexpr uint8_t kEncoderId = 0;
+constexpr size_t kMinHealthBytes = 8;
+
 constexpr int64_t kMs = 1'000'000;
+constexpr int64_t kWrapWindowNs = 1'000 * kMs;
+// At 120 Hz the millisecond clock normally advances by 8 or 9 ticks.
+constexpr int64_t kGapThresholdNs = 13 * kMs;
+
 constexpr uint8_t kVersion10 = 0x10;
 constexpr uint8_t kVersion11 = 0x11;
 constexpr uint8_t kVersion12 = 0x12;
@@ -71,14 +88,16 @@ uint16_t checksum(Bytes bytes)
 
 std::optional<Frame> decode(const HeaderLayout& layout, Bytes header, Bytes payload)
 {
-    Frame frame{ layout.version, {}, 0, 0, std::nullopt };
+    Frame frame{ layout.version, std::nullopt, 0, 0, std::nullopt };
     if (layout.board_offset)
     {
         constexpr char digits[] = "0123456789ABCDEF";
+        auto& board = frame.board.emplace();
+        board.reserve(2 * kBoardIdSize);
         for (auto byte : header.subspan(*layout.board_offset, kBoardIdSize))
         {
-            frame.board += digits[byte >> 4];
-            frame.board += digits[byte & 15];
+            board += digits[byte >> 4];
+            board += digits[byte & 15];
         }
     }
     const auto ticks = little_endian(header.subspan(layout.tick_offset, layout.tick_width));
@@ -89,29 +108,29 @@ std::optional<Frame> decode(const HeaderLayout& layout, Bytes header, Bytes payl
     bool angle_seen = false;
     while (!payload.empty())
     {
-        if (payload.size() < 4)
+        if (payload.size() < kTlvHeaderSize)
             return std::nullopt;
         const auto type = payload[0];
         const auto id = payload[1];
         const auto size = little_endian(payload.subspan(2, 2));
-        if (size > payload.size() - 4)
+        if (size > payload.size() - kTlvHeaderSize)
             return std::nullopt;
-        const auto body = payload.subspan(4, size);
-        payload = payload.subspan(4 + size);
-        if (id != 0)
+        const auto body = payload.subspan(kTlvHeaderSize, size);
+        payload = payload.subspan(kTlvHeaderSize + size);
+        if (id != kEncoderId)
             continue;
-        if (type == 1)
+        if (type == kEncoderType)
         {
-            if (size != 4 || angle_seen)
+            if (size != sizeof(float) || angle_seen)
                 return std::nullopt;
             frame.angle_deg = std::bit_cast<float>(static_cast<uint32_t>(little_endian(body)));
             angle_seen = true;
         }
-        else if (type == 0xf0)
+        else if (type == kHealthType)
         {
-            if (size < 8)
+            if (size < kMinHealthBytes)
                 return std::nullopt;
-            if (body[0] != 1)
+            if (body[0] != kEncoderType)
                 continue;
             if (frame.health.has_value())
                 return std::nullopt;
@@ -138,17 +157,16 @@ std::vector<Frame> Decoder::feed(Bytes bytes)
             break;
         }
         rest = rest.subspan(static_cast<size_t>(sync - rest.begin()));
-        if (rest.size() < 4)
+        if (rest.size() <= kSourceOffset)
             break;
-        const auto* layout = find_layout(rest[2]);
-        if (layout && (rest[3] & 0xf0) == 0x10)
+        const auto* layout = find_layout(rest[kVersionOffset]);
+        if (layout && (rest[kSourceOffset] & kSourceTypeMask) == kGripperSourceType)
         {
             const auto header = layout->header_size;
             if (rest.size() < header)
                 break;
             const auto length = little_endian(rest.subspan(header - 2, 2));
-            // The gripper sends small encoder/health TLVs. Bound waits after a false sync.
-            if (length <= 256)
+            if (length <= kMaxPayloadBytes)
             {
                 const auto end = header + length;
                 if (rest.size() < end + 2)
@@ -185,7 +203,7 @@ std::optional<int64_t> Clock::observe(const Frame& frame)
         {
             const auto* layout = find_layout(frame.version);
             const auto wrap = layout && layout->tick_width == sizeof(uint32_t) ? (1LL << 32) * layout->ns_per_tick : 0;
-            if (wrap && *previous_ > wrap - 1000 * kMs && frame.raw_ns < 1000 * kMs)
+            if (wrap && *previous_ > wrap - kWrapWindowNs && frame.raw_ns < kWrapWindowNs)
             {
                 epoch_ += wrap;
                 delta += wrap;
@@ -196,8 +214,7 @@ std::optional<int64_t> Clock::observe(const Frame& frame)
                 ++resets;
             }
         }
-        // At 120 Hz the millisecond clock normally advances by 8 or 9 ticks.
-        if (delta > 13 * kMs)
+        if (delta > kGapThresholdNs)
             ++gaps;
     }
     previous_ = frame.raw_ns;

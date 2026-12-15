@@ -39,7 +39,7 @@ class UmiGripperConnection
 {
 public:
     UmiGripperConnection(Calibration calibration,
-                         std::string port,
+                         std::optional<std::string> port,
                          std::function<int64_t()> now_ns,
                          DiscoveryPaths paths = {});
 
@@ -59,7 +59,7 @@ private:
     void set_status(core::PluginDeviceState state, core::PluginDeviceReason reason, std::string error = {});
 
     Calibration calibration_;
-    std::string port_;
+    std::optional<std::string> port_;
     std::function<int64_t()> now_ns_;
     DiscoveryPaths paths_;
     std::optional<Reader> reader_;

@@ -11,7 +11,8 @@
 #include <umi_gripper/serial_device.hpp>
 #include <umi_gripper/umi_gripper_connection.hpp>
 
-#include <charconv>
+#include <array>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -20,10 +21,12 @@
 #include <limits>
 #include <optional>
 #include <pty.h>
+#include <span>
 #include <stdexcept>
-#include <string_view>
+#include <string>
 #include <type_traits>
 #include <unistd.h>
+#include <vector>
 
 namespace
 {
@@ -32,42 +35,86 @@ using namespace std::chrono_literals;
 using Catch::Approx;
 using Catch::Matchers::ContainsSubstring;
 
-// Independently encoded LE fixtures with CRC-16/XMODEM, angle 45 degrees.
-std::vector<uint8_t> bytes(std::string_view hex)
-{
-    std::vector<uint8_t> data(hex.size() / 2);
-    for (auto& byte : data)
-    {
-        const auto result = std::from_chars(hex.data(), hex.data() + 2, byte, 16);
-        REQUIRE(result.ptr == hex.data() + 2);
-        hex.remove_prefix(2);
-    }
-    return data;
-}
-
-constexpr auto kV10 = "a55a1010e110000008000100040000003442b54b";
-constexpr auto kV12 = "a55a12100102030405060708e110000018000100040000003442f0000c00010000000000000000000000a1eb";
-// Same encoder reading, 4329 ms instead of 4321 ms.
-constexpr auto kNextV12 = "a55a12100102030405060708e910000018000100040000003442f0000c0001000000000000000000000059a3";
-constexpr auto kMissingHealth = "a55a12100102030405060708e110000008000100040000003442c9d5";
 constexpr auto kSerial = "0102030405060708";
+
+struct PacketFields
+{
+    uint8_t version = 0x12;
+    uint64_t ticks = 4321;
+    float angle_deg = 45.0f;
+    std::vector<uint8_t> health_codes{ 0 };
+    std::array<uint8_t, 8> board{ 1, 2, 3, 4, 5, 6, 7, 8 };
+    uint8_t source = 0x10;
+    uint8_t encoder_id = 0;
+    uint16_t encoder_size = 4;
+};
+
+// Encode independently of the decoder's layout table and checksum implementation.
+std::vector<uint8_t> make_packet(const PacketFields& fields = {})
+{
+    std::vector<uint8_t> packet{ 0xa5, 0x5a, fields.version, fields.source };
+    auto append_le = [&packet](uint64_t value, size_t width)
+    {
+        for (size_t i = 0; i < width; ++i)
+        {
+            packet.push_back(static_cast<uint8_t>(value));
+            value >>= 8;
+        }
+    };
+    if (fields.version != 0x10)
+        packet.insert(packet.end(), fields.board.begin(), fields.board.end());
+    append_le(fields.ticks, fields.version == 0x13 ? 8 : 4);
+    append_le(8 + 16 * fields.health_codes.size(), 2);
+    packet.insert(packet.end(), { 0x01, fields.encoder_id });
+    append_le(fields.encoder_size, 2);
+    append_le(std::bit_cast<uint32_t>(fields.angle_deg), 4);
+    for (const auto code : fields.health_codes)
+    {
+        packet.insert(packet.end(), { 0xf0, 0, 12, 0, 0x01, code });
+        packet.insert(packet.end(), 10, 0);
+    }
+
+    // CRC-16/XMODEM excludes the sync bytes.
+    uint16_t crc = 0;
+    for (const auto byte : std::span(packet).subspan(2))
+    {
+        for (int bit = 7; bit >= 0; --bit)
+        {
+            const bool feedback = ((crc >> 15) ^ (byte >> bit)) & 1;
+            crc <<= 1;
+            if (feedback)
+                crc ^= 0x1021;
+        }
+    }
+    append_le(crc, 2);
+    return packet;
+}
 
 TEST_CASE("UMI layouts preserve board ID and timestamp units at every read boundary", "[umi][unit]")
 {
     struct Fixture
     {
-        std::string_view hex;
+        uint8_t version;
+        uint64_t ticks;
+        int64_t expected_ns;
         std::optional<uint8_t> health;
+        uint16_t expected_crc;
     };
     constexpr Fixture fixtures[] = {
-        { kV10, std::nullopt },
-        { "a55a11100102030405060708e110000008000100040000003442cc8c", std::nullopt },
-        { kV12, 0 },
-        { "a55a13100102030405060708040000000100000018000100040000003442f0000c00010000000000000000000000e66f", 0 },
+        { 0x10, 4321, 4'321'000'000, std::nullopt, 0x4bb5 },
+        { 0x11, 4321, 4'321'000'000, std::nullopt, 0x8ccc },
+        { 0x12, 4321, 4'321'000'000, 0, 0xeba1 },
+        { 0x13, 4'294'967'300, 4'294'967'300, 0, 0x6fe6 },
     };
-    for (const auto& [hex, health] : fixtures)
+    for (const auto& [version, ticks, expected_ns, health, expected_crc] : fixtures)
     {
-        const auto packet = bytes(hex);
+        CAPTURE(version);
+        PacketFields fields{ .version = version, .ticks = ticks, .angle_deg = 45.0f, .health_codes = {} };
+        if (health)
+            fields.health_codes.push_back(*health);
+        const auto packet = make_packet(fields);
+        CHECK(packet[packet.size() - 2] == (expected_crc & 0xff));
+        CHECK(packet.back() == (expected_crc >> 8));
         const auto input = std::span(packet);
         for (size_t split = 0; split < packet.size(); ++split)
         {
@@ -76,26 +123,30 @@ TEST_CASE("UMI layouts preserve board ID and timestamp units at every read bound
             auto decoded = decoder.feed(input.subspan(split));
             REQUIRE(decoded.size() == 1);
             const auto& frame = decoded.front();
-            CHECK(frame.version == packet[2]);
-            CHECK(frame.board == (packet[2] == 0x10 ? "" : kSerial));
-            CHECK(frame.raw_ns == (packet[2] == 0x13 ? 4294967300LL : 4321000000LL));
+            CHECK(frame.version == version);
+            if (version == 0x10)
+                CHECK_FALSE(frame.board.has_value());
+            else
+                CHECK(frame.board == kSerial);
+            CHECK(frame.raw_ns == expected_ns);
             CHECK(frame.health == health);
-            CHECK(frame.angle_deg == 45.0);
+            CHECK(frame.angle_deg == fields.angle_deg);
         }
     }
 }
 
 TEST_CASE("UMI resynchronizes after corrupt and unsupported input within one read", "[umi][unit]")
 {
-    const auto good = bytes(kV12);
+    const auto good = make_packet();
     auto bad_crc = good;
     bad_crc.back() ^= 1;
+    auto oversized = make_packet({ .version = 0x10, .health_codes = {} });
+    oversized.resize(10); // Header only: reject the length without waiting for a payload.
+    oversized[8] = oversized[9] = 0xff;
     for (const auto& bad :
-         { bad_crc, bytes("a55aff10"), bytes("a55a101000000000ffff"),
-           bytes("a55a12100102030405060708e110000018000100fa0000003442f0000c00010000000000000000000000d771"),
-           bytes("a55a12100102030405060708e110000018000101040000003442f0000c00010000000000000000000000aa8e"),
-           bytes("a55a12100102030405060708e11000001800010004000000c07ff0000c00010000000000000000000000dff6"),
-           bytes("a55a12200102030405060708e110000018000100040000003442f0000c000100000000000000000000008734") })
+         { bad_crc, make_packet({ .version = 0xff }), oversized, make_packet({ .encoder_size = 250 }),
+           make_packet({ .encoder_id = 1 }), make_packet({ .angle_deg = std::numeric_limits<float>::quiet_NaN() }),
+           make_packet({ .source = 0x20 }) })
     {
         Decoder decoder;
         auto batch = bad;
@@ -109,19 +160,17 @@ TEST_CASE("UMI resynchronizes after corrupt and unsupported input within one rea
 TEST_CASE("UMI distinguishes missing encoder health from a healthy reading on each frame", "[umi][unit]")
 {
     Decoder decoder;
-    const auto healthy = decoder.feed(bytes(kV12)).at(0);
+    const auto healthy = decoder.feed(make_packet({ .health_codes = { 0 } })).at(0);
     CHECK(healthy.health == 0);
     CHECK(healthy.encoder_healthy());
     CHECK(healthy.can_stream_angle());
 
-    const auto missing = decoder.feed(bytes(kMissingHealth)).at(0);
+    const auto missing = decoder.feed(make_packet({ .health_codes = {} })).at(0);
     CHECK_FALSE(missing.health.has_value());
     CHECK_FALSE(missing.encoder_healthy());
     CHECK_FALSE(missing.can_stream_angle());
 
-    const auto degraded =
-        decoder.feed(bytes("a55a12100102030405060708e110000018000100040000003442f0000c00010100000000000000000000e833"))
-            .at(0);
+    const auto degraded = decoder.feed(make_packet({ .health_codes = { 1 } })).at(0);
     CHECK_FALSE(degraded.encoder_healthy());
     CHECK(degraded.can_stream_angle());
     CHECK(decoder.rejected == 0);
@@ -130,9 +179,7 @@ TEST_CASE("UMI distinguishes missing encoder health from a healthy reading on ea
 TEST_CASE("UMI rejects duplicate health fields even when the first code is zero", "[umi][unit]")
 {
     Decoder decoder;
-    const auto duplicate = bytes(
-        "a55a12100102030405060708e110000028000100040000003442"
-        "f0000c00010000000000000000000000f0000c00010000000000000000000000664d");
+    const auto duplicate = make_packet({ .health_codes = { 0, 0 } });
     CHECK(decoder.feed(duplicate).empty());
     CHECK(decoder.rejected == 1);
 }
@@ -140,14 +187,12 @@ TEST_CASE("UMI rejects duplicate health fields even when the first code is zero"
 TEST_CASE("UMI exposes both fault and unknown sensor health codes", "[umi][unit]")
 {
     Decoder decoder;
-    CHECK(
-        decoder.feed(bytes("a55a12100102030405060708e110000018000100040000003442f0000c00010200000000000000000000124b"))
-            .at(0)
-            .health == 2);
-    CHECK(
-        decoder.feed(bytes("a55a12100102030405060708e110000018000100040000003442f0000c0001ff00000000000000000000aa52"))
-            .at(0)
-            .health == 255);
+    for (const uint8_t code : { 2, 255 })
+    {
+        const auto frame = decoder.feed(make_packet({ .health_codes = { code } })).at(0);
+        CHECK(frame.health == code);
+        CHECK_FALSE(frame.can_stream_angle());
+    }
 }
 
 TEST_CASE("UMI distinguishes duplicates, wraps, gaps and reboots", "[umi][unit]")
@@ -280,11 +325,15 @@ TEST_CASE("UMI calibration measures full separation in metres in either directio
     const auto cal = Calibration::measure(kSerial, 5, 275, 26);
     CHECK(cal.opening_m(5) == 0.0);
     CHECK(cal.opening_m(5.1) == 0.0);
+    CHECK(cal.opening_m(5.5) == 0.0);
+    CHECK_FALSE(cal.opening_m(5.51));
     CHECK_FALSE(cal.opening_m(10));
     CHECK_FALSE(cal.opening_m(std::numeric_limits<double>::quiet_NaN()));
     CHECK(cal.opening_m(275).value() == Approx(0.081681409));
     CHECK(Calibration::measure(kSerial, 355, 85, 26).opening_m(85).value() == Approx(0.081681409));
     CHECK_THROWS(Calibration::measure(kSerial, 0, 0, 26));
+    CHECK_THROWS(Calibration::measure(kSerial, 0, 0.99, 26));
+    CHECK_NOTHROW(Calibration::measure(kSerial, 0, 1, 26));
 
     CalibrationFile file;
     const auto& path = file.path;
@@ -325,7 +374,7 @@ struct TestGripper
 
     Device descriptor() const
     {
-        return discover("", kSerial, paths).value();
+        return discover(std::nullopt, kSerial, paths).value();
     }
 
     std::filesystem::path add_port(const char* name, const char* target, const char* serial)
@@ -363,16 +412,15 @@ struct TestGripper
         std::filesystem::remove(paths.dev_dir / "ttyACM0", ec);
     }
 
-    void send(std::string_view packet)
+    void send(std::span<const uint8_t> data)
     {
-        const auto data = bytes(packet);
         REQUIRE(write(master, data.data(), data.size()) == static_cast<ssize_t>(data.size()));
     }
 
     UmiGripperConnection connection(const Calibration& calibration = Calibration::measure(kSerial, 0, 90, 26))
     {
         return UmiGripperConnection(
-            calibration, "", [this] { return now_ns; }, paths);
+            calibration, std::nullopt, [this] { return now_ns; }, paths);
     }
 };
 
@@ -380,10 +428,10 @@ TEST_CASE("UMI discovery selects only the gripper data interface", "[umi][unit]"
 {
     TestGripper gripper;
     const auto& paths = gripper.paths;
-    CHECK_FALSE(discover("", "", paths));
+    CHECK_FALSE(discover(std::nullopt, std::nullopt, paths));
     const auto board = gripper.plug_in();
     const auto port = paths.dev_dir / "ttyACM0";
-    const auto found = discover("", "", paths);
+    const auto found = discover(std::nullopt, std::nullopt, paths);
     REQUIRE(found);
     CHECK(found->path == port);
     CHECK(found->serial == kSerial);
@@ -420,7 +468,7 @@ TEST_CASE("UMI discovery selects only the gripper data interface", "[umi][unit]"
         std::ofstream(port) << "not a device";
         expected = "not a character device";
     }
-    CHECK_FALSE(discover("", "", paths));
+    CHECK_FALSE(discover(std::nullopt, std::nullopt, paths));
     UmiGripperConnection connection(
         Calibration::measure(kSerial, 0, 90, 26), port, [] { return 0; }, paths);
     CHECK(connection.poll().empty());
@@ -446,7 +494,7 @@ TEST_CASE("UMI reports a missing explicit port and recovers when it appears", "[
     gripper.now_ns += 250'000'000;
     CHECK(connection.poll().empty());
     CHECK(connection.status().error.empty());
-    gripper.send(kV12);
+    gripper.send(make_packet());
     REQUIRE(connection.poll().size() == 1);
     CHECK(connection.status().state == core::PluginDeviceState_CONNECTED);
 }
@@ -460,17 +508,17 @@ TEST_CASE("UMI discovery disambiguates grippers by serial or explicit port", "[u
     constexpr auto other = "0002030405060708";
     gripper.add_port("ttyACM1", "/dev/null", other);
     const auto port = paths.dev_dir / "ttyACM1";
-    CHECK_THROWS_AS(discover("", "", paths), std::invalid_argument);
-    CHECK_FALSE(discover("", "missing", paths));
-    CHECK(discover("", kSerial, paths).value().path == paths.dev_dir / "ttyACM0");
-    CHECK(discover("", other, paths).value().path == port);
-    CHECK(discover(port, "", paths).value().serial == other);
+    CHECK_THROWS_AS(discover(std::nullopt, std::nullopt, paths), std::invalid_argument);
+    CHECK_FALSE(discover(std::nullopt, "missing", paths));
+    CHECK(discover(std::nullopt, kSerial, paths).value().path == paths.dev_dir / "ttyACM0");
+    CHECK(discover(std::nullopt, other, paths).value().path == port);
+    CHECK(discover(port, std::nullopt, paths).value().serial == other);
     CHECK_THROWS_WITH(discover(port, kSerial, paths),
                       port.string() + ": USB serial " + other + " does not match requested " + kSerial);
 
     auto connection = gripper.connection();
     CHECK(connection.poll().empty());
-    gripper.send(kV12);
+    gripper.send(make_packet());
     REQUIRE(connection.poll().size() == 1);
 }
 
@@ -481,13 +529,13 @@ TEST_CASE("UMI discovery scans only ttyACM ports but accepts explicit aliases", 
     gripper.plug_in();
     const auto alias = paths.dev_dir / "gripper";
     std::filesystem::rename(paths.dev_dir / "ttyACM0", alias);
-    CHECK_FALSE(discover("", "", paths));
+    CHECK_FALSE(discover(std::nullopt, std::nullopt, paths));
     CHECK(discover(alias, kSerial, paths).value().serial == kSerial);
 
     UmiGripperConnection connection(
         Calibration::measure(kSerial, 0, 90, 26), alias, [] { return 0; }, paths);
     CHECK(connection.poll().empty());
-    gripper.send(kV12);
+    gripper.send(make_packet());
     REQUIRE(connection.poll().size() == 1);
 }
 
@@ -499,7 +547,7 @@ TEST_CASE("UMI serial reader releases its port on shutdown and detects unplug", 
     {
         Reader reader(device);
         CHECK_THROWS_WITH(Reader{ device }, ContainsSubstring(device.path + ": lock UMI data port"));
-        gripper.send(kV12);
+        gripper.send(make_packet());
         REQUIRE(reader.read_frames().at(0).angle_deg == 45);
         CHECK(reader.read_frames().empty());
     }
@@ -518,14 +566,16 @@ TEST_CASE("UMI serial reader checks board identity before returning frames", "[u
     CHECK_THROWS_AS(Reader{ other }, std::system_error);
 
     Reader reader(gripper.descriptor());
-    gripper.send(kV10);
-    CHECK(reader.read_frames().at(0).board.empty());
-    gripper.send(kV12);
+    gripper.send(make_packet({ .version = 0x10, .health_codes = {} }));
+    CHECK_FALSE(reader.read_frames().at(0).board.has_value());
+    gripper.send(make_packet());
     CHECK(reader.read_frames().at(0).board == kSerial);
 
     // A CRC-valid packet from another board after a matching packet in the same write.
-    constexpr auto foreign = "a55a12100002030405060708e110000018000100040000003442f0000c000100000000000000000000003a0f";
-    gripper.send(std::string(kV12) + foreign);
+    auto batch = make_packet();
+    const auto foreign = make_packet({ .board = { 0, 2, 3, 4, 5, 6, 7, 8 } });
+    batch.insert(batch.end(), foreign.begin(), foreign.end());
+    gripper.send(batch);
     CHECK_THROWS_WITH(reader.read_frames(),
                       other.path + ": UMI packet board " + other.serial + " does not match USB serial " + kSerial);
 }
@@ -561,7 +611,7 @@ TEST_CASE("UMI retries missing and busy devices, then reads without restarting",
     CHECK(status.reason == core::PluginDeviceReason_NO_CURRENT_DATA);
     CHECK(status.error.empty());
     CHECK(connection.retry_delay() == 0ns);
-    device.send(kV12);
+    device.send(make_packet());
     const auto samples = connection.poll();
     REQUIRE(samples.size() == 1);
     CHECK(samples.front().opening_m.value() == Approx(0.0408407045));
@@ -585,7 +635,7 @@ TEST_CASE("UMI closes a silent port and retries without inventing an initial sam
     device.now_ns += 250'000'000;
     CHECK(connection.poll().empty());
     CHECK(connection.retry_delay() == 0ns);
-    device.send(kV12);
+    device.send(make_packet());
     REQUIRE(connection.poll().size() == 1);
     CHECK(connection.status().state == core::PluginDeviceState_CONNECTED);
 }
@@ -597,13 +647,13 @@ TEST_CASE("UMI invalidates a cached reading once on timeout or unplug and recove
     auto connection = device.connection();
     CHECK(connection.poll().empty());
     device.now_ns = 100'000'000;
-    device.send(kV12);
+    device.send(make_packet());
     REQUIRE(connection.poll().size() == 1);
 
     SECTION("duplicates do not refresh the deadline")
     {
         device.now_ns = 349'999'999;
-        device.send(kV12);
+        device.send(make_packet());
         CHECK(connection.poll().empty());
         CHECK(connection.stats().duplicates == 1);
         CHECK(connection.status().state == core::PluginDeviceState_CONNECTED);
@@ -634,7 +684,7 @@ TEST_CASE("UMI invalidates a cached reading once on timeout or unplug and recove
     CHECK(connection.retry_delay() == 250ms);
     device.now_ns += 250'000'000;
     CHECK(connection.poll().empty());
-    device.send(kNextV12);
+    device.send(make_packet({ .ticks = 4329 }));
     const auto recovered = connection.poll();
     REQUIRE(recovered.size() == 1);
     CHECK(recovered.front().opening_m.has_value());
@@ -642,21 +692,31 @@ TEST_CASE("UMI invalidates a cached reading once on timeout or unplug and recove
     CHECK(connection.stats().samples == 2);
 }
 
-TEST_CASE("UMI reports encoder errors and recovers on the next healthy frame", "[umi][unit]")
+TEST_CASE("UMI reports degraded encoder health and recovers on the next healthy frame", "[umi][unit]")
 {
     TestGripper device;
     device.plug_in();
     auto connection = device.connection();
     CHECK(connection.poll().empty());
-    device.send(kMissingHealth);
-    const auto invalid = connection.poll();
-    REQUIRE(invalid.size() == 1);
-    CHECK_FALSE(invalid.front().opening_m);
+    SECTION("missing health invalidates the reading")
+    {
+        device.send(make_packet({ .health_codes = {} }));
+        const auto samples = connection.poll();
+        REQUIRE(samples.size() == 1);
+        CHECK_FALSE(samples.front().opening_m);
+    }
+    SECTION("code 1 preserves the reading")
+    {
+        device.send(make_packet({ .health_codes = { 1 } }));
+        const auto samples = connection.poll();
+        REQUIRE(samples.size() == 1);
+        CHECK(samples.front().opening_m.value() == Approx(0.0408407045));
+    }
     CHECK(connection.status().state == core::PluginDeviceState_DEGRADED);
     CHECK(connection.status().reason == core::PluginDeviceReason_DEVICE_ERROR);
     // Recovery must use the existing open port even if it is no longer discoverable.
     std::filesystem::remove(device.paths.dev_dir / "ttyACM0");
-    device.send(kNextV12);
+    device.send(make_packet({ .ticks = 4329 }));
     const auto recovered = connection.poll();
     REQUIRE(recovered.size() == 1);
     CHECK(recovered.front().opening_m.has_value());
@@ -670,7 +730,7 @@ TEST_CASE("UMI distinguishes out-of-travel readings from encoder faults", "[umi]
     device.plug_in();
     auto connection = device.connection(Calibration::measure(kSerial, 60, 90, 26));
     CHECK(connection.poll().empty());
-    device.send(kV12);
+    device.send(make_packet());
     const auto samples = connection.poll();
     REQUIRE(samples.size() == 1);
     CHECK_FALSE(samples.front().opening_m);

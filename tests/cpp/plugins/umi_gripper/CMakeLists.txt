@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 add_executable(umi_gripper_tests test_umi_gripper.cpp)
-target_link_libraries(umi_gripper_tests PRIVATE Catch2::Catch2WithMain umi_gripper::core)
+target_link_libraries(umi_gripper_tests PRIVATE Catch2::Catch2WithMain umi_gripper::umi_gripper_core)
 catch_discover_tests(umi_gripper_tests ADD_TAGS_AS_LABELS)
 
 # Valid calibration arguments reach discovery, where /dev/null fails without touching hardware.

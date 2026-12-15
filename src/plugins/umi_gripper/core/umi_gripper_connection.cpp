@@ -20,7 +20,7 @@ constexpr int64_t kRetryIntervalNs = 250'000'000;
 } // namespace
 
 UmiGripperConnection::UmiGripperConnection(Calibration calibration,
-                                           std::string port,
+                                           std::optional<std::string> port,
                                            std::function<int64_t()> now_ns,
                                            DiscoveryPaths paths)
     : calibration_(std::move(calibration)), port_(std::move(port)), now_ns_(std::move(now_ns)), paths_(std::move(paths))

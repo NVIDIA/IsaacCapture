@@ -6,6 +6,8 @@
 #include "protocol.hpp"
 
 #include <filesystem>
+#include <optional>
+#include <string>
 #include <termios.h>
 
 namespace plugins::umi
@@ -24,7 +26,9 @@ struct Device
 };
 
 // Scans skip unrelated devices. An explicit port must match or discovery throws with the reason.
-std::optional<Device> discover(const std::string& port, const std::string& serial, const DiscoveryPaths& paths = {});
+std::optional<Device> discover(const std::optional<std::string>& port,
+                               const std::optional<std::string>& serial,
+                               const DiscoveryPaths& paths = {});
 
 class Reader
 {

@@ -18,6 +18,10 @@ namespace plugins::umi
 {
 namespace
 {
+constexpr double kMinEndpointTravelDeg = 1.0;
+constexpr double kClosedStopToleranceDeg = 0.5;
+constexpr double kHalfTurnDeg = 180.0;
+
 YAML::Node required_scalar(const YAML::Node& config, const std::string& field)
 {
     const auto value = config[field];
@@ -76,7 +80,7 @@ Calibration Calibration::load(const std::string& path)
 Calibration Calibration::measure(const std::string& serial, double closed, double open, double radius_mm)
 {
     const double travel = std::remainder(open - closed, 360.0);
-    if (!std::isfinite(travel) || std::abs(travel) < 1 || std::abs(travel) >= 180)
+    if (!std::isfinite(travel) || std::abs(travel) < kMinEndpointTravelDeg || std::abs(travel) >= kHalfTurnDeg)
         throw std::invalid_argument("Indistinguishable or ambiguous endpoints; repeat calibration");
     return { serial, closed, travel > 0 ? Direction::Increasing : Direction::Decreasing, radius_mm };
 }
@@ -123,7 +127,7 @@ std::optional<double> Calibration::opening_m(double angle_deg) const
     const double travel = std::remainder(angle_deg - zero_deg_, 360.0);
     const double delta = direction_ == Direction::Increasing ? travel : -travel;
     // Allow small closed-stop scatter, but never turn a reversed calibration into a plausible gap.
-    if (!std::isfinite(delta) || delta < -0.5 || delta >= 180)
+    if (!std::isfinite(delta) || delta < -kClosedStopToleranceDeg || delta >= kHalfTurnDeg)
         return std::nullopt;
     return 2 * radius_mm_ * std::max(0.0, delta) * std::numbers::pi / 180000.0;
 }

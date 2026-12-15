@@ -13,21 +13,24 @@ namespace plugins::umi
 {
 struct Frame
 {
+    static constexpr uint8_t kHealthy = 0;
+    static constexpr uint8_t kDegraded = 1;
+
     uint8_t version;
-    std::string board;
+    std::optional<std::string> board;
     int64_t raw_ns;
     double angle_deg;
     std::optional<uint8_t> health;
 
     bool encoder_healthy() const
     {
-        return health == 0;
+        return health == kHealthy;
     }
 
     bool can_stream_angle() const
     {
-        // Code 1 permits a degraded reading, but not a calibration sample.
-        return encoder_healthy() || health == 1;
+        // Degraded readings are usable for streaming, but not for calibration.
+        return encoder_healthy() || health == kDegraded;
     }
 };
 

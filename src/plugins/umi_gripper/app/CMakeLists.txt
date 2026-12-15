@@ -3,7 +3,7 @@
 
 add_executable(umi_gripper_plugin main.cpp calibrate.cpp calibrate.hpp)
 target_link_libraries(umi_gripper_plugin PRIVATE
-    umi_gripper::core
+    umi_gripper::umi_gripper_core
     Teleop::plugin_utils
     isaacteleop_schema
 )

@@ -26,11 +26,13 @@ namespace fs = std::filesystem;
 constexpr auto kDataInterface = "03";
 constexpr auto kVendorId = "2e8a";
 constexpr auto kProductId = "000a";
+constexpr int kPollTimeoutMs = 40;
 
-std::string attribute(const fs::path& path)
+std::optional<std::string> attribute(const fs::path& path)
 {
     std::string value;
-    std::ifstream(path) >> value;
+    if (!(std::ifstream(path) >> value))
+        return std::nullopt;
     return value;
 }
 
@@ -50,27 +52,29 @@ std::variant<std::string, ProbeError> probe_usb(const struct stat& info, const f
         return ProbeError{ "cannot resolve USB interface in sysfs: " + ec.message() };
     // The data and debug CDC interfaces share a serial.
     const auto interface_number = attribute(iface / "bInterfaceNumber");
-    if (interface_number.empty())
+    if (!interface_number)
         return ProbeError{ "cannot read USB interface number" };
-    if (interface_number != kDataInterface)
-        return ProbeError{ "USB interface " + interface_number + " is not the UMI data interface (" + kDataInterface +
+    if (*interface_number != kDataInterface)
+        return ProbeError{ "USB interface " + *interface_number + " is not the UMI data interface (" + kDataInterface +
                            ")" };
     const auto board = iface.parent_path();
     const auto vendor = attribute(board / "idVendor");
     const auto product = attribute(board / "idProduct");
-    if (vendor.empty() || product.empty())
+    if (!vendor || !product)
         return ProbeError{ "cannot read USB vendor/product ID" };
-    if (vendor != kVendorId || product != kProductId)
-        return ProbeError{ "USB ID " + vendor + ":" + product + " does not match UMI (" + kVendorId + ":" + kProductId +
-                           ")" };
-    auto serial = attribute(board / "serial");
-    if (serial.empty())
+    if (*vendor != kVendorId || *product != kProductId)
+        return ProbeError{ "USB ID " + *vendor + ":" + *product + " does not match UMI (" + kVendorId + ":" +
+                           kProductId + ")" };
+    const auto serial = attribute(board / "serial");
+    if (!serial)
         return ProbeError{ "cannot read USB serial" };
-    return serial;
+    return *serial;
 }
 } // namespace
 
-std::optional<Device> discover(const std::string& port, const std::string& serial, const DiscoveryPaths& paths)
+std::optional<Device> discover(const std::optional<std::string>& port,
+                               const std::optional<std::string>& serial,
+                               const DiscoveryPaths& paths)
 {
     auto identify = [&paths, &port](const std::string& path) -> std::optional<Device>
     {
@@ -80,24 +84,24 @@ std::optional<Device> discover(const std::string& port, const std::string& seria
         if (::stat(path.c_str(), &info) != 0)
         {
             const int error = errno;
-            if (!port.empty())
+            if (port)
                 throw std::system_error(error, std::generic_category(), path + ": cannot inspect UMI port");
             return std::nullopt;
         }
         const auto probe = probe_usb(info, paths.sys_dev_char_dir);
         if (const auto* error = std::get_if<ProbeError>(&probe))
         {
-            if (!port.empty())
+            if (port)
                 throw std::invalid_argument(path + ": " + error->message);
             return std::nullopt;
         }
         return Device{ path, std::get<std::string>(probe), paths.sys_dev_char_dir };
     };
-    if (!port.empty())
+    if (port)
     {
-        auto device = identify(port);
-        if (device && !serial.empty() && device->serial != serial)
-            throw std::invalid_argument(port + ": USB serial " + device->serial + " does not match requested " + serial);
+        auto device = identify(*port);
+        if (device && serial && device->serial != *serial)
+            throw std::invalid_argument(*port + ": USB serial " + device->serial + " does not match requested " + *serial);
         return device;
     }
     std::optional<Device> selected;
@@ -106,7 +110,7 @@ std::optional<Device> discover(const std::string& port, const std::string& seria
         if (!entry.path().filename().string().starts_with("ttyACM"))
             continue;
         auto device = identify(entry.path());
-        if (!device || (!serial.empty() && device->serial != serial))
+        if (!device || (serial && device->serial != *serial))
             continue;
         if (selected)
             throw std::invalid_argument("Multiple grippers found; specify --gripper-serial or --port");
@@ -164,7 +168,7 @@ Reader::~Reader()
 std::vector<Frame> Reader::read_frames()
 {
     pollfd wait{ fd_, POLLIN, 0 };
-    const int ready = ::poll(&wait, 1, 40);
+    const int ready = ::poll(&wait, 1, kPollTimeoutMs);
     if (!ready || (ready < 0 && errno == EINTR))
         return {};
     check(ready, "poll UMI data port");
@@ -179,8 +183,8 @@ std::vector<Frame> Reader::read_frames()
     for (const auto& frame : frames)
     {
         // Protocol v0x10 has no board ID.
-        if (!frame.board.empty() && frame.board != serial_)
-            throw std::runtime_error(path_ + ": UMI packet board " + frame.board + " does not match USB serial " +
+        if (frame.board && *frame.board != serial_)
+            throw std::runtime_error(path_ + ": UMI packet board " + *frame.board + " does not match USB serial " +
                                      serial_);
     }
     return frames;

@@ -279,10 +279,8 @@ def test_umi_printer_launch_and_refresh(umi_printer, monkeypatch, tmp_path, caps
     session = umi_printer.TeleopSession.return_value.__enter__.return_value
     session.step.side_effect = [{"raw": [sample]}] * 3 + [KeyboardInterrupt()]
     session.get_device_status.return_value.status = umi_printer.DeviceState.CONNECTED
-    clock = MagicMock()
-    clock.monotonic.side_effect = [0, 0, 0.01, 0.11]
-    monkeypatch.setattr(umi_printer, "time", clock)
-    monkeypatch.setattr("isaaccapture_examples.teleop._example_loop.time", clock)
+    session.get_elapsed_time.side_effect = [2.0, 2.01, 2.11]
+    monkeypatch.setattr("isaaccapture_examples.teleop._example_loop.time", MagicMock())
     assert umi_printer.main() == 0
     config = umi_printer.TeleopSession.call_args.args[0]
     (plugin,) = config.plugins
@@ -304,6 +302,7 @@ def test_umi_printer_launch_and_refresh(umi_printer, monkeypatch, tmp_path, caps
     assert config.pipeline is umi_printer.JointStateSource.return_value
     session.get_device_status.assert_called_with("left/gripper")
     output = capsys.readouterr().out
+    assert "[  2.0s]" in output and "[  2.1s]" in output
     assert output.count("device_id=umi-SN42 gap=32.50 mm valid=true") == 2
     assert "Stop requested" in output
 

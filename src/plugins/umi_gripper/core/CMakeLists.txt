@@ -16,4 +16,4 @@ target_link_libraries(umi_gripper_core
     PUBLIC isaacteleop_schema
     PRIVATE log_bridge::log_bridge_core yaml-cpp::yaml-cpp
 )
-add_library(umi_gripper::core ALIAS umi_gripper_core)
+add_library(umi_gripper::umi_gripper_core ALIAS umi_gripper_core)

@@ -17,6 +17,7 @@
 #include <iostream>
 #include <optional>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <thread>
 
@@ -25,15 +26,16 @@ namespace
 using namespace plugins::umi;
 volatile std::sig_atomic_t stopping = 0;
 constexpr auto kLogger = "isaaccapture.plugins.umi_gripper";
+constexpr double kDefaultGearRadiusMm = 26.0;
 
 struct Options
 {
     bool calibration = false;
     std::string config;
-    std::string serial;
-    std::string port;
+    std::optional<std::string> serial;
+    std::optional<std::string> port;
     std::string collection = "umi_gripper";
-    std::string root;
+    std::optional<std::string> root;
     std::optional<double> radius_mm;
 };
 
@@ -100,8 +102,8 @@ void stream(const Options& options, const Calibration& calibration, core::IPlugi
                                                         .localized_name = "UMI Gripper",
                                                         .app_name = "UmiGripperPlugin" });
     std::optional<plugin_utils::PluginDeviceStatusPublisher> monitor;
-    if (!options.root.empty())
-        monitor.emplace(session, options.root);
+    if (options.root)
+        monitor.emplace(session, *options.root);
 
     UmiGripperConnection connection(calibration, options.port, core::os_monotonic_now_ns);
     while (!stopping)
@@ -130,7 +132,8 @@ try
     {
         if (std::string_view(argv[i]) != "--help")
             continue;
-        std::cout << "umi_gripper_plugin [calibrate [--gear-radius-mm=26]] --config=PATH "
+        std::cout << "umi_gripper_plugin [calibrate [--gear-radius-mm=" << kDefaultGearRadiusMm
+                  << "]] --config=PATH "
                      "[--gripper-serial=ID] [--port=PATH] [--collection-id=ID] [--plugin-root-id=ID]\n";
         return 0;
     }
@@ -140,11 +143,11 @@ try
         const auto device = discover(options.port, options.serial);
         if (!device)
             throw std::runtime_error("No matching UMI data interface; check port and USB permissions");
-        calibrate(*device, options.config, options.radius_mm.value_or(26.0));
+        calibrate(*device, options.config, options.radius_mm.value_or(kDefaultGearRadiusMm));
         return 0;
     }
     const auto calibration = Calibration::load(options.config);
-    if (!options.serial.empty() && options.serial != calibration.serial())
+    if (options.serial && *options.serial != calibration.serial())
         throw std::invalid_argument("Requested serial differs from the calibration");
     std::signal(SIGINT, [](int) { stopping = 1; });
     std::signal(SIGTERM, [](int) { stopping = 1; });

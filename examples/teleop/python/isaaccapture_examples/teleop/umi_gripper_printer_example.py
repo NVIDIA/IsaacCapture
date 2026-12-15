@@ -5,7 +5,6 @@
 
 import argparse
 import math
-import time
 from pathlib import Path
 
 from isaaccapture.cloudxr import CloudXRLauncher
@@ -79,14 +78,13 @@ def main():
         plugins=[plugin],
     )
     with CloudXRLauncher.launch_context(args), TeleopSession(session_config) as session:
-        start = time.monotonic()
         next_print = 0.0
         width = 0
 
         def step():
             nonlocal next_print, width
             sample = session.step()[JointStateSource.RAW][0]
-            elapsed = time.monotonic() - start
+            elapsed = session.get_elapsed_time()
             if elapsed < next_print:
                 return
             next_print = elapsed + 0.1
