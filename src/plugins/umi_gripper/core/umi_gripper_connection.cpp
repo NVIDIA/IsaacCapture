@@ -1,0 +1,142 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+#include "inc/umi_gripper/umi_gripper_connection.hpp"
+
+#include <log_bridge/logger.hpp>
+
+#include <algorithm>
+#include <stdexcept>
+#include <system_error>
+#include <utility>
+
+namespace plugins::umi
+{
+namespace
+{
+constexpr auto kLogger = "isaaccapture.plugins.umi_gripper";
+constexpr int64_t kSampleTimeoutNs = 250'000'000;
+constexpr int64_t kRetryIntervalNs = 250'000'000;
+} // namespace
+
+UmiGripperConnection::UmiGripperConnection(Calibration calibration,
+                                           std::string port,
+                                           std::function<int64_t()> now_ns,
+                                           Discover find_device)
+    : calibration_(std::move(calibration)),
+      port_(std::move(port)),
+      now_ns_(std::move(now_ns)),
+      find_device_(std::move(find_device))
+{
+    status_.path = "/gripper";
+}
+
+void UmiGripperConnection::set_status(core::PluginDeviceState state, core::PluginDeviceReason reason, std::string error)
+{
+    if (!error.empty() && (state != status_.state || reason != status_.reason || error != status_.error))
+        isaaccapture::Logger::get(kLogger)->warn("{}", error);
+    status_.state = state;
+    status_.reason = reason;
+    status_.error = std::move(error);
+}
+
+std::chrono::nanoseconds UmiGripperConnection::retry_delay() const
+{
+    return std::chrono::nanoseconds(reader_ ? 0 : std::max<int64_t>(0, next_open_ns_ - now_ns_()));
+}
+
+void UmiGripperConnection::open_device()
+{
+    try
+    {
+        if (auto device = find_device_(port_, calibration_.serial))
+        {
+            reader_.emplace(*device);
+            // A port that never sends its first frame must also expire.
+            sample_deadline_ns_ = now_ns_() + kSampleTimeoutNs;
+            set_status(core::PluginDeviceState_DEGRADED, core::PluginDeviceReason_NO_CURRENT_DATA);
+            isaaccapture::Logger::get(kLogger)->info(
+                "Reading {} on {}; host arrival estimates sample time", calibration_.serial, device->path);
+            return;
+        }
+        set_status(core::PluginDeviceState_DISCONNECTED, core::PluginDeviceReason_NO_HARDWARE_SIGNAL,
+                   "Waiting for UMI data interface");
+    }
+    catch (const std::system_error& e)
+    {
+        set_status(core::PluginDeviceState_FAILED, core::PluginDeviceReason_DEVICE_ERROR, e.what());
+    }
+    next_open_ns_ = now_ns_() + kRetryIntervalNs;
+}
+
+void UmiGripperConnection::close_device()
+{
+    rejected_ += reader_->rejected();
+    reader_.reset();
+    const auto now = now_ns_();
+    next_open_ns_ = now + kRetryIntervalNs;
+    // The live tracker caches its final sample when the collection goes quiet.
+    if (has_sample_)
+        samples_.push_back({ std::nullopt, now, 0 });
+    has_sample_ = false;
+}
+
+void UmiGripperConnection::process_frame(const Frame& frame)
+{
+    if (!frame.board.empty() && frame.board != calibration_.serial)
+        throw std::runtime_error("UMI packet identity does not match calibration");
+    const auto device_ns = clock_.observe(frame);
+    if (!device_ns)
+        return;
+
+    const auto opening = frame.can_stream_angle() ? calibration_.opening_m(frame.angle_deg) : std::nullopt;
+    const auto received_ns = now_ns_();
+    sample_deadline_ns_ = received_ns + kSampleTimeoutNs;
+    samples_.push_back({ opening, received_ns, *device_ns });
+    has_sample_ = true;
+    ++sample_count_;
+    if (!frame.health)
+        set_status(core::PluginDeviceState_DEGRADED, core::PluginDeviceReason_DEVICE_ERROR, "Missing encoder health");
+    else if (!frame.encoder_healthy())
+        set_status(core::PluginDeviceState_DEGRADED, core::PluginDeviceReason_DEVICE_ERROR,
+                   "Encoder health code " + std::to_string(*frame.health));
+    else if (!opening)
+        set_status(core::PluginDeviceState_DEGRADED, core::PluginDeviceReason_CALIBRATION_FAILED,
+                   "Angle outside calibrated travel");
+    else
+        set_status(core::PluginDeviceState_CONNECTED, core::PluginDeviceReason_NONE);
+}
+
+std::span<const GripperSample> UmiGripperConnection::poll()
+{
+    samples_.clear();
+    if (!reader_ && now_ns_() >= next_open_ns_)
+        open_device();
+    if (!reader_)
+        return {};
+
+    try
+    {
+        for (const auto& frame : reader_->read_frames())
+            process_frame(frame);
+    }
+    catch (const std::system_error& e)
+    {
+        close_device();
+        set_status(core::PluginDeviceState_DISCONNECTED, core::PluginDeviceReason_NO_HARDWARE_SIGNAL, e.what());
+        return samples_;
+    }
+    if (now_ns_() >= sample_deadline_ns_)
+    {
+        close_device();
+        set_status(core::PluginDeviceState_DEGRADED, core::PluginDeviceReason_NO_CURRENT_DATA, "Stale UMI data");
+    }
+    return samples_;
+}
+
+ConnectionStats UmiGripperConnection::stats() const
+{
+    return { sample_count_, rejected_ + (reader_ ? reader_->rejected() : 0), clock_.duplicates, clock_.gaps,
+             clock_.resets };
+}
+} // namespace plugins::umi

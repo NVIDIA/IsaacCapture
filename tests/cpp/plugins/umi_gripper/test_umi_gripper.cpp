@@ -5,8 +5,10 @@
 #include <catch2/catch_test_macros.hpp>
 #include <umi_gripper/calibration.hpp>
 #include <umi_gripper/serial.hpp>
+#include <umi_gripper/umi_gripper_connection.hpp>
 
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <limits>
@@ -18,6 +20,7 @@
 namespace
 {
 using namespace plugins::umi;
+using namespace std::chrono_literals;
 using Catch::Approx;
 
 // Independently encoded LE fixtures with CRC-16/XMODEM, angle 45 degrees.
@@ -34,6 +37,9 @@ std::vector<uint8_t> bytes(std::string_view hex)
 }
 
 constexpr auto kV12 = "a55a12100102030405060708e110000018000100040000003442f0000c00010000000000000000000000a1eb";
+// Same encoder reading, 4329 ms instead of 4321 ms.
+constexpr auto kNextV12 = "a55a12100102030405060708e910000018000100040000003442f0000c0001000000000000000000000059a3";
+constexpr auto kMissingHealth = "a55a12100102030405060708e110000008000100040000003442c9d5";
 constexpr auto kSerial = "0102030405060708";
 
 TEST_CASE("UMI layouts preserve board ID and timestamp units at every read boundary", "[umi][unit]")
@@ -98,7 +104,7 @@ TEST_CASE("UMI distinguishes missing encoder health from a healthy reading on ea
     CHECK(healthy.encoder_healthy());
     CHECK(healthy.can_stream_angle());
 
-    const auto missing = decoder.feed(bytes("a55a12100102030405060708e110000008000100040000003442c9d5")).at(0);
+    const auto missing = decoder.feed(bytes(kMissingHealth)).at(0);
     CHECK_FALSE(missing.health.has_value());
     CHECK_FALSE(missing.encoder_healthy());
     CHECK_FALSE(missing.can_stream_angle());
@@ -196,5 +202,201 @@ TEST_CASE("UMI serial reader releases its port on shutdown and detects unplug", 
     Reader reopened(device);
     close(master);
     CHECK_THROWS_AS(reopened.read_frames(), std::system_error);
+}
+
+// Only USB discovery and host time are substituted. The connection owns a real serial reader.
+struct TestGripper
+{
+    int master = -1;
+    char path[128]{};
+    int64_t now_ns = 0;
+    int discoveries = 0;
+
+    ~TestGripper()
+    {
+        unplug();
+    }
+
+    void plug_in()
+    {
+        int slave;
+        REQUIRE(openpty(&master, &slave, path, nullptr, nullptr) == 0);
+        close(slave);
+    }
+
+    void unplug()
+    {
+        if (master >= 0)
+            close(master);
+        master = -1;
+    }
+
+    void send(std::string_view packet)
+    {
+        const auto data = bytes(packet);
+        REQUIRE(write(master, data.data(), data.size()) == static_cast<ssize_t>(data.size()));
+    }
+
+    UmiGripperConnection connection(const Calibration& calibration = Calibration::measure(kSerial, 0, 90, 26))
+    {
+        return UmiGripperConnection(
+            calibration, "test-port", [this] { return now_ns; },
+            [this](const std::string& port, const std::string& serial) -> std::optional<Device>
+            {
+                CHECK(port == "test-port");
+                CHECK(serial == kSerial);
+                ++discoveries;
+                if (master < 0)
+                    return std::nullopt;
+                return Device{ path, "" }; // A pseudo-terminal has no USB serial in sysfs.
+            });
+    }
+};
+
+TEST_CASE("UMI retries missing and busy devices, then reads without restarting", "[umi][unit]")
+{
+    TestGripper device;
+    auto connection = device.connection();
+    const auto& status = connection.status();
+    CHECK(connection.poll().empty());
+    CHECK(status.path == "/gripper");
+    CHECK(status.state == core::PluginDeviceState_DISCONNECTED);
+    CHECK(status.reason == core::PluginDeviceReason_NO_HARDWARE_SIGNAL);
+    CHECK(connection.retry_delay() == 250ms);
+
+    device.plug_in();
+    device.now_ns = 249'999'999;
+    CHECK(connection.poll().empty());
+    CHECK(device.discoveries == 1);
+    CHECK(connection.retry_delay() == 1ns);
+    {
+        Reader busy({ device.path, "" });
+        ++device.now_ns;
+        CHECK(connection.poll().empty());
+        CHECK(status.state == core::PluginDeviceState_FAILED);
+        CHECK(status.reason == core::PluginDeviceReason_DEVICE_ERROR);
+        CHECK_FALSE(status.error.empty());
+        CHECK(connection.retry_delay() == 250ms);
+    }
+    device.now_ns = 500'000'000;
+    CHECK(connection.poll().empty());
+    CHECK(device.discoveries == 3);
+    CHECK(status.state == core::PluginDeviceState_DEGRADED);
+    CHECK(status.reason == core::PluginDeviceReason_NO_CURRENT_DATA);
+    CHECK(status.error.empty());
+    CHECK(connection.retry_delay() == 0ns);
+    device.send(kV12);
+    const auto samples = connection.poll();
+    REQUIRE(samples.size() == 1);
+    CHECK(samples.front().opening_m.value() == Approx(0.0408407045));
+    CHECK(samples.front().device_ns == 4'321'000'000);
+    CHECK(samples.front().local_ns == device.now_ns);
+    CHECK(status.state == core::PluginDeviceState_CONNECTED);
+    CHECK(status.reason == core::PluginDeviceReason_NONE);
+}
+
+TEST_CASE("UMI closes a silent port and retries without inventing an initial sample", "[umi][unit]")
+{
+    TestGripper device;
+    device.plug_in();
+    auto connection = device.connection();
+    CHECK(connection.poll().empty());
+    device.now_ns = 250'000'000;
+    CHECK(connection.poll().empty());
+    CHECK(connection.status().state == core::PluginDeviceState_DEGRADED);
+    CHECK(connection.status().reason == core::PluginDeviceReason_NO_CURRENT_DATA);
+    CHECK(connection.retry_delay() == 250ms);
+    device.now_ns += 250'000'000;
+    CHECK(connection.poll().empty());
+    CHECK(device.discoveries == 2);
+    device.send(kV12);
+    REQUIRE(connection.poll().size() == 1);
+    CHECK(connection.status().state == core::PluginDeviceState_CONNECTED);
+}
+
+TEST_CASE("UMI invalidates a cached reading once on timeout or unplug and recovers", "[umi][unit]")
+{
+    TestGripper device;
+    device.plug_in();
+    auto connection = device.connection();
+    CHECK(connection.poll().empty());
+    device.now_ns = 100'000'000;
+    device.send(kV12);
+    REQUIRE(connection.poll().size() == 1);
+
+    SECTION("duplicates do not refresh the deadline")
+    {
+        device.now_ns = 349'999'999;
+        device.send(kV12);
+        CHECK(connection.poll().empty());
+        CHECK(connection.stats().duplicates == 1);
+        CHECK(connection.status().state == core::PluginDeviceState_CONNECTED);
+        ++device.now_ns;
+    }
+    SECTION("unplug before the deadline")
+    {
+        device.unplug();
+    }
+
+    const auto invalid = connection.poll();
+    REQUIRE(invalid.size() == 1);
+    CHECK_FALSE(invalid.front().opening_m);
+    CHECK(invalid.front().local_ns == device.now_ns);
+    if (device.master < 0)
+    {
+        CHECK(connection.status().state == core::PluginDeviceState_DISCONNECTED);
+        CHECK(connection.status().reason == core::PluginDeviceReason_NO_HARDWARE_SIGNAL);
+        device.plug_in();
+    }
+    else
+    {
+        CHECK(connection.status().state == core::PluginDeviceState_DEGRADED);
+        CHECK(connection.status().reason == core::PluginDeviceReason_NO_CURRENT_DATA);
+    }
+    CHECK(connection.poll().empty());
+    CHECK(connection.retry_delay() == 250ms);
+    device.now_ns += 250'000'000;
+    CHECK(connection.poll().empty());
+    device.send(kNextV12);
+    const auto recovered = connection.poll();
+    REQUIRE(recovered.size() == 1);
+    CHECK(recovered.front().opening_m.has_value());
+    CHECK(connection.status().state == core::PluginDeviceState_CONNECTED);
+    CHECK(connection.stats().samples == 2);
+}
+
+TEST_CASE("UMI reports encoder errors and recovers on the next healthy frame", "[umi][unit]")
+{
+    TestGripper device;
+    device.plug_in();
+    auto connection = device.connection();
+    CHECK(connection.poll().empty());
+    device.send(kMissingHealth);
+    const auto invalid = connection.poll();
+    REQUIRE(invalid.size() == 1);
+    CHECK_FALSE(invalid.front().opening_m);
+    CHECK(connection.status().state == core::PluginDeviceState_DEGRADED);
+    CHECK(connection.status().reason == core::PluginDeviceReason_DEVICE_ERROR);
+    device.send(kNextV12);
+    const auto recovered = connection.poll();
+    REQUIRE(recovered.size() == 1);
+    CHECK(recovered.front().opening_m.has_value());
+    CHECK(connection.status().state == core::PluginDeviceState_CONNECTED);
+    CHECK(connection.status().error.empty());
+    CHECK(device.discoveries == 1);
+}
+
+TEST_CASE("UMI distinguishes out-of-travel readings from encoder faults", "[umi][unit]")
+{
+    TestGripper device;
+    device.plug_in();
+    auto connection = device.connection(Calibration::measure(kSerial, 60, 90, 26));
+    CHECK(connection.poll().empty());
+    device.send(kV12);
+    const auto samples = connection.poll();
+    REQUIRE(samples.size() == 1);
+    CHECK_FALSE(samples.front().opening_m);
+    CHECK(connection.status().state == core::PluginDeviceState_DEGRADED);
+    CHECK(connection.status().reason == core::PluginDeviceReason_CALIBRATION_FAILED);
 }
 } // namespace

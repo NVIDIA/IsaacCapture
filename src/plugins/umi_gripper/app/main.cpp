@@ -9,11 +9,10 @@
 #include <plugin_utils/plugin_device_status_publisher.hpp>
 #include <schema/joint_state_generated.h>
 #include <umi_gripper/calibration.hpp>
+#include <umi_gripper/umi_gripper_connection.hpp>
 
-#include <chrono>
 #include <csignal>
 #include <iostream>
-#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string_view>
@@ -22,11 +21,8 @@
 namespace
 {
 using namespace plugins::umi;
-using namespace std::chrono_literals;
 volatile std::sig_atomic_t stopping = 0;
 constexpr auto kLogger = "isaaccapture.plugins.umi_gripper";
-constexpr auto kPath = "/gripper";
-constexpr int64_t kSampleTimeoutNs = 250'000'000;
 
 struct Options
 {
@@ -83,18 +79,14 @@ Options parse(int argc, char** argv)
     return options;
 }
 
-void publish(core::ISchemaPushChannel& channel,
-             const std::string& serial,
-             std::optional<double> opening,
-             int64_t local_ns,
-             int64_t device_ns)
+void publish(core::ISchemaPushChannel& channel, const std::string& serial, const GripperSample& sample)
 {
     flatbuffers::FlatBufferBuilder buffer(256);
     const auto joint = core::CreateJointStateDirect(
-        buffer, "gripper", static_cast<float>(opening.value_or(0.0)), 0, 0, opening.has_value());
+        buffer, "gripper", static_cast<float>(sample.opening_m.value_or(0.0)), 0, 0, sample.opening_m.has_value());
     const auto joints = buffer.CreateVector(&joint, 1);
     buffer.Finish(core::CreateJointStateOutput(buffer, joints, buffer.CreateString(serial)));
-    channel.push_buffer(buffer.GetBufferPointer(), buffer.GetSize(), local_ns, device_ns);
+    channel.push_buffer(buffer.GetBufferPointer(), buffer.GetSize(), sample.local_ns, sample.device_ns);
 }
 
 void stream(const Options& options, const Calibration& calibration, core::IPluginSession& session)
@@ -108,101 +100,22 @@ void stream(const Options& options, const Calibration& calibration, core::IPlugi
     if (!options.root.empty())
         monitor.emplace(session, options.root);
 
-    auto logger = isaaccapture::Logger::get(kLogger);
-    plugin_utils::PluginDeviceStatusEntry status{ .path = kPath };
-    auto report = [&](core::PluginDeviceState state, core::PluginDeviceReason reason, std::string error = {})
-    {
-        plugin_utils::PluginDeviceStatusEntry next{ kPath, state, reason, std::move(error) };
-        if (next != status && !next.error.empty())
-            logger->warn("{}", next.error);
-        status = std::move(next);
-    };
-
-    std::optional<Reader> reader;
-    Clock clock;
-    int64_t sample_deadline_ns = 0;
-    bool has_sample = false;
-    size_t rejected = 0;
-    size_t pushed = 0;
-    auto close_reader = [&]
-    {
-        rejected += reader->rejected();
-        reader.reset();
-        // The live tracker caches its final sample when the collection goes quiet.
-        if (has_sample)
-            publish(*channel, calibration.serial, std::nullopt, core::os_monotonic_now_ns(), 0);
-        has_sample = false;
-    };
+    UmiGripperConnection connection(calibration, options.port, core::os_monotonic_now_ns);
     while (!stopping)
     {
-        std::vector<Frame> frames;
-        try
-        {
-            if (!reader)
-            {
-                if (auto device = discover(options.port, calibration.serial))
-                {
-                    reader.emplace(*device);
-                    sample_deadline_ns = core::os_monotonic_now_ns() + kSampleTimeoutNs;
-                    logger->info("Reading {} on {}; host arrival estimates sample time", device->serial, device->path);
-                    report(core::PluginDeviceState_DEGRADED, core::PluginDeviceReason_NO_CURRENT_DATA);
-                }
-                else
-                    report(core::PluginDeviceState_DISCONNECTED, core::PluginDeviceReason_NO_HARDWARE_SIGNAL,
-                           "Waiting for UMI data interface");
-            }
-            if (reader)
-                frames = reader->read_frames();
-        }
-        catch (const std::system_error& e)
-        {
-            // The session monitor pairs DISCONNECTED only with NO_HARDWARE_SIGNAL.
-            if (reader)
-            {
-                close_reader();
-                report(core::PluginDeviceState_DISCONNECTED, core::PluginDeviceReason_NO_HARDWARE_SIGNAL, e.what());
-            }
-            else
-                report(core::PluginDeviceState_FAILED, core::PluginDeviceReason_DEVICE_ERROR, e.what());
-        }
-
-        for (const auto& frame : frames)
-        {
-            if (!frame.board.empty() && frame.board != calibration.serial)
-                throw std::runtime_error("UMI packet identity does not match calibration");
-            const auto raw_ns = clock.observe(frame);
-            if (!raw_ns)
-                continue;
-            const auto opening = frame.can_stream_angle() ? calibration.opening_m(frame.angle_deg) : std::nullopt;
-            const auto received_ns = core::os_monotonic_now_ns();
-            sample_deadline_ns = received_ns + kSampleTimeoutNs;
-            publish(*channel, calibration.serial, opening, received_ns, *raw_ns);
-            has_sample = true;
-            ++pushed;
-            if (!frame.health)
-                report(core::PluginDeviceState_DEGRADED, core::PluginDeviceReason_DEVICE_ERROR, "Missing encoder health");
-            else if (!frame.encoder_healthy())
-                report(core::PluginDeviceState_DEGRADED, core::PluginDeviceReason_DEVICE_ERROR,
-                       "Encoder health code " + std::to_string(*frame.health));
-            else if (!opening)
-                report(core::PluginDeviceState_DEGRADED, core::PluginDeviceReason_CALIBRATION_FAILED,
-                       "Angle outside calibrated travel");
-            else
-                report(core::PluginDeviceState_CONNECTED, core::PluginDeviceReason_NONE);
-        }
-        const auto now = core::os_monotonic_now_ns();
-        if (reader && now >= sample_deadline_ns)
-        {
-            close_reader();
-            report(core::PluginDeviceState_DEGRADED, core::PluginDeviceReason_NO_CURRENT_DATA, "Stale UMI data");
-        }
+        for (const auto& sample : connection.poll())
+            publish(*channel, calibration.serial, sample);
         if (monitor)
-            monitor->publish_if_changed({ status }, now);
-        if (!reader)
-            std::this_thread::sleep_for(250ms);
+        {
+            const auto& status = connection.status();
+            monitor->publish_if_changed(
+                { { status.path, status.state, status.reason, status.error } }, core::os_monotonic_now_ns());
+        }
+        std::this_thread::sleep_for(connection.retry_delay());
     }
-    logger->info("{} samples, {} rejected, {} duplicate timestamps, {} gaps, {} resets", pushed,
-                 rejected + (reader ? reader->rejected() : 0), clock.duplicates, clock.gaps, clock.resets);
+    const auto stats = connection.stats();
+    isaaccapture::Logger::get(kLogger)->info("{} samples, {} rejected, {} duplicate timestamps, {} gaps, {} resets",
+                                             stats.samples, stats.rejected, stats.duplicates, stats.gaps, stats.resets);
 }
 } // namespace
 
