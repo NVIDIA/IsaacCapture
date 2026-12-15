@@ -75,6 +75,15 @@ class EpisodeRef:
                 "only, so convert native recordings with egocap-to-human1m and plan a new run"
             )
         try:
-            return cls(reader.EpisodeRef.from_dict(locator), shard_id)
+            parsed = reader.EpisodeRef.from_dict(locator)
         except reader.ReaderError as exc:
             raise ValueError(f"episode {record.get('episode_id')!r} has an unusable locator: {exc}") from exc
+        texts, counts = (parsed.shard, parsed.revision), (parsed.episode_index, parsed.frame_count)
+        counts += (parsed.data_chunk, parsed.data_file, parsed.dataset_from, parsed.dataset_to)
+        if not (
+            all(isinstance(v, str) for v in texts)
+            and all(isinstance(v, int) and not isinstance(v, bool) for v in counts)
+            and isinstance(parsed.episode_id, str | None)
+        ):
+            raise ValueError(f"episode {record.get('episode_id')!r} has a locator with wrongly typed fields")
+        return cls(parsed, shard_id)

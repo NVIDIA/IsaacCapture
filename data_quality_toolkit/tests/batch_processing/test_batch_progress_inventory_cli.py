@@ -9,14 +9,14 @@ import sys
 from pathlib import Path
 
 import pytest
-import zarr
 from batch_support import Clock, FakeStream, Recorder, make_episode, make_registry
 from data_quality_toolkit.batch_processing.__main__ import _parse_options, main
-from data_quality_toolkit.batch_processing.episodes import Episode
+from data_quality_toolkit.batch_processing.episodes import scan
 from data_quality_toolkit.batch_processing.processes import default_registry
 from data_quality_toolkit.batch_processing.processes.inventory import INVENTORY
 from data_quality_toolkit.batch_processing.progress import Counts, Progress
 from data_quality_toolkit.batch_processing.registry import JobContext, ProcessUnavailable
+from sdk_support import Ep, write_shard
 
 
 def test_redirected_progress_prints_stamped_lines_at_an_interval_and_always_at_the_end():
@@ -69,68 +69,67 @@ def inventory_context(episode, output_dir):
     return JobContext(episode, {}, {}, output_dir)
 
 
-def test_inventory_describes_a_real_episode(tmp_path):
-    path = make_episode(
-        tmp_path / "ep",
-        sources={
-            "hand": {"times": [1.0, 2.0, 3.0], "sequence": True, "field": "pos"},
-            "scene": {"times": [2.0, float("nan"), 1.0, 4.0, 0.25], "receive_time": False},
-            "single": {"times": [4.0]},
-            "allnan": {"times": [float("nan")]},
-        },
-        attrs={"label": "t", "n": 3, "nested": [1, 2], "ok": True},
-        video=("hand",),
+def run_inventory(shard, episode_id, out):
+    ref = next(e for e in scan(shard).episodes if e.episode_id == episode_id)
+    out.mkdir(exist_ok=True)
+    return INVENTORY.run(inventory_context(ref, out)), json.loads((out / "inventory.json").read_text())
+
+
+def test_inventory_describes_a_packed_episode_without_opening_a_video(tmp_path):
+    hands = ("observation.state.hand_left_cam", "left_hand_confidence")
+    shard = write_shard(
+        tmp_path / "s",
+        [Ep("first", times=[1.0, 2.0, 3.0]), Ep("second", times=[4.0, 2.0, 2.5, 5.0], unavailable=hands)],
+        mp4_stubs=True,
     )
-    group = zarr.open_group(str(path), mode="a")
-    group.create_group("meta").attrs["x"] = 1  # a group that is not a source
-    out = tmp_path / "out"
-    out.mkdir()
-    result = INVENTORY.run(inventory_context(Episode("ep", path, "r"), out))
-    inventory = json.loads((out / "inventory.json").read_text())
-    hand, scene = inventory["sources"]["hand"], inventory["sources"]["scene"]
-    assert "meta" not in inventory["sources"]
-    assert hand == {
-        "rows": 3,
-        "first_capture_time": 1.0,
-        "last_capture_time": 3.0,
-        "earliest_capture_time": 1.0,
-        "latest_capture_time": 3.0,
-        "monotonic": True,
-        "has_receive_time": True,
-        "has_source_sequence": True,
-        "has_video": True,
-        "fields": ["pos"],
-    }
-    assert scene["has_receive_time"] is False and scene["monotonic"] is False and not scene["has_video"]
-    assert (scene["first_capture_time"], scene["last_capture_time"]) == (2.0, 0.25)
-    assert (scene["earliest_capture_time"], scene["latest_capture_time"]) == (0.25, 4.0)
-    assert inventory["sources"]["single"]["monotonic"] is True
-    assert inventory["sources"]["allnan"]["first_capture_time"] is None
-    assert inventory["sources"]["allnan"]["rows"] == 1
-    assert inventory["duration_seconds"] == 4.0 - 0.25
-    assert inventory["attributes"] == {"label": "t", "n": 3, "ok": True}
-    assert result.coverage == {"duration_seconds": inventory["duration_seconds"], "sources": 4}
+    result, inventory = run_inventory(shard, "second", tmp_path / "out")
+    assert inventory["episode_id"] == "second" and inventory["frame_count"] == 4
+    assert inventory["unavailable_fields"] == sorted(hands)
+    assert "timestamp" in inventory["observations"] and "left_hand_confidence" in inventory["observations"]
+    assert inventory["delivered_time"] == {"first": 4.0, "last": 5.0, "monotonic": False}
+    assert inventory["duration_seconds"] == 1.0
+    assert set(inventory["views"]) == {"observation.images.main", "observation.images.wrist_left"}
+    view = inventory["views"]["observation.images.main"]
+    assert view["frame_count"] == 4 and view["segment_end_s"] > view["segment_start_s"]
+    assert isinstance(inventory["metadata"], dict)
+    assert result.coverage == {"duration_seconds": 1.0, "views": 2, "frames": 4}
     assert result.payloads[0].path == "inventory.json"
 
 
-def test_cli_accepts_an_option_with_an_empty_value(tmp_path):
-    assert _parse_options(["p.x="]) == {"p": {"x": ""}}
+def test_inventory_marks_a_monotonic_episode_and_skips_non_finite_times(tmp_path):
+    shard = write_shard(
+        tmp_path / "s",
+        [Ep("clean", times=[0.0, 0.5, 1.0]), Ep("nan", times=[float("nan"), 1.0, 3.0, float("inf")])],
+    )
+    _, clean = run_inventory(shard, "clean", tmp_path / "o1")
+    _, nan = run_inventory(shard, "nan", tmp_path / "o2")
+    assert clean["delivered_time"]["monotonic"] is True and clean["duration_seconds"] == 1.0
+    assert (nan["delivered_time"]["first"], nan["delivered_time"]["last"]) == (1.0, 3.0)
 
 
 def test_inventory_of_an_episode_with_no_rows_has_zero_duration(tmp_path):
-    path = make_episode(tmp_path / "ep", sources={"hand": {"times": []}})
-    out = tmp_path / "out"
-    out.mkdir()
-    result = INVENTORY.run(inventory_context(Episode("ep", path, "r"), out))
-    assert result.coverage["duration_seconds"] == 0.0
-    assert json.loads((out / "inventory.json").read_text())["sources"]["hand"]["rows"] == 0
+    shard = write_shard(tmp_path / "s", [Ep("empty", frames=0, times=[])])
+    result, inventory = run_inventory(shard, "empty", tmp_path / "out")
+    assert result.coverage["duration_seconds"] == 0.0 and inventory["delivered_time"]["first"] is None
 
 
-def test_inventory_of_an_unopenable_episode_is_unavailable(tmp_path):
-    broken = tmp_path / "broken"
-    broken.mkdir()
-    with pytest.raises(ProcessUnavailable, match="episode cannot be opened"):
-        INVENTORY.run(inventory_context(Episode("broken", broken, "r"), tmp_path))
+def test_inventory_never_opens_a_video_file(tmp_path, mp4_spy):
+    shard = write_shard(tmp_path / "s", [Ep("a", frames=4)], mp4_stubs=True)
+    mp4_spy.clear()  # writing the placeholders is not reading them
+    run_inventory(shard, "a", tmp_path / "out")
+    assert mp4_spy == []
+
+
+def test_inventory_of_an_unreadable_shard_is_unavailable(tmp_path):
+    shard = write_shard(tmp_path / "s", [Ep("a")])
+    ref = scan(shard).episodes[0]
+    (shard / "meta" / "info.json").unlink()
+    with pytest.raises(ProcessUnavailable, match="episode cannot be read"):
+        INVENTORY.run(inventory_context(ref, tmp_path))
+
+
+def test_cli_accepts_an_option_with_an_empty_value():
+    assert _parse_options(["p.x="]) == {"p": {"x": ""}}
 
 
 def test_cli_lists_processes(capsys):
@@ -145,24 +144,13 @@ def test_cli_lists_processes(capsys):
 
 def test_cli_run_and_resume_through_main(tmp_path, capsys):
     root = tmp_path / "rec"
-    make_episode(root / "e1", video=("cam",))
+    make_episode(root / "e1", video=True)
     make_episode(root / "e2")
     work = tmp_path / "work"
-    argv = [
-        "run",
-        str(root),
-        "--process",
-        "inventory",
-        "--work-dir",
-        str(work),
-        "--run-id",
-        "r1",
-        "--workers",
-        "1",
-    ]
+    argv = ["run", str(root), "--process", "inventory", "--work-dir", str(work)]
+    argv += ["--run-id", "r1", "--workers", "1"]
     assert main(argv) == 0
-    out = capsys.readouterr().out
-    assert "run r1 complete" in out
+    assert "run r1 complete" in capsys.readouterr().out
     summary = json.loads((work / "runs" / "r1" / "summary.json").read_text())
     assert summary["outcomes"]["produced"] == 2
     assert main(["resume", "r1", "--work-dir", str(work), "--retries", "1"]) == 0
@@ -176,11 +164,9 @@ def test_cli_options_reach_the_process(tmp_path, capsys):
     make_episode(root / "e1")
     work = tmp_path / "work"
     argv = ["run", str(root), "--process", "mid", "--work-dir", str(work), "--run-id", "r1"]
-    registry = make_registry(Recorder())
-    assert main([*argv, "--option", "mid.mode=z", "--option", "mid.flag=true"], registry) == 0
+    assert main([*argv, "--option", "mid.mode=z", "--option", "mid.flag=true"], make_registry(Recorder())) == 0
     summary = json.loads((work / "runs" / "r1" / "summary.json").read_text())
-    artifact = summary["episodes"]["e1"]["jobs"]["mid"]["artifact"]
-    body = (Path(artifact) / "mid.txt").read_text()
+    body = (Path(summary["episodes"]["e1"]["jobs"]["mid"]["artifact"]) / "mid.txt").read_text()
     assert "'mode': 'z'" in body and "'flag': True" in body
 
 
@@ -211,13 +197,15 @@ def test_cli_runs_as_a_module(tmp_path, monkeypatch, capsys):
     assert "inventory" in capsys.readouterr().out
 
 
-def test_inventory_end_to_end_marks_an_unopenable_episode_unavailable(tmp_path, capsys):
+def test_inventory_end_to_end_marks_an_unreadable_episode_unavailable_and_others_produced(tmp_path):
     root = tmp_path / "rec"
     make_episode(root / "good")
-    bad = make_episode(root / "bad")
-    (bad / "zarr.json").write_text('{"zarr_format": 3, "node_type": "array"}')  # scans, but is no group
+    make_episode(root / "bad")
     work = tmp_path / "work"
-    assert main(["run", str(root), "--process", "inventory", "--work-dir", str(work), "--run-id", "r1"]) == 0
-    summary = json.loads((work / "runs" / "r1" / "summary.json").read_text())
-    assert summary["episodes"]["bad"]["jobs"]["inventory"]["outcome"] == "unavailable"
-    assert summary["episodes"]["good"]["jobs"]["inventory"]["outcome"] == "produced"
+    argv = ["run", str(root), "--process", "inventory", "--work-dir", str(work), "--run-id", "r1"]
+    assert main(argv) == 0
+    (root / "bad" / "meta" / "info.json").unlink()
+    assert main(["resume", "r1", "--work-dir", str(work)]) == 1
+    jobs = json.loads((work / "runs" / "r1" / "summary.json").read_text())["episodes"]
+    assert jobs["bad"]["jobs"]["inventory"]["outcome"] == "failed"
+    assert jobs["good"]["jobs"]["inventory"]["outcome"] in ("produced", "reused")

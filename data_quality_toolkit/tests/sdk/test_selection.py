@@ -2,163 +2,117 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Episode and shard selection, revisions, profiles and unreadable episodes."""
+"""Episode and shard selection, dataset revisions and unreadable episodes on Human-1M deliveries."""
 
 from __future__ import annotations
 
 import asyncio
-import json
+import dataclasses
 
 import pytest
 from data_quality_toolkit import sdk
-from data_quality_toolkit.sdk.readers import READERS
 from data_quality_toolkit.sdk.refs import EpisodeRef
-from sdk_support import clean_times
+from sdk_support import Ep, clean_times, write_delivery, write_shard
 
 
-def run(criterion, **kw):
-    """Run a criterion coroutine to completion."""
-    return asyncio.run(criterion.run(**kw))
-
-
-def test_no_id_raises(root, episode_factory):
-    """No identifier is a ValidationError."""
-    episode_factory("a", {"cam": clean_times()})
-    with pytest.raises(sdk.ValidationError):
-        run(sdk.open_dataset(root).get_criterion("timestamp_integrity"))
-
-
-def test_unknown_ids(root, episode_factory):
-    """Unknown episode, criterion and gate ids raise ValidationError."""
-    episode_factory("a", {"cam": clean_times()})
-    ds = sdk.open_dataset(root)
-    with pytest.raises(sdk.ValidationError):
-        run(ds.get_criterion("timestamp_integrity"), episode_id="nope")
-    with pytest.raises(sdk.ValidationError):
-        ds.get_criterion("nope")
-    with pytest.raises(sdk.ValidationError):
-        ds.get_gate("nope")
-
-
-def test_ambiguous_episode(root, episode_factory):
-    """Two episodes with one id are ambiguous, not silently picked."""
-    episode_factory("a", {"cam": clean_times()})
-    ds = sdk.open_dataset(root)
-    ds.episodes.append(EpisodeRef("a", ds.episodes[0].path, "other"))
-    with pytest.raises(sdk.ValidationError, match="ambiguous"):
-        ds.select("a")
-
-
-def test_shard_without_shards(root, episode_factory):
-    """shard_id on a plain tree is a ValidationError."""
-    episode_factory("a", {"cam": clean_times()})
-    with pytest.raises(sdk.ValidationError, match="no shards"):
-        sdk.open_dataset(root).select(shard_id="s")
+def run(runner, **kw):
+    """Run a criterion or gate coroutine to completion."""
+    return asyncio.run(runner.run(**kw))
 
 
 @pytest.fixture
-def sharded(root, episode_factory, write_manifest):
-    """Dataset with shard_00 = [ep_b, ep_a] (manifest order) and an empty shard."""
-    for n in ("ep_a", "ep_b", "ep_c"):
-        episode_factory(n, {"cam": clean_times()})
-    write_manifest({"shard_00": ["ep_b", "ep_a"], "shard_empty": [], "shard_c": ["ep_c"]})
-    return sdk.open_dataset(root)
+def sharded(tmp_path):
+    """shard-00 stores [ep_b, ep_a, ep_d] (not sorted), shard-c one episode."""
+    write_delivery(
+        tmp_path,
+        {
+            "shard-00": [Ep("ep_b", times=clean_times()), Ep("ep_a", times=clean_times()), Ep("ep_d", frames=4)],
+            "shard-c": [Ep("ep_c", times=clean_times())],
+        },
+    )
+    return sdk.open_dataset(tmp_path)
+
+
+def test_no_id_raises(sharded):
+    with pytest.raises(sdk.ValidationError):
+        run(sharded.get_criterion("timestamp_integrity"))
+
+
+def test_unknown_ids(sharded):
+    with pytest.raises(sdk.ValidationError, match="unknown episode"):
+        run(sharded.get_criterion("timestamp_integrity"), episode_id="nope")
+    with pytest.raises(sdk.ValidationError):
+        sharded.get_criterion("nope")
+    with pytest.raises(sdk.ValidationError):
+        sharded.get_gate("nope")
 
 
 def test_unknown_shard_and_wrong_shard(sharded):
-    """An unknown shard, or an episode outside the named shard, raises."""
     with pytest.raises(sdk.ValidationError, match="unknown shard"):
         sharded.select(shard_id="zzz")
     with pytest.raises(sdk.ValidationError, match="not in shard"):
-        sharded.select("ep_c", shard_id="shard_00")
+        sharded.select("ep_c", shard_id="shard-00")
 
 
-def test_shard_run_order_and_revision(sharded):
-    """A shard run returns episodes in manifest order, with the dataset revision."""
-    out = run(sharded.get_criterion("timestamp_integrity"), shard_id="shard_00")
-    assert [e["episode_id"] for e in out["episodes"]] == ["ep_b", "ep_a"]
-    assert out["dataset_revision"] == sharded.revision and out["shard_id"] == "shard_00"
-    assert all(e["result"]["status"] == "completed" for e in out["episodes"])
+def test_an_episode_is_found_inside_a_packed_shard_with_or_without_its_shard_id(sharded):
+    ref = sharded.select("ep_a")
+    assert ref == sharded.select("ep_a", shard_id="shard-00") and ref.shard_id == "shard-00"
 
 
-def test_empty_shard(sharded):
-    """An empty shard returns an empty list."""
-    out = run(sharded.get_criterion("timestamp_integrity"), shard_id="shard_empty")
-    assert out["episodes"] == []
+def test_ambiguous_episode(sharded):
+    twin = dataclasses.replace(sharded.episodes[0], shard_id="other")
+    sharded.episodes.append(twin)
+    with pytest.raises(sdk.ValidationError, match="ambiguous"):
+        sharded.select(sharded.episodes[0].episode_id)
 
 
-def test_dataset_revision_changes_with_content(root, episode_factory):
-    """Rewriting an episode's data changes the dataset revision."""
-    path = episode_factory("a", {"cam": clean_times()})
-    before = sdk.open_dataset(root).revision
-    for f in path.rglob("*"):
-        if f.is_file() and f.name != "zarr.json":
-            f.write_bytes(f.read_bytes()[:-1])
-    assert sdk.open_dataset(root).revision != before
+@pytest.mark.parametrize("runner", ["criterion", "gate"])
+def test_shard_run_keeps_stored_order_and_the_dataset_revision(sharded, runner):
+    target = sharded.get_criterion("timestamp_integrity") if runner == "criterion" else sharded.get_gate("timing")
+    out = run(target, shard_id="shard-00")
+    assert [e["episode_id"] for e in out["episodes"]] == ["ep_b", "ep_a", "ep_d"]
+    assert out["dataset_revision"] == sharded.revision and out["shard_id"] == "shard-00"
 
 
-def test_profile_digest_changes_with_the_floor():
-    """The digest follows the camera-rate floor, and the JSON form round-trips."""
-    assert sdk.Profile().digest != sdk.Profile(minimum_rate_threshold=0.5).digest
-    assert sdk.Profile.from_json(sdk.Profile().to_json()) == sdk.Profile()
+def test_a_shard_run_evaluates_each_packed_episode_on_its_own_rows(sharded):
+    out = run(sharded.get_criterion("timestamp_integrity"), shard_id="shard-00")
+    rows = {e["episode_id"]: e["result"]["metrics"]["rows"] for e in out["episodes"]}
+    assert rows == {"ep_b": 180, "ep_a": 180, "ep_d": 4}
 
 
-def test_profile_rejects_unknown_fields():
-    """Unknown profile or stream fields are ValidationErrors, not silently ignored."""
-    with pytest.raises(sdk.ValidationError, match="unknown profile fields"):
-        sdk.Profile.from_json({"bogus": 1})
-    with pytest.raises(sdk.ValidationError):
-        sdk.Profile.from_json({"streams": {"cam": {"bogus": 1}}})
+def test_a_shard_run_reports_one_stale_episode_without_hiding_the_others(sharded):
+    sharded.episodes[0] = dataclasses.replace(
+        sharded.episodes[0], locator=dataclasses.replace(sharded.episodes[0].locator, revision="0" * 64)
+    )
+    out = run(sharded.get_criterion("timestamp_integrity"), shard_id="shard-00")
+    statuses = {e["episode_id"]: e["result"]["status"] for e in out["episodes"]}
+    assert statuses == {"ep_b": "error", "ep_a": "completed", "ep_d": "completed"}
 
 
-@pytest.mark.parametrize("streams", [["cam"], "cam", 5])
-def test_profile_rejects_non_dict_streams(streams):
-    """A streams value that is not an object is a ValidationError."""
-    with pytest.raises(sdk.ValidationError):
-        sdk.Profile.from_json({"streams": streams})
+def test_dataset_revision_changes_with_a_changed_shard(tmp_path):
+    shard = write_shard(tmp_path / "s", [Ep("a", times=clean_times())])
+    before = sdk.open_dataset(shard).revision
+    data = next((shard / "data").rglob("*.parquet"))
+    stat = data.stat()
+    import os
+
+    os.utime(data, ns=(stat.st_atime_ns, stat.st_mtime_ns + 10_000_000_000))
+    assert sdk.open_dataset(shard).revision != before
 
 
-@pytest.mark.parametrize("hz", [0, -1, -0.5, "fast", True])
-def test_profile_rejects_non_positive_expected_hz(hz):
-    """expected_hz must be a positive number."""
-    with pytest.raises(sdk.ValidationError):
-        sdk.Profile.from_json({"streams": {"cam": {"expected_hz": hz}}})
+def test_a_stale_reference_yields_an_error_result_not_an_exception(tmp_path):
+    shard = write_shard(tmp_path / "s", [Ep("a", times=clean_times())])
+    dataset = sdk.open_dataset(shard)
+    (shard / "meta" / "info.json").write_text((shard / "meta" / "info.json").read_text() + " ")
+    r = run(dataset.get_criterion("timestamp_integrity"), episode_id="a")
+    assert r["status"] in ("unavailable", "error") and "different shard or revision" in r["diagnostic"]["reason"]
 
 
-@pytest.mark.parametrize("floor", [0, -0.1, 1.5, "x", None])
-def test_profile_rejects_floor_outside_unit_interval(floor):
-    """minimum_rate_threshold must lie in (0, 1]; 1 itself is allowed."""
-    with pytest.raises(sdk.ValidationError):
-        sdk.Profile.from_json({"minimum_rate_threshold": floor})
-    assert sdk.Profile.from_json({"minimum_rate_threshold": 1}).minimum_rate_threshold == 1
+def test_episode_refs_in_a_dataset_are_human1m_references(sharded):
+    assert all(isinstance(r, EpisodeRef) and r.reader == "human1m" for r in sharded.episodes)
 
 
-def test_profile_from_file_and_dict(root, episode_factory, tmp_path):
-    """open_dataset accepts a profile as a dict or a JSON file path."""
-    episode_factory("a", {"cam": clean_times()})
-    spec = {"profile_id": "x/v1", "streams": {"cam": {"expected_hz": 60.0}}}
-    f = tmp_path / "p.json"
-    f.write_text(json.dumps(spec))
-    assert sdk.open_dataset(root, spec).profile.profile_id == "x/v1"
-    assert sdk.open_dataset(root, f).profile == sdk.open_dataset(root, spec).profile
-
-
-def test_unreadable_episode_not_raised(root, episode_factory):
-    """Corrupting an episode after the scan yields a non-completed result, not an exception."""
-    path = episode_factory("a", {"cam": clean_times()})
-    ds = sdk.open_dataset(root)
-    for f in (path / "cam" / "capture_time").rglob("*"):
-        if f.is_file():
-            f.write_text("{broken")
-    r = run(ds.get_criterion("timestamp_integrity"), episode_id="a")
-    assert r["status"] in ("unavailable", "error") and r["diagnostic"]["reason"]
-
-
-def test_reader_not_available(root, episode_factory):
-    """A reference naming an unknown reader is a ValidationError."""
-    episode_factory("a", {"cam": clean_times()})
-    ds = sdk.open_dataset(root)
-    ds.episodes[0] = EpisodeRef("a", ds.episodes[0].path, "r", reader="nope")
-    assert "nope" not in READERS
-    with pytest.raises(sdk.ValidationError, match="not available"):
-        run(ds.get_criterion("timestamp_integrity"), episode_id="a")
+def test_selection_on_a_dataset_without_shards_is_refused(sharded):
+    sharded.shards.clear()
+    with pytest.raises(sdk.ValidationError, match="no shards"):
+        sharded.select(shard_id="shard-00")
