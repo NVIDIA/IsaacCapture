@@ -19,6 +19,7 @@ from . import _columns
 from .errors import ShardFormatError
 
 if TYPE_CHECKING:
+    from ..acquisition import CameraTiming
     from ._columns import Field
     from .shard import EpisodeRef, Shard
 
@@ -92,6 +93,15 @@ class Episode:
         self._path = shard.path / schema.DATA_PATH.format(chunk_index=ref.data_chunk, file_index=ref.data_file)
         self.observations: Mapping[str, Field] = shard._fields(self.unavailable)
         self._videos: Mapping[str, VideoRef] | None = None
+
+    @property
+    def camera_timing(self) -> Mapping[str, CameraTiming] | None:
+        """Each original camera's timing summary keyed by source name, or None for a shard without the optional
+        acquisition file. A shard whose file has no row for this episode gives an empty mapping.
+
+        Opens no video. A damaged file raises ``AcquisitionError`` here and nowhere else."""
+        found = self.shard.camera_timing_of(self.ref.episode_id)
+        return None if found is None else MappingProxyType(found)
 
     def __enter__(self) -> Episode:
         return self
