@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+from data_quality_toolkit.human1m import schema
 
 from . import hands, rows, video
 from . import metadata as meta
@@ -18,7 +19,6 @@ from .native import discover, sha256_file
 from .prepare import Prepared, prepare_take
 from .reports import Report, TakeReport
 
-DATA_FORMAT_VERSION = "v1.7.1"
 TOLERANCE = 1e-4
 BATCH = 256
 SAMPLES = 5
@@ -41,8 +41,8 @@ def _info(shard: Path, report: Report) -> dict[str, Any] | None:
     except (OSError, ValueError) as error:
         report.add("verify.info", f"meta/info.json cannot be used: {error}", shard=shard.name)
         return None
-    if info.get("data_format_version") != DATA_FORMAT_VERSION:
-        report.add("verify.version", f"unexpected data format {info.get('data_format_version')!r}", shard=shard.name)
+    if (problem := schema.version_problem(info)) is not None:
+        report.add("verify.version", problem, shard=shard.name)
     return info
 
 
@@ -181,21 +181,23 @@ def _verify_availability(
     pattern of the four omittable columns in the data table, independently of the writer."""
     import pyarrow.parquet as pq
 
-    extensions = info.get(meta.EXTENSION_KEY)
-    marker = None
-    if isinstance(extensions, dict):
-        marker = {k: v for k, v in extensions.items() if k != meta.MOCK_DATA_KEY} or None
-        if extensions.get(meta.MOCK_DATA_KEY, True) is not True:
-            report.add("verify.availability", "recorded_with_mock_data must be true when present", shard=shard.name)
-    elif extensions is not None:
-        marker = extensions
-    has_column = meta.UNAVAILABLE_COLUMN in table.column_names
+    extensions = info.get(schema.EXTENSION_KEY)
+    if extensions is not None and not isinstance(extensions, dict):
+        report.add("verify.availability", f"{schema.EXTENSION_KEY} must be an object", shard=shard.name)
+        extensions = None
+    try:
+        schema.mock_data(info)
+    except ValueError as error:
+        report.add("verify.availability", str(error), shard=shard.name)
+    # Only the keys this reader knows are judged; others are optional metadata and left alone.
+    marker = (extensions or {}).get(schema.UNAVAILABLE_COLUMN)
+    has_column = schema.UNAVAILABLE_COLUMN in table.column_names
     if (marker is not None) != has_column:
         report.add("verify.availability", "the availability marker and the episode column disagree", shard=shard.name)
-    if marker is not None and marker != {meta.UNAVAILABLE_COLUMN: meta.EXTENSION_VERSION}:
+    if marker is not None and (type(marker) is not int or marker != schema.UNAVAILABLE_FIELDS_VERSION):
         report.add("verify.availability", f"unsupported availability marker {marker!r}", shard=shard.name)
     declared = (
-        [set(v or []) for v in table.column(meta.UNAVAILABLE_COLUMN).to_pylist()]
+        [set(v or []) for v in table.column(schema.UNAVAILABLE_COLUMN).to_pylist()]
         if has_column
         else [set() for _ in lengths]
     )
@@ -560,6 +562,21 @@ def _verify_subtasks(
             item.report.add("verify.subtasks", "per-frame subtask assignments differ from the trimmed source intervals")
 
 
+def _record_header_problem(record: dict[str, Any]) -> str | None:
+    """Why ``delivery.json`` is not a converter delivery record this code reads; a record with neither header key
+    is a legacy one and accepted."""
+    from .convert import RECORD_KIND, RECORD_VERSION
+
+    kind, version = record.get("record_kind"), record.get("schema_version")
+    if kind is None and version is None:
+        return None
+    if kind != RECORD_KIND:
+        return f"delivery.json is a {kind!r} record, not {RECORD_KIND!r}"
+    if type(version) is not int or version != RECORD_VERSION:
+        return f"delivery.json schema_version {version!r} is not supported (supported: {RECORD_VERSION})"
+    return None
+
+
 def validate_delivery(output: Path, source: Any) -> Report:
     """Recheck ``output``; with ``source`` also compare it with the native takes."""
     report = Report("validate", output=str(output))
@@ -569,6 +586,9 @@ def validate_delivery(output: Path, source: Any) -> Report:
         record = json.loads((output / "delivery.json").read_text())
         if not isinstance(record, dict) or "outputs" not in record:
             raise ValueError("not a delivery record")
+        if problem := _record_header_problem(record):
+            report.add("verify.record", problem)
+            return report
         shapes = {"outputs": dict, "shards": list, "episodes": dict, "takes": list, "delivery_metadata": dict}
         wrong = [k for k, t in shapes.items() if k in record and not isinstance(record[k], t)]
         if wrong or not all(isinstance(n, str) and n == Path(n).name for n in record.get("shards", [])):

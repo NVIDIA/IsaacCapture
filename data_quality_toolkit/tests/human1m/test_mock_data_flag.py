@@ -32,7 +32,7 @@ def test_it_sits_beside_the_unavailable_fields_marker(tmp_path):
         ),
     )
     assert files.info[schema.EXTENSION_KEY] == {
-        schema.UNAVAILABLE_COLUMN: schema.EXTENSION_VERSION,
+        schema.UNAVAILABLE_COLUMN: schema.UNAVAILABLE_FIELDS_VERSION,
         schema.MOCK_DATA_KEY: True,
     }
 

@@ -33,11 +33,6 @@ R_HEADSET_TO_WORLD = np.array([[0.0, 0.0, -1.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.
 LEGACY_VALIDITY = "legacy_zero_matrix"
 UNAVAILABLE = "unavailable"
 LATENCY_CLICK_REFERENCE = "click_reference"
-#: The persisted availability extension, as the converter's independent verification reads it.
-EXTENSION_KEY = "isaac_capture_extensions"
-UNAVAILABLE_COLUMN = "unavailable_fields"
-EXTENSION_VERSION = 1
-MOCK_DATA_KEY = "recorded_with_mock_data"
 REQUIRED_METADATA = (
     "rig_id",
     "collector_id",
