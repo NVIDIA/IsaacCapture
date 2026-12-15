@@ -47,6 +47,7 @@ from recording_service import (
 from recording_service.human1m_fields import Human1MInputs
 from recording_service.human1m_recorder import SHARD_DIR, Human1MFormat
 from recording_service.native_recorder import NativeFormat
+from recording_service.recorder import FormatInputsError
 from recording_service.recording_service import FORMAT_MARKER
 
 MISSING = [
@@ -245,7 +246,7 @@ async def test_missing_inputs_refuse_the_start_and_leave_nothing(tmp_path, own):
 
 async def test_a_format_refusal_surfaces_as_an_operator_facing_state_error(tmp_path, own):
     def provider(m):
-        raise ValueError("head_extrinsics.json is stale; calibrate again")
+        raise FormatInputsError("head_extrinsics.json is stale; calibrate again")
 
     service = own(RecordingService(_h1m_config(tmp_path), episode_format=Human1MFormat(provider)))
     await service.open_session()
@@ -337,3 +338,17 @@ async def test_unmeasurable_human1m_gate_retains_a_discardable_take(tmp_path, ow
     discarded = await service.discard_pending(episode.episode_id)
     assert discarded.disposition is Disposition.DISCARDED, discarded.issues
     assert not (session.session_path / "episode_0.pending").exists()
+
+
+async def test_an_unrelated_value_error_from_a_format_is_not_reworded_and_leaves_nothing(tmp_path, own):
+    def provider(m):
+        raise ValueError("a bug, not an operator problem")
+
+    service = own(RecordingService(_h1m_config(tmp_path), episode_format=Human1MFormat(provider)))
+    await service.open_session()
+    before = tree(tmp_path)
+    with pytest.raises(ValueError, match="a bug, not an operator problem") as failure:
+        await service.start_episode("t", "op")
+    assert not isinstance(failure.value, StateError)
+    assert tree(tmp_path) == before
+    assert service.snapshot().phase is RecordingPhase.IDLE and not service.pending_episodes()
