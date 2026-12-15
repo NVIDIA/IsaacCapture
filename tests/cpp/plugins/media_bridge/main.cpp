@@ -9,6 +9,31 @@
 
 int main()
 {
+    const auto arguments = [](std::vector<const char*> argv, bool valid)
+    {
+        try
+        {
+            const auto path = plugins::media_bridge::config_path(static_cast<int>(argv.size()), argv.data());
+            if (!valid || path != "camera.yaml")
+            {
+                throw std::runtime_error("Incorrect plugin argument handling");
+            }
+        }
+        catch (const std::invalid_argument&)
+        {
+            if (valid)
+            {
+                throw;
+            }
+        }
+    };
+    arguments({ "bridge", "--config=camera.yaml" }, true);
+    arguments({ "bridge", "--plugin-root-id=test", "--config=camera.yaml" }, true);
+    arguments({ "bridge", "--config=camera.yaml", "--plugin-root-id=test" }, true);
+    arguments({ "bridge", "--plugin-root-id=test" }, false);
+    arguments({ "bridge", "--config=" }, false);
+    arguments({ "bridge", "--config=camera.yaml", "--config=other.yaml" }, false);
+    arguments({ "bridge", "--config=camera.yaml", "--unknown" }, false);
     const auto path = std::filesystem::temp_directory_path() / ("bridge-settings-" + std::to_string(getpid()) + ".yaml");
 
     struct Cleanup

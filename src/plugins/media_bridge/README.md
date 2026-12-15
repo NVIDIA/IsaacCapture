@@ -81,7 +81,9 @@ build/src/plugins/media_bridge/receiver/media_bridge_receiver --config=receiver.
 Use the actual build directory in place of `build`. The receiver serves group
 `remote-head` at the standard `camera-media-bridge.sock` endpoint; `endpoint` can
 select another socket path. It publishes complete paired frame sets and retries
-camera or network failures until interrupted. Stop with Ctrl-C.
+camera or network failures until interrupted. A stream silent for five seconds
+triggers reconnection of its group; shorter gaps are tolerated. Published stream
+IDs retain their full names, such as `head/left`. Stop with Ctrl-C.
 
 TCP carries unencrypted video and requires direct network reachability; allow
 inbound TCP port 17600 on the client only for intended hosts. Source capture times

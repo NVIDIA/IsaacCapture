@@ -29,5 +29,7 @@ struct Settings
     std::vector<CameraSettings> cameras;
 };
 
+std::string config_path(int argc, const char* const* argv);
+
 Settings load_settings(const std::string& path, bool receiver);
 }

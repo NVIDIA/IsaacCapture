@@ -11,6 +11,34 @@
 
 namespace plugins::media_bridge
 {
+std::string config_path(int argc, const char* const* argv)
+{
+    std::string path;
+    bool root_seen = false;
+    for (int i = 1; i < argc; ++i)
+    {
+        const std::string arg = argv[i];
+        if (arg.starts_with("--config=") && path.empty() && arg.size() > 9)
+        {
+            path = arg.substr(9);
+        }
+        else if (arg.starts_with("--plugin-root-id=") && !root_seen)
+        {
+            // The launcher supplies a tracker namespace; video-only plugins do not use it.
+            root_seen = true;
+        }
+        else
+        {
+            throw std::invalid_argument("Expected one --config=PATH and optional --plugin-root-id=ID");
+        }
+    }
+    if (path.empty())
+    {
+        throw std::invalid_argument("Missing --config=PATH");
+    }
+    return path;
+}
+
 Settings load_settings(const std::string& path, bool receiver)
 {
     const auto yaml = YAML::LoadFile(path);
