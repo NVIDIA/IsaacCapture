@@ -122,26 +122,25 @@ class Shard:
 
     # -- open ------------------------------------------------------------------------------------------------
     def _check_versions(self) -> None:
-        for key, expected in (
-            ("codebase_version", schema.CODEBASE_VERSION),
-            ("data_format_version", schema.DATA_FORMAT_VERSION),
-        ):
-            found = self.info.get(key)
-            if found is None:
-                raise ShardFormatError(f"meta/info.json lacks {key}", shard=self.path)
-            if found != expected:
-                raise UnsupportedVersionError(
-                    f"{key} {found!r} is not supported; expected {expected!r}", shard=self.path
-                )
+        if (problem := schema.version_problem(self.info)) is not None:
+            malformed = any(
+                schema.parse_version(self.info.get(key)) is None
+                for key in ("codebase_version", "data_format_version")
+            )
+            error = ShardFormatError if malformed else UnsupportedVersionError
+            raise error(problem, shard=self.path)
         for key, expected in (("data_path", schema.DATA_PATH), ("video_path", schema.VIDEO_PATH)):
             found = self.info.get(key)
             if found is not None and found != expected:
                 raise UnsupportedVersionError(
                     f"{key} {found!r} is not supported; expected {expected!r}", shard=self.path
                 )
-        extension = self.info.get(schema.EXTENSION_KEY) or {}
-        version = extension.get(schema.UNAVAILABLE_COLUMN)
-        if version is not None and version != schema.EXTENSION_VERSION:
+        try:
+            schema.mock_data(self.info)
+        except ValueError as error:
+            raise ShardFormatError(str(error), shard=self.path) from error
+        version = (self.info.get(schema.EXTENSION_KEY) or {}).get(schema.UNAVAILABLE_COLUMN)
+        if version is not None and (type(version) is not int or version != schema.UNAVAILABLE_FIELDS_VERSION):
             raise UnsupportedVersionError(
                 f"{schema.EXTENSION_KEY}.{schema.UNAVAILABLE_COLUMN} version {version!r} is not supported",
                 shard=self.path,
@@ -244,7 +243,7 @@ class Shard:
     @property
     def recorded_with_mock_data(self) -> bool:
         """Whether the shard says it holds mock data; a shard without the entry holds none."""
-        return (self.info.get(schema.EXTENSION_KEY) or {}).get(schema.MOCK_DATA_KEY) is True
+        return schema.mock_data(self.info)
 
     @property
     def tables(self) -> Mapping[str, Any]:
