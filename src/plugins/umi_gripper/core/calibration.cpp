@@ -20,13 +20,19 @@ namespace
 {
 Calibration checked(Calibration c)
 {
+    validate_gear_radius_mm(c.radius_mm);
     if (c.serial.size() != 16 || c.serial.find_first_not_of("0123456789ABCDEF") != std::string::npos ||
-        !std::isfinite(c.zero_deg) || std::abs(c.zero_deg) > 360 || !std::isfinite(c.radius_mm) || c.radius_mm <= 0 ||
-        c.radius_mm > 1000 || (c.direction != 1 && c.direction != -1))
-        throw std::invalid_argument("Invalid gripper serial, zero angle, direction or gear radius");
+        !std::isfinite(c.zero_deg) || std::abs(c.zero_deg) > 360 || (c.direction != 1 && c.direction != -1))
+        throw std::invalid_argument("Invalid gripper serial, zero angle or direction");
     return c;
 }
 } // namespace
+
+void validate_gear_radius_mm(double radius_mm)
+{
+    if (!std::isfinite(radius_mm) || radius_mm <= 0 || radius_mm > 1000)
+        throw std::invalid_argument("Gear radius must be finite and in the range (0, 1000] mm");
+}
 
 Calibration Calibration::load(const std::string& path)
 {

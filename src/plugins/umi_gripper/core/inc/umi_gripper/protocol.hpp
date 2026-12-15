@@ -55,6 +55,9 @@ private:
     int64_t epoch_ = 0;
 };
 
+// The CLI must validate the gear radius before calibration endpoints exist.
+void validate_gear_radius_mm(double radius_mm);
+
 struct Calibration
 {
     std::string serial;

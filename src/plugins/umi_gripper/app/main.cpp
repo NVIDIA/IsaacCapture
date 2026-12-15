@@ -69,6 +69,7 @@ Options parse(int argc, char** argv)
             options.radius_mm = std::stod(value, &consumed);
             if (consumed != value.size())
                 throw std::invalid_argument("Invalid gear radius");
+            validate_gear_radius_mm(options.radius_mm);
         }
         else
             throw std::invalid_argument("Unknown UMI option: " + flag);
