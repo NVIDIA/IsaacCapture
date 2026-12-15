@@ -110,11 +110,10 @@ def test_head_extrinsics_refuses_no_camera_and_names_the_file(tmp_path):
         station.head_extrinsics(path, None)
 
 
-def test_head_extrinsics_refuses_an_unstamped_file_with_its_remedy(tmp_path):
+def test_head_extrinsics_accepts_an_unstamped_file(tmp_path):
     record = {k: v for k, v in _head_record().items() if k != "camera"}
     path = _write(tmp_path / HEAD_EXTRINSICS, record)
-    with pytest.raises(StationInputsError, match="not stamped for camera 'cam0'.*calibrate this camera"):
-        station.head_extrinsics(path, "cam0")
+    station.head_extrinsics(path, "cam0")
 
 
 def _scaled(flu: np.ndarray) -> list:
@@ -560,10 +559,10 @@ def test_ego_intrinsics_refuses_a_file_stamped_for_another_camera(tmp_path):
         station.ego_intrinsics(path, "cam0", _SIZE, None)
 
 
-def test_ego_intrinsics_refuses_an_unstamped_file_with_its_remedy(tmp_path):
+def test_ego_intrinsics_accepts_an_unstamped_file(tmp_path):
     path = _write(tmp_path / HEAD_INTRINSICS, _intrinsics_record(camera=None))
-    with pytest.raises(StationInputsError, match="not stamped for camera 'cam0'.*calibrate this camera"):
-        station.ego_intrinsics(path, "cam0", _SIZE, None)
+    intrinsics, _ = station.ego_intrinsics(path, "cam0", _SIZE, None)
+    assert intrinsics is not None
 
 
 def test_ego_intrinsics_refuses_a_file_for_another_picture_size(tmp_path):
