@@ -66,7 +66,8 @@ def to_numpy(column: Any, field: Field, *, location: dict[str, Any]):
     """The array of ``column`` (a ``pyarrow.ChunkedArray``) for ``field``: ndarray, or masked when nullable.
 
     A null in a field that is not declared nullable, a list of the wrong length and a null component inside a
-    vector are located ``ShardFormatError`` s; a nullable field keeps them as masked entries."""
+    vector are located ``ShardFormatError`` s in every field; a nullable field keeps only whole-value nulls
+    as masked entries."""
     import pyarrow as pa
     import pyarrow.compute as pc
 
