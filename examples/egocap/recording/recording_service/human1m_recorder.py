@@ -81,6 +81,8 @@ REQUIRED_METADATA = (
     "task_diversity_id",
 )
 VIDEO_PREFIX = "observation.images."
+#: How long a refused call waits for the writer's first refusal finding, which is delivered asynchronously.
+REFUSAL_WAIT_S = 1.0
 #: How long a frame may wait for the writer to have capacity before the take fails.
 FRAME_WAIT_S = 10.0
 _FRAME_POLL_S = 0.005
@@ -152,7 +154,12 @@ class Human1MDataRecorder:
 
     def _refusals(self) -> str:
         """The writer's refusal findings, for the error of a call it refused; findings arrive asynchronously."""
-        rejected = [f for f in self.findings if f.effect == "input_rejected"]
+        deadline = time.monotonic() + REFUSAL_WAIT_S
+        while True:
+            rejected = [f for f in list(self.findings) if f.effect == "input_rejected"]
+            if rejected or time.monotonic() >= deadline:
+                break
+            time.sleep(0.01)
         return "; ".join(f"{f.code}: {f.message}" for f in rejected) or "no finding was delivered yet"
 
     def _video_id(self, name: str) -> str:
