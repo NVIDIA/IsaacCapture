@@ -41,6 +41,22 @@ int main()
             const auto frame = sub->next(1s);
             require(frame && frame->sequence == 2 && frame->capture_ns == 123 &&
                     frame->data == std::vector<std::uint8_t>({ 1, 2, 3 }));
+            mt::EncodedFrame reusable;
+            bool recycled = false;
+            for (unsigned i = 0; i < 32; ++i)
+            {
+                reusable.data.assign(65536, static_cast<std::uint8_t>(i));
+                reusable.sequence = i + 3;
+                reusable.keyframe = true;
+                require(pub->publish(std::move(reusable)));
+                recycled = recycled || reusable.data.capacity() >= 65536;
+                // Refill returned storage before reading: it must not alias an in-flight frame.
+                reusable.data.assign(65536, 255);
+                const auto received = sub->next(1s);
+                require(received && received->sequence == i + 3 &&
+                        received->data == std::vector<std::uint8_t>(65536, static_cast<std::uint8_t>(i)));
+            }
+            require(recycled);
             sub->request_keyframe();
             bool requested = false;
             for (int i = 0; i < 100 && !requested; ++i)

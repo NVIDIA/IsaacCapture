@@ -38,7 +38,7 @@ struct VideoConfig
 
 struct EncodedFrame
 {
-    std::vector<std::uint8_t> data; ///< Owned complete access unit; never empty.
+    std::vector<std::uint8_t> data; ///< Owned complete access unit; nonempty when submitted.
     std::uint64_t capture_ns = 0; ///< Source CLOCK_MONOTONIC; zero means
                                   ///< unavailable, not host-qualified.
     std::uint64_t sequence = 0; ///< Strictly increasing source ordinal per
@@ -62,7 +62,9 @@ public:
     virtual Feedback feedback() = 0;
     /// Bounded local admission, not delivery acknowledgement. False requests
     /// dropping until a keyframe.
-    virtual bool publish(EncodedFrame frame) = 0;
+    /// May consume the payload and return reusable storage in frame.data;
+    /// that storage is no longer referenced by backend I/O.
+    virtual bool publish(EncodedFrame&& frame) = 0;
 };
 
 class Subscriber
