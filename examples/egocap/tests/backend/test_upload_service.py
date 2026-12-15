@@ -614,11 +614,12 @@ def test_with_a_key_that_may_list_names_and_sizes_are_compared(station: Station)
     station.service.upload_now()
     station.service.round()
     described = station.service.describe(True)
-    assert described["state"] == "stopped" and "arriving damaged" in described["headline"]
+    # One take's own copy differing sets that take aside; it is no stop.
+    assert described["state"] == "takes_held" and described["headline"] == text.takes_set_aside(1)
     assert station.service.take_states(session.name)[f"{session.name}/episode_1"] == {
         "state": "waiting",
         "at": None,
-        "word": "Waiting",
+        "word": text.UPLOAD_WORDS["aside"],
     }
     # The take whose listing differed is sent again whole.
     station.store.on_request = None
@@ -773,7 +774,9 @@ def test_a_clock_the_storage_refuses_mid_upload_holds_with_the_difference(statio
 # --- this computer's own failures -------------------------------------------------------------------------------
 
 
-def test_a_recording_that_cannot_be_read_stops_the_upload(station: Station, monkeypatch):
+def test_a_take_that_cannot_be_read_is_set_aside_and_a_sessions_own_file_stops_the_upload(
+    station: Station, monkeypatch
+):
     session = make_session(station.out)
     add_take(session, 0, "kept", size=23_000)
     station.set_up()
@@ -782,17 +785,14 @@ def test_a_recording_that_cannot_be_read_stops_the_upload(station: Station, monk
     station.service.upload_now()
     station.service.round()
     described = station.service.describe(True)
-    assert (
-        described["state"] == "stopped" and "could not be read from this computer's disk" in described["headline"]
-    )
-    assert described["steps"][-1] == "Press Retry now."
+    assert described["state"] == "takes_held" and described["headline"] == text.takes_set_aside(1)
     video.chmod(0o644)
     # A file that is shorter than it was a moment ago is not vouched for either.
     real = os.pread
     monkeypatch.setattr(os, "pread", lambda fd, length, offset: real(fd, length, offset)[:-1])
     station.service.upload_now()
     station.service.round()
-    assert station.state() == "stopped"
+    assert station.state() == "takes_held"
     monkeypatch.setattr(os, "pread", real)
     # One that vanishes between the listing and the read, and a group file that cannot be read.
     real_stat = os.stat
@@ -805,12 +805,17 @@ def test_a_recording_that_cannot_be_read_stops_the_upload(station: Station, monk
     )
     station.service.upload_now()
     station.service.round()
-    assert station.state() == "stopped"
+    assert station.state() == "takes_held"
     monkeypatch.setattr(os, "stat", real_stat)
+    # A file of the session itself is no one take's: that is still a stop.
     (session / "config.yaml").chmod(0)
     station.service.upload_now()
     station.service.round()
-    assert station.state() == "stopped"
+    described = station.service.describe(True)
+    assert (
+        described["state"] == "stopped" and "could not be read from this computer's disk" in described["headline"]
+    )
+    assert described["steps"][-1] == "Press Retry now."
     (session / "config.yaml").chmod(0o644)
     station.service.upload_now()
     station.service.round()

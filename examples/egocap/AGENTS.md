@@ -152,6 +152,10 @@ before any file is written. An existing derived episode is refused, never replac
   was seen). Anything that sends a batch starts from the worker's list of what waits, which leaves a held batch
   out; of a held batch only files beside takes already at the storage, never sent there, still go. The status
   is put together on the event loop and reads no disk: it goes by the rows.
+- A failure in one take's own files (unreadable, changing under the read, arriving damaged after every try)
+  never stops uploading: `UploadService._set_aside` is the one place that decides it, says it where a held
+  take is said, and tries it again after a growing wait. Only a cause that is the station's or the storage's
+  stops the worker, a row of takes failing alike among them. A new per-take failure joins `_ASIDE_REASONS`.
 - An uploaded take is filed by its task, then its directory: `upload_plan.task_segment` is the one rule for a
   task's folder and `upload_plan.place_under` the one maker of a take's name there. The ledger knows a take by
   its directory and keeps the folder beside it: read where a take lies from the ledger, never from the task the

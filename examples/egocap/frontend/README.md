@@ -422,6 +422,8 @@ The page is built for an operator mid-take: the cameras fill it, and everything 
       attention mark before its words, as the tab does the notice `state_unreadable`; the header's line shows
       the backend's words ("...; 2 takes held", or "Upload needs attention: 2 takes held" with the attention
       shape). No count is composed by the page: the status's `takes_held` field is read and not shown.
+      Takes set aside because a file of theirs could not be read or sent whole are said through the same
+      state and notice, in the backend's words, with Upload now among the state's actions.
     - *Holding a batch back.* Each batch's row in the tab has one button, "Hold back", which reads "Release"
       on a batch that is held (`holdLabel` in `uploadParts.tsx`; its accessible name adds the batch's name). It
       is drawn for a batch the backend says `can_hold` of, and always for one that is `held`. The row's word,

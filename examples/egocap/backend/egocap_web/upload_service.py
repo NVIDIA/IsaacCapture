@@ -139,6 +139,14 @@ _COME_BACK_DOUBLINGS = 16
 
 # Why an upload stopped for a reason of this computer's own, beside the storage's kinds.
 DISK, RECORD, KEYCHAIN = "disk", "record", "keychain"
+#: What a row counts the takes under that were set aside at their send (see :meth:`UploadService._set_aside`).
+ASIDE = "aside"
+#: The failures that are one take's own when they come while its files are sent, with the reason the log
+#: gives: a file of it that cannot be read or changes while it is read, and files that keep arriving damaged.
+_ASIDE_REASONS = {DISK: "a file that could not be read", client.DAMAGED: "files that kept arriving damaged"}
+#: How many different takes may fail alike one after the other, with nothing sent between them, before the
+#: cause is taken to be this computer's disk or the storage, and uploading stops as it would for either.
+_ASIDE_IN_A_ROW = 3
 #: A key the storage will not take: not tried again, by a test either, until another key is entered.
 _KEY_KINDS = frozenset({client.KEY_UNKNOWN, client.KEY_EXPIRED})
 
@@ -205,6 +213,23 @@ class _Tree:
     def place(self) -> str:
         """Its name under its destination folder: its task, then its directory."""
         return place_under(self.task, self.location)
+
+
+@dataclass(frozen=True)
+class _Aside:
+    """A take or copy that was set aside at its send: why, how often, and when it is tried again."""
+
+    kind: str
+    tries: int
+    #: On the worker's clock; a press of Upload now after ``press`` tries it at once.
+    again: float
+    press: int
+
+
+def _aside_wait(tries: int) -> float:
+    """How long a take set aside for the ``tries``-th time waits for its next try: minutes, doubled each
+    time up to the longest wait a stop has, so a take that stays unreadable costs a few reads an hour."""
+    return min(_COME_BACK_CAP_SECONDS, _COME_BACK_SECONDS * 2.0 ** min(tries - 1, _COME_BACK_DOUBLINGS))
 
 
 @dataclass
@@ -421,6 +446,15 @@ class UploadService:
         self._plans: dict[str, tuple[int, int, BatchPlan]] = {}
         #: How often a label correction was reported for each batch in this run (:meth:`takes_changed`).
         self._labels: dict[str, int] = {}
+        #: The takes and copies set aside at their send, by section and location. In memory only: a restart
+        #: tries each again. The worker's, read by the report.
+        self._aside: dict[tuple[str, str], _Aside] = {}
+        #: The kind the last takes newly set aside failed with, and how many of them in a row.
+        self._aside_row: tuple[str, int] = ("", 0)
+        #: Whether the failure being raised is the last of such a row, for the stop's own words.
+        self._several = False
+        #: How often Upload now was pressed: a press tries at once what was set aside before it.
+        self._presses = 0
         self._sizes: dict[tuple[str, str], int] = {}
         self._look_again: float | None = None
         #: The session the recorder had open when the batches were last looked at.
@@ -650,6 +684,7 @@ class UploadService:
         with self._guard:
             self._requested = True
             self._requested_until = time.monotonic() + self._settle_seconds
+            self._presses += 1
             self._lift_stop()
             # A press tries at once what a failure had put off.
             self._files_again = {}
@@ -801,6 +836,9 @@ class UploadService:
             at = entry.get("uploaded_at") if sent else None
             state = "uploaded" if sent else unsent
             states[take.episode_id] = {"state": state, "at": at, "word": upload_word(state, at)}
+            if not sent and state == "waiting" and (TAKES, take.location) in self._aside:
+                # It waits, and for more than its turn: said in its own words.
+                states[take.episode_id]["word"] = upload_word(ASIDE)
         for episode_id, reason in plan.skipped.items():
             state = reason if reason in (MOCK, PRACTICE) else "never"
             # A take held for a file that is not sent as it is has a word of its own: it is not simply "never".
@@ -1211,7 +1249,14 @@ class UploadService:
             never = dict(plan.never)
             if len(planned) < len(plan.takes):
                 never[ODD] = never.get(ODD, 0) + len(plan.takes) - len(planned)
-            trees = self._trees(plan, planned, with_copies, labels) if ended else []
+            every = self._trees(plan, planned, with_copies, labels) if ended else []
+            # What was set aside at its send is counted apart, like a held take, and is no part of what the
+            # row says is going; it is tried again when its wait is over, or after a press.
+            aside = [tree for tree in every if (tree.section, tree.location) in self._aside]
+            trees = [tree for tree in every if tree not in aside]
+            if aside:
+                never[ASIDE] = len({tree.location for tree in aside})
+                planned = [take for take in planned if (TAKES, take.location) not in self._aside]
             unsent = [
                 tree
                 for tree in trees
@@ -1221,7 +1266,7 @@ class UploadService:
             # Asked of the disk at every look, so a restart finds what the page was shown. Nothing of a batch
             # held back waits: this list is what every send starts from.
             row.held = self._holds.is_held(plan.session_id)
-            waiting = [] if row.held else unsent
+            waiting = [] if row.held else unsent + [tree for tree in aside if self._aside_due(tree)]
             # Takes that are at this destination are not left without the files beside them, held or not:
             # a run can end between the last take and those files.
             owed = bool(trees) and bool(here) and any(self._group_files_never_sent(plan, trees, here))
@@ -1234,7 +1279,8 @@ class UploadService:
             # that never had anything to send; but never one with takes that are held, which must stay said,
             # nor one that is held back, which must stay there to be released.
             old = day is not None and day < today - datetime.timedelta(days=1)
-            batch = _Batch(plan, ended, trees, waiting, row, owed)
+            # With what was set aside, which keeps the batch from being called complete.
+            batch = _Batch(plan, ended, trees + aside, waiting, row, owed)
             # Asked only once nothing of it waits: until then it is not complete. A record that is due is
             # something to send like a take, so the batch waits, and stays on the list however old it is.
             # Never of a batch held back: nothing of it is sent, its record included. ``_due_record`` would
@@ -1246,7 +1292,7 @@ class UploadService:
                 and self._due_record(batch, settings) is not None
             )
             sent_whole = not waiting and not row.record_due and not owed
-            if ended and sent_whole and old and not never.get(ODD) and not row.held:
+            if ended and sent_whole and old and not never.get(ODD) and not never.get(ASIDE) and not row.held:
                 older += bool(trees)
                 continue
             batches.append(batch)
@@ -1665,7 +1711,8 @@ class UploadService:
 
         A stop is tried again by itself, after a wait, only when the storage's client said that its cause
         passes by itself. A recording that cannot be read, a ledger that cannot be written, files that keep
-        arriving damaged and every failure the client could not vouch for stay stopped until Retry now.
+        arriving damaged and every failure the client could not vouch for stay stopped until Retry now. One
+        take's own unreadable or damaged files never get here: ``_set_aside`` takes them.
         """
         logger.warning("uploading ended: %s", kind)
         session_id = batch.plan.session_id if batch is not None else None
@@ -1673,7 +1720,9 @@ class UploadService:
             passes = failure is not None and failure.passes_by_itself
             with self._guard:
                 stopped = {"kind": kind, "batch": session_id, "tries": self._settings.attempts, "at": _now()}
-                stopped.update(again_due=None, again_at=None)
+                # Whether it is the end of a row of takes that failed alike, which the page says in words.
+                stopped.update(again_due=None, again_at=None, several=self._several)
+                self._several = False
                 if passes:
                     self._stops_in_a_row += 1
                     wait = self._come_back_after(self._stops_in_a_row)
@@ -1737,8 +1786,16 @@ class UploadService:
                     break
                 self._sending_folder = tree.folder
                 sent_any = True
+                try:
+                    sent = self._send_tree(tree, storage, settings, may_list, epoch)
+                except (client.StorageError, _LocalFailure) as failure:
+                    # One take's own files: it is set aside and the rest goes on. Anything else, and a row
+                    # of takes failing alike, ends the run as before.
+                    if not self._set_aside(tree, failure.kind):
+                        raise
+                    continue
                 # A take whose files changed while it was sent stays waiting, and is sent again.
-                if self._send_tree(tree, storage, settings, may_list, epoch):
+                if sent:
                     self._sent(batch, tree)
             if any(self._relabelled(tree) for tree in batch.trees):
                 # A label was corrected since the look: where the files beside the takes belong is read
@@ -1769,8 +1826,53 @@ class UploadService:
         with self._guard:
             return self._labels.get(tree.session_id, 0) != tree.labels
 
+    def _aside_due(self, tree: _Tree) -> bool:
+        """Whether a take or copy that was set aside is tried again now: its wait is over, or Upload now was
+        pressed since."""
+        aside = self._aside[(tree.section, tree.location)]
+        with self._guard:
+            pressed = self._presses != aside.press
+        return pressed or self._clock() >= aside.again
+
+    def _set_aside(self, tree: _Tree, kind: str) -> bool:
+        """Set a take or copy aside whose send failed for a cause in its own files, and say whether the run
+        goes on; False for any other failure, which is not this take's.
+
+        It is named in the log and tried again after a wait that grows. One that was set aside before says
+        nothing new. A row of different takes failing alike, with nothing sent between them, is taken for
+        the disk or the storage: the last of them is set aside too, and the run ends with that failure.
+        """
+        if kind not in _ASIDE_REASONS:
+            return False
+        key = (tree.section, tree.location)
+        before = self._aside.get(key)
+        tries = before.tries + 1 if before is not None else 1
+        with self._guard:
+            # Nothing is being tried again any more: the next take starts with a clean line on the page.
+            press, self._retry = self._presses, None
+        self._aside[key] = _Aside(kind, tries, self._clock() + _aside_wait(tries), press)
+        self._odd_changes += 1
+        # Its folder is a path, and paths belong in the log: the page says how many, never which.
+        shown = str(tree.directory).encode("unicode_escape").decode("ascii")
+        logger.warning("a take is set aside and not uploaded (%s): %s", _ASIDE_REASONS[kind], shown)
+        if before is not None:
+            return True
+        count = self._aside_row[1] + 1 if self._aside_row[0] == kind else 1
+        self._several = count >= _ASIDE_IN_A_ROW
+        # A stop starts the count anew, so that a press carries on past the takes it set aside.
+        self._aside_row = (kind, 0 if self._several else count)
+        return not self._several
+
     def _sent(self, batch: _Batch, tree: _Tree) -> None:
         """Count one take or copy as sent, for the page."""
+        # Something of another take arrived: the takes set aside before it were their own doing.
+        self._aside_row = ("", 0)
+        if self._aside.pop((tree.section, tree.location), None) is not None:
+            # No part of what the row counts as going: the next look counts it with the others.
+            self._odd_changes += 1
+            with self._guard:
+                self._stops_in_a_row = 0
+            return
         with self._guard:
             row = batch.row
             if tree.section == TAKES:

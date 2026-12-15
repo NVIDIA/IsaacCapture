@@ -166,7 +166,7 @@ def test_object_names_are_the_folder_the_location_and_the_files_own_name():
     )
 
 
-def test_a_file_name_that_would_leave_its_take_stops_the_upload_and_sends_nothing_of_it(
+def test_a_file_name_that_would_leave_its_take_sets_the_take_aside_and_sends_nothing_of_it(
     station: Station, monkeypatch
 ):
     session = make_session(station.out)
@@ -176,7 +176,9 @@ def test_a_file_name_that_would_leave_its_take_stops_the_upload_and_sends_nothin
     monkeypatch.setattr(service_module, "take_files", lambda directory: [("../../head.mp4", video)])
     station.service.upload_now()
     station.service.round()
-    assert station.state() == "stopped" and station.sent() == []
+    # The session's own files go, as for any take set aside; nothing of the take does, under any name.
+    assert station.state() == "takes_held"
+    assert [name for name in station.sent() if "episode_0" in name or "head.mp4" in name] == []
 
 
 def test_a_groups_stamp_cannot_point_the_upload_record_at_another_file(station: Station):

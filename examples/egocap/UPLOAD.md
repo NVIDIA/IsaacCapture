@@ -48,6 +48,7 @@ repository.
   | Upload needs attention | Something has to be done. Open the tab: it says what, in order. |
   | Upload needs attention: 3 takes held | Everything else is uploaded, and three takes are held because a file in them cannot be sent as it is. Open the tab: it says what to do. |
   | Uploading: 22 of 38 takes; 2 takes held | The line of whatever is going on, ending with the takes that are held meanwhile. |
+  | Upload needs attention: 1 take set aside | Everything else is uploaded, and one take is set aside because a file in it could not be read or kept arriving damaged. It is tried again by itself. Open the tab: it says what to do. |
   | Upload: 1 batch held back | Nothing else waits, and someone holds a batch back. It is not uploaded until it is released on the Upload tab. |
   | Upload off: 2 batches waiting; 1 batch held back | The line of whatever is going on, ending with the batches that are held back meanwhile. |
   | Upload up to date | Every finished batch is uploaded, and none is held back. Takes of a practice batch are never uploaded and do not count as waiting. |
@@ -358,6 +359,34 @@ folder and which of the two reasons it is); put it right, by having the backup t
 keep its copies outside the recordings folder, or by renaming the file or folder with the odd name; then
 restart the station's services. The takes are then uploaded. Tell your team, and see the station checklist.
 
+**A take that is set aside.** One take never stops the others. When a file of a take cannot be read from this
+computer's disk, changes while it is read (a file being cut short), or keeps arriving damaged at the storage
+after every try, that take is set aside and uploading carries on with the next take and the next batch. The
+same holds for a time-aligned copy, whose take still goes, and for a quarantined take. Nothing pauses and
+nothing stops for it, and it is never left unsaid:
+
+- It is said where a held take is: the header's line ends with "; 1 take set aside", or reads "Upload needs
+  attention: 1 take set aside" when nothing else is left; the tab and End of day's Upload card say "1 take is
+  set aside: a file in it could not be read or kept arriving damaged."; the batch's row says so; and the day's
+  report lists the take as "Set aside: a file in it could not be read or sent whole; it is tried again". The
+  station never says "up to date" while a take is set aside.
+- This station's log names it: "a take is set aside and not uploaded", with the reason and the take's folder.
+- **It is tried again by itself**: after five minutes, then after waits twice as long each time, up to half an
+  hour, while "Upload automatically" is on. **Upload now** tries every take that is set aside at once. After
+  the station's services were restarted each is tried again with the rest. Once its files can be read and
+  arrive whole it is uploaded like any other take, and nothing of it that had arrived is sent again.
+- **Its batch is not called complete** until it has arrived: the batch's record is not sent. Other batches are
+  not affected, and get theirs.
+- **Several in a row are a stop.** A broken disk or connection would fail every take the same way, and the
+  station must not quietly set a whole day aside. So when three different takes, one after the other, fail for
+  the same reason with nothing sent between them, uploading stops as described under
+  [When it stops](#when-it-stops), and the tab says that several takes in a row failed. Those three stay set
+  aside. **Retry now** tries them again without counting them a second time and carries on with the takes
+  behind them: if those go, it was the three takes; if the next three fail as well, it stops again.
+
+What to do: look in the log for the take and the reason, check its files and the recordings disk, and press
+Upload now. A take whose file is lost for good stays on the station, set aside: tell your team.
+
 **"Waiting for the storage to answer an earlier request."** After a pause, a new key or a test, a request that
 was already on its way may still be unanswered. Nothing new is sent until the storage has answered it or the
 station has given it up, so that an earlier request cannot arrive after a newer one. Uploading then carries on
@@ -378,10 +407,12 @@ by itself; there is nothing to press. With a storage that has stopped answering 
 - **"Uploading stopped: ..."** with "Upload automatically" off. The same causes, on a station that sends only
   when someone presses: nothing is tried again until you press **Retry now**.
 - **"Uploading stopped until this is fixed: ..."** Something on this computer or at the storage has to be put
-  right first: a recording that cannot be read from the disk, the list of what was uploaded that cannot be
-  written (a full disk does this), files that keep arriving damaged, a proxy that refuses, or an answer the
-  station cannot tell to be passing. It is never tried again by itself. Follow the steps the tab lists, then
-  press **Retry now**.
+  right first: the list of what was uploaded that cannot be written (a full disk does this), a proxy that
+  refuses, an answer the station cannot tell to be passing, one of a session's own files beside its takes
+  that cannot be read, or several takes in a row that could not be read from the disk or kept arriving
+  damaged. It is never tried again by itself. Follow the steps the tab lists, then press **Retry now**.
+- **One take's own files are not a stop.** A single take with a file that cannot be read, or that keeps
+  arriving damaged, is set aside and the rest goes on: see "A take that is set aside" above.
 - **A refusal** (the key, the signature, a folder that may not be written to, a bucket that is not there, the
   storage's certificate, this computer's clock, the keychain) is not a stop: the tab names it and what to do,
   nothing is tried again by itself, and Upload now is held until the connection test passes again.
@@ -729,7 +760,7 @@ this name.
 - **When it appears.** Once the batch has ended and every take and copy of it that is to be sent is recorded as
   uploaded to the destination in force. It is sent last, after every take's record and the files beside the
   takes. A batch is not called complete while a take of it waits, is part-way, is pending (it may still be
-  recovered), is held, or is missing (its data is not where the recorder's record says) without having been
+  recovered), is held, is set aside (a copy too), or is missing (its data is not where the recorder's record says) without having been
   uploaded; nor while a time-aligned copy is held or one of its records cannot be read. A batch with a take
   that is missing for good never gets a record. A batch nothing of which is sent has none either: a practice
   batch, one recorded with mock capture, one whose takes were all rejected.
@@ -1034,6 +1065,22 @@ All are in [`pyproject.toml`](pyproject.toml), the two runtime ones as regular d
   line a take: "a take is held and not uploaded (<rule>): <the take's directory>", the rule being "a file with
   a link count above one", "a name with a control character" or "no file to send". The file's other name is
   never looked for or logged.
+- **One take's own failure sets it aside.** A failure raised while one take or copy is sent
+  (`UploadService._send_tree`) is that take's own when it is a file of it that cannot be read or changes
+  under the read (`disk`), or a request that still arrives damaged after every try (`damaged`):
+  `_set_aside` notes it in memory, logs "a take is set aside and not uploaded (<reason>): <the take's
+  directory>" and the batch's send goes on. Everything else ends the run as before: the ledger that cannot be
+  written (`record`), every other kind the storage's client names (no network, busy, parts lost, a refusal),
+  and a failure outside a take's own send, which is a session's file beside the takes or the batch's record.
+  What is set aside is counted under `aside` in the row's `never`, is no part of the row's takes, and is in
+  the status's `takes_held` with the held takes: the state, the notice and the header's line word the two
+  apart (`upload_status._held_words`), and offer Upload now for a take set aside. It stays among the batch's
+  trees, which is what keeps `_still_open` from calling the batch complete. It is put among what waits again
+  when its wait is over (`_aside_wait`: five minutes, doubled up to half an hour) or Upload now was pressed
+  since; a restart forgets the list, so each is simply tried. The row of takes failing alike
+  (`_ASIDE_IN_A_ROW`, three) counts only takes set aside for the first time, of one kind, and is ended by
+  anything that arrives; reaching it raises the last failure, which stops uploading with `several` in the
+  stop. A batch held back sends nothing, so nothing of it is tried or set aside.
 - **The canary's limit.** `test_upload_canary.py` does not catch a thread that is renamed to a secret inside a
   request and ends before the search; a thread started under such a name is caught. Left as it is.
 - **Requests already on their way when Forget key answers still go out**, signed with that key: the rest of a
@@ -1054,7 +1101,8 @@ All are in [`pyproject.toml`](pyproject.toml), the two runtime ones as regular d
   status in words (`_RESTATES_STATUS`). An answer with any other code is false whatever its status, since a
   storage can report a key, a quota or an account with a 503 and a code of its own. Everything else is false,
   also every failure made without saying so: a proxy that refused, any other failure of the client library, any other status of 500 or above, files that
-  arrive damaged, parts the storage lost, a recording that cannot be read, a ledger that cannot be written.
+  arrive damaged, parts the storage lost, a recording that cannot be read, a ledger that cannot be written
+  (the first and the third only when they are not one take's own, which sets that take aside instead).
   When in doubt it is false. A refusal that needs someone to act never becomes a stop at all: it is a hold in
   the saved state.
   The worker lifts such a stop at the top of a round (`UploadService._come_back`) once its wait is over, and
@@ -1084,6 +1132,10 @@ and from a keychain held in memory by the tests.
   a password, blocks, or is absent when the station's services are started by the launcher is unknown.
 - **Whether tools that read the uploaded data tolerate `.upload-records/` and `.upload-check/`** beside the
   takes in each folder.
+- **A take set aside.** That a file which cannot be read, or one that keeps arriving damaged, sets only its take
+  aside is known from files made unreadable by their permissions and from the stand-in's refusals; no failing
+  disk and no real storage's damage was tried. Whether three takes in a row is the right count to tell a take
+  from a disk is a guess.
 - **The batch's record.** That it is sent last, once, and again after a correction is known from the stand-in.
   No reader of a real storage has used it, and how long a real storage shows an earlier record after a newer
   one was written under the same name was not tried.

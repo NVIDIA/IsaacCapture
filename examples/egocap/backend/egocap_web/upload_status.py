@@ -325,6 +325,9 @@ def _row(row: BatchRow, snap: Snapshot, state: str, next_up: str | None) -> dict
         if row.never.get("odd"):
             # Held, and said to be: a take that is not sent for what one of its files is must not look lost.
             sentence += f" {text.odd_takes(row.never['odd'])}"
+        if row.never.get("aside"):
+            # And so is one set aside at its send, which is tried again.
+            sentence += f" {text.set_aside_takes(row.never['aside'])}"
         if row.held:
             sentence += f" {text.HELD_BACK_ROW}"
         if _only_mock(row):
@@ -543,10 +546,34 @@ def _state(snap: Snapshot) -> str:
 
 
 def _held_totals(rows: list[BatchRow]) -> dict[str, int]:
-    """The takes that are held for a file that is not sent as it is, and the batches they are in: counted
-    apart from what waits, since nothing sends them until someone puts the file right."""
-    held = [row.never.get("odd", 0) for row in rows]
+    """The takes that are held for a file that is not sent as it is, or set aside for one that could not be
+    sent, and the batches they are in: counted apart from what waits, since neither is sent now."""
+    held = [row.never.get("odd", 0) + row.never.get("aside", 0) for row in rows]
     return {"batches": sum(1 for number in held if number), "takes": sum(held)}
+
+
+def _held_words(rows: list[BatchRow]) -> dict[str, Any]:
+    """What is said of those takes, for the state line and for the notice: the held ones first, then the ones
+    set aside, each in its own words, and what there is to do. A take set aside can be tried at a press."""
+    odd = sum(row.never.get("odd", 0) for row in rows)
+    aside = sum(row.never.get("aside", 0) for row in rows)
+    parts = [(text.takes_held(odd), text.TAKES_HELD_DETAIL, text.TAKES_HELD_STEPS, text.TAKES_HELD_WHAT_TO_DO)]
+    if aside:
+        said = (
+            text.takes_set_aside(aside),
+            text.TAKES_SET_ASIDE_DETAIL,
+            text.TAKES_SET_ASIDE_STEPS,
+            text.TAKES_SET_ASIDE_WHAT_TO_DO,
+        )
+        parts = [*parts, said] if odd else [said]
+    return {
+        "headline": " ".join(part[0] for part in parts),
+        "detail": " ".join(part[1] for part in parts),
+        "steps": [step for part in parts for step in part[2]],
+        "what_to_do": " ".join(part[3] for part in parts),
+        "actions": ["upload_now"] if aside else [],
+        "count": text.held_words(odd, aside),
+    }
 
 
 def _held_back_totals(snap: Snapshot) -> dict[str, int]:
@@ -705,8 +732,8 @@ def _lines(snap: Snapshot, state: str) -> dict[str, Any]:
     elif state == SETTLING:
         headline, detail, actions = text.SETTLING["headline"], text.SETTLING["detail"], ["pause"]
     elif state == TAKES_HELD:
-        headline = text.takes_held(_held_totals(snap.rows)["takes"])
-        detail, steps, actions = text.TAKES_HELD_DETAIL, list(text.TAKES_HELD_STEPS), []
+        said = _held_words(snap.rows)
+        headline, detail, steps, actions = said["headline"], said["detail"], said["steps"], said["actions"]
     elif state == HELD_BACK:
         headline = text.batches_held_back(_held_back_totals(snap)["batches"])
         detail, actions = f"{text.HELD_BACK_NOTHING_ELSE} {text.HELD_BACK_DETAIL}", []
@@ -752,6 +779,9 @@ def _lines(snap: Snapshot, state: str) -> dict[str, Any]:
             )
         else:
             detail = "What was uploaded is safe and is not sent again. Recording is not affected."
+        if stopped.get("several"):
+            # Not one take's doing any more: said first, with what became of the takes.
+            detail = f"{text.SEVERAL_IN_A_ROW} {detail}"
         if comes_back:
             detail += f" {text.COMES_BACK}"
         elif stopped.get("again_at") is not None:
@@ -851,7 +881,7 @@ def _header(snap: Snapshot, state: str) -> dict[str, str]:
     # Said at the end of whatever the line is about, while the station could upload: never left out.
     held_back = f"; {text.count(back, 'batch', 'batches')} held back" if back and state in _READY else ""
     if state == TAKES_HELD:
-        words = f"Upload needs attention: {text.count(held, 'take')} held{held_back}"
+        words = f"Upload needs attention: {_held_words(snap.rows)['count']}{held_back}"
         return {"text": words, "shape": "attention"}
     if state == HELD_BACK:
         return {"text": f"Upload: {text.count(back, 'batch', 'batches')} held back", "shape": "waiting"}
@@ -871,7 +901,7 @@ def _header(snap: Snapshot, state: str) -> dict[str, str]:
         words, shape = _HEADER[state]
     if held and state in _READY:
         # What can be sent goes on and is said as ever; the held takes are said beside it, never left out.
-        words += f"; {text.count(held, 'take')} held"
+        words += f"; {_held_words(snap.rows)['count']}"
     return {"text": f"{words}{held_back}", "shape": shape}
 
 
@@ -999,8 +1029,9 @@ def describe(snap: Snapshot, at_station: bool, station_problem: str | None = Non
     held = _held_totals(snap.rows)
     if held["takes"] and state != TAKES_HELD:
         # Beside whatever else the state line is about; when it is about nothing else, it says this itself.
-        detail = f"{text.TAKES_HELD_DETAIL} {text.TAKES_HELD_WHAT_TO_DO}"
-        notices.append({"id": "takes_held", "headline": text.takes_held(held["takes"]), "detail": detail})
+        said = _held_words(snap.rows)
+        detail = f"{said['detail']} {said['what_to_do']}"
+        notices.append({"id": "takes_held", "headline": said["headline"], "detail": detail})
     if snap.holds_unreadable:
         # Beside the count of batches held back, which then holds batches nobody held: this points at the disk.
         notices.append({"id": "holds_unreadable", **text.HOLDS_UNREADABLE_NOTICE})
