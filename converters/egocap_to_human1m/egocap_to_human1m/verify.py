@@ -29,10 +29,6 @@ AMBIGUOUS_S = 1.0
 DICTIONARY = "meta/chunk_000"
 
 
-#: Largest jump in episode indices tolerated before the table is rejected as malformed.
-MAX_EPISODE_GAP = 1000
-
-
 def _info(shard: Path, report: Report) -> dict[str, Any] | None:
     try:
         info = json.loads((shard / "meta" / "info.json").read_text())
@@ -219,7 +215,7 @@ def _scan_data(
         return None
     for message in sorted(bad):
         report.add("verify.values", message, shard=shard.name)
-    if counts and (min(counts) < 0 or max(counts) >= len(counts) + MAX_EPISODE_GAP):
+    if counts and (min(counts) < 0 or max(counts) >= episodes):
         report.add("verify.rows", "the data table holds out-of-range episode indices", shard=shard.name)
         return None
     out.counts = [counts.get(i, 0) for i in range(max(counts) + 1)] if counts else []
@@ -400,7 +396,7 @@ def _verify_videos(
                 _verify_timeline(report, shard, key, e, np.asarray(facts["pts"]), stamps[e], start, ticks)
                 if key == keys[-1]:
                     stamps[e] = None  # consumed; release it
-            elif abs((end - start) * fps - length) > 0.5:
+            elif not np.isfinite([start, end]).all() or abs((end - start) * fps - length) > 0.5:
                 report.add(
                     "verify.video_span",
                     f"{key} episode {e} spans {end - start:.3f} s for {length} rows",

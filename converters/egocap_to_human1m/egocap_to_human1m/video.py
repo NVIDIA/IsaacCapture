@@ -72,6 +72,8 @@ def probe(path: Path) -> dict[str, Any]:
         text=True,
         check=False,
     )
+    if times.returncode != 0:
+        return {"ok": False, "error": (times.stderr or "packet times unreadable").strip()[:300]}
     pts = sorted(float(v) for v in times.stdout.split() if v not in ("", "N/A"))
     num, _, den = str(s.get("r_frame_rate", "0/1")).partition("/")
     return {
