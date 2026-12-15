@@ -39,6 +39,7 @@ add_subdirectory(pusherio)
 # TCP byte-stream sockets (Linux sockets API)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_subdirectory(transport/tcp)
+    add_subdirectory(media_transport)
 endif()
 
 #   4. deviceio_session        — DeviceIOSession (wires trackers to live factory)
