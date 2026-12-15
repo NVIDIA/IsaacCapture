@@ -14,7 +14,7 @@ import numpy as np
 
 from ..descriptors import CriterionDescriptor, MetricSpec
 from ..profile import Profile
-from ..readers.base import DELIVERED_STREAMS, EpisodeData
+from ..readers.base import DELIVERED_STREAMS, EVIDENCE_TIMESTAMPS, EpisodeData
 
 DESCRIPTOR = CriterionDescriptor(
     id="timestamp_integrity",
@@ -114,3 +114,6 @@ def compute(data: EpisodeData, profile: Profile) -> dict[str, Any]:
         "metrics": {"defect_rows": defects, **totals},
         "evidence": evidence,
     }
+
+
+compute.evidence = frozenset({EVIDENCE_TIMESTAMPS})

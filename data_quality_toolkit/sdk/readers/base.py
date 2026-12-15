@@ -10,6 +10,7 @@ from typing import Any
 
 import numpy as np
 
+from ...human1m.acquisition import CameraTiming
 from ..refs import EpisodeRef
 
 #: What the delivered per-row ``timestamp`` means: the time the delivery assigns to each observation row, in
@@ -30,17 +31,26 @@ OBSERVATION_STREAM = "observation"
 DELIVERED_STREAMS = frozenset({OBSERVATION_STREAM})
 
 
+#: The kinds of evidence a criterion can declare it needs, as ``compute.evidence``: the delivered observation
+#: timestamps, and the per-camera acquisition timing summary. A criterion that declares nothing gets the delivered
+#: timestamps only, so damaged acquisition evidence cannot affect a criterion that never asked for it.
+EVIDENCE_TIMESTAMPS = "timestamps"
+EVIDENCE_CAMERA_TIMING = "camera_timing"
+ALL_EVIDENCE = frozenset({EVIDENCE_TIMESTAMPS, EVIDENCE_CAMERA_TIMING})
+DEFAULT_EVIDENCE = frozenset({EVIDENCE_TIMESTAMPS})
+
+
 @dataclass
 class EpisodeData:
     """The evidence of one episode a timing criterion needs.
 
     ``timestamps`` maps each delivered stream to its row times in delivered order and ``bases`` says what each
-    stream's times mean. ``acquisition`` maps a source name to times measured at the source with its own
-    ``acquisition_bases``; it is empty unless the delivery carries original acquisition evidence.
+    stream's times mean. ``camera_timing`` maps an original camera's source name to its acquisition summary (sample
+    count, first and last capture time, basis); it is empty unless the delivery carries that evidence. Only the
+    evidence a criterion declares (see ``EVIDENCE_*``) is read, so the others are left empty.
     """
 
     ref: EpisodeRef
     timestamps: dict[str, np.ndarray]
     bases: dict[str, dict[str, Any]] = field(default_factory=dict)
-    acquisition: dict[str, np.ndarray] = field(default_factory=dict)
-    acquisition_bases: dict[str, dict[str, Any]] = field(default_factory=dict)
+    camera_timing: dict[str, CameraTiming] = field(default_factory=dict)

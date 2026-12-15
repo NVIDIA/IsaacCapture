@@ -19,6 +19,7 @@ from .errors import EvidenceUnavailable, ValidationError
 from .gates import GATES
 from .profile import Profile
 from .readers import human1m
+from .readers.base import DEFAULT_EVIDENCE
 from .refs import EpisodeRef
 from .results import criterion_result
 
@@ -40,7 +41,7 @@ def evaluate_criterion(
         return criterion_result(descriptor, ref, profile, (ref.reader, human1m.REVISION), **fields)
 
     try:
-        out = result(**compute(human1m.read(ref), profile))
+        out = result(**compute(human1m.read(ref, getattr(compute, "evidence", DEFAULT_EVIDENCE)), profile))
     except EvidenceUnavailable as exc:
         out = result(status="unavailable", diagnostic={"reason": str(exc)})
     except Exception as exc:  # noqa: BLE001 -- a failure while reading or computing is reported on the result

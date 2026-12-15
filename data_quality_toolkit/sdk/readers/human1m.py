@@ -8,20 +8,28 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from ...human1m import reader
-from ..errors import EvidenceUnavailable, StaleReference
+from ...human1m.acquisition import CameraTiming
+from ..errors import AcquisitionEvidenceError, EvidenceUnavailable, StaleReference
 from ..refs import EpisodeRef
-from .base import DELIVERED_TIME_BASIS, OBSERVATION_STREAM, EpisodeData
+from .base import (
+    ALL_EVIDENCE,
+    DELIVERED_TIME_BASIS,
+    EVIDENCE_CAMERA_TIMING,
+    EVIDENCE_TIMESTAMPS,
+    OBSERVATION_STREAM,
+    EpisodeData,
+)
 
 if TYPE_CHECKING:
     from ...human1m.reader import Episode
 
 #: Changes whenever this adapter's mapping of storage to ``EpisodeData`` changes; part of every cache key.
-REVISION = "human1m-1"
+REVISION = "human1m-2"
 
 
 @contextmanager
@@ -41,11 +49,24 @@ def open_episode(ref: EpisodeRef) -> Iterator[Episode]:
         raise EvidenceUnavailable(f"episode cannot be read: {exc}") from exc
 
 
-def read(ref: EpisodeRef) -> EpisodeData:
-    """The delivered observation times of the episode, as ``float64`` in row order. Opens no video."""
+def read(ref: EpisodeRef, evidence: frozenset[str] = ALL_EVIDENCE) -> EpisodeData:
+    """The episode's evidence of the requested kinds; the others are left empty and are not read.
+
+    Delivered observation times are ``float64`` in row order. Opens no video. Damaged camera timing raises
+    ``AcquisitionEvidenceError``, which ends the criterion that asked for it in ``error``."""
+    timestamps: dict[str, np.ndarray] = {}
+    bases: dict[str, dict[str, Any]] = {}
+    timing: dict[str, CameraTiming] = {}
     with open_episode(ref) as episode:
-        times = np.asarray(episode.read(observations=["timestamp"])["timestamp"], dtype=np.float64)
-    return EpisodeData(ref, {OBSERVATION_STREAM: times}, {OBSERVATION_STREAM: dict(DELIVERED_TIME_BASIS)})
+        if EVIDENCE_TIMESTAMPS in evidence:
+            times = np.asarray(episode.read(observations=["timestamp"])["timestamp"], dtype=np.float64)
+            timestamps, bases = {OBSERVATION_STREAM: times}, {OBSERVATION_STREAM: dict(DELIVERED_TIME_BASIS)}
+        if EVIDENCE_CAMERA_TIMING in evidence:
+            try:
+                timing = dict(episode.camera_timing or {})
+            except reader.AcquisitionError as exc:
+                raise AcquisitionEvidenceError(f"the acquisition evidence is damaged: {exc}") from exc
+    return EpisodeData(ref, timestamps, bases, camera_timing=timing)
 
 
 def stale_reasons(refs: list[EpisodeRef]) -> dict[str, str]:

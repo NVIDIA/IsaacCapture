@@ -28,6 +28,7 @@ from sdk_support import (
     members_of,
     open_one,
     profile,
+    summary,
     write_delivery,
 )
 
@@ -58,9 +59,9 @@ def test_timing_on_a_vanilla_delivery_is_incomplete_because_the_camera_rate_is_u
     r = gate(tmp_path, clean_times(32.0), profile(32.0))
     assert r["status"] == "unavailable" and r["verdict"] == "Incomplete" and r["composite_score"] is None
     assert r["coverage"]["missing_evidence"] and "minimum_camera_rate" in r["coverage"]["missing_evidence"][0]
-    assert r["gate"] == {"id": "timing", "version": "4.0"} and r["gate_rule"] == {
+    assert r["gate"] == {"id": "timing", "version": "5.0"} and r["gate_rule"] == {
         "id": "timing_gate_rule",
-        "version": "4.0",
+        "version": "5.0",
     }
     assert r["members"]["timestamp_integrity"]["status"] == "completed"
     assert r["members"]["minimum_camera_rate"]["status"] == "unavailable"
@@ -155,9 +156,8 @@ def test_timing_simultaneous_defects_are_not_ready_with_lower_score(tmp_path):
     assert r["composite_score"] == m["minimum_camera_rate"]["score"]
 
 
-def test_timing_endpoint_nan_names_the_camera_beside_an_assessable_one(tmp_path):
-    bad = stamps(301)
-    bad[0] = np.nan
+def test_timing_unqualified_camera_names_the_camera_beside_an_assessable_one(tmp_path):
+    bad = summary(301, None, None, "unavailable", "unknown_clock")
     r = gate(
         tmp_path,
         clean_times(),
@@ -165,7 +165,7 @@ def test_timing_endpoint_nan_names_the_camera_beside_an_assessable_one(tmp_path)
         acquisition={CAM: bad, CAM_L: stamps(301)},
     )
     assert r["status"] == "unavailable" and r["composite_score"] is None
-    assert any(CAM in gap and "not finite" in gap for gap in r["coverage"]["missing_evidence"])
+    assert any(CAM in gap and "not qualified" in gap for gap in r["coverage"]["missing_evidence"])
     json.dumps(r, allow_nan=False)
 
 
@@ -198,9 +198,8 @@ def test_optional_unassessed_camera_does_not_block_the_gate(tmp_path):
     assert len(unassessed) == 1 and CAM_L in unassessed[0]
 
 
-def test_optional_camera_with_endpoint_nan_is_reported_not_blocking(tmp_path):
-    bad = stamps(301)
-    bad[-1] = np.nan
+def test_optional_unqualified_camera_is_reported_not_blocking(tmp_path):
+    bad = summary(301, None, None, "unavailable", "receive_only")
     r = gate(
         tmp_path,
         clean_times(),
@@ -208,7 +207,7 @@ def test_optional_camera_with_endpoint_nan_is_reported_not_blocking(tmp_path):
         acquisition={CAM: stamps(301), CAM_L: bad},
     )
     assert r["status"] == "completed"
-    assert any(CAM_L in u and "not finite" in u for u in r["coverage"]["unassessed_optional"])
+    assert any(CAM_L in u and "not qualified" in u for u in r["coverage"]["unassessed_optional"])
 
 
 def test_all_optional_cameras_unassessable_is_unavailable(tmp_path):
