@@ -112,6 +112,20 @@ reconstruct using `saved_bboxes.yaml`.
 See the [config reference](scripts/README.md#bbox-detector-config-yaml-schema)
 for thresholds, tracking, padding, and ONNX batch size.
 
+### Optional GPU preprocessing
+
+Set `rtdetr_config.cuda_preprocess: true` in your detector YAML to enable
+Pillow-exact GPU resize and ONNX Runtime I/O Binding. The default is `false`,
+which retains CPU Pillow preprocessing. Both the reconstruction and standalone
+detector entry points accept the same setting. PyTorch CUDA and an active CUDA
+execution provider are required; otherwise the detector keeps its CPU input path.
+
+The resize preserves the installed Pillow's uint8 rounding and float32 scaling.
+Full batches at the first resolution use `torch.compile`; other resolutions,
+mixed-size batches, and tails use the same eager math. The release runtime
+always uses eager resize. Allow the first real batch to compile before measuring
+steady throughput; detector warmup alone only prepares the ONNX model.
+
 ## Known limitation: hands entering or leaving the frame
 
 The bundled detector and tracker assume both hands are visible in frame.

@@ -142,6 +142,11 @@ JSONs); this script accepts only `rtdetr`.
 
 ### `detector_backend: rtdetr`
 
+`rtdetr_config.cuda_preprocess` is an optional boolean, defaulting to `false`.
+Set it to `true` to use Pillow-exact GPU resize and ONNX Runtime I/O Binding
+when PyTorch CUDA and the CUDA execution provider are available. CPU fallback
+keeps the existing preprocessing. The release profile disables resize compilation.
+
 ```yaml
 detector_backend: rtdetr
 rtdetr_config:

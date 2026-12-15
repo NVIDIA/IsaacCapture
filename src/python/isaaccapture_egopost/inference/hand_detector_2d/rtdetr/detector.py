@@ -31,6 +31,7 @@ import dataclasses
 import json
 import logging
 import os
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from math import log1p
 from pathlib import Path
@@ -51,7 +52,8 @@ from .tracking import (
     HandTracker,
 )
 
-log = logging.getLogger(__name__)
+log = logging.getLogger("isaaccapture.egopost.rtdetr.detector")
+_INIT_LOCK = threading.Lock()
 
 DEFAULT_SCORE_THR = 0.5
 DEFAULT_BATCH_SIZE = 8
@@ -282,7 +284,10 @@ class RTDetrHandBBoxDetector:
         providers: list | None = None,
         smoothing: BBoxSmoothingConfig | None = None,
         preprocess_threads: int | None = None,
+        cuda_preprocess: bool = False,
     ):
+        if not isinstance(cuda_preprocess, bool):
+            raise ValueError("cuda_preprocess must be a boolean")
         if smoothing is not None and not use_tracker:
             raise ValueError("BBox smoothing requires use_tracker=True")
         if not weights:
@@ -302,6 +307,8 @@ class RTDetrHandBBoxDetector:
         # ORT batch sizes already run by this session (cuDNN algorithms chosen).
         self._ort_batch_sizes_run: set[int] = set()
         self._preprocess_executor: ThreadPoolExecutor | None = None
+        self._pipeline_lock = threading.Lock()
+        self._cuda_executor: ThreadPoolExecutor | None = None
         self.padding = padding
         self.use_tracker = use_tracker
         self.enforce_lr_order = enforce_lr_order
@@ -368,6 +375,8 @@ class RTDetrHandBBoxDetector:
             providers=providers
             if providers is not None
             else _providers_for_device(device),
+            cuda_batch_size=self.batch_size,
+            cuda_preprocess=cuda_preprocess,
             **detector_kwargs,
         )
         log.info("[RTDetr] onnxruntime providers: %s", self.detector.providers)
@@ -446,15 +455,40 @@ class RTDetrHandBBoxDetector:
         """
         return self._detect_per_frame(images_bgr)
 
+    def _get_pipeline_lock(self) -> threading.Lock:
+        """Return the per-instance pipeline lock, creating it lazily if needed."""
+        lock = getattr(self, "_pipeline_lock", None)
+        if lock is None:
+            with _INIT_LOCK:
+                lock = getattr(self, "_pipeline_lock", None)
+                if lock is None:
+                    lock = threading.Lock()
+                    self._pipeline_lock = lock
+        return lock
+
+    def _get_cuda_executor(self) -> ThreadPoolExecutor:
+        """Return the persistent single-worker ORT executor (caller holds pipeline lock)."""
+        executor = getattr(self, "_cuda_executor", None)
+        if executor is None:
+            executor = ThreadPoolExecutor(
+                max_workers=1, thread_name_prefix="rtdetr-onnx"
+            )
+            self._cuda_executor = executor
+        return executor
+
     def _detect_per_frame(self, images_bgr) -> list:
         """Run the ONNX detector over every frame in ``batch_size`` chunks.
 
-        Delegates to ``_detect_per_frame_threaded`` when
+        The opt-in CUDA path overlaps uploads with ONNX execution. Otherwise
+        delegates to ``_detect_per_frame_threaded`` when
         ``preprocess_threads > 1`` and the detector exposes
         ``detect_preprocessed``, or falls back to ``_detect_per_frame_legacy``.
         """
         if not images_bgr:
             return []
+
+        if getattr(self.detector, "cuda_input_enabled", False):
+            return self._detect_per_frame_cuda(images_bgr)
 
         if self.preprocess_threads > 1 and hasattr(
             self.detector, "detect_preprocessed"
@@ -462,6 +496,70 @@ class RTDetrHandBBoxDetector:
             return self._detect_per_frame_threaded(images_bgr)
 
         return self._detect_per_frame_legacy(images_bgr)
+
+    def _detect_per_frame_cuda(self, images_bgr) -> list:
+        """Run the 2-slot double-buffered CUDA upload + ORT I/O Binding pipeline."""
+        batches = [
+            images_bgr[start : start + self.batch_size]
+            for start in range(0, len(images_bgr), self.batch_size)
+        ]
+        if not batches:
+            return []
+
+        frame_shapes = {tuple(image.shape) for batch in batches for image in batch}
+        fixed_slots = len(frame_shapes) == 1
+
+        def prepare(batch, batch_index):
+            slot_index = batch_index % 2 if fixed_slots else None
+            return self.detector.prepare_bgr_batch_async(batch, slot_index=slot_index)
+
+        def infer(prepared):
+            outputs = self.detector.run_onnx_prepared(prepared)
+            return self.detector.postprocess(*outputs, prepared.orig_target_sizes_cpu)
+
+        detections = []
+        with self._get_pipeline_lock():
+            seen = getattr(self, "_ort_batch_sizes_run", None)
+            if seen is None:
+                self._ort_batch_sizes_run = seen = set()
+            if fixed_slots:
+                self.detector.initialize_cuda_slots(
+                    self.batch_size, next(iter(frame_shapes))
+                )
+            executor = self._get_cuda_executor()
+            future = None
+            try:
+                prepared = prepare(batches[0], 0)
+                for batch_index in range(len(batches)):
+                    size = len(batches[batch_index])
+                    first_run = size not in seen
+                    has_next = batch_index + 1 < len(batches)
+                    future = executor.submit(infer, prepared)
+                    next_prepared = None
+                    if has_next and not first_run:
+                        next_prepared = prepare(
+                            batches[batch_index + 1], batch_index + 1
+                        )
+                    detections.extend(future.result())
+                    seen.add(size)
+                    # Give ORT's first cuDNN algorithm search the same isolation as
+                    # the CPU preprocessing path, even when warmup is disabled.
+                    if has_next and first_run:
+                        next_prepared = prepare(
+                            batches[batch_index + 1], batch_index + 1
+                        )
+                    prepared = next_prepared
+            except BaseException:
+                if future is not None:
+                    try:
+                        future.result()
+                    except BaseException:
+                        pass
+                # An unconsumed prefetched slot may still have DMA or partial
+                # preprocessing in flight; drain it before another clip reuses it.
+                self._drain_cuda_inputs()
+                raise
+        return detections
 
     def _detect_per_frame_legacy(self, images_bgr) -> list:
         """Preserve the original sequential CPU/Pillow preprocessing loop."""
@@ -490,21 +588,37 @@ class RTDetrHandBBoxDetector:
             self._preprocess_executor = pool
         return pool
 
+    def _drain_cuda_inputs(self) -> None:
+        drain = getattr(
+            getattr(self, "detector", None), "synchronize_cuda_inputs", None
+        )
+        if callable(drain):
+            try:
+                drain()
+            except BaseException:
+                # A failed CUDA context can reject synchronization too. Preserve
+                # the original inference/preparation exception during cleanup.
+                log.warning("RT-DETR CUDA input cleanup failed", exc_info=True)
+
     def close(self) -> None:
-        """Shut down the persistent preprocessing worker pool, if started."""
-        pool = getattr(self, "_preprocess_executor", None)
-        if pool is not None:
-            self._preprocess_executor = None
-            pool.shutdown(wait=True)
+        """Wait for detector work and close any persistent worker pools."""
+        with self._get_pipeline_lock():
+            for name in ("_cuda_executor", "_preprocess_executor"):
+                executor = getattr(self, name, None)
+                if executor is not None:
+                    setattr(self, name, None)
+                    executor.shutdown(wait=True)
+            self._drain_cuda_inputs()
 
     def __del__(self) -> None:
-        pool = getattr(self, "_preprocess_executor", None)
-        if pool is not None:
-            self._preprocess_executor = None
-            try:
-                pool.shutdown(wait=False)
-            except Exception:
-                pass
+        for name in ("_cuda_executor", "_preprocess_executor"):
+            executor = getattr(self, name, None)
+            if executor is not None:
+                setattr(self, name, None)
+                try:
+                    executor.shutdown(wait=False)
+                except Exception:
+                    pass
 
     def _detect_per_frame_threaded(self, images_bgr) -> list:
         """``_detect_per_frame`` with preprocessing in a pool, one chunk ahead."""
@@ -778,6 +892,8 @@ class RTDetrConfig:
         preprocess_threads: Threads for the per-frame CPU preprocessing, run
             one batch ahead of ONNX Runtime. None = min(8, CPU count); 1 = the
             sequential loop. Does not change the detections.
+        cuda_preprocess: Opt in to Pillow-exact GPU resize and ORT I/O Binding
+            when PyTorch CUDA and the CUDA execution provider are available.
     """
 
     weights: str | None = None
@@ -793,6 +909,7 @@ class RTDetrConfig:
     bbox_size_alpha_shrink: float = 0.06
     bbox_max_size_change: float = 0.01
     preprocess_threads: int | None = None
+    cuda_preprocess: bool = False
 
     @classmethod
     def from_spec(cls, spec: str) -> "RTDetrConfig":
@@ -849,6 +966,8 @@ class RTDetrConfig:
     @classmethod
     def _validate(cls, config: "RTDetrConfig", *, prefix: str):
         """Shared range checks for both from_spec and from_dict."""
+        if not isinstance(config.cuda_preprocess, bool):
+            raise ValueError(f"{prefix} cuda_preprocess must be a boolean")
         if not isinstance(config.bbox_smoothing, bool):
             raise ValueError(f"{prefix} bbox_smoothing must be a boolean")
         config.smoothing_config()
@@ -943,4 +1062,5 @@ class RTDetrConfig:
             drop_gap_filled=self.drop_gap_filled,
             smoothing=self.smoothing_config() if self.bbox_smoothing else None,
             preprocess_threads=self.preprocess_threads,
+            cuda_preprocess=self.cuda_preprocess,
         )

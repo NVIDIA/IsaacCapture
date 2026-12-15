@@ -64,3 +64,15 @@ SPDX-License-Identifier = "BSD-3-Clause"
 path = "src/python/isaaccapture_egopost/**"
 precedence = "closest"
 SPDX-License-Identifier = "LicenseRef-OpenMDW-1.1"
+
+# Pillow MIT-CMU license notice accompanying pillow_exact_cuda.py (must come after
+# the EgoPost subtree default so REUSE's last-match rule applies MIT-CMU).
+[[annotations]]
+path = "src/python/isaaccapture_egopost/inference/hand_detector_2d/rtdetr/PILLOW_LICENSE_NOTICE"
+precedence = "override"
+SPDX-FileCopyrightText = [
+    "Copyright © 1997-2011 by Secret Labs AB",
+    "Copyright © 1995-2011 by Fredrik Lundh and contributors",
+    "Copyright © 2010 by Jeffrey 'Alex' Clark and contributors",
+]
+SPDX-License-Identifier = "MIT-CMU"
