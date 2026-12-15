@@ -183,13 +183,29 @@ _HANDS = tuple(
 )
 
 
+def _owner_runs(owners: np.ndarray, at: np.ndarray | None = None):
+    """
+    Yield ``(owner, rows)`` per distinct owner in ascending order; ``rows`` are ascending row positions
+    (restricted to ``at`` when given). One stable sort, however many owners and however they are ordered.
+    """
+    rows = np.arange(len(owners)) if at is None else at
+    if not len(rows):
+        return
+    keys = owners[rows]
+    order = np.argsort(keys, kind="stable")
+    keys, rows = keys[order], rows[order]
+    starts = np.flatnonzero(np.diff(keys)) + 1
+    for lo, hi in zip(np.concatenate(([0], starts)), np.concatenate((starts, [len(keys)])), strict=True):
+        yield int(keys[lo]), rows[lo:hi]
+
+
 def _declared(owners: np.ndarray, name: str, episode_of) -> np.ndarray:
     """Per row: whether the owning episode declared ``name`` unavailable."""
     out = np.zeros(owners.shape, dtype=bool)
-    for owner in np.unique(owners):
-        episode = episode_of(int(owner))
+    for owner, rows in _owner_runs(owners):
+        episode = episode_of(owner)
         if episode is not None and name in episode.unavailable:
-            out[owners == owner] = True
+            out[rows] = True
     return out
 
 
@@ -244,7 +260,8 @@ def _scan(shard, pq_file, rel, phase, episode_of, counts, owner_default=0, layou
             owners = np.full(batch.num_rows, owner_default, dtype=np.int64)
         if counts is not None:
             inside = (owners >= 0) & (owners < len(counts))
-            counts += np.bincount(owners[inside], minlength=len(counts))
+            present, seen = np.unique(owners[inside], return_counts=True)
+            counts[present] += seen
         if layout is not None:
             layout.update(batch, owners, frames)
         problems: list[tuple[str, np.ndarray, str]] = []
@@ -498,8 +515,8 @@ class _Layout:
                     f"row {self.row + at} has {name} {int(col[name][at])}, which no dictionary entry defines",
                     path=self.data, field=name, observed=int(col[name][at]), expected="a dictionary index",
                 )  # fmt: skip
-        for owner in np.unique(owners[known]):
-            self._episode(int(owner), np.flatnonzero(owners == owner), col, frames)
+        for owner, rows in _owner_runs(owners, np.flatnonzero(known)):
+            self._episode(owner, rows, col, frames)
         self.row += n
 
     def _episode(self, owner: int, at: np.ndarray, col: dict, frames: np.ndarray) -> None:
