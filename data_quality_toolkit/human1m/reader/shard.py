@@ -72,9 +72,12 @@ class Shard:
             raise ShardFormatError("not a Human-1M shard: meta/info.json is missing", shard=self.path)
         raw = info_path.read_bytes()
         try:
-            self.info: dict[str, Any] = json.loads(raw)
+            info = json.loads(raw)
         except ValueError as error:
             raise ShardFormatError(f"meta/info.json is not valid JSON: {error}", shard=self.path) from error
+        if not isinstance(info, dict):
+            raise ShardFormatError("meta/info.json is not a JSON object", shard=self.path)
+        self.info: dict[str, Any] = info
         self._check_versions()
         self.features: Mapping[str, Any] = MappingProxyType(self.info.get("features") or {})
         self._lock = threading.RLock()
@@ -242,6 +245,7 @@ class Shard:
     def tables(self) -> Mapping[str, Any]:
         """The metadata tables as Arrow tables (loaded on first use): ``episodes``, ``tasks``, ``environments``,
         ``scenes`` and ``subtasks``."""
+        import pyarrow as pa
         import pyarrow.parquet as pq
 
         with self._lock:
@@ -252,7 +256,7 @@ class Shard:
                     path = self.path / schema.DICTIONARY_DIR / f"{name}.parquet"
                     try:
                         self._tables[name] = pq.read_table(path)
-                    except OSError as error:
+                    except (OSError, pa.ArrowException) as error:
                         raise ShardFormatError(
                             f"{name}.parquet cannot be read: {error}", shard=self.path
                         ) from error
@@ -342,9 +346,18 @@ class Shard:
 
     def _select(self, path: Path, first_index: int, count: int, where: dict[str, Any]):
         """``(file, row groups, rows before the first group, offset of the range in those groups)``."""
+        import pyarrow as pa
+
         pf = self._parquet(path)
         if path not in self._bounds:
-            base = pf.read_row_group(0, columns=["index"]).column("index")[0].as_py() if pf.num_row_groups else 0
+            try:
+                base = (
+                    pf.read_row_group(0, columns=["index"]).column("index")[0].as_py() if pf.num_row_groups else 0
+                )
+            except (OSError, pa.ArrowException) as error:
+                raise ShardFormatError(
+                    f"{path.name} cannot be read: {error}", **{"shard": self.path, **where}
+                ) from error
             if base is None:
                 raise ShardFormatError(f"{path.name} has a null first row index", **{"shard": self.path, **where})
             sizes = [pf.metadata.row_group(g).num_rows for g in range(pf.num_row_groups)]
@@ -396,29 +409,32 @@ class Shard:
             stream = pq.ParquetFile(path, metadata=pf.metadata)  # own reader: the generator outlives the lock
         skip, remaining, held, pending = start - begin, count, 0, []
         try:
-            for batch in stream.iter_batches(batch_size=batch_size, row_groups=groups, columns=columns):
-                if skip:
-                    if batch.num_rows <= skip:
-                        skip -= batch.num_rows
-                        continue
-                    batch, skip = batch.slice(skip), 0
-                batch = batch.slice(0, remaining)
-                pending.append(batch)
-                held += batch.num_rows
-                remaining -= batch.num_rows
-                while held >= batch_size:
-                    table = pa.Table.from_batches(pending)
-                    yield table.slice(0, batch_size)
-                    rest = table.slice(batch_size)
-                    pending, held = (rest.to_batches() if rest.num_rows else []), rest.num_rows
-                if remaining == 0:
-                    break
-        except (OSError, pa.ArrowException) as error:
-            raise ShardFormatError(
-                f"{path.name} cannot be read: {error}", **{"shard": self.path, **where}
-            ) from error
-        if held:
-            yield pa.Table.from_batches(pending)
+            try:
+                for batch in stream.iter_batches(batch_size=batch_size, row_groups=groups, columns=columns):
+                    if skip:
+                        if batch.num_rows <= skip:
+                            skip -= batch.num_rows
+                            continue
+                        batch, skip = batch.slice(skip), 0
+                    batch = batch.slice(0, remaining)
+                    pending.append(batch)
+                    held += batch.num_rows
+                    remaining -= batch.num_rows
+                    while held >= batch_size:
+                        table = pa.Table.from_batches(pending)
+                        yield table.slice(0, batch_size)
+                        rest = table.slice(batch_size)
+                        pending, held = (rest.to_batches() if rest.num_rows else []), rest.num_rows
+                    if remaining == 0:
+                        break
+            except (OSError, pa.ArrowException) as error:
+                raise ShardFormatError(
+                    f"{path.name} cannot be read: {error}", **{"shard": self.path, **where}
+                ) from error
+            if held:
+                yield pa.Table.from_batches(pending)
+        finally:
+            stream.close()
 
     def file_columns(self, path: Path) -> list[str]:
         """The column names of one data file."""
