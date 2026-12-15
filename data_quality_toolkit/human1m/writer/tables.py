@@ -603,6 +603,7 @@ class ShardSink:
             if problem:
                 block("shard.verify", problem)
                 return
+            shard._await_deliveries()  # a parked handler or unreadable spill settles before the final check
             if shard._findings.lost:
                 shard.emit(
                     "writer.io_failed",

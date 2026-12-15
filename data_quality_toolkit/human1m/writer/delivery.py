@@ -45,10 +45,14 @@ class Dispatcher:
         self.lost = 0
         self._thread: threading.Thread | None = None
         self._stopped = False
+        self._reopen = False  # the backlog was closed instead of marked; reopen it for the next thread
         if handler is not None:
             self._start()
 
     def _start(self) -> None:
+        if self._reopen:
+            self._backlog.reopen()
+            self._reopen = False
         self._thread = threading.Thread(target=self._run, name="human1m-findings", daemon=True)
         self._thread.start()
 
@@ -113,7 +117,12 @@ class Dispatcher:
         with self._cv:
             thread, self._thread = self._thread, None
             if thread is not None:
-                self._backlog.put(_STOP)
+                try:
+                    self._backlog.put(_STOP)
+                except Exception:  # noqa: BLE001 - the marker could not be queued (a failed spill write)
+                    logger.exception("could not queue the delivery stop marker")
+                    self._backlog.close()  # the thread still drains what is queued, then ends
+                    self._reopen = True
             return thread
 
     def _run(self) -> None:
@@ -129,7 +138,7 @@ class Dispatcher:
                     if self._thread is not threading.current_thread():
                         return  # retired: the stop marker may be among the lost items
                 continue
-            if isinstance(finding, str) and finding == _STOP:
+            if finding is None or (isinstance(finding, str) and finding == _STOP):
                 return
             try:
                 self._handler(finding)

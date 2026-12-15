@@ -64,9 +64,14 @@ class Backlog:
             self.directory.mkdir(parents=True, exist_ok=True)
             self._spill = tempfile.TemporaryFile(dir=self.directory)  # noqa: SIM115 - closed in release()
             self._write_at = self._read_at = 0
-        self._spill.seek(self._write_at)
-        pickle.dump((item, weight), self._spill, protocol=pickle.HIGHEST_PROTOCOL)
-        self._write_at = self._spill.tell()
+        try:
+            self._spill.seek(self._write_at)
+            pickle.dump((item, weight), self._spill, protocol=pickle.HIGHEST_PROTOCOL)
+            self._write_at = self._spill.tell()
+        except BaseException:
+            if self._spilled == 0:
+                self._detach_spill()  # an empty spill that cannot be written is not worth keeping
+            raise
         self._spilled += 1
         self._spilled_weight += weight
 
@@ -86,26 +91,42 @@ class Backlog:
             try:
                 self._spill.seek(self._read_at)
                 item, weight = pickle.load(self._spill)  # noqa: S301 - our own file, written by this process
-            except Exception as error:  # noqa: BLE001 - the rest of the file cannot be trusted
+                self._read_at = self._spill.tell()
+            except Exception as error:  # noqa: BLE001 - the file cannot be trusted any more
                 lost = self._spilled
-                self._spilled = self._spilled_weight = self._write_at = self._read_at = 0
-                self._spill.seek(0)
-                self._spill.truncate()
+                self._detach_spill()
                 raise BacklogLost(lost) from error
-            self._read_at = self._spill.tell()
             self._spilled -= 1
             self._spilled_weight -= weight
             if not self._spilled:
-                self._spill.seek(0)
-                self._spill.truncate()
-                self._write_at = self._read_at = 0
+                try:
+                    self._spill.seek(0)
+                    self._spill.truncate()
+                    self._write_at = self._read_at = 0
+                except Exception:  # noqa: BLE001 - nothing is queued on disk; the next spill starts a new file
+                    self._detach_spill()
             return item
+
+    def _detach_spill(self) -> None:
+        """Drop the spill file after an I/O failure: everything on it is lost, and a later spill starts afresh."""
+        spill, self._spill = self._spill, None
+        self._spilled = self._spilled_weight = self._write_at = self._read_at = 0
+        try:
+            if spill is not None:
+                spill.close()
+        except Exception:  # noqa: BLE001, S110 - best effort
+            pass
 
     def close(self) -> None:
         """No more items; the consumer finishes what is queued."""
         with self._cv:
             self._closed = True
             self._cv.notify_all()
+
+    def reopen(self) -> None:
+        """Accept a consumer again after ``close``."""
+        with self._cv:
+            self._closed = False
 
     def release(self) -> None:
         with self._cv:

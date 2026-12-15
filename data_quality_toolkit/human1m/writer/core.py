@@ -615,7 +615,24 @@ class ShardWriter:
         return True
 
     def _remove_staging(self) -> None:
-        """Close the files this handle owns and delete its own staging directory, nothing else."""
+        """Close the files this handle owns and delete its own staging directory, nothing else. Never raises:
+        any cleanup failure is delivered as a ``shard.discard`` finding before the caller is released."""
+        try:
+            self._remove_staging_tree()
+        except Exception as error:  # noqa: BLE001 - discard must end even when cleanup fails unexpectedly
+            self._discard_cleanup_failed(error)
+
+    def _discard_cleanup_failed(self, cause: BaseException) -> None:
+        self.emit(
+            "shard.discard",
+            f"{type(cause).__name__}: {cause}",
+            phase="shard_close",
+            effect="publication_blocked",
+            path=self.staging.name,
+        )
+        self._discard_failed = True
+
+    def _remove_staging_tree(self) -> None:
         for episode in self.episodes:
             for handle in (episode.rows_file, episode.rows_handle):
                 try:
@@ -641,16 +658,7 @@ class ShardWriter:
         failure: list[BaseException] = []
         shutil.rmtree(self.staging, onexc=lambda _f, _p, exc: failure.append(exc))
         if failure or self.staging.exists():
-            cause = failure[0] if failure else OSError("the directory is still present")
-            message = f"{type(cause).__name__}: {cause}"
-            self.emit(
-                "shard.discard",
-                message,
-                phase="shard_close",
-                effect="publication_blocked",
-                path=self.staging.name,
-            )
-            self._discard_failed = True
+            self._discard_cleanup_failed(failure[0] if failure else OSError("the directory is still present"))
 
     # -- admission --------------------------------------------------------------------------------------------
     def reserve_slot(self) -> bool:

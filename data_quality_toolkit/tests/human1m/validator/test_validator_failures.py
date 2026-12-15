@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import threading
+
 import pytest
 from data_quality_toolkit.human1m.writer import validator
 from data_quality_toolkit.human1m.writer.validator import video
@@ -73,3 +75,110 @@ def test_an_unreadable_spill_reports_what_it_lost_and_the_backlog_keeps_working(
     log.put("e")
     assert log.get() == "e"
     log.release()
+
+
+class _FailingSpill:
+    """A spill file on which every operation after the first ``ok`` ones raises an I/O error."""
+
+    def __init__(self, real, fail_on: set[str]):
+        self._real, self._fail_on = real, fail_on
+
+    def __getattr__(self, name):
+        if name in self._fail_on:
+
+            def broken(*args, **kwargs):
+                raise OSError(5, "Input/output error")
+
+            return broken
+        return getattr(self._real, name)
+
+
+@pytest.mark.parametrize("operation", ["seek", "tell", "truncate"])
+def test_a_spill_that_fails_every_operation_is_detached_and_accounted(tmp_path, operation):
+    log = Backlog(tmp_path, memory_rows=1)
+    for item in ("a", "b", "c"):
+        log.put(item)  # "a" stays in memory; "b" and "c" spill
+    assert log.get() == "a"
+    log._spill = _FailingSpill(log._spill, {operation})
+    try:
+        got = log.get()
+    except BacklogLost as lost:
+        assert lost.items == 2 and len(log) == 0
+    else:
+        assert got == "b"  # truncate is only reached after the last item, which is still delivered
+        assert log.get() == "c"
+    log.put("d")  # a later spill starts a new file
+    log.put("e")
+    assert [log.get(), log.get()] == ["d", "e"]
+    log.release()
+
+
+def test_the_stop_marker_never_goes_through_a_failed_spill(tmp_path):
+    from data_quality_toolkit.human1m.writer.delivery import Dispatcher
+
+    handled, gate = [], threading.Event()
+
+    def handler(finding):
+        gate.wait(30)
+        handled.append(finding)
+
+    d = Dispatcher(handler, memory=1)
+    d.spill_to(tmp_path)
+    for n in range(3):
+        d.post(n)  # one stays in memory, the rest spill
+    d._backlog._spill = _FailingSpill(d._backlog._spill, {"seek"})
+    gate.set()
+    d.idle_stop()  # must return: the marker cannot be queued, so the backlog is closed instead
+    assert d.thread is None
+    d.post("later")  # delivery restarts afterwards
+    d.drain()
+    assert "later" in handled
+    d.stop()
+
+
+@pytest.mark.parametrize("level", TRACKED)
+def test_a_discard_whose_cleanup_raises_returns_false_and_reports(tmp_path, level, monkeypatch):
+    from data_quality_toolkit.human1m.writer import core
+
+    real = core.ShardWriter._remove_staging_tree
+
+    def broken(self):
+        raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr(core.ShardWriter, "_remove_staging_tree", broken)
+    world = open_world(tmp_path, level)
+    clean_episode(world)
+    result = world.shard.discard()
+    assert result is False
+    (f,) = world.of(code="shard.discard")
+    assert f.effect == "publication_blocked" and "Input/output error" in f.message
+    monkeypatch.setattr(core.ShardWriter, "_remove_staging_tree", real)
+    assert world.shard.discard() is True
+
+
+def test_a_shard_is_not_published_while_its_findings_are_still_being_delivered(tmp_path):
+    entered, release, seen = threading.Event(), threading.Event(), []
+
+    def handler(finding):
+        seen.append(finding)
+        entered.set()
+        release.wait(30)  # a handler that is slow with the first finding
+
+    world = open_world(tmp_path, "capture", handler=handler)
+    episode = clean_episode(world)
+    episode.end_episode()
+    world.shard._findings.post(object())  # a finding still queued behind the slow handler at close
+    closed = threading.Event()
+
+    def close():
+        world.shard.end_shard()
+        closed.set()
+
+    closer = threading.Thread(target=close, daemon=True)
+    closer.start()
+    assert entered.wait(30)
+    assert not closed.wait(0.5) and world.published is None  # nothing is renamed into place yet
+    release.set()
+    assert closed.wait(30)
+    closer.join()
+    assert world.published is not None
