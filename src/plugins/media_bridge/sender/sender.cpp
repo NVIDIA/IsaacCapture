@@ -26,6 +26,7 @@ struct Stream
     std::unique_ptr<mc::Encoder> encoder;
     std::unique_ptr<mt::Publisher> publisher;
     bool keyframe = true;
+    mt::EncodedFrame output;
 };
 
 mc::Codec codec_for(mt::VideoCodec codec)
@@ -80,7 +81,7 @@ void send_camera(const Settings& settings, const CameraSettings& camera, mt::Tra
                 options = mc::encoder_options_for_stream(input, options);
                 auto encoder = mc::make_encoder(config.width, config.height, config.fps, config.bitrate_bps,
                                                 input.memory == core::camera::MemoryKind::DMABUF, options);
-                streams.push_back({ i, std::move(encoder), transport.publisher(settings.connection, config), true });
+                streams.push_back({ i, std::move(encoder), transport.publisher(settings.connection, config), true, {} });
             }
             if (streams.empty() || (!camera.tracks.empty() && streams.size() != camera.tracks.size()))
             {
@@ -106,12 +107,13 @@ void send_camera(const Settings& settings, const CameraSettings& camera, mt::Tra
                             std::clamp<std::uint64_t>(*feedback.target_bitrate_bps, 100000, settings.bitrate)));
                     }
                     stream.encoder->prepare_input(frame->image(stream.index));
-                    mt::EncodedFrame encoded;
+                    auto& encoded = stream.output;
                     // Skips before encoding do not break codec references.
                     encoded.sequence = sequence;
                     encoded.capture_ns = frame->timeline().capture_ns > 0 ? frame->timeline().capture_ns : 0;
-                    encoded.data = stream.encoder->encode(
-                        encoded.capture_ns / 1000, stream.keyframe || feedback.keyframe_requested);
+                    encoded.data =
+                        stream.encoder->encode(encoded.capture_ns / 1000,
+                                               stream.keyframe || feedback.keyframe_requested, std::move(encoded.data));
                     encoded.keyframe = stream.encoder->keyframe(encoded.data);
                     stream.keyframe = !stream.publisher->publish(std::move(encoded));
                 }
