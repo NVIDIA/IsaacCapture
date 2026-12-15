@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import threading
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import asdict, dataclass
@@ -349,9 +350,12 @@ class Shard:
 
     def _load_timing(self) -> dict[str, dict[str, CameraTiming]] | Literal[False]:
         path = self.path / CAMERA_TIMING_PATH
-        if not path.is_file():
+        # Only an absent file is no evidence; anything else at the path is damage found on access.
+        if not os.path.lexists(path):
             return False
         try:
+            if not path.is_file():
+                raise AcquisitionFormatError(f"{CAMERA_TIMING_PATH} is not a regular file")
             rows = read_camera_timing(path)
         except AcquisitionFormatError as error:
             raise AcquisitionError(str(error), shard=self.path) from error
