@@ -197,7 +197,7 @@ class Encoder:
             try:
                 self._proc.stdin.close()
             except BrokenPipeError:
-                pass
+                pass  # ffmpeg already exited; its exit code and log say why
         code = self._proc.wait()
         if not self._log.closed:
             self._log.seek(max(0, self._log.seek(0, 2) - 4096))
