@@ -123,9 +123,10 @@ class EpisodeManifest:
     # or wholly gone from then on, so the take is never finished as kept, and its emptied directory is still its
     # own: a discard interrupted at any point can be repeated.
     discard_requested: bool = False
-    # Diagnostic evidence {"timing": ..., "capture_session": ...} kept so a take retained after an interruption
-    # still describes itself when it is recovered, even by another process. None on manifests written before it
-    # existed, which says nothing about the take's pipeline; it never means "nothing was lost".
+    # Diagnostic evidence {"timing": ..., "capture_session": ..., "calibration": ...} kept so a take retained
+    # after an interruption still describes itself when it is recovered, even by another process. None on
+    # manifests written before it existed, which says nothing about the take's pipeline; it never means
+    # "nothing was lost".
     evidence: dict[str, Any] | None = None
     schema_version: int = MANIFEST_SCHEMA_VERSION
 
@@ -285,7 +286,7 @@ def _decode_older(data: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
-_EVIDENCE_BLOCKS = ("timing", "capture_session")
+_EVIDENCE_BLOCKS = ("timing", "capture_session", "calibration")
 
 
 def _readable_evidence(evidence: Any) -> dict[str, Any] | None:

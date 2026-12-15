@@ -10,7 +10,7 @@ each hand joint is ``J = inverse(W) x T_world_controller x T_controller_glove x 
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -22,6 +22,8 @@ from .human1m_align import Bracket
 JOINT_SLOTS = (0, 1, 2, 3, 4, 6, 7, 8, 9, 11, 12, 13, 14, 16, 17, 18, 19, 21, 22, 23, 24)
 SIDES = ("left", "right")
 PICO, MANUS = "pico_controller", "manus_glove"
+#: The four label fields a take may declare unavailable.
+HAND_LABEL_FIELDS = frozenset(f"{side}_hand_{kind}" for side in SIDES for kind in ("mask", "confidence"))
 
 
 class Human1MError(RuntimeError):
@@ -36,12 +38,24 @@ class HandEvidence:
     confidence: Mapping[str, float]
 
 
+@dataclass(frozen=True)
+class ViewIntrinsics:
+    """One camera's intrinsics as the writer takes them, and the pixel size they describe."""
+
+    model: str
+    parameter_names: tuple[str, ...]
+    values: tuple[float, ...]
+    width: int
+    height: int
+
+
 @dataclass
 class Human1MInputs:
     """Everything a take needs beyond its samples. Supplied privately; nothing here is operator input.
 
     Unavailable metadata is left out or None and becomes an explicit null in the shard. A missing transform or
-    label makes row delivery impossible and is reported by :meth:`missing`. Supplied transforms are the
+    label that is neither supplied nor declared unavailable is reported by :meth:`missing`, and the take is
+    refused before anything is written. Supplied transforms are the
     qualified ones: nothing here defaults an unknown transform to identity.
     """
 
@@ -58,6 +72,17 @@ class Human1MInputs:
     #: Video ID per camera name; a camera not listed is ``observation.images.<name>``, the reference ``main``.
     view_ids: Mapping[str, str] = field(default_factory=dict)
     offsets: Mapping[str, float] = field(default_factory=dict)
+    #: Where the take's calibration came from (file hashes, camera lag taken off); kept in its manifest evidence.
+    provenance: Mapping[str, object] = field(default_factory=dict)
+    #: Intrinsics by camera name; a camera not listed is delivered with an explicit null.
+    intrinsics: Mapping[str, ViewIntrinsics] = field(default_factory=dict)
+    #: Output fields this take has no source for, declared to the writer and left out of every row.
+    unavailable_fields: frozenset[str] = frozenset()
+
+    @property
+    def labels_unavailable(self) -> bool:
+        """Whether the take declares every hand label field unavailable, so no label source is needed."""
+        return HAND_LABEL_FIELDS <= self.unavailable_fields
 
     def missing(self) -> list[str]:
         """What is absent, in a stable order; empty when rows can be delivered."""
@@ -68,9 +93,22 @@ class Human1MInputs:
             out.append("controller_to_glove_offsets")
         if self.joint_basis is None:
             out.append("joint_basis")
-        if self.hand_evidence is None:
+        if self.unavailable_fields & HAND_LABEL_FIELDS and not self.labels_unavailable:
+            # The four labels are one source: a take declares all of them unavailable or none.
+            out.append("hand_label_fields (declare all four unavailable or none)")
+        elif self.hand_evidence is None and not self.labels_unavailable:
             out.append("hand_visibility_and_confidence")
         return out
+
+
+def source_gaps(numeric: Iterable[str], video: Iterable[str], reference: str) -> list[str]:
+    """The recorded sources a take needs and lacks: the tracking sources and the reference camera. The one rule
+    for admission (from the manifest) and for the recorder (from its context)."""
+    have = set(numeric)
+    gaps = [f"{name} source" for name in (PICO, MANUS) if name not in have]
+    if reference not in set(video):
+        gaps.append(f"reference camera {reference!r}")
+    return gaps
 
 
 def interpolate(a: np.ndarray, b: np.ndarray, weight: float) -> np.ndarray:

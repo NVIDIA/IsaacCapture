@@ -11,21 +11,16 @@ import sys
 from pathlib import Path
 
 import pytest
+from test_human1m_recorder import context, full_inputs, manifest
 
 from egocap_web import recording_session
 from egocap_web.operator_settings import EPISODE_WRITER_ENV, EPISODE_WRITERS
+from recording_service.human1m_fields import Human1MError
 from recording_service.human1m_recorder import Human1MFormat
 
 TOOLS = Path(__file__).resolve().parents[2] / "tools"
 sys.path.insert(0, str(TOOLS))
 import start_system as ss  # noqa: E402
-
-
-@pytest.fixture(autouse=True)
-def _fresh_cache():
-    recording_session._episode_format.cache_clear()
-    yield
-    recording_session._episode_format.cache_clear()
 
 
 def test_episode_format_is_native_by_default(monkeypatch):
@@ -39,11 +34,30 @@ def test_episode_format_is_native_unless_human1m_is_chosen(monkeypatch, value):
     assert recording_session._episode_format() is None
 
 
-def test_episode_format_human1m_is_one_bound_format(monkeypatch):
+def test_each_episode_format_call_returns_a_distinct_human1m_format(monkeypatch):
     monkeypatch.setenv(EPISODE_WRITER_ENV, "human1m")
-    chosen = recording_session._episode_format()
-    assert isinstance(chosen, Human1MFormat)
-    assert recording_session._episode_format() is chosen
+    first = recording_session._episode_format()
+    second = recording_session._episode_format()
+    assert isinstance(first, Human1MFormat) and isinstance(second, Human1MFormat)
+    assert first is not second
+
+
+def test_the_episode_format_is_given_the_inputs_provider(monkeypatch):
+    monkeypatch.setenv(EPISODE_WRITER_ENV, "human1m")
+    provider = lambda manifest: full_inputs()  # noqa: E731
+    assert recording_session._episode_format(provider)._inputs_for is provider
+
+
+def test_two_episode_formats_do_not_share_the_admitted_inputs(monkeypatch, tmp_path):
+    monkeypatch.setenv(EPISODE_WRITER_ENV, "human1m")
+    first = recording_session._episode_format(lambda m: full_inputs())
+    second = recording_session._episode_format()
+    # Only the first has a provider that supplies complete inputs; the default provider supplies none.
+    assert first.unavailable(manifest()) == []
+    with pytest.raises(Human1MError, match="head_camera_extrinsics"):
+        second.open_recorder(context(tmp_path))
+    assert not (tmp_path / manifest().pending_path).exists()
+    assert first.open_recorder(context(tmp_path)) is not None
 
 
 def test_launcher_episode_writer_option(capsys):
