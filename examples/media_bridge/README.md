@@ -75,6 +75,11 @@ cmake --build build-media-bridge --parallel 4 \
 ```
 
 The encoder defaults to Jetson V4L2 on aarch64 and Video Codec SDK NVENC elsewhere.
+The decoder similarly selects Jetson V4L2 or SDK NVDEC. Use
+`-DMEDIA_CODEC_DECODER_BACKEND=NVDEC` on an ARM discrete-GPU receiver, or
+`-DMEDIA_CODEC_DECODER_BACKEND=V4L2` for a Jetson receiver with matching JetPack
+Multimedia API installed. The Jetson decoder supports 8-bit H.264/HEVC without
+B-frame reordering; receiver configuration and CameraReader consumers stay the same.
 Use `-DMEDIA_CODEC_ENCODER_BACKEND=NVENC` explicitly on an ARM discrete-GPU
 machine. GPU input stays on the GPU; host-memory camera input is uploaded. The
 public sender command and YAML are the same for both hardware backends.

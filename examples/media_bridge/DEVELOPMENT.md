@@ -49,7 +49,15 @@ would need equivalent buffer ownership and driver controls and is not included.
 Host CI can compile the SDK encoder and decoder with CUDA and the SDK headers;
 runtime tests need a GPU supporting both NVENC and NVDEC. The V4L2 encoder needs a
 Jetson runner or a matching aarch64 toolchain, sysroot, CUDA toolkit and JetPack
-libraries. The NVDEC decoder does not provide a Jetson-specific fallback.
+libraries. `MEDIA_CODEC_DECODER_BACKEND=AUTO` selects Jetson `V4L2` on aarch64
+and SDK `NVDEC` elsewhere; select `NVDEC` explicitly on ARM discrete-GPU systems.
+The Jetson implementation decodes 8-bit H.264/HEVC without B-frame reordering,
+imports decoded surfaces through CUDA/EGL, and copies them device-to-device into
+bounded, independently owned CUDA leases before returning surfaces to the decoder.
+It preserves source timestamps, resets on sequence gaps, and skips publication
+under lease pressure while keeping reference state. Decoder waits have deadlines;
+errors invalidate the session and require a new keyframe. AV1 on Jetson is not
+implemented in this backend.
 
 NVDEC uses pinned NVIDIA Video Codec SDK headers and loads the NVIDIA driver’s
 `libnvcuvid.so.1` only when a decoder is constructed. Output is owned CUDA NV12
