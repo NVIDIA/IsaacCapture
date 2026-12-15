@@ -39,3 +39,7 @@ endif()
 if(TARGET media_codec::media_codec AND BUILD_MEDIA_CODEC_DECODER)
     add_subdirectory(media_codec)
 endif()
+
+if(BUILD_MEDIA_TRANSPORT_LIVEKIT)
+    add_subdirectory(media_transport_livekit)
+endif()
