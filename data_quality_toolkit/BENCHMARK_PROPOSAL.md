@@ -227,10 +227,10 @@ starts late is measured over its own span. With fewer than two rows, or a non-po
 if the first or last timestamp is not finite the rate is undefined and the camera is unassessed. The ratio is the
 measured rate divided by the camera's configured rate, and the score is the lowest ratio, capped at 1. The level is
 0 when any camera's measured rate is **strictly below** the minimum rate threshold times its configured rate (default
-0.86), otherwise 2, so a camera exactly at the threshold is level 2. Camera names and configured rates come from the profile, or when it
-gives none from the recording's own configuration file; a camera with neither is unassessed, and so is a selected camera absent from the recording; if no camera can be
-assessed the result is unavailable. Evidence lists each camera's measured and configured rate, ratio, interval count,
-span, and the source (profile, or configuration file with its digest) of the camera list, the target and the threshold.
+0.86), otherwise 2, so a camera exactly at the threshold is level 2. Camera names and configured rates come from the profile only; a camera without a configured rate is unassessed, and so is
+a declared camera with no acquisition times. If no camera can be assessed the result is unavailable, with coverage.
+Evidence lists each camera's measured and configured rate, ratio, interval count and span, the scope (acquisition),
+and the profile source of the camera list, the target and the threshold.
 
 **`timing` gate 4.0.** Composite is the lower of the two member scores. Verdict: `Incomplete` if a member is
 unavailable or errored, or a required stream or camera cannot be assessed, even when the other member is at level 0

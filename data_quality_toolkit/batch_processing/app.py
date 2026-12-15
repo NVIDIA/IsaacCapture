@@ -100,10 +100,9 @@ def start_run(
             f"no episodes found under {source} ({reasons}). The benchmark reads Human-1M deliveries only; "
             "convert native recordings with egocap-to-human1m first"
         )
-    ambiguous = [c for c in found.conflicts if "episode_id" in c]
-    if ambiguous:
+    if found.conflicts:
         # Two episodes under one id cannot be told apart in jobs, products or the summary: refuse before any work.
-        lines = [f"  {c['episode_id']}: " + " and ".join(c["paths"]) for c in ambiguous]
+        lines = [f"  {c['episode_id']}: " + " and ".join(c["paths"]) for c in found.conflicts]
         return EXIT_USAGE, "ambiguous episode ids; nothing was run:\n" + "\n".join(lines)
     overlapping = sorted({e.path for e in found.episodes if _overlaps(work_dir, e.path)})
     if overlapping:
@@ -228,9 +227,10 @@ def _replay(
 ) -> dict[tuple[str, str], JobState]:
     """Rebuild the outcomes to keep from the event log.
 
-    A recorded success is kept only if its product still verifies; unavailable and failed outcomes are kept as
-    they were; a job whose last record is a start, or that has none, is outstanding. An episode whose source
-    files changed since planning cannot be trusted, so its outstanding jobs fail with that reason.
+    An episode whose reference no longer matches its shard is rejected first: every job of it fails with that
+    reason, whatever was recorded, and its earlier products stay in the store untouched. For the others, a recorded
+    success is kept only if its product still verifies; unavailable and failed outcomes are kept as they were; a
+    job whose last record is a start, or that has none, is outstanding.
     """
     last: dict[tuple[str, str], dict[str, Any]] = {}
     for record in events:
@@ -239,6 +239,10 @@ def _replay(
     states: dict[tuple[str, str], JobState] = {}
     stale = stale_reasons(episodes)
     for job in plan.all_jobs():
+        if job.episode.episode_id in stale:
+            reason = f"source changed since the run was planned: {stale[job.episode.episode_id]}"
+            states[job.ident] = JobState("failed", 0, reason, job.key)
+            continue
         record = last.get(job.ident)
         if record is None or record.get("key") != job.key:
             continue
@@ -255,10 +259,6 @@ def _replay(
             float(record.get("wall_seconds", 0.0)),
             int(record.get("bytes", 0)),
         )
-    for job in plan.all_jobs():
-        if job.ident not in states and job.episode.episode_id in stale:
-            reason = f"source changed since the run was planned: {stale[job.episode.episode_id]}"
-            states[job.ident] = JobState("failed", 0, reason, job.key)
     return states
 
 

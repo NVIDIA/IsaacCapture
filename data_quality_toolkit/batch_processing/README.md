@@ -59,10 +59,12 @@ same filesystem; publishing validates the payloads and manifest and renames the 
 per-key lock, so a directory without a valid manifest is never a result. Changing a downstream option reruns only
 the jobs whose key changed.
 
-`resume` reloads the frozen manifest, replays complete event records, keeps a recorded success only if its
-product still verifies, keeps unavailable and failed outcomes, and requeues anything outstanding. An episode whose reference no longer matches its shard (changed or moved files, tables or video) fails its
-outstanding jobs with that reason; a manifest from a native-recording run is refused with the conversion instruction. A new `run` discovers added
-episodes.
+`resume` reloads the frozen manifest, which records for each episode the reader id `human1m`, its shard id and the
+reader locator (any other manifest is refused). It first rejects every episode whose reference no longer matches its
+shard (changed or moved files, tables or video): all its jobs fail with that reason, even ones that had completed,
+and its earlier products stay in the store. For the others it replays complete event records, keeps a recorded
+success only if its product still verifies, keeps unavailable and failed outcomes, and requeues anything outstanding.
+A new `run` discovers added episodes.
 
 ## Adding a process
 
