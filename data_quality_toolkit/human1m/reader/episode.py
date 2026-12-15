@@ -157,8 +157,8 @@ class Episode:
             raise ShardFormatError(f"the data file lacks the row keys {missing}", **where)
         return list(dict.fromkeys([*_KEYS, *(f.name for f in fields if f.name in present)]))
 
-    def _convert(self, table, fields: Sequence[Field], first: int, where: dict[str, Any]) -> dict[str, np.ndarray]:
-        """Arrays for ``fields`` from a table of consecutive rows starting at episode frame ``first``."""
+    def _verify_keys(self, table, first: int, where: dict[str, Any]) -> None:
+        """Raise unless ``table`` holds exactly this episode's consecutive rows starting at frame ``first``."""
         count = table.num_rows
         keys = {k: table.column(k).fill_null(_NULL_KEY).to_numpy(zero_copy_only=False) for k in _KEYS}
         expected = {
@@ -175,6 +175,11 @@ class Episode:
                     f"episode frame {first + at}, expected {int(want[at])}",
                     **where,
                 )
+
+    def _convert(self, table, fields: Sequence[Field], first: int, where: dict[str, Any]) -> dict[str, np.ndarray]:
+        """Arrays for ``fields`` from a table of consecutive rows starting at episode frame ``first``."""
+        count = table.num_rows
+        self._verify_keys(table, first, where)
         out: dict[str, np.ndarray] = {}
         names = set(table.schema.names)
         for f in fields:
@@ -291,12 +296,12 @@ class Episode:
         out = {k: v for k, v in self.raw.items() if not k.startswith(_STRUCTURAL) and k != "length"}
         if self.frame_count:
             names = ("task_index", "environment_index", "scene_index", "scene_id", "collector_id")
-            have = set(self.shard.file_columns(self._path))
-            wanted = [n for n in names if n in have]
-            table = (
-                self.shard.read_rows(self._path, self.ref.dataset_from, 1, wanted, self._where) if wanted else None
-            )
-            first = {n: table.column(n)[0].as_py() for n in wanted} if table is not None else {}
+            where = self._where_for(0, 1)
+            wanted = [n for n in names if n in set(self.shard.file_columns(self._path))]
+            columns = [*self._columns([], where), *wanted]
+            table = self.shard.read_rows(self._path, self.ref.dataset_from, 1, columns, where)
+            self._verify_keys(table, 0, where)
+            first = {n: table.column(n)[0].as_py() for n in wanted}
             for index_name, table_name, column in (
                 ("task_index", "tasks", "task"),
                 ("environment_index", "environments", "environment"),
