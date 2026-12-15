@@ -106,6 +106,8 @@ class Spec:
     label_time_shift_row: int | None = None
     label_bad_value: float | None = None
     legacy_glove: bool = False
+    legacy_wrist_offsets: bool = False  # wrist_calibration_offsets.json, as the historical click calibration wrote it
+    legacy_extrinsics: bool = False  # the headset-to-camera transform under its historical key
     drop_arrays: tuple[tuple[str, str], ...] = ()
     static_cameras: tuple[str, ...] = ()
     session_root: bool = True
@@ -212,6 +214,7 @@ def build_session(
     if "pico_controller" in spec.streams:
         sub = group.create_group("pico_controller")
         _put(spec, sub, "capture_time", t)
+        _put(spec, sub, "receive_time", t + 0.001)
         _put(spec, sub, "source_sequence", _sequence(spec, "pico_controller", t.size))
         poses = {
             "head_pose": np.stack([head_pose(x) for x in s]),
@@ -226,6 +229,7 @@ def build_session(
     if "manus_glove" in spec.streams:
         sub = group.create_group("manus_glove")
         _put(spec, sub, "capture_time", t)
+        _put(spec, sub, "receive_time", t + 0.001)
         _put(spec, sub, "source_sequence", _sequence(spec, "manus_glove", t.size))
         for n, side in enumerate(("left", "right")):
             joints = np.stack([glove_pose(slot, n) for slot in range(25)])
@@ -251,8 +255,26 @@ def build_session(
                 else {"ego": "head_camera", "wrist_left": "left_cam"},
             },
         )
+    if spec.legacy_wrist_offsets:
+        _json(
+            session_dir / "wrist_calibration_offsets.json",
+            {
+                **{
+                    side: {
+                        f"hand_{side}_pico_rotation": np.eye(3).tolist(),
+                        f"hand_{side}_pico_translation": [0.0, 0.0, 0.05],
+                    }
+                    for side in ("left", "right")
+                },
+                "corr_left_deg": [0.0, 0.0, 0.0],
+                "corr_right_deg": [0.0, 0.0, 0.0],
+            },
+        )
     if spec.extrinsics:
-        _json(session_dir / "head_camera_extrinsics.json", {"T_headset_camera_openxr": HEAD_T_CAMERA.tolist()})
+        _json(
+            session_dir / "head_camera_extrinsics.json",
+            {("T_headset_camera" if spec.legacy_extrinsics else "T_headset_camera_openxr"): HEAD_T_CAMERA.tolist()},
+        )
     if spec.intrinsics:
         for name, size in (("head_camera", spec.head_size), ("left_wrist_camera", spec.wrist_size)):
             shown = spec.intrinsics_size or size

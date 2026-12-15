@@ -101,6 +101,11 @@ declaration, and each take reports `hand.tracking_quality_unknown`. Geometry is 
 failed joint blocks because no confidence exists to carry it. A native matrix that is neither a rigid pose nor the
 all-zero marker blocks the take.
 
+**Legacy geometry is unverified.** The `legacy_umi` chain has been observed to place hands well away from their
+position in the image, and the cause is not resolved. A conversion that uses it reports `ok`, but each take carries
+the warning `hand.geometry_unverified`, which is recorded in `delivery.json`; `validate` recomputes with the same chain,
+so it cannot detect the offset. Check hand overlays on the delivered video before relying on such a delivery.
+
 `clock.latency: click_reference` reproduces the historical calibration timebase: `receive_time - latency` for every
 source, with `capture_time` ignored because the recorders applied different corrections to it. The latency is the
 episode's recorded `latency`, else the session `config.yaml` entry; a session that streams `tianji_ipc_camera`
