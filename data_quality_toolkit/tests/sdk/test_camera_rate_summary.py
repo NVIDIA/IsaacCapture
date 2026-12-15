@@ -16,6 +16,7 @@ from data_quality_toolkit.sdk.dataset import evaluate_criterion
 from sdk_support import (
     CAM,
     CAM_L,
+    CAPTURE,
     acquisition_evidence,
     clean_times,
     criterion,
@@ -79,6 +80,7 @@ def test_an_unqualified_camera_is_unassessed_with_its_reason(tmp_path):
     r = rate(tmp_path, {CAM: summary(300, None, None, "unavailable", "receive_only")})
     c = entry(r, "cameras", CAM)
     assert c["assessed"] is False and c["reason"] == "capture times are not qualified: receive_only"
+    assert c["sample_count"] == 300 and c["basis"] == "unavailable"
     assert r["status"] == "unavailable" and r["evidence"]["coverage"]["with_acquisition_times"] == 0
     assert "no declared camera has qualified acquisition times" in r["diagnostic"]["reason"]
 
@@ -121,12 +123,15 @@ def test_a_camera_absent_from_the_summary_is_unassessed(tmp_path):
     r = rate(tmp_path, {CAM_L: timing_over(301, 5.0)}, profile(60.0, cameras=(CAM, CAM_L)))
     absent = entry(r, "cameras", CAM)
     assert absent["assessed"] is False and absent["reason"] == "no acquisition timing summary for this camera"
+    assert "sample_count" not in absent and "basis" not in absent
     assert r["status"] == "completed" and r["evidence"]["coverage"]["with_acquisition_times"] == 1
 
 
 def test_a_missing_target_rate_leaves_the_camera_unassessed(tmp_path):
     r = rate(tmp_path, {CAM: timing_over(301, 5.0)}, profile(None))
-    assert entry(r, "cameras", CAM)["reason"] == "no configured rate" and r["status"] == "unavailable"
+    c = entry(r, "cameras", CAM)
+    assert c["reason"] == "no configured rate" and r["status"] == "unavailable"
+    assert c["sample_count"] == 301 and c["basis"] == CAPTURE
 
 
 def test_with_no_assessable_camera_the_criterion_is_unavailable(tmp_path):
