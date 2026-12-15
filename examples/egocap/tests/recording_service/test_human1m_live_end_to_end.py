@@ -15,7 +15,6 @@ import shutil
 from pathlib import Path
 
 import numpy as np
-import pyarrow.parquet as pq
 import pytest
 from scipy.spatial.transform import Rotation
 from synthetic import tree
@@ -48,6 +47,8 @@ from egocap_web.recording_session import RecordingSessionCoordinator
 from recording_service import NumericSample, PixelFormat, QcConfig, ServiceConfig, StateError, VideoSample
 from recording_service.human1m_fields import JOINT_SLOTS
 from recording_service.human1m_recorder import DELIVERY_FILE, Human1MFormat
+
+pq = pytest.importorskip("pyarrow.parquet")
 
 pytestmark = pytest.mark.skipif(
     shutil.which("ffprobe") is None or shutil.which("ffmpeg") is None, reason="ffprobe/ffmpeg are not on PATH"
