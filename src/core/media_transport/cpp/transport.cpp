@@ -5,6 +5,9 @@
 #ifdef BUILD_MEDIA_TRANSPORT_TCP
 #    include "backends/tcp/backend.hpp"
 #endif
+#ifdef BUILD_MEDIA_TRANSPORT_LIVEKIT
+#    include "livekit/backend.hpp"
+#endif
 #include <stdexcept>
 
 namespace core::media_transport
@@ -25,6 +28,12 @@ std::unique_ptr<Transport> make_transport(const std::string& backend)
     if (backend == "tcp")
     {
         return make_tcp_transport();
+    }
+#endif
+#ifdef BUILD_MEDIA_TRANSPORT_LIVEKIT
+    if (backend == "livekit")
+    {
+        return make_livekit_transport();
     }
 #endif
     throw std::invalid_argument("Transport backend not built: " + backend);
