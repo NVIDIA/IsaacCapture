@@ -312,7 +312,9 @@ void NvencEncoder::prepare_input(const core::camera::ImageView& image)
     s.prepared = true;
 }
 
-std::vector<std::uint8_t> NvencEncoder::encode(std::uint64_t timestamp_us, bool force_keyframe)
+std::vector<std::uint8_t> NvencEncoder::encode(std::uint64_t timestamp_us,
+                                               bool force_keyframe,
+                                               std::vector<std::uint8_t> storage)
 {
     auto& s = *state;
     if (!s.prepared)
@@ -368,7 +370,8 @@ std::vector<std::uint8_t> NvencEncoder::encode(std::uint64_t timestamp_us, bool 
     }
     s.last_keyframe = output.pictureType == NV_ENC_PIC_TYPE_IDR;
     const auto* bytes = static_cast<const std::uint8_t*>(output.bitstreamBufferPtr);
-    return { bytes, bytes + output.bitstreamSizeInBytes };
+    storage.assign(bytes, bytes + output.bitstreamSizeInBytes);
+    return storage;
 }
 
 bool NvencEncoder::keyframe(const std::vector<std::uint8_t>&) const

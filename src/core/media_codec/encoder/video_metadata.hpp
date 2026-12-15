@@ -17,7 +17,7 @@ class VideoMetadata
 public:
     VideoMetadata(Codec codec, bool full_range, bool bt709);
     ~VideoMetadata();
-    std::vector<std::uint8_t> apply(const std::vector<std::uint8_t>& bytes);
+    std::vector<std::uint8_t> apply(const std::vector<std::uint8_t>& bytes, std::vector<std::uint8_t> output = {});
 
 private:
     struct Impl;
