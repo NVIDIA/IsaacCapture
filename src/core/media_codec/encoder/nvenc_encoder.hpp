@@ -13,7 +13,9 @@ public:
     NvencEncoder(std::uint32_t width, std::uint32_t height, std::uint32_t fps, std::uint32_t bitrate, EncoderOptions options);
     ~NvencEncoder() override;
     void prepare_input(const core::camera::ImageView&) override;
-    std::vector<std::uint8_t> encode(std::uint64_t timestamp_us, bool force_keyframe) override;
+    std::vector<std::uint8_t> encode(std::uint64_t timestamp_us,
+                                     bool force_keyframe,
+                                     std::vector<std::uint8_t> storage = {}) override;
     bool keyframe(const std::vector<std::uint8_t>&) const override;
     void set_bitrate(std::uint32_t bitrate) override;
 
