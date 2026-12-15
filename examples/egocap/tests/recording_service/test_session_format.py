@@ -243,6 +243,33 @@ async def test_missing_inputs_refuse_the_start_and_leave_nothing(tmp_path, own):
     assert closed.released
 
 
+async def test_a_format_refusal_surfaces_as_an_operator_facing_state_error(tmp_path, own):
+    def provider(m):
+        raise ValueError("head_extrinsics.json is stale; calibrate again")
+
+    service = own(RecordingService(_h1m_config(tmp_path), episode_format=Human1MFormat(provider)))
+    await service.open_session()
+    before = tree(tmp_path)
+    with pytest.raises(StateError) as failure:
+        await service.start_episode("t", "op")
+    assert str(failure.value) == "the human1m format cannot record: head_extrinsics.json is stale; calibrate again"
+    assert tree(tmp_path) == before
+    assert service.snapshot().phase is RecordingPhase.IDLE and not service.pending_episodes()
+
+
+async def test_a_manifest_lacking_a_needed_source_refuses_the_start_and_names_it(tmp_path, own):
+    # The service records no tracking glove, so admission names the source the take lacks.
+    config = ServiceConfig(
+        tmp_path, (pico_spec(),), video_specs(), qc=QcConfig(required_sources=(PICO, "head", "side"))
+    )
+    service = own(RecordingService(config, episode_format=Human1MFormat(lambda m: full_inputs())))
+    await service.open_session()
+    with pytest.raises(StateError) as failure:
+        await service.start_episode("t", "op")
+    assert str(failure.value) == "the human1m format cannot record: missing manus_glove source"
+    assert service.snapshot().phase is RecordingPhase.IDLE and not service.pending_episodes()
+
+
 @real_writer
 async def test_a_start_after_a_refused_one_works_once_the_inputs_exist(tmp_path, own):
     inputs = [Human1MInputs()]
