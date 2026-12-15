@@ -240,9 +240,10 @@ class Station:
         sent = [path for method, path, _headers in self.store.requests if method == "PUT"]
         return sum(1 for path in sent if all(marker in path for marker in markers))
 
-    def correct_task(self, group: Path, names: list[str], task: str) -> None:
+    def correct_task(self, group: Path, names: list[str], task: str, *, tell: bool = True) -> None:
         """Write another task into takes of a group and their time-aligned copies, and tell the uploader, as
-        a correction at End of day does."""
+        a correction at End of day does. ``tell=False`` only writes: the correction's route tells the
+        uploader after it has written everything, so a send can fall between the two."""
         for holder in (group, group.with_name(f"{group.name}_aligned")):
             for name in names:
                 stamp = holder / name / "zarr.json"
@@ -250,7 +251,8 @@ class Station:
                     held = json.loads(stamp.read_text())
                     held["attributes"]["task_description"] = task
                     stamp.write_text(json.dumps(held))
-        self.service.takes_changed(group, names)
+        if tell:
+            self.service.takes_changed(group, names)
 
     def wait_for(self, condition, seconds: float = 10.0) -> None:
         deadline = time.monotonic() + seconds

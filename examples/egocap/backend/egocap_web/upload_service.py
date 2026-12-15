@@ -103,7 +103,7 @@ logger = logging.getLogger("isaaccapture.egocap.upload_service")
 #: can have this name: a task's segment never begins with a dot (``upload_plan.task_segment``).
 RECORDS_AREA = ".upload-records"
 #: How a batch's own record is named there, after the batch's name. It lies directly in the area, where no
-#: take's record does: a take's is named after its directory, which is always inside a session or a group.
+#: take's record does: a take's is named after its task and directory, so always inside a folder there.
 BATCH_RECORD_SUFFIX = ".batch.json"
 #: What marks a batch's own record as one, with the version of its form.
 BATCH_RECORD_MARK = "egocap_batch_complete"
@@ -451,13 +451,15 @@ class UploadService:
         #: The takes and copies set aside at their send, by section and location. In memory only: a restart
         #: tries each again. The worker's, read by the report.
         self._aside: dict[tuple[str, str], _Aside] = {}
-        #: The takes newly set aside one after the other with nothing sent between them, by location: a
-        #: take and its copy are one, whatever each failed with.
-        self._aside_row: set[str] = set()
+        #: The takes newly set aside one after the other with nothing sent between them, by location, with
+        #: when on the worker's clock: a take and its copy are one, whatever each failed with.
+        self._aside_row: dict[str, float] = {}
         #: Whether the failure being raised is the last of such a row, for the stop's own words.
         self._several = False
         #: How often Upload now was pressed: a press tries at once what was set aside before it.
         self._presses = 0
+        #: That count as the last look read it: a press since is not in the list the look made.
+        self._looked_presses = 0
         self._sizes: dict[tuple[str, str], int] = {}
         self._look_again: float | None = None
         #: The session the recorder had open when the batches were last looked at.
@@ -808,13 +810,15 @@ class UploadService:
         except (OSError, ValueError, KeyError, AttributeError):
             # Not a group this uploader can name: nothing of it was recorded as uploaded under that name.
             return
+        # Made once: ``names`` may be read a single time.
+        locations = {f"{prefix}/{name}" for name in names}
         with self._guard:
             # Before the ledger is told: a take planned under the task it had is then not sent under it.
             self._labels[session_id] = count = self._labels.get(session_id, 0) + 1
-            for name in names:
-                self._corrected[(session_id, f"{prefix}/{name}")] = count
+            for location in locations:
+                self._corrected[(session_id, location)] = count
         try:
-            self._ledger.send_again(session_id, {f"{prefix}/{name}" for name in names})
+            self._ledger.send_again(session_id, locations)
         except OSError as error:
             # Noted in memory all the same, so the takes are sent again by this run of the backend.
             logger.error("the upload record could not be written (%s)", type(error).__name__)
@@ -1233,6 +1237,8 @@ class UploadService:
         release landed meanwhile."""
         with self._guard:
             settings, open_session, hold_changes = self._settings, self._open_session, self._hold_changes
+            # Read before any take is judged: a press during the look counts as later than it.
+            presses = self._presses
         root = self._root.resolve()
         with_copies = settings is not None and bool(settings.folder(ALIGNED_FOLDER))
         switch = self._auto_alignment() if with_copies else None
@@ -1312,6 +1318,7 @@ class UploadService:
             if hold_changes != self._hold_changes:
                 return False
             self._batches, self._older_uploaded, self._look_again = batches, older, look_again
+            self._looked_presses = presses
             self._looked_open, self._holds_unreadable = open_session, unreadable
         return True
 
@@ -1656,7 +1663,10 @@ class UploadService:
             with self._guard:
                 # An Upload now stays wanted while a batch's end is not known yet: the next look may find it
                 # ended. Once every batch is judged, or the press is old, there is nothing left to wait for.
-                if self._look_again is None or time.monotonic() >= self._requested_until:
+                # Judged means by a look made since the press: what a press makes due (a take set aside) is
+                # not in a list made before it, and the press is kept for the next look.
+                judged = self._look_again is None and self._presses == self._looked_presses
+                if judged or time.monotonic() >= self._requested_until:
                     self._requested = False
             return False
         state = self._state.read()
@@ -1795,15 +1805,16 @@ class UploadService:
                 if self._holds.is_held(batch.plan.session_id):
                     break
                 self._sending_folder = tree.folder
-                sent_any = True
                 try:
                     sent = self._send_tree(tree, storage, settings, may_list, epoch)
                 except (client.StorageError, _LocalFailure) as failure:
                     # One take's own files: it is set aside and the rest goes on. Anything else, and a row
-                    # of takes failing alike, ends the run as before.
+                    # of takes set aside, ends the run as before. It is no take this run sent: a hold that
+                    # landed meanwhile keeps the batch's changed files held.
                     if not self._set_aside(tree, failure.kind):
                         raise
                     continue
+                sent_any = True
                 # A take whose files changed while it was sent stays waiting, and is sent again.
                 if sent:
                     self._sent(batch, tree)
@@ -1874,17 +1885,20 @@ class UploadService:
         logger.warning("a take is set aside and not uploaded (%s): %s", _ASIDE_REASONS[kind], shown)
         if before is not None:
             return True
-        self._aside_row.add(tree.location)
-        self._several = len(self._aside_row) >= _ASIDE_IN_A_ROW
-        if self._several:
-            # A stop starts the count anew, so that a press carries on past the takes it set aside.
-            self._aside_row = set()
+        # One set aside longer ago than the longest wait before a take is tried again is no part of a row:
+        # a bad take in the morning and one in the afternoon are two takes, not a failing disk.
+        now = self._clock()
+        recent = {at: when for at, when in self._aside_row.items() if now - when <= _COME_BACK_CAP_SECONDS}
+        recent[tree.location] = now
+        self._several = len(recent) >= _ASIDE_IN_A_ROW
+        # A stop starts the count anew, so that a press carries on past the takes it set aside.
+        self._aside_row = {} if self._several else recent
         return not self._several
 
     def _sent(self, batch: _Batch, tree: _Tree) -> None:
         """Count one take or copy as sent, for the page."""
         # Something of another take arrived: the takes set aside before it were their own doing.
-        self._aside_row = set()
+        self._aside_row = {}
         if self._aside.pop((tree.section, tree.location), None) is not None:
             # No part of what the row counts as going: the next look counts it with the others.
             self._odd_changes += 1
@@ -1972,7 +1986,12 @@ class UploadService:
             self._note(tree, part_way(tree.episode_id, {}, here, tree.task))
             return False
         self._retrying(lambda: storage.put(record_name, manifest), epoch)
-        still, same = self._still_as_sent(tree, done)
+        try:
+            still, same = self._still_as_sent(tree, done)
+        except _LocalFailure:
+            # Its record is at the storage under this task all the same: noted before it is set aside.
+            self._left_behind(tree, here)
+            raise
         if not same:
             # A file was rewritten, added or removed while the take was sent: what did not change is kept.
             self._note(tree, part_way(tree.episode_id, still, here, tree.task))
@@ -2019,11 +2038,12 @@ class UploadService:
 
     def _left_behind(self, tree: _Tree, here: str) -> None:
         """Note, for a take or copy whose record reached the storage and is not kept, that it lies there
-        under the task it had, when a label was corrected meanwhile: the batch's record must name that copy.
-        Without a correction it is sent again to the same name. A ledger that cannot be written stops the
-        upload."""
-        if not self._corrected_since(tree):
-            return
+        under the task it had: should it go under another, the batch's record must name that copy.
+
+        Noted whether or not a correction was reported: the correction's route writes the take first and
+        reports it afterwards, so a take finished in between is not known to be corrected yet. Sent again
+        under the same task, it names nothing (``_filed``). A ledger that cannot be written stops the upload.
+        """
         try:
             self._ledger.left_behind(tree.session_id, tree.section, tree.location, here, tree.task)
         except OSError as error:

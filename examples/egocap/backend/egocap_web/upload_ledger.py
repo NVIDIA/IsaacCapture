@@ -252,14 +252,22 @@ class Ledger:
 
     def left_behind(self, session_id: str, section: str, location: str, destination: str, task: str) -> None:
         """Note that a take or copy lies whole at ``destination`` under ``task`` although it is not recorded
-        as uploaded: its task was corrected while it was sent, after its own record reached the storage."""
+        as uploaded: its own record reached the storage, and it goes again, maybe under another task.
+
+        When the record cannot be written the note is kept in memory and the error is raised, as for
+        :meth:`send_again`: the copy is at the storage, and a later run must be able to name it too."""
         with self._guard:
             batch = self._batch(session_id)
             name = f"{section}:{location}"
             before = batch[EARLIER].get(name)
             _keep_earlier(batch, name, {"state": UPLOADED, SENT_TO: destination, TASK: task})
+            if batch[EARLIER].get(name) == before:
+                return
             self._changed(session_id)
-            self._save_or_undo(session_id, batch[EARLIER], name, before)
+            # Kept in memory when it cannot be written, as :meth:`send_again` keeps its own: the copy is at
+            # the storage whatever the disk says, and the write is tried again (:meth:`write_unsaved`).
+            self._unsaved.add(session_id)
+            self._save(session_id)
 
     def unlisted(self, session_id: str) -> int:
         """How often, in this run, a take or copy that was recorded as uploaded was forgotten because its
@@ -313,9 +321,9 @@ class Ledger:
         self._unsaved.discard(session_id)
 
     def write_unsaved(self) -> int:
-        """Write the records that :meth:`send_again` changed and could not write, and return how many still
-        could not be. Until one lands, a restart would read back that its takes are uploaded and its batch
-        complete: the worker asks every round."""
+        """Write the records that :meth:`send_again` or :meth:`left_behind` changed and could not write, and
+        return how many still could not be. Until one lands, a restart would read back that its takes are
+        uploaded and its batch complete: the worker asks every round."""
         with self._guard:
             for session_id in sorted(self._unsaved):
                 try:
@@ -333,7 +341,7 @@ class Ledger:
         record is forgotten too when one of them was recorded as uploaded, so that it is sent again once
         that take is; a take it never listed costs no second sending of it.
 
-        When the record cannot be written the change is kept in memory, unlike every other change, and the
+        When the record cannot be written the change is kept in memory, unlike most other changes, and the
         error is raised: the takes are sent again by this run, and the write is tried again
         (:meth:`write_unsaved`) so that a later run sends them again too.
         """

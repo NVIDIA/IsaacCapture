@@ -677,7 +677,7 @@ TAKES_SET_ASIDE_STEPS = (
 )
 #: The same in one line, for the notice beside a state that is about something else.
 TAKES_SET_ASIDE_WHAT_TO_DO = "They are tried again by themselves; Upload now tries them at once."
-#: Said of a stop that came from several takes failing alike, one after the other.
+#: Said of a stop that came from several takes being set aside one after the other, for whatever cause.
 SEVERAL_IN_A_ROW = (
     "Several takes in a row could not be sent, with nothing sent between them, so the "
     "cause may be this computer's disk or the storage and not the takes. They are set aside: Retry now tries "

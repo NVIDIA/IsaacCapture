@@ -380,7 +380,8 @@ nothing stops for it, and it is never left unsaid:
 - **It is tried again by itself**: after five minutes, then after waits twice as long each time, up to half an
   hour, while "Upload automatically" is on. **Upload now** tries every take that is set aside at once. After
   the station's services were restarted each is tried again with the rest. Once its files can be read and
-  arrive whole it is uploaded like any other take, and nothing of it that had arrived is sent again.
+  arrive whole it is uploaded like any other take. Files of it that had arrived are not sent again, except
+  when the storage's own listing of the take differed from what was sent: the whole take then goes again.
 - **Its batch is not called complete** until it has arrived: the batch's record is not sent. Other batches are
   not affected, and get theirs. When it is the only take of its task in the session, the session's own files
   go under that task when the take does, not before.
@@ -388,8 +389,10 @@ nothing stops for it, and it is never left unsaid:
   station must not quietly set a whole day aside. So when three different takes, one after the other, are set
   aside with nothing sent between them, for either reason, uploading stops as described under
   [When it stops](#when-it-stops), and the tab says that several takes in a row failed. Those three stay set
-  aside. A take and its time-aligned copy count as one take. **Retry now** tries them again without counting them a second time and carries on with the takes
-  behind them: if those go, it was the three takes; if the next three fail as well, it stops again.
+  aside. A take and its time-aligned copy count as one take, and a take set aside more than half an hour
+  before the next one is not part of the row. **Retry now** tries them again without counting them a second
+  time and carries on with the takes behind them: if those go, it was the three takes; if the next three
+  fail as well, it stops again.
 
 What to do: look in the log for the take and the reason, check its files and the recordings disk, and press
 Upload now. A take whose file is lost for good stays on the station, set aside: tell your team.
@@ -1087,8 +1090,9 @@ All are in [`pyproject.toml`](pyproject.toml), the two runtime ones as regular d
   when its wait is over (`_aside_wait`: five minutes, doubled up to half an hour) or Upload now was pressed
   since; a restart forgets the list, so each is simply tried. The row of takes failing
   (`_ASIDE_IN_A_ROW`, three) counts takes set aside for the first time, by location, so a take and its copy
-  are one, whichever of the two kinds each failed with, and is ended by anything that arrives; reaching it raises the last failure, which stops uploading with `several` in the
-  stop. A batch held back sends nothing, so nothing of it is tried or set aside.
+  are one, whichever of the two kinds each failed with; it drops those set aside longer ago than
+  `_COME_BACK_CAP_SECONDS`, and is ended by anything that arrives; reaching it raises the last failure,
+  which stops uploading with `several` in the stop. A batch held back sends nothing, so nothing of it is tried or set aside.
 - **The canary's limit.** `test_upload_canary.py` does not catch a thread that is renamed to a secret inside a
   request and ends before the search; a thread started under such a name is caught. Left as it is.
 - **Requests already on their way when Forget key answers still go out**, signed with that key: the rest of a
