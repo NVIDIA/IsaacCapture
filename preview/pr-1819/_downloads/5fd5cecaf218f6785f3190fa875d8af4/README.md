@@ -28,6 +28,14 @@ License, certificate-trust or administrator decisions may still require input.
 
 This integration targets **one local Linux x86-64 simulation environment** with Isaac Capture built from this branch, Lab `cb9628bee016c532feb5fc36c3b012fe707bed1b`, task `IsaacContrib-Stack-Cube-Franka-IK-Abs`, and the CloudXR version selected by this checkout's SDK build. See [VALIDATION.txt](VALIDATION.txt) for historical executed identities and results.
 
+**SDK 1.9 compatibility blocker:** the pinned Lab revision imports
+`isaacteleop`, which SDK 1.9 no longer provides. The setup below does not yet
+form a supported fresh SDK 1.9 environment. Stop before launching; a compatible
+Lab revision and a clean-environment recording must be validated first. Do not
+copy an alias from SDK 1.8 or change the native task to bypass this mismatch.
+An earlier prepared-host recording resolved its alias from an SDK 1.8 environment;
+that recording does not validate fresh SDK 1.9 installation.
+
 You need a supported NVIDIA GPU/driver, a graphical desktop, Chrome with its normal sandbox enabled, and the product's CloudXR network and license prerequisites. The Python driver and observer share a local filesystem. Keep CDP and observations on loopback; no headset or ADB is required.
 
 ### Install in a fresh environment
