@@ -15,7 +15,12 @@ from isaaccapture.retargeting_engine.interface import ComputeContext, OutputComb
 from isaaccapture.retargeting_engine.interface.base_retargeter import _make_output_group
 from isaaccapture.retargeting_engine.interface.tensor_group import TensorGroup
 from isaaccapture.retargeters import JointStateRetargeter, JointStateRetargeterConfig
-from isaaccapture.schema import JointState, JointStateOutput
+from isaaccapture.schema import (
+    DeviceDataTimestamp,
+    JointState,
+    JointStateOutput,
+    JointStateOutputRecord,
+)
 
 SO101_JOINTS = [
     "shoulder_pan",
@@ -152,6 +157,22 @@ class TestJointStateSource:
         src.compute(_make_inputs(src, {"deviceio_joint_state": [None]}), outputs)
         assert outputs[JointStateSource.RAW][0] is None
         assert outputs[JointStateSource.JOINTS].is_none
+
+    def test_pipelined_snapshot_retains_nested_replay_sample(self):
+        src = JointStateSource("leader", "left", ["gripper"], include_raw=True)
+        record = JointStateOutputRecord(
+            _make_output({"gripper": 0.025}), DeviceDataTimestamp(3, 2, 1)
+        )
+        outputs = _outputs(src)
+        src.compute(_make_inputs(src, {"deviceio_joint_state": [record.data]}), outputs)
+        cached = outputs[JointStateSource.RAW].create_snapshot()
+        del record
+        src.compute(_make_inputs(src, {"deviceio_joint_state": [None]}), outputs)
+
+        returned = cached.create_snapshot()
+        returned[0] = None
+        assert cached[0].device_id == "so101_leader"
+        assert cached[0].joints[0].position == pytest.approx(0.025)
 
     @pytest.mark.parametrize("include_raw", [False, True])
     def test_retargeter_receives_same_positions(self, include_raw):
