@@ -5,6 +5,7 @@ add_library(umi_gripper_core STATIC
     calibration.cpp
     protocol.cpp
     serial.cpp
+    inc/umi_gripper/calibration.hpp
     inc/umi_gripper/protocol.hpp
     inc/umi_gripper/serial.hpp
 )

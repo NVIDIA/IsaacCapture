@@ -3,6 +3,8 @@
 
 #include "calibrate.hpp"
 
+#include <umi_gripper/calibration.hpp>
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>

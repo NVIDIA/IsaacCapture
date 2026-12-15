@@ -3,6 +3,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <umi_gripper/calibration.hpp>
 #include <umi_gripper/serial.hpp>
 
 #include <charconv>

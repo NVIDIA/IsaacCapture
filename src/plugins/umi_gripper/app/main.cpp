@@ -8,6 +8,7 @@
 #include <plugin_utils/openxr_plugin_session.hpp>
 #include <plugin_utils/plugin_device_status_publisher.hpp>
 #include <schema/joint_state_generated.h>
+#include <umi_gripper/calibration.hpp>
 
 #include <chrono>
 #include <csignal>
