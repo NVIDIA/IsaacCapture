@@ -9,6 +9,7 @@ import subprocess
 import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
+import pytest
 import synth
 
 import egocap_to_human1m as converter
@@ -241,3 +242,73 @@ def test_a_take_without_mock_data_leaves_no_mark(make_take, out_dir, delivery):
     assert _convert(make_take(synth.Spec(frames=12)), out_dir, delivery).ok
     info = json.loads((out_dir / "shard-0000" / "meta" / "info.json").read_text())
     assert "isaac_capture_extensions" not in info
+
+
+# --- version and extension entries of info.json --------------------------------------------------------------
+def _edit_info(out_dir, mutate):
+    path = out_dir / "shard-0000" / "meta" / "info.json"
+    info = json.loads(path.read_text())
+    mutate(info)
+    path.write_text(json.dumps(info))
+
+
+def _codes_after_edit(make_take, out_dir, delivery, mutate):
+    assert _convert(make_take(synth.Spec(frames=12)), out_dir, delivery).ok
+    _edit_info(out_dir, mutate)
+    return {f.code for f in converter.validate(out_dir).findings}
+
+
+def test_validate_accepts_an_explicit_false_mock_entry_and_unknown_extension_keys(make_take, out_dir, delivery):
+    def mutate(info):
+        info["isaac_capture_extensions"] = {"recorded_with_mock_data": False, "future_key": {"a": 1}}
+
+    codes = _codes_after_edit(make_take, out_dir, delivery, mutate)
+    assert not {"verify.availability", "verify.version"} & codes
+
+
+def test_validate_refuses_a_non_boolean_mock_entry(make_take, out_dir, delivery):
+    def mutate(info):
+        info["isaac_capture_extensions"] = {"recorded_with_mock_data": "true"}
+
+    assert "verify.availability" in _codes_after_edit(make_take, out_dir, delivery, mutate)
+
+
+def test_validate_refuses_a_data_format_outside_the_supported_range(make_take, out_dir, delivery):
+    codes = _codes_after_edit(make_take, out_dir, delivery, lambda info: info.update(data_format_version="v1.8.0"))
+    assert "verify.version" in codes
+
+
+def _edit_record(out_dir, mutate):
+    path = out_dir / "delivery.json"
+    record = json.loads(path.read_text())
+    mutate(record)
+    path.write_text(json.dumps(record))
+
+
+def test_the_delivery_record_carries_a_kind_and_version_and_validates(make_take, out_dir, delivery):
+    assert _convert(make_take(synth.Spec(frames=12)), out_dir, delivery).ok
+    record = json.loads((out_dir / "delivery.json").read_text())
+    assert (record["record_kind"], record["schema_version"]) == ("converter_delivery", 1)
+    assert converter.validate(out_dir).ok
+
+
+def test_a_legacy_unversioned_record_is_still_read(make_take, out_dir, delivery):
+    assert _convert(make_take(synth.Spec(frames=12)), out_dir, delivery).ok
+    _edit_record(out_dir, lambda r: (r.pop("record_kind"), r.pop("schema_version")))
+    assert converter.validate(out_dir).ok
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda r: r.pop("schema_version"),
+        lambda r: r.pop("record_kind"),
+        lambda r: r.update(record_kind="take_ledger"),
+        lambda r: r.update(schema_version=2),
+        lambda r: r.update(schema_version=True),
+    ],
+)
+def test_a_partial_wrong_kind_or_unsupported_record_is_refused(make_take, out_dir, delivery, mutate):
+    assert _convert(make_take(synth.Spec(frames=12)), out_dir, delivery).ok
+    _edit_record(out_dir, mutate)
+    assert "verify.record" in {f.code for f in converter.validate(out_dir).findings}

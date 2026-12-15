@@ -692,7 +692,7 @@ class ShardSink:
         }  # fmt: skip
         extensions: dict[str, Any] = {}
         if any(r["unavailable"] for r in self.records):
-            extensions[schema.UNAVAILABLE_COLUMN] = schema.EXTENSION_VERSION
+            extensions[schema.UNAVAILABLE_COLUMN] = schema.UNAVAILABLE_FIELDS_VERSION
         if shard.config.recorded_with_mock_data:
             extensions[schema.MOCK_DATA_KEY] = True
         if extensions:

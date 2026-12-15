@@ -21,6 +21,10 @@ from .prepare import Prepared, prepare_take
 from .reports import Report
 
 DELIVERY_FILE = "delivery.json"
+#: Header of the converter's delivery record, checked by ``validate``. A live recorder's take ledger is a
+#: different file with its own kind.
+RECORD_KIND = "converter_delivery"
+RECORD_VERSION = 1
 MAX_SHARD_HOURS = 50.0
 _RETRY_S = 0.002
 _FINDING_WAIT_S = 2.0
@@ -163,7 +167,14 @@ def _write_delivery_record(staging: Path, report: Report, delivery: meta.Deliver
     if evidence is not None:
         metadata.setdefault("hands", {})["evidence"] = str(evidence)
         inputs[str(evidence)] = sha256_file(evidence)
-    record.update(delivery_metadata=metadata, episodes=episodes, outputs=outputs, external_inputs=inputs)
+    record.update(
+        record_kind=RECORD_KIND,
+        schema_version=RECORD_VERSION,
+        delivery_metadata=metadata,
+        episodes=episodes,
+        outputs=outputs,
+        external_inputs=inputs,
+    )
     path = staging / DELIVERY_FILE
     path.write_text(json.dumps(record, indent=2, sort_keys=True, default=str))
     with path.open("rb") as handle:
@@ -172,6 +183,7 @@ def _write_delivery_record(staging: Path, report: Report, delivery: meta.Deliver
 
 def _write_shard(group: Sequence[Prepared], shard_dir: Path, delivery: meta.Delivery, report: Report) -> None:
     """Write ``group`` through the public writer; on any refusal discard the shard and block the take."""
+    from data_quality_toolkit.human1m import schema
     from data_quality_toolkit.human1m.writer import begin_shard
 
     collector = _Collector()
@@ -184,7 +196,7 @@ def _write_shard(group: Sequence[Prepared], shard_dir: Path, delivery: meta.Deli
         "views": [first.views[c] for c in first.cameras],
         "subtask_columns": columns,
         "calibration_features": features,
-        "recorded_with_mock_data": any(p.take.mock for p in group),
+        schema.MOCK_DATA_KEY: any(p.take.mock for p in group),
     }
     shard = begin_shard(shard_dir, config, validation_level="audit", on_validation=collector)
     if shard is None:

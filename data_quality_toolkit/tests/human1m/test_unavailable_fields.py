@@ -66,7 +66,7 @@ def test_mixed_availability_in_one_shard_publishes_clean(tmp_path):
     partial = run_episode(world, "ep-1", (LEFT_CONF, RIGHT_MASK))
     partial.end_episode()
     files = publish(world, run_episode(world, "ep-2"))
-    assert files.info[schema.EXTENSION_KEY] == {schema.UNAVAILABLE_COLUMN: schema.EXTENSION_VERSION}
+    assert files.info[schema.EXTENSION_KEY] == {schema.UNAVAILABLE_COLUMN: schema.UNAVAILABLE_FIELDS_VERSION}
     assert files.episodes.column(schema.UNAVAILABLE_COLUMN).to_pylist() == [[LEFT_CONF, RIGHT_MASK], []]
     first, second = range(COUNT), range(COUNT, 2 * COUNT)
     assert nulls(files, LEFT_CONF, first) == [True] * COUNT
@@ -202,7 +202,8 @@ def test_a_shard_without_declarations_has_the_standard_schema(tmp_path):
         assert files.data.column(RIGHT_CONF).null_count == 0
     assert explicit_files.info == plain_files.info
     assert schema.UNAVAILABLE_COLUMN in declared_files.episodes.column_names
-    assert declared_files.info[schema.EXTENSION_KEY] == {schema.UNAVAILABLE_COLUMN: schema.EXTENSION_VERSION}
+    extensions = declared_files.info[schema.EXTENSION_KEY]
+    assert extensions == {schema.UNAVAILABLE_COLUMN: schema.UNAVAILABLE_FIELDS_VERSION}
     # the data schema (types, names, order) is the same with or without nulls
     assert declared_files.data.schema == plain_files.data.schema
     assert declared_files.info["features"] == plain_files.info["features"]
