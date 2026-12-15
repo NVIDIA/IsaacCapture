@@ -1470,6 +1470,11 @@ def test_the_take_ledger_has_a_header_and_a_legacy_ledger_is_still_read(tmp_path
         {"schema_version": 2},
         {"schema_version": True},
         {"record_kind": None},
+        {"schema_version": None},
+        {"record_kind": None, "schema_version": None},
+        {"record_kind": "converter_delivery", "schema_version": 2},
+        {"__drop__": "record_kind"},
+        {"__drop__": "schema_version"},
     ],
 )
 def test_a_ledger_of_another_kind_or_version_fails_integrity(tmp_path, real_take, change):
@@ -1478,7 +1483,10 @@ def test_a_ledger_of_another_kind_or_version_fails_integrity(tmp_path, real_take
     consumed = recorder.seal()
     path = recorder.container / DELIVERY_FILE
     ledger = json.loads(path.read_text())
-    ledger.update(change)
+    if "__drop__" in change:
+        ledger.pop(change["__drop__"])
+    else:
+        ledger.update(change)
     path.write_text(json.dumps(ledger))
     check = fmt.check_integrity(
         recorder.container, (pico_spec(), glove_spec()), video_specs(), (PICO, MANUS), consumed
