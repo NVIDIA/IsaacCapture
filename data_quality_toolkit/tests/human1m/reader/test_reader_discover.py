@@ -157,3 +157,18 @@ def test_latest_complete_uses_natural_version_order(tmp_path):
 def test_discovery_returns_without_searching_until_iterated(tmp_path):
     stub(tmp_path / "shard")
     assert iter(reader.discover_shards(tmp_path)) is not None
+
+
+def test_an_unlistable_subtree_is_reported_and_the_other_shards_are_still_found(tmp_path):
+    good = stub(tmp_path / "a" / "good")
+    blocked = tmp_path / "b" / "blocked"
+    blocked.mkdir(parents=True)
+    (tmp_path / "b").chmod(0o000)
+    try:
+        with pytest.raises(OSError):
+            found(tmp_path)  # the default is unchanged: the failure propagates
+        problems = []
+        assert found(tmp_path, on_error=lambda path, exc: problems.append(path)) == [good]
+        assert problems == [tmp_path / "b"]
+    finally:
+        (tmp_path / "b").chmod(0o755)
