@@ -41,8 +41,8 @@ class Profile:
 
     profile_id: str = "default/v1"
     streams: Mapping[str, StreamProfile] = field(default_factory=dict)
-    #: The streams ``minimum_camera_rate`` measures. ``None`` uses the video sources the recording's own
-    #: configuration declares.
+    #: The acquisition sources ``minimum_camera_rate`` measures. ``None`` declares none, so the criterion is
+    #: unavailable.
     camera_streams: tuple[str, ...] | None = None
     #: A camera whose average rate is strictly below this fraction of its configured rate is rejected.
     minimum_rate_threshold: float = 0.86
