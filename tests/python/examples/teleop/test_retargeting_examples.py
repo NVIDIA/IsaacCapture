@@ -23,11 +23,35 @@ EXAMPLES = [
 ]
 
 
+@pytest.fixture
+def module(monkeypatch):
+    def install(name, **attributes):
+        result = ModuleType(name)
+        result.__dict__.update(attributes)
+        monkeypatch.setitem(sys.modules, name, result)
+        return result
+
+    return install
+
+
+def _load_example(name, monkeypatch):
+    # python/ is the namespace root, so the relative `._example_loop` import resolves.
+    namespace_root = repo_root() / "examples" / "teleop" / "python"
+    monkeypatch.syspath_prepend(str(namespace_root))
+    package = namespace_root / "isaaccapture_examples" / "teleop"
+    spec = importlib.util.spec_from_file_location(
+        f"isaaccapture_examples.teleop.{name}", package / f"{name}.py"
+    )
+    loaded = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(loaded)
+    return loaded
+
+
 @pytest.fixture(
     params=EXAMPLES,
     ids=["gripper", "hand-abs", "controller-abs", "hand-rel", "controller-rel"],
 )
-def example(request, monkeypatch, tmp_path):
+def example(request, monkeypatch, tmp_path, module):
     name, choice = request.param
     state = SimpleNamespace(
         steps=0,
@@ -86,12 +110,6 @@ def example(request, monkeypatch, tmp_path):
             if state.launcher_cleanup_error:
                 raise state.launcher_cleanup_error
 
-    def module(name, **attributes):
-        result = ModuleType(name)
-        result.__dict__.update(attributes)
-        monkeypatch.setitem(sys.modules, name, result)
-        return result
-
     root = module("isaaccapture")
     root.__path__ = []
     root.deviceio = module(
@@ -122,15 +140,7 @@ def example(request, monkeypatch, tmp_path):
         HandsSource=MagicMock(),
         ControllersSource=MagicMock(),
     )
-    # python/ is the namespace root, so the relative `._example_loop` import resolves.
-    namespace_root = repo_root() / "examples" / "teleop" / "python"
-    monkeypatch.syspath_prepend(str(namespace_root))
-    package = namespace_root / "isaaccapture_examples" / "teleop"
-    spec = importlib.util.spec_from_file_location(
-        f"isaaccapture_examples.teleop.{name}", package / f"{name}.py"
-    )
-    loaded = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(loaded)
+    loaded = _load_example(name, monkeypatch)
     monkeypatch.setattr(
         loaded, "PLUGIN_ROOT_DIR", tmp_path / "no-plugins", raising=False
     )
@@ -221,3 +231,112 @@ def test_invalid_duration_fails_before_starting_runtime(example, duration):
         run(f"--duration={duration}")
     assert error.value.code == 2
     assert state.events == []
+
+
+@pytest.fixture
+def umi_printer(module, monkeypatch, tmp_path):
+    class Source:
+        def __init__(self, name):
+            self.name = name
+
+    module("isaaccapture").__path__ = []
+    module("isaaccapture.cloudxr", CloudXRLauncher=MagicMock())
+    module("isaaccapture.deviceio", JointStateTracker=MagicMock())
+    module("isaaccapture.retargeting_engine").__path__ = []
+    module(
+        "isaaccapture.retargeting_engine.deviceio_source_nodes",
+        DeviceIOJointStateOutputTracked=MagicMock(),
+        IDeviceIOSource=Source,
+    )
+    module("isaaccapture.retargeting_engine.interface", TensorGroup=lambda _: [None])
+    module(
+        "isaaccapture.teleop_session_manager",
+        BUNDLED_PLUGINS_DIR=tmp_path,
+        DeviceState=SimpleNamespace(CONNECTED=SimpleNamespace(value="connected")),
+        PluginConfig=SimpleNamespace,
+        TeleopSessionConfig=SimpleNamespace,
+        TeleopSession=MagicMock(),
+    )
+    return _load_example("umi_gripper_printer_example", monkeypatch)
+
+
+def test_umi_printer_launch_and_refresh(umi_printer, monkeypatch, tmp_path, capsys):
+    monkeypatch.chdir(tmp_path)
+    calibration = tmp_path / "calibration.yaml"
+    calibration.touch()
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "printer",
+            "--config",
+            calibration.name,
+            "--collection-id=left",
+            "--port=/dev/ttyUSB1",
+            "--gripper-serial=SN42",
+        ],
+    )
+    sample = SimpleNamespace(
+        device_id="umi-SN42",
+        joints=[
+            SimpleNamespace(name="other", position=0.9, valid=True),
+            SimpleNamespace(name="gripper", position=0.0325, valid=True),
+        ],
+    )
+    session = umi_printer.TeleopSession.return_value.__enter__.return_value
+    session.step.side_effect = [{"sample": [sample]}] * 3 + [KeyboardInterrupt()]
+    session.get_device_status.return_value.status = umi_printer.DeviceState.CONNECTED
+    clock = MagicMock()
+    clock.monotonic.side_effect = [0, 0, 0.01, 0.11]
+    monkeypatch.setattr(umi_printer, "time", clock)
+    monkeypatch.setattr("isaaccapture_examples.teleop._example_loop.time", clock)
+    assert umi_printer.main() == 0
+    config = umi_printer.TeleopSession.call_args.args[0]
+    (plugin,) = config.plugins
+    assert plugin.plugin_name == "umi_gripper"
+    assert plugin.plugin_root_id == "left"
+    assert plugin.search_paths == [tmp_path] and plugin.required
+    assert set(plugin.plugin_args) == {
+        f"--config={calibration}",
+        "--collection-id=left",
+        "--port=/dev/ttyUSB1",
+        "--gripper-serial=SN42",
+    }
+    umi_printer.JointStateTracker.assert_called_once_with("left")
+    session.get_device_status.assert_called_with("left/gripper")
+    output = capsys.readouterr().out
+    assert output.count("device_id=umi-SN42 gap=32.50 mm valid=true") == 2
+    assert "Stop requested" in output
+
+
+def test_umi_printer_suppresses_unusable_gaps(umi_printer):
+    connected = SimpleNamespace(status=umi_printer.DeviceState.CONNECTED)
+    joint = SimpleNamespace(name="gripper", position=0.025, valid=False)
+    sample = SimpleNamespace(device_id="SN42", joints=[joint])
+    source = umi_printer.GripperSource("umi_gripper")
+    source.get_tracker().get_data.return_value = sample
+    result = {}
+    source._compute_fn(source.poll_tracker(object()), result, None)
+    assert result["sample"][0] is sample
+
+    def check(data, status, reason):
+        line = umi_printer._format_reading(1.0, data, status)
+        assert "gap=-- valid=false" in line and reason in line
+
+    check(None, connected, "no sample")
+    check(SimpleNamespace(device_id="SN42", joints=[]), connected, "missing gripper")
+    check(sample, connected, "invalid")
+    joint.valid = True
+    joint.position = float("nan")
+    check(sample, connected, "invalid")
+    joint.position = 0.0
+    assert "gap=0.00 mm valid=true" in umi_printer._format_reading(1, sample, connected)
+    check(sample, None, "no device status")
+    for state, reason in [
+        ("unknown", "stale_report"),
+        ("disconnected", "no_hardware_signal"),
+    ]:
+        device = SimpleNamespace(
+            status=SimpleNamespace(value=state), reason=SimpleNamespace(value=reason)
+        )
+        check(sample, device, f"{state}: {reason}")
