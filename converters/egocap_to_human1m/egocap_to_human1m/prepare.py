@@ -64,7 +64,7 @@ def prepare_take(
     except Exception as error:  # noqa: BLE001 - an unreadable take is reported, not raised
         report.add("source.unreadable", f"{type(error).__name__}: {error}")
         return report, None
-    episode_id, recorded = take.episode_id()
+    episode_id = take.episode_id()
     report.episode_id = episode_id
     report.streams = {
         "cameras": {c: take.rows(c) for c in take.cameras},
@@ -76,8 +76,9 @@ def prepare_take(
         report.add("source.unreadable", f"{type(error).__name__}: {error}")
         return report, None
     report.source_hashes["tree"] = tree
-    if not recorded:
-        report.add("episode_id.derived", "no recorded episode ID; a stable one was derived", "warning")
+    if episode_id is None:
+        report.add("episode_id.missing", "the take records no episode ID; the converter does not invent one")
+        return report, None
     if take.aligned:
         report.add("source.aligned", "an aligned copy is not a raw take; convert the raw recording")
     if take.quarantined:

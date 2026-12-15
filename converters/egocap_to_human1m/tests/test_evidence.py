@@ -196,6 +196,14 @@ def test_duplicate_episode_ids_block_the_batch(make_take, out_dir, delivery):
     assert [t.ok for t in report.takes] == [False, False]
 
 
+def test_take_without_recorded_episode_id_is_blocked_and_others_convert(make_take, out_dir, delivery):
+    make_take(synth.Spec(episode_id="kept"), session="s1")
+    make_take(synth.Spec(episode_id=None), session="s2")
+    report = _convert(make_take.archive, out_dir, delivery)
+    _blocked(report, out_dir, "episode_id.missing")
+    assert sorted(t.ok for t in report.takes) == [False, True]
+
+
 def test_continuity_manifest_is_listed_as_an_input_hash(take, delivery):
     t = converter.inspect(take, metadata=delivery).takes[0]
     assert any(k.startswith("session:") and k.endswith("episode_0.json") for k in t.source_hashes)

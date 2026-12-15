@@ -8,7 +8,6 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import uuid
 import warnings
 from collections.abc import Sequence
 from pathlib import Path
@@ -139,13 +138,10 @@ class Take:
     def quarantined(self) -> bool:
         return bool(self.attrs.get("quarantined") or self.attrs.get("bad_episode"))
 
-    def episode_id(self) -> tuple[str, bool]:
-        """The recorded episode ID, or a stable one derived from the take's identity; True when recorded."""
+    def episode_id(self) -> str | None:
+        """The recorded episode ID, or None; the converter never invents one."""
         recorded = self.attrs.get("recording_episode_id")
-        if isinstance(recorded, str) and recorded:
-            return recorded, True
-        identity = f"{self.session.name}/{self.path.name}/{self.attrs.get('recorded_at', '')}"
-        return str(uuid.uuid5(uuid.NAMESPACE_URL, "egocap-take:" + identity)), False
+        return recorded if isinstance(recorded, str) and recorded else None
 
     def array(self, source: str, name: str) -> np.ndarray:
         return np.asarray(self.group[source][name][...])

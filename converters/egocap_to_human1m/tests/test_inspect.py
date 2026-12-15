@@ -52,19 +52,14 @@ def test_inspect_backfills_missing_episode_metadata_keys(make_take, delivery):
     assert report.ok
 
 
-def test_inspect_derives_episode_id_when_absent(make_take, delivery):
-    first = converter.inspect(make_take(synth.Spec(episode_id=None)), metadata=delivery)
-    t = first.takes[0]
-    assert "episode_id.derived" in {f.code for f in t.findings}
-    assert t.episode_id
-    again = converter.inspect(make_take.archive / "session" / "episode_0", metadata=delivery)
-    assert again.takes[0].episode_id == t.episode_id
-
-
-def test_inspect_recorded_episode_id_has_no_derived_warning(take, delivery):
-    t = converter.inspect(take, metadata=delivery).takes[0]
-    assert t.episode_id == "ep-0001"
-    assert "episode_id.derived" not in {f.code for f in t.findings}
+def test_inspect_blocks_a_take_without_a_recorded_episode_id(make_take, delivery):
+    make_take(synth.Spec(episode_id="kept"), session="s1")
+    make_take(synth.Spec(episode_id=None), session="s2")
+    report = converter.inspect(make_take.archive, metadata=delivery)
+    by_id = {t.episode_id: t for t in report.takes}
+    assert set(by_id) == {"kept", None}
+    assert "episode_id.missing" in {f.code for f in by_id[None].findings}
+    assert by_id["kept"].ok
 
 
 def test_inspect_flags_aligned_copy(make_take, delivery):

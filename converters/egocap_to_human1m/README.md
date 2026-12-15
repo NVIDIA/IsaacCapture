@@ -70,6 +70,9 @@ exposure and interpolated (linear translation, shortest-arc SLERP) across gaps o
 seconds (default 0.25). Nothing is extrapolated or reused. Exposures outside the tracking span, or without a
 match, are trimmed from the ends and reported as omissions; a missing match inside the recording blocks the take.
 
+**Episode ID.** A take's ID is the one it recorded (`recording_episode_id`). A take that records none is blocked
+with `episode_id.missing`; the converter does not invent one.
+
 **Cameras.** The expected cameras come from the delivery file or the session's `camera_roles.json`, never from
 the files found. The session's recorded roles are authoritative: the delivery's optional `cameras.roles`
 (camera to `ego`, `wrist_left` or `wrist_right`) only fills roles the session does not record, and a mapping that
