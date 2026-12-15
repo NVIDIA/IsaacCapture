@@ -213,6 +213,22 @@ TEST_CASE("UMI calibration validates both measured and loaded parameters", "[umi
     CHECK_THROWS_AS(Calibration::load(file.path), std::invalid_argument);
 }
 
+TEST_CASE("UMI calibration rejects invalid directions before reading other fields", "[umi][unit]")
+{
+    CalibrationFile file;
+    for (const std::string sign : { "?", "+1", "" })
+    {
+        std::ofstream(file.path) << "directions: '" << sign << "'\n";
+        CHECK_THROWS_WITH(
+            Calibration::load(file.path), "Invalid calibration 'directions' value '" + sign + "'; expected '+' or '-'");
+    }
+    for (const auto* yaml : { "{}", "directions: null", "directions: ['+']" })
+    {
+        std::ofstream(file.path) << yaml << '\n';
+        CHECK_THROWS_WITH(Calibration::load(file.path), "Calibration field 'directions' must be '+' or '-'");
+    }
+}
+
 TEST_CASE("UMI calibration measures full separation in metres in either direction", "[umi][unit]")
 {
     const auto cal = Calibration::measure(kSerial, 5, 275, 26);

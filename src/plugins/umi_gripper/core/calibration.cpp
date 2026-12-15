@@ -34,8 +34,13 @@ Calibration::Calibration(const std::string& serial, double zero_deg, int directi
 Calibration Calibration::load(const std::string& path)
 {
     const auto config = YAML::LoadFile(path);
-    const auto sign = config["directions"].as<std::string>();
-    const int direction = sign == "+" ? 1 : sign == "-" ? -1 : 0;
+    const auto directions = config["directions"];
+    if (!directions || !directions.IsScalar())
+        throw std::invalid_argument("Calibration field 'directions' must be '+' or '-'");
+    const auto& sign = directions.Scalar();
+    if (sign != "+" && sign != "-")
+        throw std::invalid_argument("Invalid calibration 'directions' value '" + sign + "'; expected '+' or '-'");
+    const int direction = sign == "+" ? 1 : -1;
     return { config["gripper_serial"].as<std::string>(), config["distance_zero_angle"].as<double>(), direction,
              config["gear_radius"].as<double>() };
 }
