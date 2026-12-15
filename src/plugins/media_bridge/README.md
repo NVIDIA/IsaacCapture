@@ -10,6 +10,16 @@ NVENC and publishes encoded video. The receiver decodes with NVDEC and
 publishes CUDA NV12 images through `CameraHost`. Local camera readers can consume
 these remote cameras. Neither process creates a viewer window.
 
+## Transport contract and backends
+
+The [transport contract](../../core/media_transport/cpp/inc/media_transport/transport.hpp)
+exchanges owned encoded frames and keyframe/bitrate feedback. It does not decode
+images; capture timestamps remain in the source clock domain. To add a backend,
+implement `Transport`, `Publisher` and `Subscriber` under `src/core/media_transport`,
+gate its sources and SDK dependencies behind a CMake option, and register its name
+in `make_transport`. Test framing, bounded queues and disconnect/recovery behavior.
+Keep decoding and camera publication in the receiver.
+
 ## Build
 
 Follow the repository [build prerequisites](../../../CONTRIBUTING.md).
