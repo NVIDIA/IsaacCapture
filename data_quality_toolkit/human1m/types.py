@@ -55,7 +55,8 @@ class ShardConfig:
     ``camera_intrinsics/<cam>`` and per-frame ``camera_extrinsics/T_<i>_<j>`` observation columns.
     ``capture_policy`` overrides recording-health thresholds (a mapping of
     :class:`~data_quality_toolkit.human1m.writer.validator.CapturePolicy` field names); it only matters at
-    validation level ``capture`` and above.
+    validation level ``capture`` and above. ``recorded_with_mock_data`` says some of the shard's data came from a
+    mock (synthetic) device; it is stored once in ``meta/info.json`` and a benchmark can reject such a shard.
     """
 
     layout: str
@@ -65,6 +66,7 @@ class ShardConfig:
     subtask_columns: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
     calibration_features: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
     capture_policy: Mapping[str, float] | None = None
+    recorded_with_mock_data: bool = False
 
 
 @dataclass(frozen=True)

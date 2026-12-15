@@ -164,6 +164,7 @@ def _config(raw: ShardConfig | Mapping[str, Any]) -> ShardConfig:
             subtask_columns=raw.get("subtask_columns", {}),
             calibration_features=raw.get("calibration_features", {}),
             capture_policy=raw.get("capture_policy"),
+            recorded_with_mock_data=raw.get("recorded_with_mock_data", False),
         )
     )
 
@@ -361,6 +362,8 @@ class ShardWriter:
         ):
             if problem:
                 raise UsageError(problem)
+        if not isinstance(c.recorded_with_mock_data, bool):
+            raise UsageError("recorded_with_mock_data must be a boolean")
         if c.layout == "packaging" and not c.vendor_id:
             raise UsageError("the packaging layout needs a vendor_id")
         if c.layout == "collection" and c.vendor_id:

@@ -90,6 +90,8 @@ OMITTABLE_FIELDS = frozenset(f"{side}_hand_{kind}" for side in SIDES for kind in
 UNAVAILABLE_COLUMN = "unavailable_fields"
 EXTENSION_KEY = "isaac_capture_extensions"
 EXTENSION_VERSION = 1
+#: ``info.json`` extension entry present, and true, when the shard holds mock (synthetic) data.
+MOCK_DATA_KEY = "recorded_with_mock_data"
 
 
 def calibration_column(name: str, length: int) -> Column:
