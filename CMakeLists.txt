@@ -96,6 +96,7 @@ option(BUILD_PLUGIN_CAMERA_SIPL "Build the SIPL camera plugin of the camera inte
 option(BUILD_PLUGIN_CAMERA_OAK "Build the OAK camera plugin of the camera interface (Linux; skips without an installed DepthAI 3)" OFF)
 option(BUILD_PLUGIN_REMOTE_DEVICE_BRIDGE "Build the remote device bridge (app and server), the RemotePluginSession library and its manual test tools; enables manus --remote (POSIX sockets, Linux only)" ON)
 option(BUILD_PLUGIN_POSE_PROVIDER "Build the Pose Provider plugin, engine interface and stub adapter" OFF)
+option(BUILD_EXAMPLE_MEDIA_BRIDGE "Build the testing-only CameraReader viewer" OFF)
 option(BUILD_EXAMPLES "Build examples" ON)
 option(BUILD_EXAMPLE_REALHAND_HANDS "Build the optional RealHand L6/O6/L20 hand example and tests" OFF)
 option(BUILD_EXAMPLE_REALHAND_P7 "Build the optional RealHand P7 dual-arm example and tests" OFF)
@@ -194,7 +195,7 @@ add_subdirectory(deps/cloudxr/openxr_extensions)
 add_subdirectory(src)
 
 # Build examples if requested (examples/CMakeLists.txt honours both options).
-if(BUILD_EXAMPLES OR BUILD_EXAMPLE_TELEOP_ROS2)
+if(BUILD_EXAMPLES OR BUILD_EXAMPLE_TELEOP_ROS2 OR BUILD_EXAMPLE_MEDIA_BRIDGE)
     add_subdirectory(examples)
 endif()
 
