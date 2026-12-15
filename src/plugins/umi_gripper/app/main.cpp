@@ -158,7 +158,7 @@ void stream(const Options& options, const Calibration& calibration, core::IPlugi
                 report(core::PluginDeviceState_DISCONNECTED, core::PluginDeviceReason_NO_HARDWARE_SIGNAL, e.what());
             }
             else
-                report(core::PluginDeviceState_UNKNOWN, core::PluginDeviceReason_DEVICE_ERROR, e.what());
+                report(core::PluginDeviceState_FAILED, core::PluginDeviceReason_DEVICE_ERROR, e.what());
         }
 
         for (const auto& frame : frames)
