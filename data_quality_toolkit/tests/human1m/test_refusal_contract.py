@@ -186,7 +186,8 @@ def test_with_frame_discards_a_frame_whose_end_was_refused(tmp_path):
     with pytest.raises(UsageError):
         frame.write("left_hand_mask", 1)
     encode_episode_videos(episode, 1)
-    assert close(world, episode) is not None
+    closed = close(world, episode)
+    assert closed is not None
     assert read_shard(world.destination).data.num_rows == 1
 
 

@@ -17,16 +17,14 @@ import time
 from pathlib import Path
 
 import pytest
-import support
 from data_quality_toolkit.human1m.writer import UsageError, core, tables
 from data_quality_toolkit.human1m.writer.validator import backlog as backlog_module
 from data_quality_toolkit.human1m.writer.validator.backlog import Backlog
 from data_quality_toolkit.human1m.writer.validator.tracking import EpisodeTracking
-from support import MAIN, World, calibration, metadata, timestamps
+from support import ALL_WORLDS, MAIN, World, calibration, metadata, timestamps
 
 sys.path.insert(0, str(Path(__file__).parent / "validator"))
-import vsupport  # noqa: E402
-from vsupport import open_world, put_videos  # noqa: E402
+from vsupport import open_world, pose, put_video, put_videos, wait_for  # noqa: E402
 
 TIMEOUT = 30
 BRIEF = 0.3  # bounded wait for something that must not have happened yet
@@ -38,7 +36,7 @@ TRACKED = ("capture", "audit")
 
 def const_pose(i):
     """Every pose constant, so the capture rules raise freeze and hand-liveness findings."""
-    return vsupport.pose(i, camera="const", right="const", left="const")
+    return pose(i, camera="const", right="const", left="const")
 
 
 def worker_names(before):
@@ -50,7 +48,7 @@ def no_leaked_threads():
     """A shard a test left open is discarded and no writer thread outlives the test."""
     before = {t for t in threading.enumerate() if t.name.startswith("human1m-")}
     yield
-    for world in list(support.ALL_WORLDS):
+    for world in list(ALL_WORLDS):
         shard = world.shard
         if not world.published and (shard._thread.is_alive() or shard._findings.thread is not None):
             try:
@@ -203,7 +201,7 @@ def put_frames(episode, count, *, counter=None, first=0, **kwargs):
 def fail_main_video(episode, count, reason):
     """Every view delivered except the main one, which is reported as failed."""
     put_videos(episode, count, skip=(MAIN,))
-    vsupport.put_video(episode, MAIN, count, submit=False)
+    put_video(episode, MAIN, count, submit=False)
     episode.submit_video_file(MAIN, failure_reason=reason)
 
 
@@ -973,7 +971,7 @@ def test_end_shard_without_waiting_returns_at_once_and_still_publishes(tmp_path,
     with pytest.raises(UsageError):
         world.shard.end_shard()  # admission is closed
     verify.release()
-    assert vsupport.wait_for(lambda: world.published is not None, TIMEOUT)
+    assert wait_for(lambda: world.published is not None, TIMEOUT)
 
 
 @pytest.mark.parametrize("blocked", [False, True])

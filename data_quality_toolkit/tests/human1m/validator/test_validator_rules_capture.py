@@ -10,10 +10,9 @@ import math
 import time
 
 import pytest
-import support
 from data_quality_toolkit.human1m.types import ClockSegment, Interpolated, Measured
 from data_quality_toolkit.human1m.writer.validator import CapturePolicy
-from support import MAIN, WRIST_L, timestamps
+from support import MAIN, VIEW_IDS, WRIST_L, timestamps
 from vsupport import (
     CLEAN,
     LEVELS,
@@ -1012,7 +1011,7 @@ def test_a_clean_take_raises_no_capture_finding(tmp_path, level):
     world = open_world(tmp_path, level)
     episode = clean_episode(
         world,
-        timing={v: segment for v in support.VIEW_IDS},
+        timing={v: segment for v in VIEW_IDS},
         source=lambda i, ts: {"left_hand": Measured(at=ts - 0.01), "right_hand": Measured(at=ts - 0.01)},
     )
     assert finish(world, episode) is not None

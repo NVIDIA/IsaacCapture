@@ -11,11 +11,10 @@ import threading
 import time
 
 import pytest
-import support
 from data_quality_toolkit.human1m.types import ClockSegment, Interpolated, Measured, VideoTiming
 from data_quality_toolkit.human1m.writer import UsageError, media, tables
 from data_quality_toolkit.human1m.writer.validator import closing
-from support import MAIN, WRIST_L, metadata, timestamps
+from support import MAIN, VIEW_IDS, WRIST_L, calibration, hand, metadata, read_shard, timestamps
 from vsupport import (
     CLEAN,
     LEVELS,
@@ -170,7 +169,7 @@ def test_a_missing_data_sentinel_is_not_a_finding_at_any_level(tmp_path, level):
     ):
         assert only(world, code) == [], code
     assert world.settle() == []
-    shard = support.read_shard(world.destination)
+    shard = read_shard(world.destination)
     column = shard.data.column("right_hand_confidence").to_pylist()
     assert set(column) == {0.0}  # the sentinel really was stored
 
@@ -182,7 +181,7 @@ def test_a_sentinel_interrupting_a_live_hand_is_quiet(tmp_path, level):
     def fields(i):
         out = pose(i)
         if 5 <= i < 12:
-            out.update(support.hand(i, "right", tracked=False))
+            out.update(hand(i, "right", tracked=False))
         return out
 
     world = open_world(tmp_path, level, policy={"hand_liveness_s": 0.3, "flat_s": 0.3})
@@ -357,7 +356,7 @@ def test_submit_video_file_does_not_wait_for_ffprobe(tmp_path, level, monkeypatc
     episode = begin(world)
     write_rows(episode)
     began = time.monotonic()
-    put_videos(episode, timing={v: capture() for v in support.VIEW_IDS})
+    put_videos(episode, timing={v: capture() for v in VIEW_IDS})
     assert time.monotonic() - began < 2.0  # three submissions returned while the helper is blocked in ffprobe
     assert entered.wait(10)
     stamps = timestamps(CLEAN)
@@ -417,9 +416,7 @@ def _slow_handler(delay=0.05):
 def test_end_shard_drains_every_callback_and_nothing_fires_afterwards(tmp_path, level):
     handler, started, finished = _slow_handler()
     world = open_world(tmp_path, level, handler=handler, policy={"freeze_s": 0.2, **FAST})
-    episode = world.shard.begin_episode(
-        metadata("ep-1", country=None), support.calibration()
-    )  # a backfill warning
+    episode = world.shard.begin_episode(metadata("ep-1", country=None), calibration())  # a backfill warning
     write_rows(episode, fields=lambda i: pose(i, camera="const"))  # a freeze at capture and above
     put_videos(episode, timing={MAIN: capture(uncertainty=0.02)})  # an uncertainty warning from the helper thread
     assert finish(world, episode) is not None
@@ -477,7 +474,7 @@ def test_handler_exceptions_never_change_a_decision(tmp_path, level):
         raise RuntimeError(f"handler blew up on {finding.code}")
 
     def scenario(world):
-        episode = world.shard.begin_episode(metadata("ep-1", country=None), support.calibration())
+        episode = world.shard.begin_episode(metadata("ep-1", country=None), calibration())
         write_rows(episode, 3)
         result = episode.begin_frame(3, -1.0)
         assert result is None  # a rejection still returns None, not the handler's error
@@ -501,7 +498,7 @@ def test_a_raising_handler_still_lets_a_good_shard_publish(tmp_path, level):
     world = open_world(
         tmp_path, level, handler=raising, policy={"freeze_s": 0.2, "first_output_deadline_s": 0.05, **FAST}
     )
-    episode = world.shard.begin_episode(metadata("ep-1", country=None), support.calibration())
+    episode = world.shard.begin_episode(metadata("ep-1", country=None), calibration())
     write_rows(episode, fields=lambda i: pose(i, camera="const"))
     path = episode.reserve_video_path(MAIN)
     time.sleep(0.3)  # let the helper thread try to deliver
@@ -523,7 +520,7 @@ def test_handler_is_called_only_on_the_delivery_thread(tmp_path, level):
             threads.add(threading.current_thread().name)
 
     world = open_world(tmp_path, level, handler=handler, policy={"freeze_s": 0.2, **FAST})
-    episode = world.shard.begin_episode(metadata("ep-1", country=None), support.calibration())  # caller thread
+    episode = world.shard.begin_episode(metadata("ep-1", country=None), calibration())  # caller thread
     write_rows(episode, fields=lambda i: pose(i, camera="const"))  # writer thread at capture and above
     put_videos(episode)
     finish(world, episode)

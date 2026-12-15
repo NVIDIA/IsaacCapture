@@ -15,9 +15,8 @@ from queue import SimpleQueue
 from types import SimpleNamespace
 
 import pytest
-import support
 from data_quality_toolkit.human1m.writer import begin_shard, core
-from support import MAIN, encode_mp4, hand, pattern, read_shard, timestamps, values
+from support import MAIN, calibration, encode_mp4, hand, metadata, pattern, read_shard, timestamps, values
 
 N = 5
 CAMERA = MAIN
@@ -43,7 +42,7 @@ write_frame, record_shard = _guide_functions("write_frame", "record_shard")
 
 # -- synthetic inputs ------------------------------------------------------------------------------------------
 def one_camera_calibration():
-    cal = support.calibration()
+    cal = calibration()
     return {"views": {CAMERA: cal["views"][CAMERA]}, "extrinsics": {}}
 
 
@@ -65,7 +64,7 @@ def inconsistent_hand(i):
 
 
 def episode_args(fields=values):
-    return (support.metadata("take-1"), one_camera_calibration(), frames(fields), encode)
+    return (metadata("take-1"), one_camera_calibration(), frames(fields), encode)
 
 
 def test_the_guides_complete_caller_returns_true_and_publishes(tmp_path):
@@ -95,7 +94,7 @@ def test_the_complete_caller_discards_an_unpublished_shard_and_the_destination_c
 
 def test_write_frame_retries_the_same_index_while_the_writer_buffer_is_full(tmp_path):
     shard = begin_shard(tmp_path / "shard-001", {"layout": "collection", "fps": 30, "views": [CAMERA]})
-    episode = shard.begin_episode(support.metadata("take-1"), one_camera_calibration())
+    episode = shard.begin_episode(metadata("take-1"), one_camera_calibration())
     real, refused = episode.begin_frame, []
 
     def begin_frame(index, timestamp_s):
@@ -113,7 +112,7 @@ def test_write_frame_retries_the_same_index_while_the_writer_buffer_is_full(tmp_
 
 def test_write_frame_gives_up_with_the_error_once_its_wait_is_spent(tmp_path):
     shard = begin_shard(tmp_path / "shard-001", {"layout": "collection", "fps": 30, "views": [CAMERA]})
-    episode = shard.begin_episode(support.metadata("take-1"), one_camera_calibration())
+    episode = shard.begin_episode(metadata("take-1"), one_camera_calibration())
 
     def full(index, timestamp_s):
         raise BlockingIOError("the writer buffer is full")
@@ -142,7 +141,7 @@ def test_write_frame_refuses_a_zero_confidence_hand_with_joints_and_the_rebuilt_
         {"layout": "collection", "fps": 30, "views": [CAMERA]},
         on_validation=findings.put,
     )
-    episode = shard.begin_episode(support.metadata("take-1"), one_camera_calibration())
+    episode = shard.begin_episode(metadata("take-1"), one_camera_calibration())
     path = episode.reserve_video_path(CAMERA)
     for index, (timestamp_s, fields) in enumerate(frames()):
         if index == 2:
@@ -170,7 +169,7 @@ def test_write_frame_refuses_a_zero_confidence_hand_with_joints_and_the_rebuilt_
 @pytest.mark.parametrize("blocked", [False, True])
 def test_on_complete_reads_shard_published(tmp_path, blocked):
     shard = begin_shard(tmp_path / "shard-001", {"layout": "collection", "fps": 30, "views": [CAMERA]})
-    episode = shard.begin_episode(support.metadata("take-1"), one_camera_calibration())
+    episode = shard.begin_episode(metadata("take-1"), one_camera_calibration())
     path = episode.reserve_video_path(CAMERA)
     for index, (timestamp_s, fields) in enumerate(frames()):
         assert write_frame(episode, index, timestamp_s, fields) is True

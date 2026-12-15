@@ -16,9 +16,8 @@ from pathlib import Path
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
-import support
 from data_quality_toolkit.human1m.writer import UsageError, tables
-from support import MAIN, WRIST_L, calibration, timestamps
+from support import MAIN, SUPPLIED, WRIST_L, calibration, metadata, timestamps
 from vsupport import (
     CLEAN,
     LEVELS,
@@ -114,7 +113,7 @@ def _bad_intrinsics(tmp_path, level):
     world = open_world(tmp_path, level)
     cal = calibration()
     cal["views"][MAIN]["intrinsics"] = [50.0, 51.0, 32.0]  # three values for four declared parameters
-    result = world.shard.begin_episode(support.metadata("ep-1"), cal)
+    result = world.shard.begin_episode(metadata("ep-1"), cal)
     assert result is None
     return world
 
@@ -123,7 +122,7 @@ def _bad_transform(tmp_path, level):
     world = open_world(tmp_path, level)
     cal = calibration()
     cal["extrinsics"]["T_main_wrist_right"] = [[2.0, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]
-    result = world.shard.begin_episode(support.metadata("ep-1"), cal)
+    result = world.shard.begin_episode(metadata("ep-1"), cal)
     assert result is None
     return world
 
@@ -136,7 +135,7 @@ def test_episode_metadata_malformed_intrinsics(tmp_path, level):
         world, "episode.metadata", level, phase="declaration", episode_index=None, frame_index=None, **REJECT
     )
     assert "intrinsics" in f.message and MAIN in f.message
-    episode = world.shard.begin_episode(support.metadata("ep-1"), calibration())  # a corrected retry opens
+    episode = world.shard.begin_episode(metadata("ep-1"), calibration())  # a corrected retry opens
     write_rows(episode)
     put_videos(episode)
     assert finish(world, episode) is not None
@@ -491,7 +490,7 @@ def _missing_field(tmp_path, level):
     result = frame.end()
     assert result is True
     put_videos(episode)
-    return world, episode, sorted(set(support.SUPPLIED) - written)[0]
+    return world, episode, sorted(set(SUPPLIED) - written)[0]
 
 
 @pytest.mark.parametrize("level", LEVELS)

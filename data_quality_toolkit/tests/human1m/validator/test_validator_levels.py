@@ -10,7 +10,6 @@ import inspect
 import threading
 
 import pytest
-import support
 from data_quality_toolkit.human1m.writer import (
     EpisodeWriter,
     FrameWriter,
@@ -18,7 +17,7 @@ from data_quality_toolkit.human1m.writer import (
     UsageError,
     begin_shard,
 )
-from support import metadata
+from support import VIEWS, WRIST_L, calibration, metadata, values
 from vsupport import (
     LEVELS,
     UNSET,
@@ -54,7 +53,7 @@ def test_omitting_the_level_behaves_exactly_as_integrity(tmp_path):
     for index, level in enumerate((UNSET, "integrity")):
         world = open_world(tmp_path, level, name=f"s{index}", policy={"min_free_gib": 1e12})
         episode = begin(world)
-        write_rows(episode, 3, fields=lambda i: support.values(i))
+        write_rows(episode, 3, fields=values)
         result = episode.begin_frame(3, -1.0)
         assert result is None  # a data refusal: a finding and no frame
         outcomes.append((world.shard.level, [(f.code, f.phase, f.effect) for f in world.settle()]))
@@ -85,7 +84,7 @@ def test_the_level_cannot_be_changed_after_begin_shard():
 @pytest.mark.parametrize("config", ["valid", "mapping"])
 def test_invalid_level_raises_usage_error_and_creates_nothing(tmp_path, bad, config):
     before = {t for t in threading.enumerate()}
-    cfg = make_config() if config == "valid" else {"layout": "collection", "fps": 30, "views": list(support.VIEWS)}
+    cfg = make_config() if config == "valid" else {"layout": "collection", "fps": 30, "views": list(VIEWS)}
     destination = tmp_path / "shard"
     findings = []
     with pytest.raises(UsageError, match="validation_level") as info:
@@ -129,7 +128,7 @@ def test_bad_capture_policy_raises_usage_error_and_nothing_is_created(tmp_path, 
 
 @pytest.mark.parametrize("level", LEVELS)
 def test_bad_capture_policy_in_a_mapping_config(tmp_path, level):
-    config = {"layout": "collection", "fps": 30, "views": list(support.VIEWS), "capture_policy": {"stall_s": -2}}
+    config = {"layout": "collection", "fps": 30, "views": list(VIEWS), "capture_policy": {"stall_s": -2}}
     world, findings, error = try_open(tmp_path, level, config=config)
     assert world is None and isinstance(error, UsageError) and findings == []
     assert names(tmp_path) == []
@@ -140,7 +139,7 @@ def test_capture_policy_given_in_a_mapping_config_takes_effect(tmp_path, level):
     config = {
         "layout": "collection",
         "fps": 30,
-        "views": list(support.VIEWS),
+        "views": list(VIEWS),
         "capture_policy": {"min_free_gib": 1e12},
     }
     world, findings, error = try_open(tmp_path, level, config=config)
@@ -165,11 +164,11 @@ def test_valid_policy_overrides_are_accepted_at_every_level(tmp_path, level):
 def test_omitting_the_callback_keeps_rejections(tmp_path, level):
     kwargs = {"validation_level": level}
     shard = begin_shard(tmp_path / "shard", make_config(), **kwargs)
-    episode = shard.begin_episode(metadata("ep-1"), support.calibration())
+    episode = shard.begin_episode(metadata("ep-1"), calibration())
     result = episode.begin_frame(0, -1.0)
     assert result is None  # a rejection still refuses the call
     with pytest.raises(UsageError):  # an episode is already open: misuse raises, with or without a callback
-        shard.begin_episode(metadata("ep-2"), support.calibration())
+        shard.begin_episode(metadata("ep-2"), calibration())
     assert shard.level == level
     shard.discard()
     assert names(tmp_path) == []
@@ -178,7 +177,7 @@ def test_omitting_the_callback_keeps_rejections(tmp_path, level):
 @pytest.mark.parametrize("level", LEVELS)
 def test_omitting_the_callback_keeps_publication_decisions(tmp_path, level):
     good = begin_shard(tmp_path / "good", make_config(), validation_level=level)
-    episode = good.begin_episode(metadata("ep-1"), support.calibration())
+    episode = good.begin_episode(metadata("ep-1"), calibration())
     write_rows(episode, 33)
     put_videos(episode)
     episode.end_episode()
@@ -186,9 +185,9 @@ def test_omitting_the_callback_keeps_publication_decisions(tmp_path, level):
     assert (tmp_path / "good" / "meta" / "info.json").is_file()
 
     bad = begin_shard(tmp_path / "bad", make_config(), validation_level=level)
-    episode = bad.begin_episode(metadata("ep-1"), support.calibration())
+    episode = bad.begin_episode(metadata("ep-1"), calibration())
     write_rows(episode, 33)
-    put_videos(episode, skip=(support.WRIST_L,))  # a required source that was never delivered
+    put_videos(episode, skip=(WRIST_L,))  # a required source that was never delivered
     episode.end_episode()
     bad.end_shard()
     assert not (tmp_path / "bad").exists() and (tmp_path / "bad.partial").is_dir()
