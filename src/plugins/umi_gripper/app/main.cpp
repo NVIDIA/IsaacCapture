@@ -14,6 +14,7 @@
 #include <csignal>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string_view>
 #include <thread>
@@ -35,7 +36,7 @@ struct Options
     std::string port;
     std::string collection = "umi_gripper";
     std::string root;
-    double radius_mm = 26;
+    std::optional<double> radius_mm;
 };
 
 Options parse(int argc, char** argv)
@@ -64,17 +65,19 @@ Options parse(int argc, char** argv)
             options.collection = value;
         else if (flag == "--plugin-root-id")
             options.root = value;
-        else if (flag == "--gear-radius-mm" && options.calibration)
+        else if (flag == "--gear-radius-mm")
         {
             size_t consumed;
             options.radius_mm = std::stod(value, &consumed);
             if (consumed != value.size())
                 throw std::invalid_argument("Invalid gear radius");
-            validate_gear_radius_mm(options.radius_mm);
+            validate_gear_radius_mm(*options.radius_mm);
         }
         else
             throw std::invalid_argument("Unknown UMI option: " + flag);
     }
+    if (options.radius_mm && !options.calibration)
+        throw std::invalid_argument("--gear-radius-mm requires calibrate");
     if (options.config.empty())
         throw std::invalid_argument("Pass --config=PATH for this gripper's calibration");
     return options;
@@ -218,7 +221,7 @@ try
         const auto device = discover(options.port, options.serial);
         if (!device)
             throw std::runtime_error("No matching UMI data interface; check port and USB permissions");
-        calibrate(*device, options.config, options.radius_mm);
+        calibrate(*device, options.config, options.radius_mm.value_or(26.0));
         return 0;
     }
     const auto calibration = Calibration::load(options.config);

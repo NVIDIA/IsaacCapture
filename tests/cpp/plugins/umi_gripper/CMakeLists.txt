@@ -5,13 +5,22 @@ add_executable(umi_gripper_tests test_umi_gripper.cpp)
 target_link_libraries(umi_gripper_tests PRIVATE Catch2::Catch2WithMain umi_gripper::core)
 catch_discover_tests(umi_gripper_tests ADD_TAGS_AS_LABELS)
 
-# A non-UMI port makes device discovery fail if argument validation runs too late.
-foreach(radius IN ITEMS 0 -1 nan inf 1001)
-    add_test(NAME UMI_rejects_radius_${radius}
-        COMMAND umi_gripper_plugin calibrate --config=unused.yaml --port=/dev/null --gear-radius-mm=${radius})
-    set_tests_properties(UMI_rejects_radius_${radius} PROPERTIES
+# Valid calibration arguments reach discovery, where /dev/null fails without touching hardware.
+function(umi_cli_test name expected)
+    add_test(NAME UMI_${name}
+        COMMAND umi_gripper_plugin --config=unused.yaml --port=/dev/null ${ARGN})
+    set_tests_properties(UMI_${name} PROPERTIES
         LABELS "umi;unit"
         ENVIRONMENT "ISAACCAPTURE_LOGGING=off"
-        PASS_REGULAR_EXPRESSION "Gear radius must be"
+        PASS_REGULAR_EXPRESSION "${expected}"
     )
+endfunction()
+
+foreach(radius IN ITEMS 0 -1 nan inf 1001)
+    umi_cli_test(rejects_radius_${radius} "Gear radius must be" calibrate --gear-radius-mm=${radius})
 endforeach()
+
+umi_cli_test(radius_before_calibrate "No matching UMI data interface" --gear-radius-mm=24 calibrate)
+umi_cli_test(radius_after_calibrate "No matching UMI data interface" calibrate --gear-radius-mm=24)
+umi_cli_test(rejects_invalid_radius_before_calibrate "Gear radius must be" --gear-radius-mm=nan calibrate)
+umi_cli_test(rejects_radius_in_streaming "--gear-radius-mm requires calibrate" --gear-radius-mm=26)
