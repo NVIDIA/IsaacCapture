@@ -9,3 +9,4 @@ SPDX-License-Identifier: Apache-2.0
 - V4L2 camera capture and Jetson V4L2 encoding are separate operations; share camera images through the camera interface.
 - Video Codec SDK input preparation keeps GPU pixels on the device. Only compressed output is copied to host memory.
 - Missing hardware or SDK support must fail explicitly, without a software codec fallback.
+- Jetson decoding must copy surfaces before requeue and retain the CUDA context with every exported image lease.

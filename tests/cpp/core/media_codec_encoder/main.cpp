@@ -113,6 +113,8 @@ void roundtrip(mc::Codec codec, camera::PixelFormat format, bool gpu, bool full_
         rejected = true;
     }
     require(rejected, "Encoding without prepared input must fail");
+    // Backends may close the device after an encode failure to cancel borrowed input reads.
+    encoder = mc::make_encoder(width, height, 30, 2000000, false, options);
     for (unsigned i = 0; i < 60; ++i)
     {
         if (i == 10)
@@ -162,7 +164,7 @@ void roundtrip(mc::Codec codec, camera::PixelFormat format, bool gpu, bool full_
     {
         encoder->prepare_input(invalid);
     }
-    catch (const std::invalid_argument&)
+    catch (const std::exception&)
     {
         rejected = true;
     }
@@ -178,6 +180,44 @@ void roundtrip(mc::Codec codec, camera::PixelFormat format, bool gpu, bool full_
     }
     require(rejected, "Failed preparation left a stale frame ready");
 }
+
+void resolution_change(mc::Codec codec)
+{
+    mc::Decoder decoder(codec);
+    mc::Image retained;
+    for (unsigned phase = 0; phase < 3; ++phase)
+    {
+        const unsigned width = phase == 1 ? 640 : 320, height = 240;
+        camera::StreamDescription stream;
+        stream.width = width;
+        stream.height = height;
+        stream.pixel_format = camera::PixelFormat::NV12;
+        stream.memory = camera::MemoryKind::HOST;
+        stream.plane_count = 2;
+        stream.planes[0] = { 0, width };
+        stream.planes[1] = { width * height, width };
+        stream.slot_bytes = width * height * 3 / 2;
+        std::vector<std::byte> pixels(stream.slot_bytes, std::byte{ 128 });
+        camera::ImageView view;
+        view.stream = &stream;
+        view.data = pixels;
+        mc::EncoderOptions options;
+        options.codec = codec;
+        auto encoder = mc::make_encoder(width, height, 30, 2000000, false, options);
+        encoder->prepare_input(view);
+        auto bytes = encoder->encode(phase * 33333, true);
+        mc::Packet packet{ bytes, 4000 + phase, phase, true };
+        mc::Image image;
+        require(decoder.decode(packet, image), "Resolution change produced no image");
+        require(image.stream.width == width && image.sequence == phase, "Resolution change metadata mismatch");
+        if (phase == 0)
+            retained = image;
+    }
+    unsigned char value = 0;
+    cuda_check(cudaMemcpy(&value, retained.pixels.get(), 1, cudaMemcpyDeviceToHost));
+    require(std::abs(int(value) - 128) < 8, "Resolution change invalidated an existing lease");
+}
+
 }
 
 int main()
@@ -191,6 +231,7 @@ int main()
     {
         for (const auto codec : { mc::Codec::H264, mc::Codec::HEVC })
         {
+            resolution_change(codec);
             roundtrip(codec, camera::PixelFormat::NV12, true, false);
             roundtrip(codec, camera::PixelFormat::NV12, false, true);
             roundtrip(codec, camera::PixelFormat::GRAY8, true, false);

@@ -15,7 +15,8 @@ public:
     using std::runtime_error::runtime_error;
 };
 
-/// One NVDEC session per track. Decode every access unit in order before newest-frame publication.
+/// One hardware session per track. Decode every access unit before newest-frame publication.
+/// Jetson V4L2 accepts 8-bit H.264/HEVC without B-frame reordering; SDK NVDEC also accepts AV1.
 /// Returned CUDA pixels own their lifetime independently of this session. No CPU fallback.
 class Decoder
 {
