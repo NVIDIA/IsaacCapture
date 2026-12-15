@@ -39,11 +39,19 @@ The launcher selects the format with `--episode-writer {egocap,human1m}` (defaul
 `inputs_for` supplies qualified `Human1MInputs`: head-to-camera extrinsics, controller-to-glove offsets,
 joint bases, and per-exposure hand visibility/confidence labels (or a declaration that labels are unavailable).
 The launcher reads the first three from the station's calibration files when each take is admitted and declares
-the labels unavailable; a take is refused before anything is written if a file is missing or does not match the
-ego camera. Each take's manifest records the calibration hashes, the camera lag stated and taken off, and the
+the labels unavailable; a take is refused before anything is written if a required transform is missing or a file does not match the
+ego camera or conflicts with another source of the same calibration (raw intrinsics a take does not need may be
+absent). Each take's manifest records the calibration hashes, the camera lag stated and taken off, and the
 per-camera offsets. A head or controller that is untracked for longer than the alignment gap limit leaves no
 bracketing sample and ends the take. The adapter is verified through the real service with synthetic qualified
 inputs; real-episode and hardware acceptance remain separate checks.
+
+`--human1m-camera-timing` (with `--episode-writer human1m`; default off) adds a per-camera timing summary to
+each shard: sample count and first and last capture time before alignment, with a basis. A LiveKit sensor
+capture time is recorded as mapped capture; any other clock (frame-ready, or an unverified direct camera) is
+recorded as unavailable with a reason, which makes the rate unassessed for that camera, never a failed take.
+The data-quality SDK's rate criterion uses this summary as an average source rate. It does not replace the live
+checks below, which still need the full streams.
 
 Human-1M stores aligned observations rather than raw source streams. Raw camera-rate/parity, tracking-freeze,
 hand-liveness, body-joint and tracking-gap checks cannot be established from that output. An enabled gate that

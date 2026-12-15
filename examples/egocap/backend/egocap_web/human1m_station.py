@@ -197,6 +197,7 @@ def station_inputs(
     ego_camera: Callable[[], str | None],
     tracking_latency: Mapping[str, float] | None = None,
     corrected_camera: Callable[[str], Intrinsics | None] = lambda camera: None,
+    camera_time_basis: Callable[[], Mapping[str, tuple[str, str | None]] | None] | None = None,
 ) -> Callable[[Any], Human1MInputs]:
     """The provider of a take's inputs for the format: the station's files are read when each take is admitted,
     so a recalibration between takes is picked up and one within a take is not. The hand labels have no source,
@@ -204,6 +205,7 @@ def station_inputs(
 
     ``tracking_latency`` is what the recorder takes off each tracking source's times, by source name.
     ``corrected_camera`` is the launcher's record of the ideal camera a corrected video is a picture of.
+    ``camera_time_basis`` is read per take; a mapping asks for the camera timing summary, None does not.
     """
 
     def provide(manifest: Any) -> Human1MInputs:
@@ -249,6 +251,7 @@ def station_inputs(
                 "camera_lag_stated_s": lag.stored_s,
                 "camera_offsets_s": dict(offsets),
             },
+            camera_time_basis=None if camera_time_basis is None else camera_time_basis(),
         )
 
     return provide
