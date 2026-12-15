@@ -17,7 +17,7 @@ import threading
 
 import pytest
 
-import recording_service.recording_service as recorder
+import recording_service.native_recorder as native
 from egocap.recording.capture_qc_policy import CaptureQcPolicy, resolve_policy
 from egocap.recording.episode_layout import manifest_path, read_manifest
 from egocap_web import alignment_state
@@ -56,7 +56,7 @@ class Station:
         self.kept: list[str] = []
         # For each result published: whose it was, and whose result the page showed as the last one right after.
         self.shown: list[tuple[str, str]] = []
-        check = recorder.check_episode
+        check = native.check_episode
         station = self
 
         def held_check(*args):
@@ -65,7 +65,7 @@ class Station:
                 raise OSError("the disk went away")
             return check(*args)
 
-        monkeypatch.setattr(recorder, "check_episode", held_check)
+        monkeypatch.setattr(native, "check_episode", held_check)
         if judged is not None:
             # A camera and the capture checks, as the backend configures them: takes that can be marked bad.
             self.coordinator = make_coordinator(self.root, judged)

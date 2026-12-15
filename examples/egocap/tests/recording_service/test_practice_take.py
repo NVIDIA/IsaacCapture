@@ -12,7 +12,7 @@ import json
 import zarr
 from synthetic import make_config, submit_all, take_samples
 
-import recording_service.recording_service as impl
+import recording_service.native_recorder as native
 from egocap.recording.episode_layout import manifest_path, read_manifest
 from recording_service import Disposition, RecordingService
 
@@ -49,12 +49,12 @@ async def test_a_practice_take_recovered_after_a_restart_is_still_one(tmp_path, 
     root = tmp_path / "out"
     service = own(RecordingService(make_config(root)))
     session = await service.open_session()
-    real_check = impl.check_episode
-    monkeypatch.setattr(impl, "check_episode", lambda *_: (_ for _ in ()).throw(OSError("busy")))
+    real_check = native.check_episode
+    monkeypatch.setattr(native, "check_episode", lambda *_: (_ for _ in ()).throw(OSError("busy")))
     left = await _record(service, practice=True)
     assert left.disposition is Disposition.RECOVERY_REQUIRED
     await service.close()
-    monkeypatch.setattr(impl, "check_episode", real_check)
+    monkeypatch.setattr(native, "check_episode", real_check)
     # The restarted service is told nothing: what the take said at its start is what it still says.
     restarted = own(RecordingService(make_config(root)))
     await restarted.open_session(session.session_id)

@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import numpy as np
 
 from recording_service import PixelFormat, VideoSample
+from recording_service.native_recorder import EgoCapDataRecorder
 from recording_service.recording_service import RecordingService
 
 
@@ -36,11 +37,12 @@ def test_read_only_rgb_sample_is_written_as_contiguous_bgr_and_left_unchanged():
         ],
         np.uint8,
     )
-    take = SimpleNamespace(store=_Store(), written=defaultdict(int), span={})
+    store = _Store()
+    take = SimpleNamespace(recorder=EgoCapDataRecorder(store, None), written=defaultdict(int), span={})
 
     RecordingService._write(take, VideoSample("cam", image, PixelFormat.RGB8, 1.0, 1.0, None))
 
-    (out,) = take.store.frames
+    (out,) = store.frames
     assert np.array_equal(out, expected)
     assert out.dtype == np.uint8 and out.flags["C_CONTIGUOUS"]
     assert image.tobytes() == raw

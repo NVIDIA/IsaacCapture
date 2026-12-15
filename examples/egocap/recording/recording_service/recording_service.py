@@ -43,20 +43,18 @@ from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
 
-import cv2
 import numpy as np
 import yaml
 
 from egocap.recording.capture_qc import (
     ALGORITHM_VERSION,
     QcDecision,
-    check_capture_quality,
     decide,
     finalization_for,
     policy_to_dict,
     quality_attributes,
 )
-from egocap.recording.dataset_check import Outcome, check_episode, report_from_dict, report_to_dict
+from egocap.recording.dataset_check import Outcome, report_from_dict, report_to_dict
 from egocap.recording.episode_error_log import ERROR_LOG_FILENAME, log_episode_errors
 from egocap.recording.episode_layout import (
     CALIBRATION_RECORD,
@@ -64,7 +62,6 @@ from egocap.recording.episode_layout import (
     FINALIZATION_QUARANTINE,
     FINALIZATION_REMOVE,
     FINALIZATION_RETAIN,
-    IDENTITY_ATTR,
     MANIFEST_DIR,
     MISPLACED_RECORD,
     SESSION_CONFIG_FILE,
@@ -76,22 +73,18 @@ from egocap.recording.episode_layout import (
     destination_path,
     discardable_pending,
     episode_dir_names,
-    finalize_episode_dir,
     fsync_dir,
-    locate_episode,
     manifest_path,
     next_episode_index,
     quarantine_destination,
     quarantine_group,
     quarantine_location_problem,
-    remove_owned_episode,
     scan_manifests,
-    write_episode_attributes,
     write_json_atomic,
     write_manifest,
     write_yaml_atomic,
 )
-from egocap.recording.episode_store import EpisodeStore, validate_source_specs
+from egocap.recording.episode_store import validate_source_specs
 from egocap.recording.produced_by import resolve_early as resolve_produced_by_early
 from egocap.recording.produced_by import stamp as stamp_produced_by
 from egocap.recording.route import (
@@ -124,7 +117,9 @@ from .models import (
     ValidationError,
     VideoSample,
 )
+from .native_recorder import NativeFormat
 from .output_scan import OutputScan
+from .recorder import DataRecorder, EpisodeFormat, TakeContext
 from .stage_clock import StageClock
 
 logger = logging.getLogger(__name__)
@@ -301,13 +296,20 @@ def _digest(config: ServiceConfig) -> str:
     return hashlib.sha256(json.dumps(canonical, sort_keys=True).encode()).hexdigest()
 
 
-class _Take:
-    """One episode's mutable bookkeeping: its manifest, store, queue and work ownership."""
+_NATIVE_FORMAT = NativeFormat()
 
-    def __init__(self, manifest: EpisodeManifest, sources: list[str], store: EpisodeStore | None) -> None:
-        """Create the bookkeeping for a take; ``store`` is None for an episode recovered from disk."""
+
+class _Take:
+    """One episode's mutable bookkeeping: its manifest, recorder, queue and work ownership."""
+
+    def __init__(
+        self, manifest: EpisodeManifest, sources: list[str], recorder: DataRecorder | None, fmt: EpisodeFormat
+    ) -> None:
+        """Create the bookkeeping for a take; ``recorder`` is None for an episode recovered from disk."""
         self.manifest = manifest
-        self.store = store
+        self.recorder = recorder
+        #: How the take is checked, published and removed: chosen when it starts, or recovered with the take.
+        self.format = fmt
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"episode-{manifest.episode_index}")
         self.queue: deque[NumericSample | VideoSample] = deque()
         self.wake = asyncio.Event()
@@ -327,7 +329,7 @@ class _Take:
         # The capture session behind this take (clock, effective configuration, streams, device status), likewise
         # saved in the manifest and written to the kept episode's attributes.
         self.capture_session: dict[str, Any] | None = None
-        self.released = store is None
+        self.released = recorder is None
         # True while the last attempt to stop the take's encoders by force, made because its data was being
         # removed, left one that could not be confirmed gone.
         self.unstoppable = False
@@ -1381,6 +1383,10 @@ class RecordingService:
         assert self._session is not None
         return self._session.session_path / relative
 
+    def _format_for(self, manifest: EpisodeManifest) -> EpisodeFormat:
+        """The format a take was written in. Every take is native until another format can be selected."""
+        return _NATIVE_FORMAT
+
     def _source_declarations(self) -> list[dict[str, Any]]:
         """Ordered source declarations recorded in each manifest."""
         cfg = self._config
@@ -1436,7 +1442,7 @@ class RecordingService:
             synthetic_capture=synthetic,
             practice=practice,
         )
-        take = _Take(manifest, list(self._source_kinds), None)
+        take = _Take(manifest, list(self._source_kinds), None, self._format_for(manifest))
         take.beat_stalls = self._lock.stalls if self._lock is not None else 0
         self._phase = RecordingPhase.STARTING
         self._take = take
@@ -1444,23 +1450,17 @@ class RecordingService:
         try:
             await self._call(take, write_manifest, session.session_path, manifest)
             take.released = False
-            take.store = await self._call(
+            take.recorder = await self._call(
                 take,
-                EpisodeStore,
-                session.session_path / pending_name,
-                self._config.numeric_sources,
-                self._config.video_sources,
+                take.format.open_recorder,
+                TakeContext(
+                    session.session_path / pending_name,
+                    manifest,
+                    self._config.numeric_sources,
+                    self._config.video_sources,
+                ),
             )
-            await self._call(take, take.store.start_encoders)
-            await self._call(
-                take,
-                take.store.write_attributes,
-                {
-                    IDENTITY_ATTR: manifest.episode_id,
-                    "session_id": session.session_id,
-                    "video_encoder_options": take.store.encoder_options,
-                },
-            )
+            await self._call(take, take.recorder.start)
         except Exception as exc:
             logger.warning("episode start failed: %s", exc)
             # Nothing of a take that failed to start is kept, so encoders it started are stopped, not finished.
@@ -1499,24 +1499,9 @@ class RecordingService:
 
     @staticmethod
     def _write(take: _Take, sample: NumericSample | VideoSample) -> None:
-        """Append one sample to the store (runs on the storage thread) and record its progress."""
-        assert take.store is not None
-        if isinstance(sample, NumericSample):
-            take.store.append_numeric(
-                sample.source, sample.capture_time, sample.receive_time, sample.fields, sample.source_sequence
-            )
-        else:
-            frame = sample.image
-            if sample.pixel_format is PixelFormat.RGB8:
-                frame = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
-            take.store.append_video(
-                sample.source,
-                frame,
-                sample.capture_time,
-                sample.receive_time,
-                sample.intrinsics,
-                sample.source_sequence,
-            )
+        """Hand one owned sample to the recorder (runs on the storage thread), then record its progress."""
+        assert take.recorder is not None
+        take.recorder.append(sample)
         take.written[sample.source] += 1
         span = take.span.setdefault(sample.source, [sample.capture_time, sample.capture_time])
         span[1] = sample.capture_time
@@ -1656,9 +1641,9 @@ class RecordingService:
 
     async def _seal(self, take: _Take) -> EpisodeResult | None:
         """Finish the take's files and save its SEALED record; the result of a take that is retained instead."""
-        assert take.store is not None
+        assert take.recorder is not None
         with take.clock.stage("seal"):
-            counts = await self._call(take, take.store.seal)
+            counts = await self._call(take, take.recorder.seal)
         take.released = True
         mismatch = [
             f"{s}: accepted {take.accepted[s]}, sealed {counts.get(s)}"
@@ -1705,7 +1690,7 @@ class RecordingService:
                 await self._earlier_checks()
             # Establish where the episode really is (and that it is ours) before any check, write or rename.
             try:
-                where = await self._call(take, locate_episode, session_path, m)
+                where = await self._call(take, take.format.locate, session_path, m)
             except FileNotFoundError:
                 # Only a take whose removal was already decided can have no data left: just its record remains.
                 if not (m.storage_phase == "CHECKED" and m.finalization == FINALIZATION_REMOVE):
@@ -1717,7 +1702,7 @@ class RecordingService:
                 with take.clock.stage("integrity check"):
                     report = await self._call(
                         take,
-                        check_episode,
+                        take.format.check_integrity,
                         session_path / m.pending_path,
                         self._config.numeric_sources,
                         self._config.video_sources,
@@ -1737,7 +1722,7 @@ class RecordingService:
                             # Not begun beside a take; once begun they are short and run to their end.
                             await self._call(take, self._stand_aside)
                         capture = await self._call(
-                            take, check_capture_quality, session_path / m.pending_path, self._config.qc.capture
+                            take, take.format.check_capture, session_path / m.pending_path, self._config.qc.capture
                         )
                 decision = decide(capture)
                 if decision is QcDecision.ERROR:
@@ -1770,11 +1755,11 @@ class RecordingService:
                     if where == "pending":
                         await self._call(
                             take,
-                            write_episode_attributes,
+                            take.format.write_attributes,
                             session_path / m.pending_path,
                             self._attributes(m, take.timing, take.capture_session),
                         )
-                    final = await self._call(take, finalize_episode_dir, session_path, m)
+                    final = await self._call(take, take.format.finalize, session_path, m)
                     # Before the checkpoint, so that a recovery after an interruption repeats them.
                     if m.assignment is not None:
                         await self._refresh_totals(take, final.parent)
@@ -1787,11 +1772,11 @@ class RecordingService:
                         await self._call(take, self._prepare_quarantine, session_path, m.session_id)
                         await self._call(
                             take,
-                            write_episode_attributes,
+                            take.format.write_attributes,
                             session_path / m.pending_path,
                             self._attributes(m, take.timing, take.capture_session),
                         )
-                    final = await self._call(take, finalize_episode_dir, session_path, m)
+                    final = await self._call(take, take.format.finalize, session_path, m)
                     # The folder's totals are what lists this take as not valid. They are rewritten before the
                     # checkpoint: interrupted in between, the take is still pending and a recovery repeats them.
                     await self._refresh_totals(take, final.parent)
@@ -1799,7 +1784,7 @@ class RecordingService:
                 elif m.finalization == FINALIZATION_REMOVE:
                     # Remove only this take's owned data; a failed removal retains the take (visible, recoverable).
                     if where == "pending":
-                        await self._call(take, remove_owned_episode, session_path, m)
+                        await self._call(take, take.format.remove, session_path, m)
                     await self._checkpoint(take, storage_phase="REJECTED")
                 elif m.finalization == FINALIZATION_RETAIN:
                     await self._checkpoint(take, storage_phase="REJECTED")  # the data stays for resolution
@@ -1979,7 +1964,7 @@ class RecordingService:
             # can be repeated.
             if not m.discard_requested:
                 await self._checkpoint(take, discard_requested=True)
-            await self._call(take, remove_owned_episode, session_path, m)
+            await self._call(take, take.format.remove, session_path, m)
             if m.finalization == FINALIZATION_QUARANTINE:
                 # A claim of the quarantine folder that was interrupted for this take is never repeated now.
                 # Nothing else can be claiming: a take waiting with this intent keeps the session from recording.
@@ -1999,13 +1984,13 @@ class RecordingService:
         bounded time. When one cannot be confirmed gone the take is marked and its data stays; a later discard
         tries again.
         """
-        if take.store is None:
-            # A take whose store was never made started no encoder.
+        if take.recorder is None:
+            # A take whose recorder was never made started no encoder.
             take.released = True
         if take.released:
             return True
         try:
-            take.released = await self._call(take, take.store.abandon)
+            take.released = await self._call(take, take.recorder.abandon)
         except Exception as exc:  # noqa: BLE001 - the storage thread itself failed; nothing was confirmed
             logger.error("stopping the encoders of %s failed: %s", take.episode_id, exc)
         take.unstoppable = not take.released
@@ -2053,10 +2038,10 @@ class RecordingService:
             # can still clear.
             if ENCODER_STILL_RUNNING not in message:
                 message += f"; {ENCODER_STILL_RUNNING}"
-        elif take.store is not None and not take.released:
+        elif take.recorder is not None and not take.released:
             # The data is kept, so the encoders are finished, never forced: what they wrote is still wanted.
             try:
-                take.released = await self._call(take, take.store.abort)
+                take.released = await self._call(take, take.recorder.abort)
             except Exception as exc:  # noqa: BLE001 - release failure is reported; the take stays unreleased
                 message += f"; encoder release failed: {exc}"
             if not take.released:
@@ -2187,7 +2172,7 @@ class RecordingService:
         manifest = next((m for m in scan_manifests(self._root(""))[0] if m.episode_id == episode_id), None)
         if manifest is None:
             raise StateError(f"episode {episode_id!r} has no readable manifest")
-        take = _Take(manifest, list(self._source_kinds), None)
+        take = _Take(manifest, list(self._source_kinds), None, self._format_for(manifest))
         take.beat_stalls = self._lock.stalls if self._lock is not None else 0
         for source, counts in manifest.counts.items():
             take.accepted[source] = counts["accepted"]

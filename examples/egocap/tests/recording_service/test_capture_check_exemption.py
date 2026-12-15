@@ -10,7 +10,7 @@ Takes are built in the test (see synthetic.py) and recorded through the real ser
 import zarr
 from synthetic import make_config, submit_all, take_samples
 
-import recording_service.recording_service as impl
+import recording_service.native_recorder as native
 from egocap.recording.episode_layout import read_manifest
 from recording_service import Disposition, NumericSample, QcDecision, RecordingService
 
@@ -73,12 +73,12 @@ async def test_an_exempt_take_recovered_after_a_restart_is_still_exempt(tmp_path
     root = tmp_path / "out"
     service = own(RecordingService(make_config(root)))
     session = await service.open_session()
-    real_check = impl.check_episode
-    monkeypatch.setattr(impl, "check_episode", lambda *_: (_ for _ in ()).throw(OSError("busy")))
+    real_check = native.check_episode
+    monkeypatch.setattr(native, "check_episode", lambda *_: (_ for _ in ()).throw(OSError("busy")))
     left = await _record(service, DEFECTIVE, exempt_from_capture_checks=True)
     assert left.disposition is Disposition.RECOVERY_REQUIRED
     await service.close()
-    monkeypatch.setattr(impl, "check_episode", real_check)
+    monkeypatch.setattr(native, "check_episode", real_check)
     restarted = own(RecordingService(make_config(root)))
     await restarted.open_session(session.session_id)
     recovered = await restarted.recover_episode(left.episode_id)

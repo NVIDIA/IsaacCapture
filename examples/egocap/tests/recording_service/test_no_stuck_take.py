@@ -29,7 +29,7 @@ from pathlib import Path
 import pytest
 from synthetic import CAPTURE, changed, make_config, submit_all, take_samples
 
-import recording_service.recording_service as impl
+import recording_service.native_recorder as native
 from egocap.recording.dataset_check import CheckResult, Outcome, QualityReport
 from egocap.recording.episode_layout import read_identity, read_manifest
 from recording_service import Disposition, NumericSample, RecordingPhase, RecordingService, StateError
@@ -178,11 +178,11 @@ def _left_pending(samples, left_as: str):
                         "camera_min_fps:cam", Outcome.ERROR, ("camera_min_fps:cam could not run",)
                     )
                     report = QualityReport(Outcome.ERROR, failed.issues, (), (failed,))
-                    patched.setattr(impl, "check_capture_quality", lambda *_: report)
+                    patched.setattr(native, "check_capture_quality", lambda *_: report)
                 else:
                     # The checks ran and recorded their intent; the step after them failed.
                     patched.setattr(
-                        impl, "write_episode_attributes", lambda *_: (_ for _ in ()).throw(OSError("io"))
+                        native, "write_episode_attributes", lambda *_: (_ for _ in ()).throw(OSError("io"))
                     )
                 stopped = await service.stop_episode(await _start(service, samples))
                 assert stopped.disposition is Disposition.RECOVERY_REQUIRED

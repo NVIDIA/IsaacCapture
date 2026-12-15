@@ -25,6 +25,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+import recording_service.native_recorder as native_module
 import recording_service.recording_service as service_module
 from egocap.recording import episode_layout
 from egocap.recording.episode_layout import ROUTE_ATTR, read_manifest, route_id
@@ -113,7 +114,7 @@ def _dies(*args, **kwargs):
 async def _interrupted(context: RecordingContext, monkeypatch, step: str, frames=None) -> str:
     """Record a take whose recorder stops at ``step``, after its checks: the id of the take left waiting."""
     with monkeypatch.context() as stopped:
-        stopped.setattr(service_module, step, _dies)
+        stopped.setattr(native_module if hasattr(native_module, step) else service_module, step, _dies)
         snapshot = await _take(context, frames)
     assert snapshot["last_result"]["outcome"] == "interrupted"
     return snapshot["last_result"]["episode_id"]
