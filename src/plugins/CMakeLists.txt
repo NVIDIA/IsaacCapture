@@ -80,3 +80,7 @@ endif()
 if(BUILD_PLUGIN_POSE_PROVIDER)
     add_subdirectory(pose_provider)
 endif()
+
+if(BUILD_PLUGIN_MEDIA_BRIDGE)
+    add_subdirectory(media_bridge)
+endif()

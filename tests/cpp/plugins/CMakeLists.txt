@@ -69,3 +69,7 @@ endif()
 if(BUILD_PLUGIN_POSE_PROVIDER)
     add_subdirectory(pose_provider)
 endif()
+
+if(TARGET media_bridge_settings)
+    add_subdirectory(media_bridge)
+endif()
