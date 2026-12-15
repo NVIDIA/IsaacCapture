@@ -43,6 +43,7 @@ struct Stream
     std::unique_ptr<mt::Subscriber> subscriber;
     std::unique_ptr<mc::Decoder> decoder;
     std::optional<mc::Image> image;
+    std::uint64_t generation = 0;
     std::chrono::steady_clock::time_point last_frame = std::chrono::steady_clock::now();
 };
 
@@ -155,6 +156,7 @@ private:
             if (stream.decoder->decode(packet, image))
             {
                 stream.image = std::move(image);
+                stream.generation = frame->generation;
             }
             if (packet.needs_keyframe)
             {
@@ -164,6 +166,12 @@ private:
         if (std::any_of(streams_.begin(), streams_.end(), [](const auto& stream) { return !stream.image; }))
         {
             return false;
+        }
+        const auto generation = streams_.front().generation;
+        if (std::any_of(streams_.begin(), streams_.end(),
+                        [generation](const auto& stream) { return stream.generation != generation; }))
+        {
+            throw std::runtime_error("Camera publication generation changed; reconnecting group");
         }
         // A camera group represents one acquisition, never unrelated eyes from different frames.
         const auto latest =

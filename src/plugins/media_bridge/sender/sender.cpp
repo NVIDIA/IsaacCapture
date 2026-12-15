@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cmath>
 #include <limits>
+#include <random>
 #include <thread>
 
 namespace plugins::media_bridge
@@ -89,6 +90,8 @@ void send_camera(const Settings& settings, const CameraSettings& camera, mt::Tra
             }
             log->info("Sending camera {} with {} streams", camera.group, streams.size());
             auto last = std::chrono::steady_clock::now();
+            std::random_device random;
+            const auto generation = (std::uint64_t(random()) << 32) | random();
             std::uint64_t sequence = 0;
             while (!stop.stop_requested())
             {
@@ -110,6 +113,7 @@ void send_camera(const Settings& settings, const CameraSettings& camera, mt::Tra
                     auto& encoded = stream.output;
                     // Skips before encoding do not break codec references.
                     encoded.sequence = sequence;
+                    encoded.generation = generation;
                     encoded.capture_ns = frame->timeline().capture_ns > 0 ? frame->timeline().capture_ns : 0;
                     encoded.data =
                         stream.encoder->encode(encoded.capture_ns / 1000,
