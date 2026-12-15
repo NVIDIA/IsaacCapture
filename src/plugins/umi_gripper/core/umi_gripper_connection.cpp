@@ -30,7 +30,7 @@ UmiGripperConnection::UmiGripperConnection(Calibration calibration,
 void UmiGripperConnection::set_status(core::PluginDeviceState state, core::PluginDeviceReason reason, std::string error)
 {
     if (!error.empty() && (state != status_.state || reason != status_.reason || error != status_.error))
-        isaaccapture::Logger::get(kLogger)->warn("{}", error);
+        isaaccapture::Logger::get(kLogger)->warn("Gripper {}: {}", calibration_.serial(), error);
     status_.state = state;
     status_.reason = reason;
     status_.error = std::move(error);

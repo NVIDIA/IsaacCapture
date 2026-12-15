@@ -117,8 +117,9 @@ void stream(const Options& options, const Calibration& calibration, core::IPlugi
         std::this_thread::sleep_for(connection.retry_delay());
     }
     const auto stats = connection.stats();
-    isaaccapture::Logger::get(kLogger)->info("{} samples, {} rejected, {} duplicate timestamps, {} gaps, {} resets",
-                                             stats.samples, stats.rejected, stats.duplicates, stats.gaps, stats.resets);
+    isaaccapture::Logger::get(kLogger)->info(
+        "Gripper {}: {} samples, {} rejected, {} duplicate timestamps, {} gaps, {} resets", calibration.serial(),
+        stats.samples, stats.rejected, stats.duplicates, stats.gaps, stats.resets);
 }
 } // namespace
 
