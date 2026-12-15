@@ -1,0 +1,71 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""The adapter from the Human-1M reader to the SDK's evidence: delivered observation times, no video."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import numpy as np
+
+from ...human1m import reader
+from ..errors import EvidenceUnavailable, StaleReference
+from ..refs import EpisodeRef
+from .base import DELIVERED_TIME_BASIS, EpisodeData
+
+if TYPE_CHECKING:
+    from ...human1m.reader import Episode
+
+#: Changes whenever this adapter's mapping of storage to ``EpisodeData`` changes; part of every cache key.
+REVISION = "human1m-1"
+#: The delivered stream every Human-1M episode has: one time per observation row.
+OBSERVATION_STREAM = "observation"
+
+
+@contextmanager
+def open_episode(ref: EpisodeRef) -> Iterator[Episode]:
+    """The reader's ``Episode`` that ``ref`` froze; the shard is closed on exit.
+
+    ``StaleReference`` when the shard or episode no longer matches the locator; ``EvidenceUnavailable`` when it
+    cannot be read."""
+    try:
+        with reader.open_shard(ref.path) as shard:
+            try:
+                episode = shard.open_episode(ref.locator)
+            except reader.StaleReferenceError as exc:
+                raise StaleReference(f"episode {ref.episode_id!r}: {exc}") from exc
+            yield episode
+    except reader.ReaderError as exc:
+        raise EvidenceUnavailable(f"episode cannot be read: {exc}") from exc
+
+
+def read(ref: EpisodeRef) -> EpisodeData:
+    """The delivered observation times of the episode, as ``float64`` in row order. Opens no video."""
+    with open_episode(ref) as episode:
+        times = np.asarray(episode.read(observations=["timestamp"])["timestamp"], dtype=np.float64)
+    return EpisodeData(ref, {OBSERVATION_STREAM: times}, {OBSERVATION_STREAM: dict(DELIVERED_TIME_BASIS)})
+
+
+def stale_reasons(refs: list[EpisodeRef]) -> dict[str, str]:
+    """Episode id -> why its reference no longer matches the shard on disk, for the stale ones only.
+
+    Each shard is opened once and only its metadata is read."""
+    by_path: dict[Path, list[EpisodeRef]] = {}
+    for ref in refs:
+        by_path.setdefault(ref.path, []).append(ref)
+    out: dict[str, str] = {}
+    for path, group in by_path.items():
+        try:
+            with reader.open_shard(path) as shard:
+                for ref in group:
+                    try:
+                        shard.open_episode(ref.locator)
+                    except reader.ReaderError as exc:
+                        out[ref.episode_id] = str(exc)
+        except reader.ReaderError as exc:
+            out.update({ref.episode_id: f"episode cannot be read: {exc}" for ref in group})
+    return out

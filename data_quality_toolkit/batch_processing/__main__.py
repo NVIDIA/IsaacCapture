@@ -36,10 +36,17 @@ def _build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("processes", help="list the available criteria, gates and processes")
     run = commands.add_parser("run", help="scan a path and run the selected processes")
-    run.add_argument("source", type=Path, help="a recordings tree, one episode, or a collection manifest")
+    run.add_argument(
+        "source",
+        type=Path,
+        help="a Human-1M delivery or shard directory (convert native recordings with egocap-to-human1m first)",
+    )
     run.add_argument("--process", action="append", required=True, help="a target process (repeatable)")
     run.add_argument("--option", action="append", default=[], help="process.option=value (repeatable)")
     run.add_argument("--run-id", help="name the run instead of using the start time")
+    run.add_argument(
+        "--delivery-version", help="the delivery's version directory to read: a name or latest_complete"
+    )
     run.add_argument("--profile", type=Path, help="quality profile JSON (expected rates and thresholds)")
     resume = commands.add_parser("resume", help="finish an interrupted run")
     resume.add_argument("run_id")
@@ -95,6 +102,7 @@ def main(argv: Sequence[str] | None = None, registry: Registry | None = None) ->
             run_id=args.run_id,
             settings=settings,
             profile=profile.to_json() if profile else None,
+            delivery_version=args.delivery_version,
         )
     print(message)
     return code

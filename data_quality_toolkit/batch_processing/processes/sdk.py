@@ -23,7 +23,7 @@ from ...sdk.dataset import apply_gate_rule, evaluate_criterion, validate_minimum
 from ...sdk.descriptors import RESULT_SCHEMA_VERSION, CriterionDescriptor, GateDescriptor
 from ...sdk.gates import GATES
 from ...sdk.profile import Profile
-from ...sdk.readers import READERS
+from ...sdk.readers.human1m import REVISION as READER_REVISION
 from ..registry import JobContext, Payload, ProcessDefinition, ProcessResult, ProcessUnavailable
 
 RESULT_FILE = "result.json"
@@ -31,14 +31,13 @@ RESULT_TYPE = "criterion_result"
 
 
 def _revision(descriptor: CriterionDescriptor | GateDescriptor, profile: Profile) -> str:
-    """Implementation revision: descriptor version, gate rule id and version (gates), readers, profile digest."""
-    readers = ".".join(sorted(r.revision for r in READERS.values()))
+    """Implementation revision: descriptor version, gate rule (gates), reader adapter and profile digest."""
     gate_rule = (
         f"+{descriptor.gate_rule_id}-{descriptor.gate_rule_version}"
         if isinstance(descriptor, GateDescriptor)
         else ""
     )
-    return f"{descriptor.id}-{descriptor.version}{gate_rule}+{readers}+profile-{profile.digest[:12]}"
+    return f"{descriptor.id}-{descriptor.version}{gate_rule}+{READER_REVISION}+profile-{profile.digest[:12]}"
 
 
 def _metadata(result: dict[str, Any]) -> dict[str, Any]:

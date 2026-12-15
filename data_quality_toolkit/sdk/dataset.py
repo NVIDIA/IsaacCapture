@@ -18,22 +18,12 @@ from .discovery import ScanResult, scan
 from .errors import EvidenceUnavailable, ValidationError
 from .gates import GATES
 from .profile import Profile
-from .readers import READERS
+from .readers import human1m
 from .refs import EpisodeRef
 from .results import criterion_result
 
 #: Episodes a shard run evaluates at once.
 _SHARD_WORKERS = 4
-
-
-def _reader(ref: EpisodeRef):
-    """The reader a reference names, or a validation error for a format this SDK does not ship."""
-    try:
-        return READERS[ref.reader]
-    except KeyError:
-        raise ValidationError(
-            f"episode {ref.episode_id!r} needs reader {ref.reader!r}, which is not available"
-        ) from None
 
 
 def evaluate_criterion(
@@ -44,14 +34,13 @@ def evaluate_criterion(
     Never raises. Missing evidence gives an ``unavailable`` result and any other failure an ``error`` result, each
     with a diagnostic. Every returned result, whatever its status, is validated against the descriptor's schema.
     """
-    reader = _reader(ref)
 
     def result(**fields: Any) -> dict[str, Any]:
         """The envelope for this episode with the given outcome fields."""
-        return criterion_result(descriptor, ref, profile, (reader.id, reader.revision), **fields)
+        return criterion_result(descriptor, ref, profile, (ref.reader, human1m.REVISION), **fields)
 
     try:
-        out = result(**compute(reader.open(ref), profile))
+        out = result(**compute(human1m.read(ref), profile))
     except EvidenceUnavailable as exc:
         out = result(status="unavailable", diagnostic={"reason": str(exc)})
     except Exception as exc:  # noqa: BLE001 -- a failure while reading or computing is reported on the result
@@ -136,6 +125,7 @@ class Dataset:
         self.episodes: list[EpisodeRef] = list(scan_result.episodes)
         self.shards: dict[str, list[str]] = {k: list(v) for k, v in scan_result.shards.items()}
         self.unreadable = list(scan_result.unreadable)
+        self.conflicts = list(scan_result.conflicts)
         digest = hashlib.sha256()
         for ref in sorted(self.episodes, key=lambda r: r.episode_id):
             digest.update(f"{ref.episode_id}\0{ref.revision}\0{ref.shard_id}\n".encode())
@@ -254,10 +244,15 @@ class Gate(_Runner):
         return apply_gate_rule(self.descriptor, self._gate_rule, members, self.dataset.profile)
 
 
-def open_dataset(source: str | Path, profile: Profile | dict[str, Any] | str | Path | None = None) -> Dataset:
-    """Discover the episodes at ``source`` (tree, episode, collection or dataset manifest) and freeze them.
+def open_dataset(
+    source: str | Path, profile: Profile | dict[str, Any] | str | Path | None = None, version: str | None = None
+) -> Dataset:
+    """Discover the Human-1M episodes at ``source`` (a delivery or one shard) and freeze them.
 
     ``profile`` may be a ``Profile``, its JSON form, a path to a JSON file, or None for the default profile.
+    ``version`` selects a delivery's version directory (``latest_complete`` or a name). Native recordings are not
+    read: convert them with ``egocap-to-human1m`` first. An episode id claimed by two shards raises
+    ``ValidationError``.
     """
     if profile is None:
         resolved = Profile()
@@ -269,7 +264,16 @@ def open_dataset(source: str | Path, profile: Profile | dict[str, Any] | str | P
     else:
         resolved = Profile.load(Path(profile))
     path = Path(source)
-    found = scan(path)
+    found = scan(path, version=version)
     if not found.episodes and not found.shards:
-        raise ValidationError(f"no episodes found at {path}")
+        reasons = "; ".join(f"{u['path']}: {u['reason']}" for u in found.unreadable) or "no Human-1M shard found"
+        raise ValidationError(
+            f"no Human-1M episodes found at {path} ({reasons}); native recordings must be converted with "
+            "egocap-to-human1m first"
+        )
+    if found.conflicts:
+        raise ValidationError(
+            "ambiguous episode ids: "
+            + "; ".join(f"{c['episode_id']} in {', '.join(c['paths'])}" for c in found.conflicts)
+        )
     return Dataset(found, resolved)

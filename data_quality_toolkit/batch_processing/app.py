@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from .artifacts import ArtifactStore
-from .episodes import Episode, ScanResult, scan, source_revision
+from .episodes import Episode, ScanResult, scan, stale_reasons
 from .planner import Plan, build_plan, plan_counts
 from .progress import Progress
 from .registry import Registry, RegistryError
@@ -75,11 +75,13 @@ def start_run(
     settings: RunSettings | None = None,
     progress: Progress | None = None,
     profile: Mapping[str, Any] | None = None,
+    delivery_version: str | None = None,
 ) -> tuple[int, str]:
     """Scan ``source``, freeze the plan under a new run id and run it. Returns ``(exit status, message)``.
 
     ``profile`` is the quality profile (its JSON form) the registry was built with; it is stored in the run
-    manifest so a resume rebuilds the same registry without the original file.
+    manifest so a resume rebuilds the same registry without the original file. ``delivery_version`` selects a
+    delivery's version directory (``latest_complete`` or a name).
     """
     progress = progress or Progress()
     settings = settings or RunSettings()
@@ -90,29 +92,31 @@ def start_run(
         build_plan([], registry, targets, overrides)
     except (RegistryError, ValueError) as exc:
         return EXIT_USAGE, str(exc)
-    found = scan(source, work_dir, progress.scan)
+    found = scan(source, work_dir, progress.scan, delivery_version)
     progress.scan(found.folders_visited, len(found.episodes), final=True)
     if not found.episodes:
-        reasons = (
-            "; ".join(f"{u['path']}: {u['reason']}" for u in found.unreadable) or "no supported episode layout"
+        reasons = "; ".join(f"{u['path']}: {u['reason']}" for u in found.unreadable) or "no Human-1M shard found"
+        return EXIT_USAGE, (
+            f"no episodes found under {source} ({reasons}). The benchmark reads Human-1M deliveries only; "
+            "convert native recordings with egocap-to-human1m first"
         )
-        return EXIT_USAGE, f"no episodes found under {source} ({reasons})"
     ambiguous = [c for c in found.conflicts if "episode_id" in c]
     if ambiguous:
         # Two episodes under one id cannot be told apart in jobs, products or the summary: refuse before any work.
         lines = [f"  {c['episode_id']}: " + " and ".join(c["paths"]) for c in ambiguous]
         return EXIT_USAGE, "ambiguous episode ids; nothing was run:\n" + "\n".join(lines)
-    overlapping = [e for e in found.episodes if _overlaps(work_dir, e.path)]
+    overlapping = sorted({e.path for e in found.episodes if _overlaps(work_dir, e.path)})
     if overlapping:
-        # Derived output must never be written into, or around, a raw recording.
-        return EXIT_USAGE, "--work-dir overlaps a raw episode; nothing was written:\n" + "\n".join(
-            f"  {e.path}" for e in overlapping
+        # Derived output must never be written into, or around, a delivered shard.
+        return EXIT_USAGE, "--work-dir overlaps a delivered shard; nothing was written:\n" + "\n".join(
+            f"  {path}" for path in overlapping
         )
     work_dir.mkdir(parents=True, exist_ok=True)
     run_id = run_id or new_run_id()
     directory = run_dir(work_dir, run_id)
     plan = build_plan(found.episodes, registry, targets, overrides)
     manifest = _manifest(run_id, source, registry, plan, found, overrides or {})
+    manifest["delivery_version"] = delivery_version
     if profile is not None:
         manifest["profile"] = dict(profile)
     try:
@@ -158,7 +162,10 @@ def resume_run(
     ]
     if changed:
         return EXIT_USAGE, f"run {run_id} was planned with other revisions of: {', '.join(sorted(changed))}"
-    episodes = [Episode.from_json(e) for e in manifest["episodes"]]
+    try:
+        episodes = [Episode.from_json(e) for e in manifest["episodes"]]
+    except (KeyError, TypeError, ValueError) as exc:
+        return EXIT_USAGE, f"run {run_id} cannot be resumed: {exc}"
     try:
         plan = build_plan(episodes, registry, manifest["targets"], manifest["overrides"])
     except (RegistryError, ValueError) as exc:
@@ -230,7 +237,7 @@ def _replay(
         if record.get("type") == "job_end":
             last[(record["episode"], record["process"])] = record
     states: dict[tuple[str, str], JobState] = {}
-    stale = {e.episode_id for e in episodes if _source_changed(e)}
+    stale = stale_reasons(episodes)
     for job in plan.all_jobs():
         record = last.get(job.ident)
         if record is None or record.get("key") != job.key:
@@ -250,16 +257,9 @@ def _replay(
         )
     for job in plan.all_jobs():
         if job.ident not in states and job.episode.episode_id in stale:
-            states[job.ident] = JobState("failed", 0, "source changed since the run was planned", job.key)
+            reason = f"source changed since the run was planned: {stale[job.episode.episode_id]}"
+            states[job.ident] = JobState("failed", 0, reason, job.key)
     return states
-
-
-def _source_changed(episode: Episode) -> bool:
-    """Whether an episode's source files differ from what the plan froze."""
-    try:
-        return source_revision(episode.path) != episode.revision
-    except OSError:
-        return True
 
 
 def _execute(
