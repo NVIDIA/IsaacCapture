@@ -31,7 +31,10 @@ Configure with `-DBUILD_PLUGINS=ON -DBUILD_PLUGIN_MEDIA_BRIDGE=ON` and enable
 SDK NVENC on other architectures; choose `NVENC` explicitly for an ARM discrete
 GPU or `V4L2` for a Jetson cross-build. V4L2 requires matching JetPack Multimedia
 API sources/libraries (`JETSON_MMAPI_ROOT`); NVENC requires the NVIDIA encode
-driver. The receiver requires the NVDEC driver. GPU camera input remains on the
+driver. `MEDIA_CODEC_DECODER_BACKEND=AUTO` selects Jetson V4L2 on aarch64 and
+SDK `NVDEC` elsewhere; select `NVDEC` explicitly on ARM discrete-GPU systems.
+The Jetson decoder accepts 8-bit H.264/HEVC without B-frame reordering and returns
+leased CUDA NV12 images through EGL interop. GPU camera input remains on the
 GPU during NVENC preparation; host camera input is uploaded. No FFmpeg or software
 codec fallback is used.
 TCP is enabled by default with `BUILD_MEDIA_TRANSPORT_TCP`.
