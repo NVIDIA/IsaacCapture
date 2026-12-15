@@ -16,7 +16,7 @@ namespace core::media_transport::tcp_wire
 
 using Bytes = std::vector<std::uint8_t>;
 using namespace std::chrono_literals;
-constexpr std::uint16_t protocol_version = 3;
+constexpr std::uint16_t protocol_version = 4;
 constexpr std::size_t max_frame = 16 * 1024 * 1024;
 
 enum Type : std::uint32_t

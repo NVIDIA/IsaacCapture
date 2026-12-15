@@ -47,13 +47,14 @@ int main()
             {
                 reusable.data.assign(65536, static_cast<std::uint8_t>(i));
                 reusable.sequence = i + 3;
+                reusable.generation = 123456;
                 reusable.keyframe = true;
                 require(pub->publish(std::move(reusable)));
                 recycled = recycled || reusable.data.capacity() >= 65536;
                 // Refill returned storage before reading: it must not alias an in-flight frame.
                 reusable.data.assign(65536, 255);
                 const auto received = sub->next(1s);
-                require(received && received->sequence == i + 3 &&
+                require(received && received->generation == 123456 && received->sequence == i + 3 &&
                         received->data == std::vector<std::uint8_t>(65536, static_cast<std::uint8_t>(i)));
             }
             require(recycled);
