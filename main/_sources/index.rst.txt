@@ -113,6 +113,8 @@ Table of Contents
    references/device_provider_monitoring
    references/televiz
    references/camera_streaming
+   references/human1m_user_guide
+   references/human1m_writer
    references/pose_provider
    references/mcap_record_replay
    references/cloudxr
