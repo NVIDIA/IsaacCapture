@@ -175,4 +175,5 @@ Shard selection reads `dataset.json` (`{"shards": {"shard_00": ["episode_a", "ep
 
 The proposed criterion catalog and reference dataset are described in [BENCHMARK_PROPOSAL.md](BENCHMARK_PROPOSAL.md).
 
-Tests: `cd data_quality_toolkit && python -m pytest`.
+Tests: `cd data_quality_toolkit && python -m pytest`. The `tests/human1m` suite needs the `human1m` extra
+(`uv sync --extra human1m`) and `ffmpeg`/`ffprobe` on `PATH`; it is skipped when they are missing.
