@@ -16,16 +16,15 @@ namespace core::media_transport::tcp_wire
 
 using Bytes = std::vector<std::uint8_t>;
 using namespace std::chrono_literals;
-constexpr std::uint16_t protocol_version = 4;
+constexpr std::uint16_t protocol_version = 1;
 constexpr std::size_t max_frame = 16 * 1024 * 1024;
 
 enum Type : std::uint32_t
 {
     Hello = 1,
     Video = 2,
-    Ack = 4,
-    Keyframe = 6,
-    EndVideo = 255
+    Ack = 3,
+    Keyframe = 4
 };
 
 inline void put(Bytes& b, std::uint64_t n, unsigned width = 4)
@@ -86,23 +85,47 @@ struct Reader
     }
 };
 
-inline bool send(core::TcpSocket& s, Type type, const Bytes& data)
+inline void store(std::uint8_t* bytes, std::uint64_t value, unsigned width)
 {
-    Bytes header{ 'M', 'B', 'T', 'C' };
-    put(header, protocol_version, 2);
-    put(header, type, 2);
-    put(header, data.size());
-    return s.send_all(header.data(), header.size()) && s.send_all(data.data(), data.size());
+    for (unsigned i = 0; i < width; ++i)
+    {
+        bytes[i] = static_cast<std::uint8_t>(value >> ((width - i - 1) * 8));
+    }
+}
+
+inline void record_header(std::uint8_t* header, Type type, std::size_t size)
+{
+    store(header, 0x4d425443, 4);
+    store(header + 4, protocol_version, 2);
+    store(header + 6, type, 2);
+    store(header + 8, size, 4);
+}
+
+inline bool send(core::TcpSocket& socket, Type type, const Bytes& data)
+{
+    std::array<std::uint8_t, 12> header{};
+    record_header(header.data(), type, data.size());
+    return socket.send_all(header.data(), header.size(), data.data(), data.size());
+}
+
+inline bool send_video(core::TcpSocket& socket, const EncodedFrame& frame)
+{
+    std::array<std::uint8_t, 37> header{};
+    record_header(header.data(), Video, frame.data.size() + 25);
+    store(header.data() + 12, frame.capture_ns, 8);
+    store(header.data() + 20, frame.sequence, 8);
+    store(header.data() + 28, frame.generation, 8);
+    store(header.data() + 36, frame.keyframe, 1);
+    return socket.send_all(header.data(), header.size(), frame.data.data(), frame.data.size());
 }
 
 // Check type and length before allocating. One record body must complete within
 // the socket's stall bound; idle readers poll so destruction can interrupt them.
-inline std::optional<Bytes> receive(core::TcpSocket& s,
-                                    Type expected,
-                                    std::size_t limit,
-                                    std::chrono::milliseconds idle = 100ms,
-                                    bool* ended = nullptr,
-                                    std::optional<std::chrono::steady_clock::time_point> deadline = {})
+inline std::optional<std::size_t> receive_header(core::TcpSocket& s,
+                                                 Type expected,
+                                                 std::size_t limit,
+                                                 std::chrono::milliseconds idle = 100ms,
+                                                 std::optional<std::chrono::steady_clock::time_point> deadline = {})
 {
     std::array<std::uint8_t, 12> h{};
     const auto status = deadline ? s.recv_until(h.data(), h.size(), *deadline) : s.recv_all(h.data(), h.size(), idle);
@@ -129,12 +152,6 @@ inline std::optional<Bytes> receive(core::TcpSocket& s,
 
     const auto type = r.get(2);
     const auto n = r.get();
-    if (ended && expected == Video && type == EndVideo && n == 0)
-    {
-        *ended = true;
-        return {};
-    }
-
     if (type != expected)
     {
         throw std::runtime_error("Unexpected TCP media record type");
@@ -145,7 +162,21 @@ inline std::optional<Bytes> receive(core::TcpSocket& s,
         throw std::runtime_error("TCP media record exceeds limit");
     }
 
-    Bytes data(n);
+    return n;
+}
+
+inline std::optional<Bytes> receive(core::TcpSocket& s,
+                                    Type expected,
+                                    std::size_t limit,
+                                    std::chrono::milliseconds idle = 100ms,
+                                    std::optional<std::chrono::steady_clock::time_point> deadline = {})
+{
+    const auto size = receive_header(s, expected, limit, idle, deadline);
+    if (!size)
+    {
+        return {};
+    }
+    Bytes data(*size);
     if (s.recv_until(data.data(), data.size(),
                      deadline.value_or(std::chrono::steady_clock::now() + core::kMidReadStall)) != core::RecvResult::Ok)
     {

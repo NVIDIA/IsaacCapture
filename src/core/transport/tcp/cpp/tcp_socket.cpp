@@ -7,6 +7,7 @@
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <sys/socket.h>
+#include <sys/uio.h>
 
 #include <algorithm>
 #include <cerrno>
@@ -342,20 +343,30 @@ std::string TcpSocket::peer_name() const
 
 bool TcpSocket::send_all(const uint8_t* data, size_t size)
 {
-    size_t sent = 0;
-    // One deadline for the whole buffer. SO_SNDTIMEO would start over with every send(), after each partial write and
-    // each interrupted call, so sends do not block and the wait for room happens in poll().
+    return send_all(data, size, nullptr, 0);
+}
+
+bool TcpSocket::send_all(const uint8_t* header, size_t header_size, const uint8_t* payload, size_t payload_size)
+{
+    iovec buffers[] = { { const_cast<uint8_t*>(header), header_size }, { const_cast<uint8_t*>(payload), payload_size } };
+    unsigned first = 0;
     const auto deadline = std::chrono::steady_clock::now() + kSendTimeout;
-    while (sent < size)
+    while (first < 2)
     {
-        // Checked on every pass, after partial progress too: past the deadline poll_until still reports room that
-        // opened up, and a send() that keeps taking a few bytes never reaches the wait at all.
+        if (!buffers[first].iov_len)
+        {
+            ++first;
+            continue;
+        }
         if (std::chrono::steady_clock::now() >= deadline)
         {
             return false;
         }
-        const ssize_t n = ::send(m_fd, data + sent, size - sent, MSG_NOSIGNAL | MSG_DONTWAIT);
-        if (n < 0)
+        msghdr message{};
+        message.msg_iov = buffers + first;
+        message.msg_iovlen = 2 - first;
+        const ssize_t sent = ::sendmsg(m_fd, &message, MSG_NOSIGNAL | MSG_DONTWAIT);
+        if (sent < 0)
         {
             if ((errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) && poll_until(m_fd, POLLOUT, deadline) > 0)
             {
@@ -363,7 +374,21 @@ bool TcpSocket::send_all(const uint8_t* data, size_t size)
             }
             return false;
         }
-        sent += static_cast<size_t>(n);
+        if (!sent)
+        {
+            return false;
+        }
+        size_t remaining = static_cast<size_t>(sent);
+        while (first < 2 && remaining >= buffers[first].iov_len)
+        {
+            remaining -= buffers[first].iov_len;
+            ++first;
+        }
+        if (first < 2)
+        {
+            buffers[first].iov_base = static_cast<uint8_t*>(buffers[first].iov_base) + remaining;
+            buffers[first].iov_len -= remaining;
+        }
     }
     return true;
 }
