@@ -48,7 +48,8 @@ std::string helper_executable()
             return path;
     throw std::runtime_error("LiveKit RTP helper is missing; rebuild/install the LiveKit receive helper");
 #else
-    throw std::runtime_error("Automatic LiveKit receive requires BUILD_MEDIA_LIVEKIT_RTP=ON");
+    throw std::runtime_error(
+        "Automatic LiveKit receive requires Go at build time; install Go and reconfigure the LiveKit backend");
 #endif
 }
 

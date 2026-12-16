@@ -8,10 +8,10 @@ SPDX-License-Identifier: Apache-2.0
 
 Build with `-DBUILD_MEDIA_TRANSPORT_LIVEKIT=ON` and `-DLiveKit_DIR=...` pointing to
 an unmodified LiveKit C++ SDK 1.13.1 installation for the machine's architecture.
-For a receiver build, `BUILD_MEDIA_LIVEKIT_RTP` defaults on and builds the Go helper
-as a dependency of the backend. Existing CMake caches may need
-`-DBUILD_MEDIA_LIVEKIT_RTP=ON`. Install the Go version declared in `rtp/go.mod`.
-Sender-only builds can leave this option off and do not need Go. This backend
+The backend automatically builds its receive helper when Go is found. Install the
+Go version declared in `rtp/go.mod` before configuring a receiver. Without Go,
+CMake reports a send-only backend; automatic receive fails with an explicit
+installation diagnostic. Install Go and reconfigure to enable it. This backend
 currently sends H.264; TCP remains available in the same build.
 
 Provision the SFU, TLS certificates and participant tokens with LiveKit's own
@@ -70,7 +70,7 @@ external and automatically managed helper with the same participant identity.
 
 ## Optional Go toolchain
 
-The RTP helper is a separate executable, enabled only by `BUILD_MEDIA_LIVEKIT_RTP`.
+The RTP helper is a separate executable, built when the backend finds Go.
 TCP and the C++ LiveKit sender do not require Go. The helper uses LiveKit's public
 Go SDK to obtain encoded RTP access units for native GPU decoding without SDK
 patches. Its `go.mod` and `go.sum` pin the dependency graph. Install the Go version
