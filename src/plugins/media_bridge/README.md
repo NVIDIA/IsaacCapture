@@ -7,7 +7,8 @@ SPDX-License-Identifier: Apache-2.0
 
 The sender reads a running camera plugin through `CameraReader`, encodes with
 NVENC and publishes encoded video. The receiver decodes with NVDEC and
-publishes CUDA NV12 images through `CameraHost`. Local camera readers can consume
+writes directly into caller-owned CUDA NV12 slots and publishes them through
+`CameraHost`, using the standard camera-plugin runner. Local camera readers can consume
 these remote cameras. Neither process creates a viewer window.
 
 ## Transport contract and backends
@@ -57,12 +58,13 @@ Bitrate is per stream. Each camera group has an independent worker.
 Create `receiver.yaml` on the host, using the same client address:
 
 ```yaml
-backend: tcp
-url: tcp://CLIENT_IP:17600/host-camera
 cameras:
-  - group: remote-head
+  remote-head:
+    backend: media-bridge
+    transport: tcp
+    url: tcp://CLIENT_IP:17600/host-camera
     publisher: client-camera
-    tracks: [head/left, head/right]
+    tracks: head/left,head/right
 ```
 
 Run on the respective machines, from the repository root:
@@ -73,11 +75,13 @@ build/src/plugins/media_bridge/receiver/media_bridge_receiver --config=receiver.
 ```
 
 Use the actual build directory in place of `build`. The receiver serves group
-`remote-head` at the standard `camera-media-bridge.sock` endpoint; `endpoint` can
-select another socket path. It publishes complete paired frame sets and retries
+`remote-head` at the standard `camera-media-bridge.sock` endpoint; the runner
+option `--endpoint=PATH` selects another socket path. It publishes complete paired frame sets and retries
 camera or network failures until interrupted. A stream silent for five seconds
 triggers reconnection of its group; shorter gaps are tolerated. Published stream
-IDs retain their full names, such as `head/left`. Stop with Ctrl-C.
+IDs use the local group, such as `remote-head/left`. Receiver settings belong
+to each camera in the standard camera configuration; `calibration` can name its
+local calibration file. Stop with Ctrl-C.
 
 TCP carries unencrypted video and requires direct network reachability; allow
 inbound TCP port 17600 on the client only for intended hosts. Source capture times

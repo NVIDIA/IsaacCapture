@@ -44,7 +44,7 @@ int main(int argc, char** argv)
     }
     try
     {
-        const auto settings = plugins::media_bridge::load_settings(path, false);
+        const auto settings = plugins::media_bridge::load_settings(path);
         std::signal(SIGINT, stop);
         std::signal(SIGTERM, stop);
         plugins::media_bridge::run_sender(settings, stopped);
