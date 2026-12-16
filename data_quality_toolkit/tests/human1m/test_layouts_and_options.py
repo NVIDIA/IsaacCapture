@@ -6,9 +6,10 @@
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 from data_quality_toolkit.human1m.types import ShardConfig
-from data_quality_toolkit.human1m.writer import WriterError, begin_shard
+from data_quality_toolkit.human1m.writer import UsageError, begin_shard
 from support import (
     EXTR_FRAME,
     FPS,
@@ -43,27 +44,30 @@ def test_collection_requires_task_diversity_id(tmp_path):
     world = make_world(tmp_path)
     meta = metadata("ep-1")
     del meta["task_diversity_id"]
-    with pytest.raises(WriterError):
-        world.shard.begin_episode(meta, calibration())
+    result = world.shard.begin_episode(meta, calibration())
+    assert result is None
     assert "episode.metadata" in world.rules()
+    assert {f.effect for f in world.of(code="episode.metadata")} == {"input_rejected"}
+    meta["task_diversity_id"] = "td-1"
+    result = world.shard.begin_episode(meta, calibration())
+    assert result is not None  # nothing was consumed
 
 
 def test_packaging_without_vendor_id_is_rejected(tmp_path):
     findings = []
     config = ShardConfig("packaging", FPS, VIEWS)
-    with pytest.raises(WriterError):
+    with pytest.raises(UsageError, match="vendor_id"):
         begin_shard(tmp_path / "s", config, on_validation=findings.append)
-    assert [f.code for f in findings] == ["config.vendor_id"]
+    assert findings == []
     assert not (tmp_path / "s").exists() and not (tmp_path / "s.partial").exists()
 
 
 def test_collection_with_vendor_id_is_rejected(tmp_path):
     findings = []
     config = ShardConfig("collection", FPS, VIEWS, vendor_id="v")
-    with pytest.raises(WriterError):
+    with pytest.raises(UsageError, match="vendor_id"):
         begin_shard(tmp_path / "s", config, on_validation=findings.append)
-    assert [f.code for f in findings] == ["config.vendor_id"]
-    assert (findings[0].severity, findings[0].effect) == ("error", "input_rejected")
+    assert findings == [] and not (tmp_path / "s").exists()
 
 
 def test_undeclared_optional_features_are_absent(tmp_path):
@@ -84,18 +88,23 @@ def test_declared_per_frame_feature_must_be_written(tmp_path):
     frame = ep.begin_frame(0, 0.0)
     for name, value in values(0).items():
         frame.write(name, value)
-    with pytest.raises(WriterError):
-        frame.end()
+    result = frame.end()
+    assert result is False  # refused: the frame stays open
     assert "observation.missing" in world.rules()
+    assert [f.effect for f in world.of(code="observation.missing")] == ["input_rejected"]
+    accepted = frame.write(EXTR_FRAME, np.eye(4))
+    assert accepted is True
+    result = frame.end()
+    assert result is True
 
 
 def test_undeclared_per_frame_feature_is_unknown(tmp_path):
     world = make_world(tmp_path)
     ep = world.shard.begin_episode(metadata("ep-1"), calibration())
     frame = ep.begin_frame(0, 0.0)
-    with pytest.raises(WriterError):
+    with pytest.raises(UsageError):
         frame.write(EXTR_FRAME, [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]])
-    assert world.rules() == ["observation.invalid"]
+    assert world.rules(None) == []
 
 
 def test_explicit_null_metadata_warns_and_is_preserved(tmp_path):
@@ -133,9 +142,10 @@ def test_missing_key_is_an_error_not_a_backfill(tmp_path):
     world = make_world(tmp_path)
     meta = metadata("ep-1")
     del meta["rig_id"]
-    with pytest.raises(WriterError):
-        world.shard.begin_episode(meta, calibration())
+    result = world.shard.begin_episode(meta, calibration())
+    assert result is None
     assert world.rules() == ["episode.metadata"]
+    assert [f.effect for f in world.of(code="episode.metadata")] == ["input_rejected"]
 
 
 @pytest.mark.parametrize(
@@ -150,6 +160,9 @@ def test_missing_key_is_an_error_not_a_backfill(tmp_path):
 )
 def test_malformed_metadata_is_rejected(tmp_path, override):
     world = make_world(tmp_path)
-    with pytest.raises(WriterError):
-        world.shard.begin_episode(metadata("ep-1", **override), calibration())
+    result = world.shard.begin_episode(metadata("ep-1", **override), calibration())
+    assert result is None
     assert world.rules() == ["episode.metadata"]
+    assert [f.effect for f in world.of(code="episode.metadata")] == ["input_rejected"]
+    result = world.shard.begin_episode(metadata("ep-1"), calibration())
+    assert result is not None  # nothing was consumed

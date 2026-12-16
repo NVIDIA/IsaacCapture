@@ -1336,7 +1336,7 @@ describe("upload at the end of the day", () => {
     expect(await within(card).findByRole("heading", { name: "Uploading yesterday's batch 4: 22 of 38 takes." })).toBeTruthy();
     // Only the status was read: opening End of day ends no batch.
     expect(uploadCommands(uploadBackend)).toEqual([]);
-    expect(within(card).getByText("Saving the report ends the open batch, which is then uploaded like every other finished batch. With Upload automatically off, saving ends nothing.")).toBeTruthy();
+    expect(within(card).getByText("Saving the report ends the open batch: what is left of it is uploaded, and it is then recorded as complete at the storage. With Upload automatically off, saving ends nothing.")).toBeTruthy();
     expect(within(card).getByText("Whether the day's takes have left this station. Never where to.")).toBeTruthy();
     expect(within(card).getByText("1.7 GB to go, then today's batch 1. Recording can carry on: uploading waits while a take is being recorded.")).toBeTruthy();
     const rows = within(within(card).getByRole("list", { name: "Batches" })).getAllByRole("listitem");

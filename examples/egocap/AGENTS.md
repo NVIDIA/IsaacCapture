@@ -137,6 +137,10 @@ before any file is written. An existing derived episode is refused, never replac
   starts from the batch's plan, and a new reason to keep one local is added to that rule, never beside it.
   Whether a take is a practice take has one reading, `egocap.analytics.day_report.is_practice`: only a record
   that says exactly no is a real take.
+- Whether takes of a batch may be sent has one rule, `upload_plan.sends_now`: a batch that has ended, or the
+  one this backend's own recorder has open, of which only takes with a final outcome are planned. The open
+  session's lock is never asked for, and nothing watches its disk but the worker's look. An open batch is
+  never complete: its record waits for its end.
 - That a batch is not yet complete at the storage has one statement, `UploadService._still_open`. Its record
   is made from the ledger, never from the disk, and whatever makes a take go again does so through
   `Ledger.send_again`, which forgets the record. What is still owed is asked at the send itself, not taken
@@ -149,8 +153,8 @@ before any file is written. An existing derived episode is refused, never replac
 - Whether an operator holds a batch back from upload is read from a file under the recording output, never
   from a take's record, in two ways that must stay two: `upload_hold.BatchHolds.is_held` is what a send goes by
   (a mark that cannot be looked at counts as there), `is_marked` what a hold is acknowledged by (only a mark that
-  was seen). Anything that sends a batch starts from the worker's list of what waits, which leaves a held batch
-  out; of a held batch only files beside takes already at the storage, never sent there, still go. For
+  was seen). Anything that sends a batch starts from the worker's list of what waits, which leaves out a held batch
+  and one that may not be sent (`sends_now`); of a held batch only files beside takes already at the storage, never sent there, still go. For
   every batch, a session's files go only to a task folder where a take of it is recorded as uploaded
   (`UploadService._groups`). The status
   is put together on the event loop and reads no disk: it goes by the rows.
@@ -162,9 +166,11 @@ before any file is written. An existing derived episode is refused, never replac
   task's folder and `upload_plan.place_under` the one maker of a take's name there. The ledger knows a take by
   its directory and keeps the folder beside it: read where a take lies from the ledger, never from the task the
   take has on disk, and do not change the rule, which would file an uploaded task under a second folder.
-- The time aligner links a take's videos into its aligned copy. Upload holds a take for a file with a second
-  name, and knows that one (`upload_plan._aligned_twin`). Anything else that gives a recorded file a second
-  name gets its takes held: copy, or teach upload the place in that one function, with its tests.
+- The time aligner links a take's videos into the staging it builds an aligned copy in, and so into the
+  copy. Upload holds a take for a file with a second name, and knows those (`upload_plan._aligner_names`;
+  the staging's name is the aligner's own, `aligned_writer.staging_prefix`). Anything else that gives a
+  recorded file a second name gets its takes held: copy, or teach upload the place in that one function,
+  with its tests.
 - What the backend says while it keeps capture from running is the capture monitor's sentence (`doing`); a
   checklist row, a readiness reason or a tool's refusal for that moment repeats it and adds no wording of its own.
 - A correction of a session's studio or task that answers with a failure leaves the labels as they were, or

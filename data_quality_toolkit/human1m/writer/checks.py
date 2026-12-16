@@ -43,11 +43,15 @@ def is_real(value: Any) -> bool:
 
 
 class WriterError(ValueError):
-    """A value or call the writer refuses. A matching finding is reported first, except for ``UsageError``."""
+    """Base of the errors the writer raises. Validation outcomes are never raised: they are findings."""
 
 
 class UsageError(WriterError):
-    """A call on a handle that is closed or finished."""
+    """A call on a handle that is closed or finished, or from a thread that may not make it."""
+
+
+class Refused(Exception):
+    """Internal: unwinds a public call after its ``input_rejected`` finding was raised; never escapes the API."""
 
 
 def is_rigid(matrix: np.ndarray) -> bool:
@@ -83,6 +87,20 @@ def _shape_of(name: str) -> tuple[int, ...]:
     if name == "observation.state.camera_rotation":
         return (4,)
     return ()
+
+
+def shape_evidence(name: Any, value: Any, declared: Mapping[str, Any]) -> dict[str, Any]:
+    """``observed``/``expected`` shape and ``unit`` for a value of the wrong shape, else no evidence."""
+    spec = field_spec(name, declared) if isinstance(name, str) else None
+    if spec is None:
+        return {}
+    try:
+        shape = np.shape(value)
+    except Exception:  # noqa: BLE001 - ragged or opaque values have no shape
+        return {}
+    if tuple(shape) == spec[0]:
+        return {}
+    return {"observed": list(shape), "expected": list(spec[0]), "unit": "shape"}
 
 
 def check_value(name: str, value: Any, declared: Mapping[str, Any]) -> np.ndarray | str:

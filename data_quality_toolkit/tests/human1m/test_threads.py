@@ -15,9 +15,7 @@ import numpy as np
 import pytest
 from data_quality_toolkit.human1m.writer import media, tables
 from support import (
-    HEIGHT,
     VIEW_IDS,
-    WIDTH,
     calibration,
     encode_episode_videos,
     encode_mp4,
@@ -36,6 +34,7 @@ LONG = 600  # more rows than the default 256-row buffer
 def write_rows(episode, count, stamps=None, on_complete_last=None, retry_blocked=False):
     stamps = stamps or timestamps(count)
     blocked = 0
+    deadline = time.monotonic() + TIMEOUT
     for i in range(count):
         while True:
             try:
@@ -44,6 +43,7 @@ def write_rows(episode, count, stamps=None, on_complete_last=None, retry_blocked
             except BlockingIOError:
                 blocked += 1
                 assert retry_blocked
+                assert time.monotonic() < deadline, "the writer stopped releasing buffer slots"
                 time.sleep(0.0005)
         for name, value in values(i).items():
             frame.write(name, value)
@@ -53,7 +53,7 @@ def write_rows(episode, count, stamps=None, on_complete_last=None, retry_blocked
 
 def encode_static_videos(episode, count):
     for video_id in VIEW_IDS:
-        path = episode.reserve_video_path(video_id, (WIDTH, HEIGHT), "h264")
+        path = episode.reserve_video_path(video_id)
         encode_mp4(path, [pattern(video_id, 3)] * count)
         episode.submit_video_file(video_id, count)
 
@@ -127,7 +127,7 @@ def test_discard_blocks_until_a_parked_verification_returns(tmp_path, monkeypatc
         finally:
             outcome.done.set()
 
-    thread = threading.Thread(target=run)
+    thread = threading.Thread(target=run, daemon=True)
     thread.start()
     assert not outcome.done.wait(0.4)  # bounded wait: discard cannot return while verification runs
     assert world.destination.with_name("shard.partial").exists()
@@ -150,7 +150,7 @@ def test_failing_verification_blocks_publication_and_end_shard_returns(tmp_path,
     encode_episode_videos(episode, 4)
     episode.end_episode()
     world.shard.end_shard()  # returns instead of hanging
-    (finding,) = world.of(code="storage.write")
+    (finding,) = world.of(code="writer.io_failed")
     assert (finding.severity, finding.effect, finding.episode_index) == ("error", "publication_blocked", 0)
     assert "verifier crashed" in finding.message
     assert not world.destination.exists() and world.destination.with_name("shard.partial").is_dir()
@@ -229,36 +229,31 @@ def test_validation_callback_cannot_strand_deferred_findings_or_verification(tmp
 
     world = make_world(tmp_path, handler=fail)
     episode = world.shard.begin_episode(metadata("ep-1", country=None, task=None), calibration())
+    world.shard._await_deliveries()
     assert len(seen) == 2
-    assert world.shard._inflight == 0
     write_rows(episode, 1)
-    episode.end_episode()  # Missing videos also exercises the handler on the verification worker.
+    episode.end_episode()  # Unsubmitted videos also exercise the handler on the verification worker.
     done = threading.Event()
     closer = threading.Thread(target=lambda: (world.shard.end_shard(), done.set()), daemon=True)
     closer.start()
     assert done.wait(5), "the callback stranded close or killed verification"
     closer.join()
-    assert {finding.code for finding in seen} >= {"backfill.country", "backfill.task", "video.missing"}
+    assert {finding.code for finding in seen} >= {"backfill.country", "backfill.task", "episode.required_source"}
     world.shard.discard()
 
 
-def test_an_interrupt_during_deferred_delivery_settles_the_whole_batch(tmp_path, monkeypatch):
-    world = make_world(tmp_path)
-    real = world.shard._call_handler
+def test_an_interrupt_in_one_handler_call_does_not_stop_later_findings(tmp_path):
     calls = []
 
-    def interrupted(finding):
+    def handler(finding):
         calls.append(finding)
         if len(calls) == 1:
-            raise KeyboardInterrupt  # an asynchronous signal lands between handler calls
-        real(finding)
+            raise KeyboardInterrupt  # an asynchronous signal lands in the first handler call
 
-    monkeypatch.setattr(world.shard, "_call_handler", interrupted)
-    with pytest.raises(KeyboardInterrupt):
-        world.shard.begin_episode(
-            metadata("ep-1", country=None, task=None), calibration()
-        )  # two backfill findings
-    assert len(calls) == 1 and world.shard._inflight == 0
+    world = make_world(tmp_path, handler=handler)
+    world.shard.begin_episode(metadata("ep-1", country=None, task=None), calibration())  # two backfill findings
     done = threading.Event()
-    threading.Thread(target=lambda: (world.shard.discard(), done.set()), daemon=True).start()
-    assert done.wait(5), "discard waited forever for a finding that was never delivered"
+    threading.Thread(target=lambda: (world.shard._await_deliveries(), done.set()), daemon=True).start()
+    assert done.wait(5), "delivery waited forever for a finding that was never settled"
+    assert len(calls) == 2
+    world.shard.discard()

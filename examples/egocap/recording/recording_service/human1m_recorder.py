@@ -81,6 +81,8 @@ REQUIRED_METADATA = (
     "task_diversity_id",
 )
 VIDEO_PREFIX = "observation.images."
+#: How long a refused call waits for the writer's first refusal finding, which is delivered asynchronously.
+REFUSAL_WAIT_S = 1.0
 #: How long a frame may wait for the writer to have capacity before the take fails.
 FRAME_WAIT_S = 10.0
 _FRAME_POLL_S = 0.005
@@ -150,6 +152,16 @@ class Human1MDataRecorder:
         with self._lock:
             self._findings.append(finding)
 
+    def _refusals(self) -> str:
+        """The writer's refusal findings, for the error of a call it refused; findings arrive asynchronously."""
+        deadline = time.monotonic() + REFUSAL_WAIT_S
+        while True:
+            rejected = [f for f in list(self.findings) if f.effect == "input_rejected"]
+            if rejected or time.monotonic() >= deadline:
+                break
+            time.sleep(0.01)
+        return "; ".join(f"{f.code}: {f.message}" for f in rejected) or "no finding was delivered yet"
+
     def _video_id(self, name: str) -> str:
         """The video ID of camera ``name``: the mapped one, else ``main`` for the reference, else its name."""
         mapped = self._inputs.view_ids.get(name)
@@ -174,16 +186,21 @@ class Human1MDataRecorder:
         config = {
             "layout": "collection",
             "fps": int(round(fps)),
-            "views": {self._video_id(n): {"width": v.width, "height": v.height} for n, v in self._views.items()},
+            "views": [self._video_id(n) for n in self._views],
         }
         self._shard = begin(self.container / SHARD_DIR, config, on_validation=self._on_finding)
+        if self._shard is None:
+            raise Human1MError("the writer refused the shard: " + self._refusals())
         metadata = {key: None for key in REQUIRED_METADATA}
         metadata.update({"task": manifest.task, **dict(self._inputs.metadata)})
         metadata["episode_id"] = manifest.episode_id
         calibration = self._inputs.calibration or {"views": {}, "extrinsics": {}}
         self._episode = self._shard.begin_episode(metadata, calibration)
+        if self._episode is None:
+            self._discard_shard()
+            raise Human1MError("the writer refused the episode: " + self._refusals())
         for name, spec in self._views.items():
-            path = self._episode.reserve_video_path(self._video_id(name), (spec.width, spec.height), "h264")
+            path = self._episode.reserve_video_path(self._video_id(name))
             options = {"video_encoder_options": spec.encoder_options} if spec.encoder_options else None
             # Rows come at the reference rate, so every view is encoded at the delivery cadence.
             self._encoders[name] = self._make_encoder(
@@ -226,8 +243,10 @@ class Human1MDataRecorder:
         camera = pose_at(pico, "head_pose") @ self._head_T_camera
         frame = self._begin_frame(row)
         try:
-            frame.write("observation.state.camera_position", camera[:3, 3])
-            frame.write("observation.state.camera_rotation", Rotation.from_matrix(camera[:3, :3]).as_quat())
+            self._write(frame, row, "observation.state.camera_position", camera[:3, 3])
+            self._write(
+                frame, row, "observation.state.camera_rotation", Rotation.from_matrix(camera[:3, :3]).as_quat()
+            )
             for side in SIDES:
                 confidence = label.confidence[side]
                 try:
@@ -240,17 +259,22 @@ class Human1MDataRecorder:
                 else:
                     chain = np.linalg.inv(camera) @ pose_at(pico, f"{side}_pose") @ self._glove[side]
                     positions, rotations = in_camera(chain, joints, self._basis)
-                frame.write(f"observation.state.hand_{side}_cam", positions)
-                frame.write(f"observation.state.hand_{side}_cam_rotation", rotations)
-                frame.write(f"{side}_hand_mask", label.mask[side])
-                frame.write(f"{side}_hand_confidence", confidence)
-            frame.end()
+                self._write(frame, row, f"observation.state.hand_{side}_cam", positions)
+                self._write(frame, row, f"observation.state.hand_{side}_cam_rotation", rotations)
+                self._write(frame, row, f"{side}_hand_mask", label.mask[side])
+                self._write(frame, row, f"{side}_hand_confidence", confidence)
+            if not frame.end():
+                raise Human1MError(f"the writer refused row {row.index}: {self._refusals()}")
         except BaseException:
             frame.discard()
             raise
         self._rows += 1
         for name, image in {self._reference: exposure, **row.views}.items():
             self._write_image(name, image)
+
+    def _write(self, frame, row: Row, name: str, value) -> None:
+        if not frame.write(name, value):
+            raise Human1MError(f"the writer refused {name} of row {row.index}: {self._refusals()}")
 
     def _write_image(self, name: str, sample: VideoSample) -> None:
         try:
@@ -265,7 +289,10 @@ class Human1MDataRecorder:
         deadline = time.monotonic() + FRAME_WAIT_S
         while True:
             try:
-                return self._episode.begin_frame(row.index, row.time)
+                frame = self._episode.begin_frame(row.index, row.time)
+                if frame is None:
+                    raise Human1MError(f"the writer refused row {row.index}: {self._refusals()}")
+                return frame
             except BlockingIOError:
                 if time.monotonic() >= deadline:
                     raise Human1MError(f"the writer accepted no row {row.index} within {FRAME_WAIT_S} s") from None
@@ -291,13 +318,18 @@ class Human1MDataRecorder:
             raise Human1MError("a video encoder did not confirm its release")
         assert self._episode is not None and self._shard is not None
         for name in self._views:
-            self._episode.submit_video_file(self._video_id(name), self._frames[name])
-        self._episode.end_episode()
-        self._shard.end_shard()
+            if not self._episode.submit_video_file(self._video_id(name), self._frames[name]):
+                raise Human1MError(f"the writer refused the video of {name}: {self._refusals()}")
+        episode_ended = self._episode.end_episode()
+        # end_shard() still runs when the episode was not accepted, so the writer closes and drains.
+        published = self._shard.end_shard()
         blocking = [f for f in self.findings if f.effect == "publication_blocked"]
-        if blocking:
+        if not episode_ended and not blocking:
+            raise Human1MError("the writer did not accept the episode: " + self._refusals())
+        if blocking or not published:
             raise Human1MError(
-                "the writer blocked publication: " + "; ".join(f"{f.code}: {f.message}" for f in blocking)
+                "the writer blocked publication: "
+                + ("; ".join(f"{f.code}: {f.message}" for f in blocking) or "no verified shard was published")
             )
         self._published = True
         ledger = self._aligner.ledger()
@@ -357,11 +389,13 @@ class Human1MDataRecorder:
         if self._shard is None:
             return True
         try:
-            self._shard.discard()
+            removed = self._shard.discard()
         except Exception:  # noqa: BLE001 - the caller keeps the take and may call again
             logger.exception("discarding the shard failed")
             return False
-        return True
+        if not removed:
+            logger.error("the writer could not remove the shard's staging directory")
+        return removed
 
 
 def _read_json(path: Path) -> dict[str, Any] | None:

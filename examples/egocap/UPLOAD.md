@@ -51,7 +51,7 @@ repository.
   | Upload needs attention: 1 take set aside | Everything else is uploaded, and one take is set aside because a file in it could not be read or kept arriving damaged. It is tried again by itself. Open the tab: it says what to do. |
   | Upload: 1 batch held back | Nothing else waits, and someone holds a batch back. It is not uploaded until it is released on the Upload tab. |
   | Upload off: 2 batches waiting; 1 batch held back | The line of whatever is going on, ending with the batches that are held back meanwhile. |
-  | Upload up to date | Every finished batch is uploaded, and none is held back. Takes of a practice batch are never uploaded and do not count as waiting. |
+  | Upload up to date | Every finished batch, and every take of the open batch that is saved and checked, is uploaded, and none is held back. Takes of a practice batch are never uploaded and do not count as waiting. |
 
 - **The Upload tab.** At the top, one sentence that says where upload stands, a line under it, the steps to
   take when something is wrong, and the buttons that apply. Under it: the last connection test, the "Upload
@@ -157,14 +157,25 @@ to send to whoever helps you.
 ### Uploading
 
 - **Upload automatically** is one switch for the station computer, off until someone switches it on. On, each
-  batch is uploaded when it ends, and End of day ends the open batch and uploads it too. Off, nothing leaves the
-  station until you press **Upload now**. The switch is switched on at the station computer; it can be switched
+  take is uploaded once it is saved and checked, between takes, and End of day ends the open batch so that the
+  rest of it is uploaded too. Off, nothing leaves the station until you press **Upload now**. The switch is switched on at the station computer; it can be switched
   off from any device.
-- **A batch is uploaded once it has ended**: when you press New batch, change the station, or save the day's
-  report at End of day with the switch on. The open batch is never uploaded as it is. A batch that has just
-  ended is listed as "not open on this station" for a few seconds, while the station makes sure no recorder is
-  still writing it.
-- **Every finished batch not yet uploaded is sent, oldest first**, also batches of earlier days.
+- **A take is uploaded once it is saved and checked**, while its batch is still open: in the gaps between
+  takes, so a long batch reaches the storage take by take. Only a take whose outcome is final goes (kept,
+  flagged or quarantined); the take being recorded, one whose checks still run and one waiting to be recovered
+  or discarded do not. The open batch's row says how far it is ("Open since 10:55. 2 of 3 takes uploaded. ...").
+  Only the batch this station's own recorder has open is sent so; one that another recorder has open waits for
+  its end.
+- **A batch is complete at the storage once it has ended**: when you press New batch, change the station, or
+  save the day's report at End of day with the switch on. Then what is left of it is sent, and last its own
+  record, which says it is whole. A batch that has just ended is listed as "not open on this station" for a
+  few seconds, while the station makes sure no recorder is still writing it.
+- **A take that was uploaded stays at the storage.** A saved take cannot be discarded afterwards, and its
+  outcome does not change. A task corrected at End of day, which is possible only once the batch has ended,
+  sends the take again under the new task; the copy under the old task stays, since the upload key may not
+  delete, and the batch's record names it as superseded.
+- **Everything not yet uploaded is sent, oldest batch first**, also batches of earlier days; the open batch
+  comes last.
 - **Uploading waits while a take is being recorded** and carries on by itself when the take ends. There is no
   setting for this. It waits from the moment Record is pressed, also through the seconds in which the station
   looks up the operator's glove calibration and starts capture again for it, and it carries on at once when
@@ -204,7 +215,7 @@ says so, and a batch of nothing but such takes is listed as "Mock capture".
 
 ### Holding a batch back
 
-Upload sends every finished batch. To keep one back, for example a batch someone is to look at first, hold it:
+Upload sends every batch. To keep one back, for example a batch someone is to look at first, hold it:
 
 - **Hold back** is a button on each batch's row in the Upload tab; on a batch that is held it reads **Release**.
   Any batch that has, or may come to have, takes to upload can be held, the open one too. A practice batch and
@@ -229,7 +240,7 @@ Upload sends every finished batch. To keep one back, for example a batch someone
   "up to date": the header says "Upload: 1 batch held back" and the tab's state line says the same. A batch of
   an earlier day stays on the list for as long as it is held back.
 - **An open batch that is held back is not ended by End of day.** Saving the day's report ends the open batch
-  so that it is uploaded; ending one that is held back would send nothing, so it is left as it is. It stays
+  so that the rest of it is uploaded; ending one that is held back would send nothing, so it is left as it is. It stays
   open, so the takes recorded the next day go into it and are held back with it. End of day says so before the
   report is saved and again after ("The open batch is held back, so End of day leaves it open: ..."). To keep
   the hold to the takes the batch has now, start a new batch before recording more, or release it first.
@@ -327,7 +338,9 @@ a batch that is uploaded from now on (a new take, or one corrected at End of day
 the old ones. A take that was part-way then is sent whole under its task; the files of it that had arrived
 stay under the old name, with no record that calls them a take. A build from before this change does not know
 the new names: after a rollback it sends the files beside a batch's takes to the old place again, and the
-batch's record in the old form.
+batch's record in the old form. For a batch with takes filed by task that record then names places where
+those takes do not lie, so do not go back to such a build on a station that has uploaded since. Nothing is
+removed by it: the takes and each take's own record stay under their task, and those say what is there.
 
 **Two stations may share a folder.** No station is in a take's name. A session's name holds the second it was
 started and a random part, so two stations that upload into the same folder do not write to each other's names.
@@ -346,9 +359,10 @@ sent. Whoever reads the data goes by the batch's record, or removes the copies i
 **A take that is held.** A take is held when one of its files cannot be sent as it is: a file that also has a
 name somewhere else (a hard link), or a file or folder with a control character in its name. The recorder never
 writes such files itself; the usual cause is a backup tool that works inside the recordings and makes its
-snapshots with hard links. The one second name upload knows is the station's own: when a kept take is
-time-aligned, its videos are not copied into the aligned copy but linked, and such a take and its copy are
-uploaded like any other. The other takes are uploaded as usual, and a held take is never left unsaid:
+snapshots with hard links. The second names upload knows are the station's own: when a kept take is
+time-aligned, its videos are not copied into the aligned copy but linked, first where the copy is being
+built and then in the copy, and such a take and its copy are uploaded like any other, also while the copy
+is being made. The other takes are uploaded as usual, and a held take is never left unsaid:
 
 - **While other takes wait or are being sent**, the header's line ends with "; 2 takes held", the tab shows a
   notice above the state line ("2 takes are held: a file in them cannot be sent as it is."), and so does End of
@@ -484,7 +498,8 @@ switch "Upload automatically" on: the controls stay in place, held, with the rea
 ### At the end of the day
 
 Opening End of day changes nothing. **Save report** is what ends the day for upload: with "Upload automatically"
-on, saving the report ends the open batch so that it is uploaded. Before you save, the Upload card says that
+on, saving the report ends the open batch, so that what is left of it is uploaded and it is recorded as
+complete at the storage. Before you save, the Upload card says that
 saving will do so; afterwards it says that it did. Uploading finishes by itself, also after the page is closed,
 for as long as the station's services run: leave the station running until the header says "Upload up to date".
 With the switch off, saving ends nothing and sends nothing; press Upload now on the card when you want it sent.
@@ -649,8 +664,16 @@ What holds everywhere:
   what lies where is always read from the record, not worked out again from the take on disk. The task is
   part of a batch's plan, so `takes_changed` makes the plan be read again, and a take is not sent under a
   task read before a correction was reported. A batch has ended when it is not the recorder's open session, its lock is free, and two looks a
-  watch time apart found its beat unchanged. A label correction holds that lock while it checks and writes, so
-  a session being corrected is not ended to upload; afterwards the correction, of a task or of a studio, hands
+  watch time apart found its beat unchanged. Takes are sent of a batch that has ended and of the one this
+  backend's own recorder has open (`upload_plan.sends_now`, the one rule; the status goes by the same through
+  `BatchRow.sends`). The open one's plan holds only takes whose record says FINALIZED or QUARANTINED, which the
+  recorder writes after the take is in its final place and never changes again (a discard refuses such a
+  take), so nothing of a take being written, checked or left waiting is read. Its lock is never asked for:
+  it is told by its name. A batch another recorder has open, or one not yet seen to have ended, sends nothing;
+  the rule is asked again before each batch and, for the open one, before each take, so one the recorder
+  lets go of while it is sent finishes the take on its way and then waits for its end to be seen.
+  A label correction is refused for the open session, and holds the lock of an ended one while it checks and
+  writes, so a session being corrected is not ended to upload; afterwards the correction, of a task or of a studio, hands
   the takes it rewrote to `takes_changed`, and one that failed with a label it could not put back hands over
   every take of the session.
 - **A recording is never touched.** Upload reads a session and writes nothing into it or beside it.
@@ -659,7 +682,10 @@ What holds everywhere:
   never sent. The preserved files are named by the recorder's own record of them
   (`.recording/calibration_assets.json`), so whatever the application hands a session is sent with it and
   nothing needs listing here: today the station's calibration files, the run's `rectification.json` and lens
-  files, and the session's copy of the glove pair. A folder beside a session is a batch only when it holds the
+  files, and the session's copy of the glove pair. They go under a task's folder once a take of the session
+  is uploaded there, also while the batch is open. One the open session gains later is sent by itself; one
+  that changed is sent again with the next take, and at the latest before the batch's own record, so what
+  lies at the storage is the session's last state once the batch is complete. A folder beside a session is a batch only when it holds the
   recorder's records, so `<session>_rectified` and `_quarantine` are none; a quarantined take is sent from
   where its session's record says it lies.
 - **Recording comes first.** The backend tells the worker a few times a second whether a take is coming or
@@ -667,7 +693,9 @@ What holds everywhere:
   starts. The answer is the application's one answer for work in the background
   (`take_holds_background_work` in `app.py`), which the corrected-copy job goes by too: true from the moment a
   take is asked for (`RecordingSessionCoordinator.take_asked_for`), through what the gloves do before it, and
-  while it is written.
+  while it is written. With the same word it says how many takes of the open session still wait for their
+  verdict; when that number falls the worker looks at once, and otherwise at its usual look. Nothing else
+  watches the open session.
 - **Every take says where its capture came from.** The mark is written by the recorder for every take it
   starts, the page's and a calibration tool's alike, and is kept through a recovery.
 - **One rule keeps a take on the station.** `upload_plan.stays_on_station` reads a take's own record: a
@@ -767,7 +795,8 @@ this name.
   outcome, how many copies, and how many stay on the station by why (`rejected`, `discarded`, `calibration`,
   `mock`, `practice`). Of a take that stays on the station the record holds that count and nothing else: no
   name of it leaves the station.
-- **When it appears.** Once the batch has ended and every take and copy of it that is to be sent is recorded as
+- **When it appears.** Never while the batch is open, whatever of it is at the storage
+  (`UploadService._still_open`). Once the batch has ended and every take and copy of it that is to be sent is recorded as
   uploaded to the destination in force. It is sent last, after every take's record and the files beside the
   takes. A batch is not called complete while a take of it waits, is part-way, is pending (it may still be
   recovered), is held, is set aside (a copy too), or is missing (its data is not where the recorder's record says) without having been
@@ -1058,14 +1087,22 @@ All are in [`pyproject.toml`](pyproject.toml), the two runtime ones as regular d
   a file beside the takes that is hard-linked, or named in the session's record under another spelling than the
   directory's own (on a file system that is blind to case). A recordings disk snapshotted with hard links
   (`rsync --link-dest`, some backup tools working inside the output) has its takes held: such tools must copy,
-  not link, or work outside the output. Making a hard link needs rights over the linked file. One second name
-  is the station's own and holds nothing: the time aligner links a kept take's videos into its aligned copy
-  (`aligned_writer._link_or_copy`), so each has exactly two names, in the take and under the same name in
-  `<group>_aligned/<episode>`. Upload takes a file with two names for the take's own only when its other name
-  is that very place and is the same file, not a link standing there (`upload_plan._aligned_twin`); with a
-  third name anywhere, or a second name anywhere else, the take and its copy are held. A link count of 0
+  not link, or work outside the output. Making a hard link needs rights over the linked file. The time
+  aligner's second names are the station's own and hold nothing: it links a kept take's videos
+  (`aligned_writer._link_or_copy`) under the same name into `<episode>` of a staging directory beside the
+  folder of copies (`.<group>_aligned.staging-<pid>-…`, named by `aligned_writer.staging_prefix`), and
+  publishes by renaming that into `<group>_aligned/<episode>`. Upload takes a file with more than one name
+  for the take's own only when every other name is found at one of those places and is the same file, in
+  directories that stand there themselves, not a link standing there (`upload_plan._aligner_names`); with
+  a name anywhere else, the take and its copy are held. The names are counted and looked for up to three
+  times (`_NAME_LOOKS`) before a take is held, since the aligner's rename moves a name from the one place
+  to the other between two looks without changing the count. So a take is sent while its copy is being
+  made, and a link the aligner makes during the send does not hold it. Staging that a stopped aligner left behind
+  holds nothing either: its link is still the aligner's, and the aligner removes such staging when it stops
+  the run, or, once it is a day old, when it next looks for work. A link count of 0
   (a file system that does not count names) is the take's own file. A take none of whose files can be listed
-  is held as well ("no file to send"), never recorded as uploaded.
+  is held as well ("no file to send"), never recorded as uploaded; one whose directory could not be listed
+  at its send is not that, and is set aside and tried again.
 - **A held take is never left unsaid.** The status counts held takes apart from what waits (`takes_held`:
   batches and takes). While anything else waits or is sent the state is that one's, the header's line ends
   with "; n takes held" and the notice `takes_held` says it; when nothing else is left the state is
@@ -1077,8 +1114,8 @@ All are in [`pyproject.toml`](pyproject.toml), the two runtime ones as regular d
   never looked for or logged.
 - **One take's own failure sets it aside.** A failure raised while one take or copy is sent
   (`UploadService._send_tree`) is that take's own when it is a file of it that cannot be read or changes
-  under the read, or a folder of it that cannot be listed (`disk`; `take_files` raises for one, since a
-  listing without it would pass for the whole take), or a request that still arrives damaged after every try (`damaged`):
+  under the read, or a folder of it that cannot be listed or a file of it that is there and cannot be
+  looked at (`disk`; `take_files` raises for one, since a listing without it would pass for the whole take), or a request that still arrives damaged after every try (`damaged`):
   `_set_aside` notes it in memory, logs "a take is set aside and not uploaded (<reason>): <the take's
   directory>" and the batch's send goes on. Everything else ends the run as before: the ledger that cannot be
   written (`record`), every other kind the storage's client names (no network, busy, parts lost, a refusal),
@@ -1088,7 +1125,7 @@ All are in [`pyproject.toml`](pyproject.toml), the two runtime ones as regular d
   apart (`upload_status._held_words`), and offer Upload now for a take set aside. It stays among the batch's
   trees, which is what keeps `_still_open` from calling the batch complete. It is put among what waits again
   when its wait is over (`_aside_wait`: five minutes, doubled up to half an hour) or Upload now was pressed
-  since; a restart forgets the list, so each is simply tried. The row of takes failing
+  since its last try began; a restart forgets the list, so each is simply tried. The row of takes failing
   (`_ASIDE_IN_A_ROW`, three) counts takes set aside for the first time, by location, so a take and its copy
   are one, whichever of the two kinds each failed with; it drops those set aside longer ago than
   `_COME_BACK_CAP_SECONDS`, and is ended by anything that arrives; reaching it raises the last failure,

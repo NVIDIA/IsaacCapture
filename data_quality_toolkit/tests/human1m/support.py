@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from data_quality_toolkit.human1m.types import ShardConfig, ValidationFinding, ViewGeometry
+from data_quality_toolkit.human1m.types import ShardConfig, ValidationFinding
 from data_quality_toolkit.human1m.writer import begin_shard, core
 
 FPS = 30
@@ -22,7 +22,7 @@ MAIN = "observation.images.main"
 WRIST_L = "observation.images.wrist_left"
 WRIST_R = "observation.images.wrist_right"
 VIEW_IDS = (MAIN, WRIST_L, WRIST_R)
-VIEWS = {v: ViewGeometry(WIDTH, HEIGHT) for v in VIEW_IDS}
+VIEWS = list(VIEW_IDS)
 SUPPLIED = (
     "observation.state.camera_position",
     "observation.state.camera_rotation",
@@ -187,12 +187,19 @@ class World:
     shard: Any
     findings: list[ValidationFinding] = field(default_factory=list)
 
+    def settle(self) -> list[ValidationFinding]:
+        """Wait until every finding raised so far reached the handler (delivery is on a thread of its own)."""
+        self.shard._await_deliveries()
+        return self.findings
+
     def rules(self, severity: str | None = "error") -> list[str]:
         """Codes of the findings seen so far, optionally of one severity."""
+        self.settle()
         return [f.code for f in self.findings if severity is None or f.severity == severity]
 
     def of(self, **match: Any) -> list[ValidationFinding]:
         """Findings whose attributes equal ``match``."""
+        self.settle()
         return [f for f in self.findings if all(getattr(f, k) == v for k, v in match.items())]
 
     @property
@@ -202,6 +209,7 @@ class World:
 
     def blocked(self, episode_index: int | None = None) -> list[str]:
         """Codes of publication-blocking findings, optionally for one episode."""
+        self.settle()
         return [
             f.code
             for f in self.findings
@@ -219,14 +227,14 @@ def make_world(
     subtask_columns: dict[str, Any] | None = None,
     max_open_rows: int | None = None,
     handler: Any = "record",
-    views: dict[str, ViewGeometry] | None = None,
+    views: list[str] | None = None,
 ) -> World:
     """Begin a shard at ``tmp_path/name`` whose handler records findings (``handler=None`` gives none)."""
     findings: list[ValidationFinding] = []
     config = ShardConfig(
         layout=layout,
         fps=FPS,
-        views=views or VIEWS,
+        views=list(views or VIEWS),
         vendor_id=vendor_id,
         subtask_columns=subtask_columns or {},
         calibration_features=calibration_features or {},
@@ -246,12 +254,20 @@ def make_world(
 
 
 def encode_episode_videos(
-    episode: Any, count: int, *, submit: bool = True, views: dict[str, ViewGeometry] | None = None
+    episode: Any,
+    count: int,
+    *,
+    submit: bool = True,
+    sizes: dict[str, tuple[int, int]] | None = None,
+    codec: str = "libx264",
 ) -> None:
-    """Reserve, encode and submit one MP4 per view with ``count`` frames."""
-    for video_id, geometry in (views or VIEWS).items():
-        path = episode.reserve_video_path(video_id, (geometry.width, geometry.height), "h264")
-        encode_mp4(path, [pattern(video_id, i, geometry.width, geometry.height) for i in range(count)])
+    """Reserve, encode and submit one MP4 per view with ``count`` frames.
+
+    ``sizes`` maps a view to the ``(width, height)`` it is encoded at (default: ``WIDTH`` x ``HEIGHT``) and, when
+    given, names the views to encode; ``codec`` is the ffmpeg encoder."""
+    for video_id, (width, height) in (sizes or {v: (WIDTH, HEIGHT) for v in VIEWS}).items():
+        path = episode.reserve_video_path(video_id)
+        encode_mp4(path, [pattern(video_id, i, width, height) for i in range(count)], codec=codec)
         if submit:
             episode.submit_video_file(video_id, count)
 

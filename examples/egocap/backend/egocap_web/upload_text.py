@@ -89,6 +89,23 @@ PRACTICE_DETAIL = (
 )
 #: Said of an open batch that an operator holds back.
 HELD_BACK_OPEN = "It is held back: it is not uploaded when it ends, until it is released."
+#: The same of the batch this station's recorder has open, of which takes may be at the storage already.
+HELD_BACK_OPEN_HERE = "It is held back: no more of its takes are uploaded until it is released."
+#: Said of the batch this station's recorder has open, by whether its takes go by themselves.
+OPEN_TAKES_GO = "Each take is uploaded once it is saved and checked, between takes."
+OPEN_TAKES_CAN_GO = "Each take can be uploaded once it is saved and checked."
+OPEN_TAKE_RECORDING = "A take is being recorded: uploading carries on after it."
+OPEN_WAITS_FOR_KEY = "Its takes wait here for a key."
+#: What stands under the list of batches.
+BATCHES_NOTE = (
+    "A take can be uploaded once it is saved and checked. Its batch is recorded as complete at the storage "
+    "once it has ended."
+)
+#: How the sentence under the Upload automatically switch begins while it is on.
+AUTO_ON = (
+    "On, each take is uploaded once it is saved and checked, between takes, and End of day ends the open batch "
+    "so that the rest of it is uploaded too."
+)
 #: Added to what is said of a finished batch that an operator holds back.
 HELD_BACK_ROW = "Held back: no more takes of it are uploaded until it is released."
 #: Said under the count of batches held back: what a hold does, and how it ends.
@@ -125,7 +142,7 @@ MOCK_TAKES_NEVER = "Its takes recorded with mock capture are never uploaded."
 #: ago, or one just found. The uploader looks twice, a few seconds apart, before it takes a batch for ended.
 BATCH_JUST_ENDED = (
     "It is not open on this station. It is looked at once more, to be sure that no recorder is still writing "
-    "it, before it is uploaded."
+    "it, before what is left of it is uploaded."
 )
 #: Said while an item of an earlier key may still be in a keychain that could not be asked to remove it.
 KEY_LEFT_NOTICE = {
@@ -577,6 +594,20 @@ def odd_takes(number: int) -> str:
     )
 
 
+def open_progress(uploaded: int, takes: int) -> str:
+    """How far the batch this station's recorder has open is: "2 of 3 takes uploaded." Only takes that are
+    saved and checked are counted: the one being recorded is none yet."""
+    return f"{uploaded} of {count(takes, 'take')} uploaded."
+
+
+def copies_awaited(number: int) -> str:
+    """What is said of the open batch's kept takes whose time-aligned copy is still to be made."""
+    return (
+        f"{count(number, 'time-aligned copy', 'time-aligned copies')} still to be made: "
+        f"{'each is' if number > 1 else 'it is'} uploaded once it is."
+    )
+
+
 def set_aside_takes(number: int) -> str:
     """What is said of the takes of a batch that are set aside because a file of theirs could not be sent."""
     return (
@@ -875,8 +906,8 @@ REFUSALS = {
 END_OF_DAY_BUSY = "The open batch cannot be ended while a take is being recorded or finished. Stop the take first."
 #: What End of day says before its report is saved, while saving would end the open batch.
 END_OF_DAY_WILL_END = (
-    "Saving the report ends the open batch, which is then uploaded like every other finished batch. With "
-    "Upload automatically off, saving ends nothing."
+    "Saving the report ends the open batch: what is left of it is uploaded, and it is then recorded as "
+    "complete at the storage. With Upload automatically off, saving ends nothing."
 )
 #: What End of day says, before and after its report is saved, of an open batch it leaves open for its hold.
 END_OF_DAY_LEAVES_HELD = (
@@ -886,6 +917,6 @@ END_OF_DAY_LEAVES_HELD = (
 )
 #: What End of day says once it has ended the open batch.
 END_OF_DAY_ENDED = (
-    "End of day ended the open batch so that it is uploaded. Uploading finishes by itself, also after this page "
-    "is closed."
+    "End of day ended the open batch, so that what is left of it is uploaded and it is recorded as complete. "
+    "Uploading finishes by itself, also after this page is closed."
 )

@@ -26,14 +26,14 @@ from support import *
 
 banned = {banned!r}
 leaked = sorted(m for m in sys.modules if any(m == b or m.startswith(b + ".") for b in banned))
-config = ShardConfig("collection", FPS, {{MAIN: VIEWS[MAIN]}})
+config = ShardConfig("collection", FPS, [MAIN])
 findings = []
 shard = begin_shard({dest!r}, config, on_validation=findings.append)
 cal = calibration()
 cal["views"] = {{MAIN: cal["views"][MAIN]}}
 episode = shard.begin_episode(metadata("ep-1"), cal)
 write_frames(episode, 4)
-path = episode.reserve_video_path(MAIN, (WIDTH, HEIGHT), "h264")
+path = episode.reserve_video_path(MAIN)
 encode_mp4(path, [pattern(MAIN, i) for i in range(4)])
 episode.submit_video_file(MAIN, 4)
 episode.end_episode()

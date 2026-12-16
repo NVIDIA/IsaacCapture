@@ -73,6 +73,11 @@ def test_the_application_runs_the_uploader_and_tells_it_when_a_take_is_recorded(
         _wait(lambda: client.get("/api/upload", headers=auth).json()["batches"] != [])
         # The same fact the calibration tools go by reaches the uploader within a moment.
         assert upload._recording is False
+        # A take that is asked for holds it at once, with the other work in the background: not a poll later.
+        # No take follows here, so the next word from the event loop lets it go again.
+        real_app.state.recording_context.coordinator.on_episode_starting()
+        assert upload._recording is True
+        _wait(lambda: upload._recording is False)
         monkeypatch.setattr(real_app.state.calibration, "take_in_progress", lambda: "a take is being recorded")
         _wait(lambda: upload._recording is True)
         assert client.get("/api/upload", headers=auth).json()["recording"] is True

@@ -12,7 +12,7 @@ import math
 import os
 import shutil
 import sys
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -112,7 +112,7 @@ def check_subtask_values(attributes: Mapping[str, Any], declared: Mapping[str, A
     return None
 
 
-def check_calibration_features(declared: Any, views: Mapping[str, Any]) -> str | None:
+def check_calibration_features(declared: Any, views: Collection[str]) -> str | None:
     """A message for the first malformed calibration feature declaration, or None."""
     if not isinstance(declared, Mapping):
         return "calibration_features must be a mapping"
@@ -138,6 +138,13 @@ def check_calibration_features(declared: Any, views: Mapping[str, Any]) -> str |
             or shape[0] <= 0
         ):
             return f"{name} needs a one-dimensional positive integer shape"
+        frame = descriptor.get("frame")
+        if frame is not None:
+            if not isinstance(frame, Mapping):
+                return f"{name} frame must be a mapping"
+            for key in ("width", "height"):
+                if key in frame and (not is_int(frame[key]) or frame[key] <= 0):
+                    return f"{name} frame.{key} must be a positive integer"
     return None
 
 
@@ -153,12 +160,19 @@ def check_subtask_columns(declared: Any) -> str | None:
     return None
 
 
-def check_calibration(calibration: Any, config: ShardConfig) -> tuple[list[Issue], list[str]]:
-    """Backfill findings and hard errors for one episode's calibration; malformed shapes are errors, not raises."""
+def check_calibration(calibration: Any, config: ShardConfig) -> tuple[list[Issue], list[str], dict[str, Any]]:
+    """Backfill findings, hard errors and the first error's evidence for one episode's calibration."""
     findings: list[Issue] = []
     errors: list[str] = []
+    where: dict[str, Any] = {}
+
+    def bad(message: str, **evidence: Any) -> None:
+        errors.append(message)
+        if not where and evidence:
+            where.update(evidence)
+
     if not isinstance(calibration, Mapping):
-        return findings, ["calibration must be a mapping"]
+        return findings, ["calibration must be a mapping"], where
     views = calibration.get("views", {})
     extrinsics = calibration.get("extrinsics", {})
     if not isinstance(views, Mapping):
@@ -192,14 +206,23 @@ def check_calibration(calibration: Any, config: ShardConfig) -> tuple[list[Issue
         elif not listed or not all(isinstance(n, str) and n for n in listed):
             errors.append(f"{video_id} parameter_names must be a nonempty sequence of names")
         elif not values or len(values) != len(listed):
-            errors.append(f"{video_id} intrinsics must be finite numbers, as many as parameter_names")
+            bad(
+                f"{video_id} intrinsics must be finite numbers, as many as parameter_names",
+                video_id=video_id, field=f"calibration.views.{video_id}.intrinsics",
+                observed=len(values or ()), expected=len(listed), unit="parameters",
+            )  # fmt: skip
         else:
             declared = config.calibration_features.get(
                 "camera_intrinsics/" + video_id.removeprefix(schema.IMAGE_PREFIX)
             )
             if declared is not None and len(values) != declared["shape"][0]:
-                errors.append(
-                    f"{video_id} has {len(values)} intrinsics but its declared shape is {declared['shape'][0]}"
+                bad(
+                    f"{video_id} has {len(values)} intrinsics but its declared shape is {declared['shape'][0]}",
+                    video_id=video_id,
+                    field=f"calibration.views.{video_id}.intrinsics",
+                    observed=len(values),
+                    expected=declared["shape"][0],
+                    unit="parameters",
                 )
     for name, matrix in extrinsics.items():
         if matrix is None:
@@ -210,8 +233,13 @@ def check_calibration(calibration: Any, config: ShardConfig) -> tuple[list[Issue
         except (TypeError, ValueError):
             arr = None
         if arr is None or not is_rigid(arr):
-            errors.append(f"extrinsic {name} is not a rigid 4x4 transform")
-    return findings, errors
+            bad(
+                f"extrinsic {name} is not a rigid 4x4 transform",
+                field=f"calibration.extrinsics.{name}",
+                observed="nonrigid",
+                expected="rigid 4x4",
+            )
+    return findings, errors, where
 
 
 # -- staged rows ---------------------------------------------------------------------------------------------
@@ -222,6 +250,8 @@ def _pa():
 
 
 def _staging_schema(shard: ShardWriter):
+    if shard.staging_schema is not None:
+        return shard.staging_schema
     pa = _pa()
     fields = [pa.field("frame_index", pa.int64()), pa.field("timestamp", pa.float64())]
     for col in schema.SUPPLIED_COLUMNS:
@@ -230,7 +260,8 @@ def _staging_schema(shard: ShardWriter):
     for name, d in shard.declared.items():
         if d.get("per_frame"):
             fields.append(pa.field(name, pa.list_(pa.float64(), 16)))
-    return pa.schema(fields)
+    shard.staging_schema = pa.schema(fields)
+    return shard.staging_schema
 
 
 def _vector(values: list[np.ndarray], length: int, typ) -> Any:
@@ -268,8 +299,10 @@ def append_rows(episode: EpisodeWriter, rows: list[dict[str, Any]]) -> Any:
 def close_rows(episode: EpisodeWriter) -> None:
     """Finish the episode's staging file; runs on the row thread, after every row of the episode is written."""
     if episode.rows_file is not None:
-        episode.rows_file.close()
-        episode.rows_handle.close()
+        try:
+            episode.rows_file.close()
+        finally:
+            episode.rows_handle.close()  # always released; the footer's error, if any, is the one raised
 
 
 def finalize_episode(episode: EpisodeWriter) -> None:
@@ -285,18 +318,43 @@ def finalize_episode(episode: EpisodeWriter) -> None:
     stamps = pq.read_table(path, columns=["timestamp"]).column(0).to_numpy() if path.exists() else np.empty(0)
     frames = len(stamps)
     stored = stamps.astype(np.float32)
-    if frames and not (np.isfinite(stored).all() and (np.diff(stored) > 0).all()):
-        block("frame.timestamp.precision", "timestamps are not finite and strictly increasing as float32")
+    broken = ~np.isfinite(stored)
+    broken[1:] |= ~(stored[1:] > stored[:-1])
+    if frames and broken.any():
+        at = int(np.argmax(broken))
+        block(
+            "episode.timestamp_integrity",
+            f"stored timestamp {float(stored[at])!r} at frame {at} is not finite and greater than the one before",
+            frame_index=at, field="timestamp", observed=float(stored[at]),
+            expected=float(stored[at - 1]) if at else None, unit="s",
+        )  # fmt: skip
+    shard.validator.audit_episode(episode, path)
     if frames == 0:
-        block("episode.empty", "the episode has no observations")
-    for video_id, geometry in shard.config.views.items():
+        block(
+            "episode.required_source", "the episode has no observations",
+            field="observations", observed=0, expected=1, unit="data items",
+        )  # fmt: skip
+    decoded: dict[str, int] = {}
+    no_data: set[str] = set()
+    for video_id in shard.config.views:
         if shard._cancelled:
             return
         entry = episode.videos.get(video_id)
         if entry is not None and entry.get("failed"):
             continue
         if entry is None or entry["frames"] is None:
-            block("video.missing", f"{video_id} was not submitted", "video", video_id=video_id)
+            no_data.add(video_id)
+            block(
+                "episode.required_source", f"{video_id} was not submitted",
+                video_id=video_id, observed=0, expected=1, unit="data items",
+            )  # fmt: skip
+            continue
+        shard.validator.await_video(episode, video_id)
+        if not entry["path"].is_file():
+            block(
+                "video.missing", f"{video_id} has no file at its reserved path", "video",
+                video_id=video_id, path=str(entry["path"].relative_to(shard.staging)),
+            )  # fmt: skip
             continue
         try:
             info = media.probe(entry["path"])
@@ -304,20 +362,51 @@ def finalize_episode(episode: EpisodeWriter) -> None:
             block("video.unreadable", f"{video_id}: {error}", "video", video_id=video_id)
             continue
         entry["info"] = info
+        decoded[video_id] = info.frames
         if info.start is None or info.end is None:
             block(
                 "video.interval",
                 f"{video_id}: the presentation interval could not be read from every packet (ffprobe is required)",
                 "video", video_id=video_id,
             )  # fmt: skip
-        if (info.width, info.height) != (geometry.width, geometry.height):
+        frame = (
+            shard.config.calibration_features.get(
+                "camera_intrinsics/" + video_id.removeprefix(schema.IMAGE_PREFIX)
+            )
+            or {}
+        ).get("frame")
+        if frame and any(k in frame for k in ("width", "height")):
+            declared = (frame.get("width", info.width), frame.get("height", info.height))
+            if declared != (info.width, info.height):
+                block(
+                    "video.resolution",
+                    f"{video_id} decodes at {info.width}x{info.height}, but its calibration frame is "
+                    f"{declared[0]}x{declared[1]}",
+                    "video",
+                    video_id=video_id,
+                    observed=[info.width, info.height],
+                    expected=list(declared),
+                    unit="pixels",
+                )
+        known = shard.geometry.get(video_id)
+        if (
+            known is None
+            and info.codec
+            and min(info.width, info.height) > 0
+            and info.frames > 0
+            and entry["frames"]
+        ):
+            # The first usable file in episode order sets this camera's size and codec for the shard.
+            known = shard.geometry[video_id] = (info.width, info.height, info.codec)
+        if known is not None and (info.width, info.height) != known[:2]:
             block(
                 "video.resolution",
-                f"{video_id} decodes at {info.width}x{info.height}",
+                f"{video_id} decodes at {info.width}x{info.height}, but the shard's first file is "
+                f"{known[0]}x{known[1]}",
                 "video",
                 video_id=video_id,
                 observed=[info.width, info.height],
-                expected=[geometry.width, geometry.height],
+                expected=[known[0], known[1]],
                 unit="pixels",
             )
         if not (math.isfinite(info.fps) and info.fps > 0):
@@ -337,19 +426,35 @@ def finalize_episode(episode: EpisodeWriter) -> None:
                 "video",
                 video_id=video_id,
             )
-        elif info.codec != entry["codec"]:
+        elif known is not None and info.codec != known[2]:
             block(
-                "video.codec", f"{video_id} is {info.codec}", "video", video_id=video_id,
-                observed=info.codec, expected=entry["codec"],
+                "video.codec", f"{video_id} is {info.codec}, but the shard's first file is {known[2]}", "video",
+                video_id=video_id, observed=info.codec, expected=known[2],
             )  # fmt: skip
-        if not (info.frames == entry["frames"] == frames):
+        if entry["frames"] == 0:
+            no_data.add(video_id)
             block(
-                "video.frame_count",
-                f"{video_id}: decoded {info.frames}, reported {entry['frames']}, observations {frames}",
-                "video", video_id=video_id, observed=info.frames, expected=frames, unit="frames",
+                "episode.required_source", f"{video_id} delivered no images",
+                video_id=video_id, observed=0, expected=1, unit="data items",
+            )  # fmt: skip
+        elif info.frames != entry["frames"]:
+            block(
+                "video.frame_count_mismatch",
+                f"{video_id}: decoded {info.frames} images, {entry['frames']} reported",
+                "video", video_id=video_id, observed=info.frames, expected=entry["frames"], unit="frames",
             )  # fmt: skip
         for issue in media.encoder_findings(entry["path"], video_id, info.packets):
             shard.emit_issue(issue, episode)
+    for video_id, count in decoded.items():
+        if video_id not in no_data and count != frames:
+            others = ", ".join(f"{v} ({n})" for v, n in decoded.items() if v != video_id)
+            block(
+                "video.frame_parity",
+                f"{video_id} decodes {count} images for {frames} observation rows"
+                + (f"; compared with {others}" if others else ""),
+                video_id=video_id, observed=count, expected=frames, unit="frames",
+            )  # fmt: skip
+    shard.validator.episode_verified(episode, stamps, decoded)
     tier, per_frame = _annotations(episode, stamps, block)
     if not episode.blocked:
         shard.sink.add_episode(episode, stamps, tier, per_frame)
@@ -401,6 +506,8 @@ class ShardSink:
         self.writer: Any = None
         self.views: dict[str, tuple[int, int, str]] = {}
         self._schema = schema.arrow_schema(shard.extra)
+        self.data_schema = self._schema
+        self.episodes_schema: Any = None
 
     def add_episode(self, episode, stamps, tier, which) -> None:
         import pyarrow as pa
@@ -458,14 +565,7 @@ class ShardSink:
         }  # fmt: skip
         for video_id, entry in episode.videos.items():
             info = entry["info"]
-            known = self.views.setdefault(video_id, (info.width, info.height, entry["codec"]))
-            if known != (info.width, info.height, entry["codec"]):
-                shard.emit(
-                    "video.inconsistent",
-                    f"{video_id} is {info.width}x{info.height} {entry['codec']} but the shard declares "
-                    f"{known[0]}x{known[1]} {known[2]}",
-                    phase="video", effect="publication_blocked", episode=episode, video_id=video_id,
-                )  # fmt: skip
+            self.views.setdefault(video_id, shard.geometry.get(video_id) or (info.width, info.height, info.codec))
             record["videos"][video_id] = (info.start, info.end, episode.index)
         self.records.append(record)
         os.remove(shard.staging / ".rows" / f"episode_{episode.index:03d}.parquet")
@@ -499,9 +599,21 @@ class ShardSink:
             return
         try:
             self._write_metadata()
+            shard.validator.audit_shard(self)
+            if shard.failed:
+                return
             problem = self._self_check()
             if problem:
                 block("shard.verify", problem)
+                return
+            shard._await_deliveries()  # a parked handler or unreadable spill settles before the final check
+            if shard._findings.lost:
+                shard.emit(
+                    "writer.io_failed",
+                    "validation findings were lost before delivery; nothing is published",
+                    phase="shard_close",
+                    effect="publication_blocked",
+                )
                 return
             shutil.rmtree(shard.staging / ".rows", ignore_errors=True)
             _publish(shard.staging, shard.destination)
@@ -632,6 +744,7 @@ class ShardSink:
                 put("task_diversity_id", pa.large_string(), m.get("task_diversity_id"))
             put("tasks", pa.list_(pa.string()), [m["task"]] if m.get("task") else [])
         table = pa.table({k: pa.array(v, t) for k, (t, v) in cols.items()})
+        self.episodes_schema = table.schema
         path = self.shard.staging / schema.EPISODES_PATH.format(chunk_index=0, file_index=0)
         path.parent.mkdir(parents=True, exist_ok=True)
         pq.write_table(table, path)
@@ -643,7 +756,9 @@ class ShardSink:
         data = root / schema.DATA_PATH.format(chunk_index=0, file_index=0)
         if pq.ParquetFile(data).metadata.num_rows != self.total_frames:
             return "data file row count differs from the written total"
-        eps = pq.read_table(root / schema.EPISODES_PATH.format(chunk_index=0, file_index=0))
-        if eps.num_rows != len(self.records):
+        eps_rows = pq.ParquetFile(
+            root / schema.EPISODES_PATH.format(chunk_index=0, file_index=0)
+        ).metadata.num_rows
+        if eps_rows != len(self.records):
             return "episode table row count differs from the written episodes"
         return None

@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from egocap_web import upload_plan
 from egocap_web import upload_text as text
 from tests.backend.upload_fakes import FILED, FOLDERS, Station, add_take, make_session, session_name
 from tests.support.s3_stand_in import StandIn
@@ -32,6 +33,8 @@ def _upload(station: Station) -> None:
 
 def _unreadable(path: Path) -> Path:
     """Take away every permission of a file, as a failing disk or a wrong owner leaves it."""
+    if os.geteuid() == 0:
+        pytest.skip("the superuser reads whatever the mode says")
     os.chmod(path, 0)
     return path
 
@@ -436,8 +439,7 @@ def test_a_folder_of_a_take_that_cannot_be_listed_sets_the_take_aside_and_it_is_
     session = make_session(station.out)
     add_take(session, 0, "kept")
     add_take(session, 1, "kept")
-    folder = next(path for path in sorted((session / "episode_0").iterdir()) if path.is_dir())
-    os.chmod(folder, 0)
+    folder = _unreadable(next(path for path in sorted((session / "episode_0").iterdir()) if path.is_dir()))
     station.set_up()
     try:
         _upload(station)
@@ -518,3 +520,78 @@ def test_upload_now_pressed_while_the_batches_are_looked_at_still_tries_a_take_s
     station.service.round()
     station.service.round()
     assert pressed and station.state() == "up_to_date"
+
+
+def test_a_file_of_a_take_that_cannot_be_looked_at_sets_the_take_aside_and_it_is_not_sent_short(
+    station: Station, monkeypatch
+):
+    session = make_session(station.out)
+    add_take(session, 0, "kept")
+    hidden = session / "episode_0" / "head.mp4"
+    real = os.lstat
+
+    def refused(path, *args, **kwargs):
+        if Path(path) == hidden:
+            raise PermissionError(13, "Permission denied")
+        return real(path, *args, **kwargs)
+
+    station.set_up()
+    with monkeypatch.context() as patch:
+        patch.setattr(upload_plan.os, "lstat", refused)
+        # The file is there and cannot be told to be the take's own: no listing passes for the whole take.
+        with pytest.raises(PermissionError):
+            upload_plan.take_files(session / "episode_0")
+        _upload(station)
+        assert station.state() == "takes_held"
+        assert _takes_at(station, KEPT, session) == []
+    _upload(station)
+    assert station.state() == "up_to_date"
+    assert f"{KEPT}/{FILED}/{session.name}/episode_0/head.mp4" in station.sent()
+
+
+def test_a_take_whose_directory_cannot_be_listed_at_its_send_is_set_aside_and_tried_again(station: Station):
+    session = make_session(station.out)
+    add_take(session, 0, "kept")
+    add_take(session, 1, "kept")
+    station.set_up()
+
+    def close_the_next(method: str, path: str) -> None:
+        if method == "PUT" and "/episode_0/" in path:
+            station.store.on_request = None
+            _unreadable(session / "episode_1")
+
+    station.store.on_request = close_the_next
+    try:
+        _upload(station)
+        described = station.service.describe(True)
+        # Not one of the takes that are held until a restart: it is tried again.
+        assert described["state"] == "takes_held" and described["headline"] == text.takes_set_aside(1)
+    finally:
+        os.chmod(session / "episode_1", 0o755)
+    _upload(station)
+    assert station.state() == "up_to_date"
+
+
+def test_upload_now_pressed_while_a_take_set_aside_is_tried_again_is_not_spent_on_that_try(station: Station):
+    session = make_session(station.out)
+    add_take(session, 0, "kept")
+    bad = _unreadable(session / "episode_0" / "head.mp4")
+    station.set_up()
+    _upload(station)
+    assert station.state() == "takes_held"
+    send, pressed = station.service._send_file, []
+
+    def pressed_meanwhile(*args, **kwargs):
+        # At the very file that fails, so that nothing between the press and the failure ends the try.
+        if not pressed and args[2] == bad:
+            pressed.append(True)
+            station.service.upload_now()
+        return send(*args, **kwargs)
+
+    station.service._send_file = pressed_meanwhile
+    _upload(station)
+    assert pressed and station.state() == "takes_held"
+    _readable(bad)
+    # The press made during the failed try still counts: the take does not sit out its wait.
+    station.service.round()
+    assert station.state() == "up_to_date"
