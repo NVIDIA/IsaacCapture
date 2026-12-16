@@ -6,11 +6,16 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from typing import Any
 
 CODEBASE_VERSION = "v3.0"
 DATA_FORMAT_VERSION = "v1.7.1"
+#: Per supported ``codebase_version``, the inclusive range of ``data_format_version`` a reader accepts. The ceiling
+#: is the newest version with fixtures that qualify it; widen it only with boundary fixtures, never because the
+#: writer's own version moved.
+SUPPORTED_DATA_FORMATS = {CODEBASE_VERSION: ("v1.7.1", "v1.7.1")}
 DATA_PATH = "data/chunk-{chunk_index:03d}/file-{file_index:03d}.parquet"
 VIDEO_PATH = "videos/{video_key}/chunk-{chunk_index:03d}/file-{file_index:03d}.mp4"
 EPISODES_PATH = "meta/episodes/chunk-{chunk_index:03d}/file-{file_index:03d}.parquet"
@@ -82,6 +87,53 @@ CONTEXT_COLUMNS: tuple[Column, ...] = (
     Column("collector_id", "string"),
 )
 SUPPLIED_NAMES = frozenset(c.name for c in SUPPLIED_COLUMNS)
+#: Fields an episode may declare unavailable: stored as real nulls, never as a placeholder value. Everything else
+#: is required of every frame.
+OMITTABLE_FIELDS = frozenset(f"{side}_hand_{kind}" for side in SIDES for kind in ("mask", "confidence"))
+#: Episode-table column and ``info.json`` key of the availability extension, present only when some episode
+#: of the shard declares a field unavailable.
+UNAVAILABLE_COLUMN = "unavailable_fields"
+EXTENSION_KEY = "isaac_capture_extensions"
+UNAVAILABLE_FIELDS_VERSION = 1
+#: ``info.json`` extension entry present, and true, when the shard holds mock (synthetic) data.
+MOCK_DATA_KEY = "recorded_with_mock_data"
+
+
+def parse_version(text: Any) -> tuple[int, ...] | None:
+    """``"v1.7.1"`` as ``(1, 7, 1)``; ``None`` unless it is ``v`` and dot-separated canonical integers."""
+    if not isinstance(text, str) or not re.fullmatch(r"v(0|[1-9]\d*)(\.(0|[1-9]\d*))*", text):
+        return None
+    return tuple(int(part) for part in text[1:].split("."))
+
+
+def version_problem(info: dict[str, Any]) -> str | None:
+    """Why ``info.json`` declares a layout this code cannot read, or ``None`` when it is supported.
+
+    Versions are compared as integer tuples, so ``v1.10`` is newer than ``v1.9``."""
+    codebase, data = info.get("codebase_version"), info.get("data_format_version")
+    for key, value in (("codebase_version", codebase), ("data_format_version", data)):
+        if parse_version(value) is None:
+            return f"{key} {value!r} is missing or not of the form vN.N"
+    supported = SUPPORTED_DATA_FORMATS.get(codebase)
+    if supported is None:
+        return f"codebase_version {codebase!r} is not supported; supported: {sorted(SUPPORTED_DATA_FORMATS)}"
+    low, high = supported
+    if not parse_version(low) <= parse_version(data) <= parse_version(high):
+        return f"data_format_version {data!r} is outside the supported range {low} to {high}"
+    return None
+
+
+def mock_data(info: dict[str, Any]) -> bool:
+    """Whether ``info.json`` says the shard holds mock data. Absent and ``false`` mean it does not.
+
+    A value that is not a boolean raises ``ValueError``; it is never coerced."""
+    extensions = info.get(EXTENSION_KEY) or {}
+    if not isinstance(extensions, dict):
+        raise ValueError(f"{EXTENSION_KEY} must be an object")
+    value = extensions.get(MOCK_DATA_KEY, False)
+    if not isinstance(value, bool):
+        raise ValueError(f"{MOCK_DATA_KEY} must be a boolean, not {value!r}")
+    return value
 
 
 def calibration_column(name: str, length: int) -> Column:

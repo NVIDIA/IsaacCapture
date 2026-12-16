@@ -130,11 +130,47 @@ def check_value(name: str, value: Any, declared: Mapping[str, Any]) -> np.ndarra
     return arr
 
 
+def normalize_unavailable(names: Any) -> frozenset[str]:
+    """The declared unavailable fields as a set; ``UsageError`` for a non-collection or an unusable name."""
+    if isinstance(names, (str, bytes)) or not hasattr(names, "__iter__"):
+        raise UsageError("unavailable_fields must be a collection of field names")
+    try:
+        declared = list(names)
+    except Exception as error:  # noqa: BLE001 - a broken iterable is a malformed argument
+        raise UsageError(f"unavailable_fields cannot be read: {error}") from error
+    bad = sorted({repr(n) for n in declared if not isinstance(n, str) or n not in schema.OMITTABLE_FIELDS})
+    if bad:
+        raise UsageError(
+            f"cannot declare {', '.join(bad)} unavailable; omittable fields: {sorted(schema.OMITTABLE_FIELDS)}"
+        )
+    return frozenset(declared)
+
+
+#: Checks that need an observation field: ``(check ID, required field kind)``.
+_FIELD_CHECKS = (
+    ("observation.invalid", "confidence", "the zero-confidence hand sentinel check"),
+    ("observation.invalid", "mask", "the hand mask range check"),
+)
+
+
+def skipped_checks(unavailable: frozenset[str]) -> list[tuple[str, str, str, str]]:
+    """``(side, rule code, what is not checked, missing field)`` for each check whose input is unavailable."""
+    return [
+        (side, code, what, f"{side}_hand_{kind}")
+        for side in schema.SIDES
+        for code, kind, what in _FIELD_CHECKS
+        if f"{side}_hand_{kind}" in unavailable
+    ]
+
+
 def check_hand(side: str, row: Mapping[str, np.ndarray]) -> tuple[str | None, bool]:
-    """``(error, far_joint)`` for one hand of a complete row: the zero-confidence sentinel and unit rotations."""
+    """``(error, far_joint)`` for one hand of a complete row: the zero-confidence sentinel and unit rotations.
+
+    A hand whose confidence is unavailable keeps its real geometry: only a measured zero confidence implies the
+    zero sentinel."""
     pos = row[f"observation.state.hand_{side}_cam"]
     rot = row[f"observation.state.hand_{side}_cam_rotation"]
-    conf = float(row[f"{side}_hand_confidence"])
+    conf = float(row[f"{side}_hand_confidence"]) if f"{side}_hand_confidence" in row else None
     if conf == 0.0:
         if np.any(pos != 0) or np.any(rot != 0):
             return f"{side} hand has confidence 0 but nonzero positions or rotations", False

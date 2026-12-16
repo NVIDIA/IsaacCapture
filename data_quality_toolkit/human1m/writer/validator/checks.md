@@ -402,6 +402,18 @@ The default level checks every input and stored result the writer needs to produ
 - **Callback parameters:** `code` `shard.discard`; severity `error`; `rule_version` 1; phase / effect `shard_close` / `publication_blocked`. Location: Shard; ``path`` the staging name.
 - **Example evidence:** The message states the observed condition.
 
+### Skipped checks
+
+*Checks skipped for missing input.*
+
+#### validation.skipped
+
+- **Failure condition:** An episode declares a field unavailable, so a check that reads it is not evaluated. Reported once per episode, side and check; checks whose inputs are present still run.
+- **Inputs:** ``unavailable_fields`` of ``begin_episode``.
+- **Policy:** None.
+- **Callback parameters:** `code` `validation.skipped`; severity `info`; `rule_version` 1; phase / effect `declaration` / `continues`. Location: Episode; ``field`` is the unavailable input, ``source_id`` the hand and ``expected`` the code of the rule whose check was not evaluated.
+- **Example evidence:** field left_hand_confidence; source_id left_hand; expected observation.invalid.
+
 ## Capture
 
 Adds recording-health checks of tracking, video output, clocks and cadence, which warn about a take that was written correctly but captured poorly.

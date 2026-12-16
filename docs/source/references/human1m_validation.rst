@@ -148,7 +148,7 @@ Fields that do not apply are ``None``.
      - An explanation for the operator. For ``video.capture_failed`` it is exactly the ``failure_reason``
        you supplied.
    * - ``severity``
-     - ``warning`` or ``error``.
+     - ``info``, ``warning`` or ``error``.
    * - ``effect``
      - What the writer did: ``continues`` (processing carries on), ``input_rejected`` (the attempted call was
        refused: it consumed nothing and returned ``False``, or ``None`` where it returns a handle or path) or ``publication_blocked`` (the shard cannot be published as

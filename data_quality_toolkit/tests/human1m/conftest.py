@@ -47,13 +47,13 @@ def finding_contract():
     for world in support.ALL_WORLDS:
         for f in world.findings:
             assert f.destination == world.destination
-            assert f.severity in ("warning", "error")
+            assert f.severity in ("info", "warning", "error")
             if f.code in RULES:  # every registered finding is emitted with its registered severity and outcome
                 assert f.severity == RULES[f.code].severity, f
                 assert (f.phase, f.effect) in RULES[f.code].outcomes, f
             assert f.phase in ("declaration", "observation", "video", "episode_close", "shard_close")
             assert f.rule_version == (RULES[f.code].version if f.code in RULES else 1)
-            if f.severity == "warning":
+            if f.severity in ("info", "warning"):  # only an error can refuse input or block publication
                 assert f.effect == "continues", f
             else:
                 assert f.effect in ("input_rejected", "publication_blocked"), f
