@@ -85,6 +85,6 @@ Publication replacement closes attached readers, and the native receiver also
 checks the shared camera acquisition generation before pairing eyes.
 
 The `LiveKit RTP helper` workflow builds the CMake helper target and runs formatting,
-module integrity, static analysis and race checks on Linux x64 and ARM64. It uses
+module integrity, static analysis, race checks and native process-lifecycle tests on Linux x64 and ARM64. It uses
 `go.mod` for the toolchain version and needs no GPU, SFU or credentials. Camera,
 NVDEC and end-to-end network validation remain separate hardware tests.
