@@ -98,8 +98,8 @@ void roundtrip(mc::Codec codec, camera::PixelFormat format, bool gpu, bool full_
     }
     mc::EncoderOptions options;
     options.codec = codec;
-    options.full_range = full_range;
-    options.bt709 = true;
+    options.color_range = stream.color_range;
+    options.color_matrix = camera::ColorMatrix::BT709;
     options.idr_frames = 30;
     auto encoder = mc::make_encoder(width, height, 30, 2000000, false, options);
     mc::Decoder decoder(codec);
