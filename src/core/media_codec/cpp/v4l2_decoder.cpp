@@ -79,6 +79,7 @@ struct Decoder::State
 {
     Codec codec;
     CUcontext context = nullptr;
+    CUstream copy_stream = nullptr;
     std::shared_ptr<void> context_owner;
     std::unique_ptr<NvVideoDecoder> decoder;
     camera::StreamDescription stream;
@@ -92,7 +93,6 @@ struct Decoder::State
         std::uint64_t capture_ns, sequence;
     };
     std::map<std::uint64_t, Metadata> pending;
-    std::vector<std::pair<std::size_t, std::shared_ptr<const std::uint8_t>>> pool;
 
     explicit State(Codec value) : codec(value)
     {
@@ -105,7 +105,8 @@ struct Decoder::State
             if (cuCtxPushCurrent(context) == CUDA_SUCCESS)
             {
                 decoder.reset();
-                pool.clear();
+                if (copy_stream)
+                    cuStreamDestroy(copy_stream);
                 CUcontext previous_context = nullptr;
                 cuCtxPopCurrent(&previous_context);
             }
@@ -215,38 +216,17 @@ struct Decoder::State
         }
     }
 
-    bool copy(NvBuffer& buffer, const Metadata& metadata, Image& output)
+    bool copy(NvBuffer& buffer, const Metadata& metadata, const Acquire& acquire)
     {
         const auto bytes = stream.slot_bytes;
-        std::shared_ptr<const std::uint8_t> pixels;
-        for (auto& slot : pool)
+        const auto destination = acquire(Image{ stream, metadata.capture_ns, metadata.sequence });
+        if (!destination.cuda)
         {
-            if (slot.first == bytes && slot.second.use_count() == 1)
-            {
-                pixels = slot.second;
-                break;
-            }
+            return false;
         }
-        if (!pixels)
+        if (destination.bytes < bytes)
         {
-            std::erase_if(
-                pool, [bytes](const auto& slot) { return slot.first != bytes && slot.second.use_count() == 1; });
-            if (pool.size() >= 16)
-            {
-                return false;
-            }
-            CUdeviceptr pointer = 0;
-            cuda_check(cuMemAlloc(&pointer, bytes), "Allocate decoded CUDA image");
-            pixels = { reinterpret_cast<const std::uint8_t*>(pointer), [owner = context_owner](const std::uint8_t* p)
-                       {
-                           if (cuCtxPushCurrent(static_cast<CUcontext>(owner.get())) == CUDA_SUCCESS)
-                           {
-                               cuMemFree(reinterpret_cast<CUdeviceptr>(p));
-                               CUcontext previous = nullptr;
-                               cuCtxPopCurrent(&previous);
-                           }
-                       } };
-            pool.emplace_back(bytes, pixels);
+            throw DecodeError("Decoded output destination is too small");
         }
         NvBufSurface* surface = nullptr;
         check(NvBufSurfaceFromFd(buffer.planes[0].fd, reinterpret_cast<void**>(&surface)), "Import decoded surface");
@@ -262,30 +242,38 @@ struct Decoder::State
         {
             throw DecodeError("Expected two decoded NV12 planes");
         }
-        for (unsigned p = 0; p < 2; ++p)
+        try
         {
-            CUDA_MEMCPY2D transfer{};
-            transfer.srcXInBytes = crop.left;
-            transfer.srcY = crop.top / (p ? 2 : 1);
-            if (frame.frameType == CU_EGL_FRAME_TYPE_ARRAY)
+            for (unsigned p = 0; p < 2; ++p)
             {
-                transfer.srcMemoryType = CU_MEMORYTYPE_ARRAY;
-                transfer.srcArray = frame.frame.pArray[p];
+                CUDA_MEMCPY2D transfer{};
+                transfer.srcXInBytes = crop.left;
+                transfer.srcY = crop.top / (p ? 2 : 1);
+                if (frame.frameType == CU_EGL_FRAME_TYPE_ARRAY)
+                {
+                    transfer.srcMemoryType = CU_MEMORYTYPE_ARRAY;
+                    transfer.srcArray = frame.frame.pArray[p];
+                }
+                else
+                {
+                    transfer.srcMemoryType = CU_MEMORYTYPE_DEVICE;
+                    transfer.srcDevice = reinterpret_cast<CUdeviceptr>(frame.frame.pPitch[p]);
+                    transfer.srcPitch = surface->surfaceList[0].planeParams.pitch[p];
+                }
+                transfer.dstMemoryType = CU_MEMORYTYPE_DEVICE;
+                transfer.dstDevice = static_cast<CUdeviceptr>(destination.cuda) + stream.planes[p].offset_bytes;
+                transfer.dstPitch = stream.width;
+                transfer.WidthInBytes = stream.width;
+                transfer.Height = stream.height / (p ? 2 : 1);
+                cuda_check(cuMemcpy2DAsync(&transfer, copy_stream), "Copy decoded CUDA plane");
             }
-            else
-            {
-                transfer.srcMemoryType = CU_MEMORYTYPE_DEVICE;
-                transfer.srcDevice = reinterpret_cast<CUdeviceptr>(frame.frame.pPitch[p]);
-                transfer.srcPitch = surface->surfaceList[0].planeParams.pitch[p];
-            }
-            transfer.dstMemoryType = CU_MEMORYTYPE_DEVICE;
-            transfer.dstDevice = reinterpret_cast<CUdeviceptr>(pixels.get()) + stream.planes[p].offset_bytes;
-            transfer.dstPitch = stream.width;
-            transfer.WidthInBytes = stream.width;
-            transfer.Height = stream.height / (p ? 2 : 1);
-            cuda_check(cuMemcpy2D(&transfer), "Copy decoded CUDA plane");
+            cuda_check(cuStreamSynchronize(copy_stream), "Complete decoded output");
         }
-        output = { stream, std::move(pixels), metadata.capture_ns, metadata.sequence };
+        catch (...)
+        {
+            cuStreamSynchronize(copy_stream);
+            throw;
+        }
         return true;
     }
 };
@@ -300,12 +288,13 @@ Decoder::Decoder(Codec codec) : state(std::make_unique<State>(codec))
     cuda_check(cuDevicePrimaryCtxRetain(&state->context, 0), "Retain decoder context");
     state->context_owner = { state->context, [](void*) { cuDevicePrimaryCtxRelease(0); } };
     ContextScope scope(state->context);
+    cuda_check(cuStreamCreate(&state->copy_stream, CU_STREAM_NON_BLOCKING), "Create decoder copy stream");
     state->reset();
 }
 
 Decoder::~Decoder() = default;
 
-bool Decoder::decode(Packet& packet, Image& output)
+bool Decoder::decode(Packet& packet, const Acquire& acquire)
 {
     auto& s = *state;
     ContextScope scope(s.context);
@@ -379,7 +368,7 @@ bool Decoder::decode(Packet& packet, Image& output)
         }
         const auto metadata = found->second;
         s.pending.erase(found);
-        const bool ready = s.copy(*returned, metadata, output);
+        const bool ready = s.copy(*returned, metadata, acquire);
         check(s.decoder->capture_plane.qBuffer(captured, nullptr), "Return decoder output");
         s.dequeue(s.decoder->output_plane, queued, returned);
         return ready;

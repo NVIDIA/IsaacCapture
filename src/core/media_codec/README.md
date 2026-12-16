@@ -26,3 +26,10 @@ Encoder colour options use camera `ColorRange` and `ColorMatrix`. UNKNOWN means
 inherit known NV12 source metadata through `encoder_options_for_stream`; remaining
 unknown values use limited-range BT.601. Conflicting NV12 overrides are rejected
 because changing metadata alone does not convert the pixels.
+
+The decoder calls a caller-supplied acquisition callback with the decoded format
+and source metadata. Return a CUDA destination large enough for `slot_bytes`, or
+an empty destination to discover the format or discard an output under pressure.
+Decoder copies finish on its own CUDA stream before `decode()` returns; the caller
+can then publish its slot without another copy or device-wide synchronization.
+The caller owns the destination and must release it on both success and failure.

@@ -30,7 +30,6 @@ struct Packet
 struct Image
 {
     camera::StreamDescription stream; // CUDA NV12 dimensions, plane layout and colour metadata.
-    std::shared_ptr<const std::uint8_t> pixels; // Device allocation; retain through asynchronous use.
     std::uint64_t capture_ns = 0; // Unmodified source clock timestamp.
     std::uint64_t sequence = 0;
 };
