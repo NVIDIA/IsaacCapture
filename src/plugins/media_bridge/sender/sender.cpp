@@ -104,6 +104,11 @@ void send_camera(const Settings& settings, const CameraSettings& camera, mt::Tra
                 for (auto& stream : streams)
                 {
                     const auto feedback = stream.publisher->feedback();
+                    if (!feedback.ready)
+                    {
+                        stream.keyframe = true;
+                        continue;
+                    }
                     if (feedback.target_bitrate_bps)
                     {
                         stream.encoder->set_bitrate(static_cast<std::uint32_t>(
@@ -123,7 +128,7 @@ void send_camera(const Settings& settings, const CameraSettings& camera, mt::Tra
                 }
                 if (std::chrono::steady_clock::now() - last > std::chrono::seconds(5))
                 {
-                    log->info("Camera {} source sequence={}", camera.group, frame->sequence());
+                    log->debug("Camera {} source sequence={}", camera.group, frame->sequence());
                     last = std::chrono::steady_clock::now();
                 }
             }

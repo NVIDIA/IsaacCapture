@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 
 add_subdirectory(settings)
-if(BUILD_MEDIA_BRIDGE_SENDER)
+if(BUILD_PLUGIN_MEDIA_BRIDGE_SENDER)
     add_subdirectory(sender)
 endif()
-if(BUILD_MEDIA_BRIDGE_RECEIVER)
+if(BUILD_PLUGIN_MEDIA_BRIDGE_RECEIVER)
     add_subdirectory(receiver)
 endif()
