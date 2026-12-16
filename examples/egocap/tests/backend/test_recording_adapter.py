@@ -46,6 +46,7 @@ from egocap_web.recording_adapter import (
     convert_sensor_pose,
     oxr_fingertips_to_manus_skeleton,
     pose7d_to_matrix,
+    usable_sensors,
     validate_tracking_descriptor,
 )
 from recording_service import NumericSample, PixelFormat, SubmissionResult, SubmissionStatus, VideoSample
@@ -381,6 +382,18 @@ def test_split_sensor_fields_of_a_glove_that_reported_none_are_zero():
     assert not fields["right_sensor_position"].any() and not fields["right_sensor_orientation"].any()
     assert fields["right_sensor_position"].shape == (15,) and fields["right_sensor_orientation"].shape == (20,)
     assert fields["left_sensor_count"] == 5 and fields["left_sensor_orientation"].any()
+
+
+def test_a_quaternion_too_large_to_have_a_length_is_no_rotation():
+    quats = np.tile([1.0, 0.0, 0.0, 0.0], (5, 1))
+    quats[3] = [1e200, 1e200, 0.0, 0.0]  # finite, with a norm that is not
+    tracking = {
+        "manus_left.sensor_present": 1,
+        "manus_left.sensor_positions": np.full((5, 3), 0.1),
+        "manus_left.sensor_orientations": quats,
+    }
+    with np.errstate(over="ignore"):
+        assert usable_sensors(tracking, "left").tolist() == [True, True, True, False, True]
 
 
 @pytest.mark.parametrize(

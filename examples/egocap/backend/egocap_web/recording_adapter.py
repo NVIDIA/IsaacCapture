@@ -440,8 +440,11 @@ def usable_sensors(tracking: dict[str, np.ndarray], side: Side) -> np.ndarray:
     positions = np.asarray(tracking[f"{prefix}.sensor_positions"], dtype=np.float64)
     quats = np.asarray(tracking[f"{prefix}.sensor_orientations"], dtype=np.float64)
     finite = np.isfinite(positions).all(axis=1) & np.isfinite(quats).all(axis=1)
-    # A non-finite norm compares false, so the comparison is made only on finite rows' values.
-    return finite & (np.linalg.norm(np.where(finite[:, None], quats, 0.0), axis=1) > _NO_ROTATION)
+    # Finite values can still be too large to have a length, and a quaternion without one cannot be made a
+    # rotation. The norm is taken of finite rows only, so that it never meets a NaN.
+    with np.errstate(over="ignore"):
+        length = np.linalg.norm(np.where(finite[:, None], quats, 0.0), axis=1)
+    return finite & np.isfinite(length) & (length > _NO_ROTATION)
 
 
 def convert_sensor_pose(tracking: dict[str, np.ndarray], side: Side) -> np.ndarray:

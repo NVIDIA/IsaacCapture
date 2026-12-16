@@ -302,7 +302,8 @@ class LiveTracking:
     gloves: dict[str, bool]
     #: Whether the recorder would write a tracking row from this sample; a take with none is not kept.
     recorded: bool = False
-    #: Whether the recorder would write a glove row from this sample: one row holds both hands, or is left out.
+    #: Whether both gloves' wrists are tracked in this sample: the glove row the recorder writes then holds a
+    #: pose for both hands. A row kept without that holds none for the untracked hand.
     glove_row: bool = False
 
 

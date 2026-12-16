@@ -17,6 +17,7 @@ from synthetic import CAMERA, CAPTURE, TRACKER, make_config, record, take_sample
 from test_recover_after_settings_change import EDITED, STOPPED, _manifest, _reopened, _sealed
 
 import recording_service.recording_service as impl
+from egocap.recording import capture_qc
 from egocap.recording.episode_layout import read_manifest
 from recording_service import (
     Disposition,
@@ -90,6 +91,30 @@ async def test_a_take_of_an_earlier_layout_judged_later_names_its_own_layout_und
     assert finished.layout_digest == recorded.layout_digest == impl._layout_digest(as_recorded)
     assert finished.config_digest == impl._digest(as_recorded) != recorded.config_digest
     assert finished.capture_policy["freeze_seconds"] == EDITED.freeze_seconds
+
+
+async def test_a_sealed_take_of_an_earlier_layout_is_judged_by_a_newer_algorithm_and_keeps_its_layout(
+    tmp_path, own, monkeypatch
+):
+    session, episode_id = await _sealed(tmp_path / "out", own, monkeypatch)
+    recorded = _manifest(session)
+    assert recorded.storage_phase == "SEALED"
+    newer = capture_qc.ALGORITHM_VERSION + 1
+    monkeypatch.setattr(capture_qc, "ALGORITHM_VERSION", newer)
+    monkeypatch.setattr(impl, "ALGORITHM_VERSION", newer)
+    service, pending = await _reopened(_upgraded(tmp_path / "out"), session, own)
+    assert pending.recoverable and pending.settings_changed and pending.issues == ()
+
+    result = await service.recover_episode(episode_id)
+
+    assert result.disposition is Disposition.KEPT and result.issues == (STOPPED, impl.JUDGED_LATER_NOTE)
+    finished = _manifest(session)
+    as_recorded = dataclasses.replace(service._config, numeric_sources=(TRACKER,))
+    assert finished.layout_digest == recorded.layout_digest == impl._layout_digest(as_recorded)
+    assert finished.config_digest == impl._digest(as_recorded) != recorded.config_digest
+    assert recorded.capture_policy["algorithm_version"] == newer - 1
+    assert finished.capture_policy["algorithm_version"] == newer
+    assert finished.sources == recorded.sources
 
 
 async def test_the_next_take_of_that_session_is_recorded_with_the_added_field(tmp_path, own, monkeypatch):

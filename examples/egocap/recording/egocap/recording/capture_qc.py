@@ -23,7 +23,7 @@ Gates that reject the take (a camera problem):
 Gates that keep the data but flag the episode bad (a tracking problem):
 
 * ``sustained_freeze``: a pose stream whose per-frame change stays at or below ``freeze_eps`` for at least
-  ``freeze_seconds``.
+  ``freeze_seconds``, or a joint stack with rows of which fewer than two hold a pose (a device never tracked).
 * ``avatar_hand_liveness``: each hand of an Avatar glove needs at least ``avatar_min_states`` rows and a stream
   that is not frozen for the whole episode (a dead or disconnected glove).
 * ``pico_body_joints``: Pico full-body tracking must have the expected shape, finite values, and no more than the
@@ -31,9 +31,11 @@ Gates that keep the data but flag the episode bad (a tracking problem):
 
 * ``tracking_gap`` (when ``tracking_gap_marks_bad``): a tracking source with no row for at least
   ``tracking_gap_seconds``, or with fewer than two rows. A source that omits rows while its device is untracked
-  shows a dropout this way; the freeze check cannot see it. A row kept with a judged pose stream all zero (a
-  glove that still reports its sensors while a wrist is untracked) is such an omitted row to every tracking
-  check: it is no pose that held still or was zeroed, and the time it covers is a gap.
+  shows a dropout this way; the freeze check cannot see it. A row kept with a judged joint stack all zero (a
+  glove that still reports its sensors while a wrist is untracked) is such an omitted row: the time it covers
+  is a gap of its source, and to the checks of that one stream it is no pose that held still or was zeroed.
+  The source's other streams are judged on that row as on any other. A single transform that is zero is not
+  such a row: it is a pose, and held still it is a freeze.
 * ``duration`` (when ``duration_marks_bad``): the take's length outside ``duration_limits_s``.
 
 Advisory (typed results and warnings only, never deciding): ``flat_motion``, ``dead_stream``, ``zero_pose``,
@@ -428,27 +430,34 @@ def check_capture_quality(pending_dir: Path, config: CaptureQcConfig) -> Quality
     def times(source: str) -> np.ndarray:
         return root[source]["capture_time"][:]
 
-    tracked_rows: dict[str, np.ndarray] = {}
+    def posed(values: np.ndarray) -> np.ndarray:
+        """The rows of a pose stream that hold a pose.
+
+        A source may keep a row for a device that was not tracked, its joint stack all zero. A single
+        transform has no such row: zeroed, it is a pose that could not be tracked, and is judged as one.
+        """
+        if values.ndim != 4:
+            return np.ones(len(values), dtype=bool)
+        return ~rows_without_pose(values)
 
     def tracked(source: str) -> np.ndarray:
         """The rows of a source in which every judged pose stream holds a pose.
 
-        A source may keep a row for a device that was not tracked, its pose all zero. The tracking checks read
-        the rows left without those, which is what the source held when it omitted them.
+        The gap check reads the rows left without the others, which is what the source held when it omitted
+        a row for an untracked device.
         """
-        if source not in tracked_rows:
-            group = root[source]
-            mask = np.ones(len(times(source)), dtype=bool)
-            for name in (f for s, f in config.pose_streams if s == source and f in group):
-                mask[: group[name].shape[0]] &= ~rows_without_pose(group[name][:])[: len(mask)]
-            tracked_rows[source] = mask
-        return tracked_rows[source]
+        group = root[source]
+        mask = np.ones(len(times(source)), dtype=bool)
+        for name in (f for s, f in config.pose_streams if s == source and f in group):
+            mask[: group[name].shape[0]] &= posed(group[name][:])[: len(mask)]
+        return mask
 
     def poses(source: str, field: str) -> tuple[np.ndarray, np.ndarray]:
-        """One pose stream's times and values over the rows its source was tracked in."""
+        """One pose stream's times and values over the rows it holds a pose in, whatever the source's other
+        streams hold there: one hand's lost wrist says nothing of the other hand."""
         stamps, values = times(source), root[source][field][:]
         rows = min(len(stamps), len(values))
-        mask = tracked(source)[:rows]
+        mask = posed(values[:rows])
         return stamps[:rows][mask], values[:rows][mask]
 
     def camera_min_fps(name: str, expected: float | None):
@@ -512,10 +521,18 @@ def check_capture_quality(pending_dir: Path, config: CaptureQcConfig) -> Quality
         )
 
     def still(source: str, field: str, seconds: float, eps: float):
-        longest = longest_still_seconds(*poses(source, field), eps)
-        issue = f"{source}/{field}: no motion for {longest:.2f}s (limit {seconds}s, eps {eps})"
+        """The longest time one pose stream held still. A stream with rows and next to no pose in them fails
+        too: its device was never tracked, which no measure of stillness or of gaps would otherwise mark bad."""
+        stamps, values = poses(source, field)
+        rows = min(len(times(source)), root[source][field].shape[0])
+        longest = longest_still_seconds(stamps, values, eps)
+        issues = []
+        if rows >= 2 and len(stamps) < 2:
+            issues.append(f"{source}/{field}: only {len(stamps)} of {rows} rows hold a pose")
+        elif longest >= seconds:
+            issues.append(f"{source}/{field}: no motion for {longest:.2f}s (limit {seconds}s, eps {eps})")
         return (
-            ([issue] if longest >= seconds else []),
+            issues,
             f"longest still window {longest:.2f}s (limit {seconds}s)",
             {"longest_still_s": longest, "limit_s": seconds},
         )

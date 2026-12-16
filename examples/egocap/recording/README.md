@@ -423,10 +423,10 @@ or `CHECKED` and recovered from its manifest writes the evidence flagged `restor
 save or changes a take's disposition: when they are unavailable the block is missing or partial. Episodes
 recorded before these fields existed have no `source_sequence` array, no joint validity and no `pipeline`
 block; readers treat each as unknown (`EpisodeReader.has_joint_validity`, `tracking_skips()` returns `None`),
-never as "nothing was omitted", and the integrity check still accepts them. A `manus_glove` row is omitted
-entirely for a tick where either hand's wrist is untracked, never backfilled with a stale or fabricated zero
-pose. In a session that runs the `manus` plugin, a tick where a glove reports its raw sensors is kept; a hand
-without its wrist frame has zero pose and no valid joint slots. The
+never as "nothing was omitted", and the integrity check still accepts them. A `manus_glove` row is written
+for a tick where both hands' wrists are tracked and, in a session that runs the `manus` plugin, for any tick
+where a glove reports its raw sensors; on such a row a hand without its wrist frame has zero pose and no valid
+joint slots, never a stale pose. Any other tick has no `manus_glove` row. The
 OpenXR-to-this-skeleton hand-joint mapping is implemented but not yet validated against real
 hardware (see `capture_server/README.md`'s "implemented but not exercised on hardware" note).
 
