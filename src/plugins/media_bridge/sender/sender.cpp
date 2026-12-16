@@ -76,11 +76,11 @@ private:
             encoder_->set_bitrate(
                 static_cast<std::uint32_t>(std::clamp<std::uint64_t>(*feedback.target_bitrate_bps, 100000, bitrate_)));
         }
-        encoder_->prepare_input(frame_->image(index_));
         output_.capture_ns = frame_->timeline().capture_ns > 0 ? frame_->timeline().capture_ns : 0;
-        output_.data = encoder_->encode(
-            output_.capture_ns / 1000, keyframe_ || feedback.keyframe_requested, std::move(output_.data));
-        output_.keyframe = encoder_->keyframe(output_.data);
+        auto encoded = encoder_->encode(frame_->image(index_), output_.capture_ns / 1000,
+                                        keyframe_ || feedback.keyframe_requested, std::move(output_.data));
+        output_.data = std::move(encoded.data);
+        output_.keyframe = encoded.keyframe;
         keyframe_ = !publisher_->publish(std::move(output_));
     }
 
@@ -169,9 +169,7 @@ void send_camera(const Settings& settings, const CameraSettings& camera, mt::Tra
                 mc::EncoderOptions options;
                 options.codec = codec_for(settings.codec);
                 options.idr_frames = settings.idr_frames;
-                options = mc::encoder_options_for_stream(input, options);
-                auto encoder = mc::make_encoder(config.width, config.height, config.fps, config.bitrate_bps,
-                                                input.memory == core::camera::MemoryKind::DMABUF, options);
+                auto encoder = mc::make_encoder(input, config.bitrate_bps, options);
                 streams.push_back(std::make_unique<Stream>(
                     i, std::move(encoder), transport.publisher(settings.connection, config), settings.bitrate));
             }
