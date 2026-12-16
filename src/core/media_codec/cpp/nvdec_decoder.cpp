@@ -83,6 +83,7 @@ struct Decoder::State
 {
     NvdecApi api;
     CUcontext context = nullptr;
+    CUstream copy_stream = nullptr;
     std::shared_ptr<void> context_owner;
     CUvideoparser parser = nullptr;
     CUvideodecoder decoder = nullptr;
@@ -102,9 +103,8 @@ struct Decoder::State
     };
 
     std::map<std::int64_t, Metadata> pending;
-    std::vector<std::pair<std::size_t, std::shared_ptr<const std::uint8_t>>> pool;
+    const Acquire* acquire = nullptr;
     std::optional<Image> ready;
-    std::optional<Metadata> ready_metadata;
 
     ~State()
     {
@@ -121,6 +121,8 @@ struct Decoder::State
                 {
                     api.cuvidDestroyDecoder(decoder);
                 }
+                if (copy_stream)
+                    cuStreamDestroy(copy_stream);
                 cuCtxPopCurrent(&old);
             }
         }
@@ -154,7 +156,6 @@ struct Decoder::State
         }
         pending.clear();
         ready.reset();
-        ready_metadata.reset();
         waiting_key = true;
         callback_error = nullptr;
         CUVIDPARSERPARAMS parameters{};
@@ -253,72 +254,11 @@ struct Decoder::State
         const auto metadata = found->second;
         pending.erase(found);
         const std::size_t bytes = std::size_t(width) * height * 3 / 2;
-        std::shared_ptr<const std::uint8_t> buffer;
-        for (auto& slot : pool)
-        {
-            if (slot.first == bytes && slot.second.use_count() == 1)
-            {
-                buffer = slot.second;
-                break;
-            }
-        }
-        if (!buffer)
-        {
-            std::erase_if(
-                pool, [bytes](const auto& slot) { return slot.first != bytes && slot.second.use_count() == 1; });
-            // Keep codec reference state even when consumers retain every output
-            // lease.
-            if (pool.size() >= 16)
-            {
-                return 1;
-            }
-            CUdeviceptr pointer = 0;
-            check(cuMemAlloc(&pointer, bytes), "Allocate decoded frame lease");
-            // Pixel leases retain the primary context after the decoder/session is
-            // destroyed.
-            buffer = { reinterpret_cast<const std::uint8_t*>(pointer), [owner = context_owner](const std::uint8_t* p)
-                       {
-                           CUcontext previous = nullptr;
-                           if (cuCtxPushCurrent(static_cast<CUcontext>(owner.get())) == CUDA_SUCCESS)
-                           {
-                               cuMemFree(reinterpret_cast<CUdeviceptr>(p));
-                               cuCtxPopCurrent(&previous);
-                           }
-                       } };
-            pool.emplace_back(bytes, buffer);
-        }
-        CUVIDPROCPARAMS processing{};
-        processing.progressive_frame = picture.progressive_frame;
-        processing.top_field_first = picture.top_field_first;
-        processing.unpaired_field = 1;
-        CUdeviceptr mapped = 0;
-        unsigned pitch = 0;
-        check(api.cuvidMapVideoFrame64(decoder, picture.picture_index, &mapped, &pitch, &processing), "Map NVDEC frame");
-        try
-        {
-            CUDA_MEMCPY2D copy{};
-            copy.srcMemoryType = CU_MEMORYTYPE_DEVICE;
-            copy.srcDevice = mapped;
-            copy.srcPitch = pitch;
-            copy.dstMemoryType = CU_MEMORYTYPE_DEVICE;
-            copy.dstDevice = reinterpret_cast<CUdeviceptr>(buffer.get());
-            copy.dstPitch = width;
-            copy.WidthInBytes = width;
-            copy.Height = height * 3 / 2;
-            check(cuMemcpy2D(&copy), "Copy NVDEC frame to owned GPU lease");
-        }
-        catch (...)
-        {
-            api.cuvidUnmapVideoFrame64(decoder, mapped);
-            throw;
-        }
-        check(api.cuvidUnmapVideoFrame64(decoder, mapped), "Unmap NVDEC frame");
         if (ready)
         {
             throw DecodeError("Expected one decoded image per access unit");
         }
         ready.emplace();
-        ready->pixels = std::move(buffer);
         auto& stream = ready->stream;
         stream.width = width;
         stream.height = height;
@@ -335,7 +275,46 @@ struct Decoder::State
                                                                                          camera::ColorMatrix::BT601;
         ready->capture_ns = metadata.capture_ns;
         ready->sequence = metadata.sequence;
-        ready_metadata = metadata;
+        const auto destination = (*acquire)(*ready);
+        if (!destination.cuda)
+        {
+            ready.reset();
+            return 1;
+        }
+        if (destination.bytes < bytes)
+        {
+            throw DecodeError("Decoded output destination is too small");
+        }
+        CUVIDPROCPARAMS processing{};
+        // NVDEC postprocessing and the destination copy must share stream ordering.
+        processing.output_stream = copy_stream;
+        processing.progressive_frame = picture.progressive_frame;
+        processing.top_field_first = picture.top_field_first;
+        processing.unpaired_field = 1;
+        CUdeviceptr mapped = 0;
+        unsigned pitch = 0;
+        check(api.cuvidMapVideoFrame64(decoder, picture.picture_index, &mapped, &pitch, &processing), "Map NVDEC frame");
+        try
+        {
+            CUDA_MEMCPY2D copy{};
+            copy.srcMemoryType = CU_MEMORYTYPE_DEVICE;
+            copy.srcDevice = mapped;
+            copy.srcPitch = pitch;
+            copy.dstMemoryType = CU_MEMORYTYPE_DEVICE;
+            copy.dstDevice = static_cast<CUdeviceptr>(destination.cuda);
+            copy.dstPitch = width;
+            copy.WidthInBytes = width;
+            copy.Height = height * 3 / 2;
+            check(cuMemcpy2DAsync(&copy, copy_stream), "Copy NVDEC frame to caller destination");
+            check(cuStreamSynchronize(copy_stream), "Complete decoded output");
+        }
+        catch (...)
+        {
+            cuStreamSynchronize(copy_stream);
+            api.cuvidUnmapVideoFrame64(decoder, mapped);
+            throw;
+        }
+        check(api.cuvidUnmapVideoFrame64(decoder, mapped), "Unmap NVDEC frame");
         return 1;
     }
 };
@@ -360,12 +339,13 @@ Decoder::Decoder(Codec selected) : state(std::make_unique<State>())
     check(cuDevicePrimaryCtxRetain(&state->context, 0), "Retain CUDA primary context");
     state->context_owner = { state->context, [](void*) { cuDevicePrimaryCtxRelease(0); } };
     ContextScope scope(state->context);
+    check(cuStreamCreate(&state->copy_stream, CU_STREAM_NON_BLOCKING), "Create decoder copy stream");
     state->reset();
 }
 
 Decoder::~Decoder() = default;
 
-bool Decoder::decode(Packet& event, Image& output)
+bool Decoder::decode(Packet& event, const Acquire& acquire)
 {
     auto& s = *state;
     ContextScope scope(s.context);
@@ -397,19 +377,22 @@ bool Decoder::decode(Packet& event, Image& output)
     packet.payload_size = event.bytes.size();
     packet.flags = CUVID_PKT_TIMESTAMP | CUVID_PKT_ENDOFPICTURE;
     packet.timestamp = sequence;
+    s.acquire = &acquire;
     const auto result = s.api.cuvidParseVideoData(s.parser, &packet);
+    s.acquire = nullptr;
     if (s.callback_error)
     {
-        std::rethrow_exception(s.callback_error);
+        const auto error = s.callback_error;
+        s.reset();
+        event.needs_keyframe = true;
+        std::rethrow_exception(error);
     }
     check(result, "Parse NVDEC access unit");
     if (!s.ready)
     {
         return false;
     }
-    output = std::move(*s.ready);
     s.ready.reset();
-    s.ready_metadata.reset();
     return true;
 }
 } // namespace core::media_codec
