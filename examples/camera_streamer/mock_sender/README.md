@@ -10,9 +10,9 @@ receiver, CUDA IPC consumers and anything downstream can run without a Jetson
 or cameras. Like the real sender it is the TCP server, serves one receiver at a
 time, and starts each connection with a new session at an IDR.
 
-Requires `ffmpeg` with `libx265` and `drawtext`. Test streams (a moving pattern
-with a burned-in `name frame` counter, IDR every 2 s, no B-frames) are encoded
-once into `~/.cache/camera_streamer_mock_sender`.
+Requires `ffmpeg` with `libx265` and `drawtext`. Test streams (steady mid-grey with a
+dark `mock frame N` counter that steps four times a second, so the picture never
+flashes; IDR every 2 s, no B-frames) are encoded once into `~/.cache/camera_streamer_mock_sender`.
 
 ```bash
 python3 mock_sender.py                       # head 2560x1984, wrist1/2 640x480, 30 fps
