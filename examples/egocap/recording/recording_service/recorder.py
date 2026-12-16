@@ -80,8 +80,12 @@ class EpisodeFormat(Protocol):
         required_sources: tuple[str, ...],
         expected_counts: Mapping[str, int],
         stand_aside: Callable[[], None] | None = None,
+        posed_rows: Mapping[str, tuple[str, ...]] | None = None,
     ) -> QualityReport:
-        """Check a sealed take's data (the storage-integrity contract)."""
+        """Check a sealed take's data (the storage-integrity contract).
+
+        ``posed_rows`` is ``QcConfig.posed_rows`` by source: the rows of a required source that count as data.
+        """
 
     def check_capture(self, pending_dir: Path, policy: CaptureQcConfig) -> QualityReport:
         """Judge a sealed take's capture quality."""

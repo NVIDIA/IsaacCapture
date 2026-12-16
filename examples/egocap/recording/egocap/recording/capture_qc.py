@@ -23,7 +23,7 @@ Gates that reject the take (a camera problem):
 Gates that keep the data but flag the episode bad (a tracking problem):
 
 * ``sustained_freeze``: a pose stream whose per-frame change stays at or below ``freeze_eps`` for at least
-  ``freeze_seconds``, or a joint stack with rows of which fewer than two hold a pose (a device never tracked).
+  ``freeze_seconds``.
 * ``avatar_hand_liveness``: each hand of an Avatar glove needs at least ``avatar_min_states`` rows and a stream
   that is not frozen for the whole episode (a dead or disconnected glove).
 * ``pico_body_joints``: Pico full-body tracking must have the expected shape, finite values, and no more than the
@@ -35,7 +35,8 @@ Gates that keep the data but flag the episode bad (a tracking problem):
   glove that still reports its sensors while a wrist is untracked) is such an omitted row: the time it covers
   is a gap of its source, and to the checks of that one stream it is no pose that held still or was zeroed.
   The source's other streams are judged on that row as on any other. A single transform that is zero is not
-  such a row: it is a pose, and held still it is a freeze.
+  such a row: it is a pose, and held still it is a freeze. A take in which a required source has no row with
+  a pose at all never reaches these checks: the integrity check rejects it (``QcConfig.posed_rows``).
 * ``duration`` (when ``duration_marks_bad``): the take's length outside ``duration_limits_s``.
 
 Advisory (typed results and warnings only, never deciding): ``flat_motion``, ``dead_stream``, ``zero_pose``,
@@ -521,33 +522,35 @@ def check_capture_quality(pending_dir: Path, config: CaptureQcConfig) -> Quality
         )
 
     def still(source: str, field: str, seconds: float, eps: float):
-        """The longest time one pose stream held still. A stream with rows and next to no pose in them fails
-        too: its device was never tracked, which no measure of stillness or of gaps would otherwise mark bad."""
-        stamps, values = poses(source, field)
-        rows = min(len(times(source)), root[source][field].shape[0])
-        longest = longest_still_seconds(stamps, values, eps)
-        issues = []
-        if rows >= 2 and len(stamps) < 2:
-            issues.append(f"{source}/{field}: only {len(stamps)} of {rows} rows hold a pose")
-        elif longest >= seconds:
-            issues.append(f"{source}/{field}: no motion for {longest:.2f}s (limit {seconds}s, eps {eps})")
+        longest = longest_still_seconds(*poses(source, field), eps)
+        issue = f"{source}/{field}: no motion for {longest:.2f}s (limit {seconds}s, eps {eps})"
         return (
-            issues,
+            ([issue] if longest >= seconds else []),
             f"longest still window {longest:.2f}s (limit {seconds}s)",
             {"longest_still_s": longest, "limit_s": seconds},
         )
 
     def tracking_gap(source: str):
-        """The longest time one tracking source went without a row; too few rows to measure is a finding too."""
+        """The longest time one tracking source went without a row; too few rows to measure is a finding too.
+
+        A row kept without a pose is no row here. Where a source has such rows the finding says so, and how
+        many rows it recorded in all is stored, so that nothing reads as if the source had sent no data.
+        """
+        recorded = len(times(source))
         stamps = times(source)[tracked(source)]
         rows, gap, limit = len(stamps), longest_gap_seconds(stamps), config.tracking_gap_seconds
+        kept_unposed = rows != recorded
         issues = []
         if rows < 2:
             # Nothing to measure a gap between: the source recorded next to nothing for the whole take.
-            issues.append(f"{source}: only {rows} row(s) recorded")
+            few = f"only {rows} of {recorded} rows hold a pose" if kept_unposed else f"only {rows} row(s) recorded"
+            issues.append(f"{source}: {few}")
         elif gap >= limit:
-            issues.append(f"{source}: no row for {gap:.2f}s (limit {limit}s)")
+            row = "row with a pose" if kept_unposed else "row"
+            issues.append(f"{source}: no {row} for {gap:.2f}s (limit {limit}s)")
         measured = {"longest_gap_s": gap, "limit_s": limit, "rows": rows}
+        if kept_unposed:
+            measured["rows_recorded"] = recorded
         return issues, f"longest gap {gap:.2f}s over {rows} rows (limit {limit}s)", measured
 
     def take_seconds() -> float:

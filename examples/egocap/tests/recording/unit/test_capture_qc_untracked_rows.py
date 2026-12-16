@@ -2,11 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""A row kept for a device that was not tracked is judged as the row a source used to leave out.
+"""How the capture checks read a row kept for a device that was not tracked.
 
 A glove source that records its raw sensors keeps a row while a wrist is untracked, with that hand's pose all
-zero. Such a row is no pose that held still: the freeze and liveness checks pass over it, and the gap check
-counts the time it covers, so the take's verdict is what it was when the row was omitted.
+zero. To the source's gap check it is a row that was not recorded, and the finding says a pose is what was
+missing. To the checks of that hand it is no pose that held still or was zeroed. The other hand is judged on
+the row as on any other, and a single transform that is zero is a pose, not such a row. A take with no row
+holding a pose never reaches these checks: the integrity check rejects it.
 """
 
 import numpy as np
@@ -67,13 +69,18 @@ def test_an_untracked_wrist_is_a_tracking_gap_and_not_a_frozen_hand(tmp_path):
         assert freeze.outcome is Outcome.PASSED and freeze.measurements["longest_still_s"] == 0.0
         assert results[f"flat_motion:glove/{field}"].outcome is Outcome.PASSED
     gap = results["tracking_gap_warning:glove"]
-    assert gap.outcome is Outcome.FAILED and gap.issues == ("glove: no row for 1.20s (limit 1.0s)",)
-    assert gap.measurements == {"longest_gap_s": pytest.approx(1.2), "limit_s": 1.0, "rows": ROWS - 71}
-    assert report.warnings[0] == "glove: no row for 1.20s (limit 1.0s)"
+    assert gap.outcome is Outcome.FAILED and gap.issues == ("glove: no row with a pose for 1.20s (limit 1.0s)",)
+    assert gap.measurements == {
+        "longest_gap_s": pytest.approx(1.2),
+        "limit_s": 1.0,
+        "rows": ROWS - 71,
+        "rows_recorded": ROWS,
+    }
+    assert report.warnings[0] == "glove: no row with a pose for 1.20s (limit 1.0s)"
     # The rows without a pose are the gap already reported, not zeroed joints of a tracked hand.
     zeroed = results[f"zero_pose:glove/{RIGHT}"]
     assert zeroed.outcome is Outcome.PASSED and zeroed.measurements == {"zero_rows": 0, "rows": ROWS - 71}
-    assert report.warnings == ("glove: no row for 1.20s (limit 1.0s)",)
+    assert report.warnings == ("glove: no row with a pose for 1.20s (limit 1.0s)",)
 
 
 def test_a_joint_zeroed_in_a_tracked_hand_is_still_reported_beside_an_untracked_stretch(tmp_path):
@@ -88,7 +95,7 @@ def test_a_joint_zeroed_in_a_tracked_hand_is_still_reported_beside_an_untracked_
 def test_an_untracked_wrist_marks_the_take_bad_only_where_a_tracking_gap_does(tmp_path):
     report = check_capture_quality(_episode(tmp_path, *_untracked(1.2)), _config(tracking_gap_marks_bad=True))
     assert decide(report) is QcDecision.FLAGGED_BAD
-    assert report.issues == ("glove: no row for 1.20s (limit 1.0s)",)
+    assert report.issues == ("glove: no row with a pose for 1.20s (limit 1.0s)",)
 
 
 def test_a_short_untracked_stretch_is_neither(tmp_path):
@@ -117,30 +124,31 @@ def test_a_hand_untracked_for_most_of_a_take_is_not_a_stream_dead_at_one_value(t
     assert _by_name(report)["tracking_gap_warning:glove"].outcome is Outcome.FAILED
 
 
-@pytest.mark.parametrize("marks_bad", [False, True])
-def test_a_wrist_untracked_for_the_whole_take_marks_it_bad_whatever_a_tracking_gap_does(tmp_path, marks_bad):
-    path = _episode(tmp_path, _hand(), np.zeros((ROWS, 25, 4, 4)))
-    report = check_capture_quality(path, _config(tracking_gap_marks_bad=marks_bad))
+@pytest.mark.parametrize("posed", [0, 1])
+def test_a_source_with_next_to_no_row_holding_a_pose_says_how_many_of_its_rows_do(tmp_path, posed):
+    # The integrity check rejects a required source with no such row; what is left to these checks is to
+    # say truly what the rows hold, and to leave a hand with nothing to compare unjudged for stillness.
+    right = np.zeros((ROWS, 25, 4, 4))
+    right[:posed] = _hand()[:posed]
+    report = check_capture_quality(_episode(tmp_path, _hand(), right), _config())
     results = _by_name(report)
 
-    assert decide(report) is QcDecision.FLAGGED_BAD
+    gap = results["tracking_gap_warning:glove"]
+    assert gap.issues == (f"glove: only {posed} of {ROWS} rows hold a pose",)
+    assert gap.measurements == {"longest_gap_s": 0.0, "limit_s": 1.0, "rows": posed, "rows_recorded": ROWS}
     freeze = results[f"sustained_freeze:glove/{RIGHT}"]
-    assert freeze.outcome is Outcome.FAILED
-    assert freeze.issues == (f"glove/{RIGHT}: only 0 of {ROWS} rows hold a pose",)
-    assert results[f"sustained_freeze:glove/{LEFT}"].outcome is Outcome.PASSED
-    assert f"glove/{RIGHT}: only 0 of {ROWS} rows hold a pose" in report.issues
+    assert freeze.outcome is Outcome.PASSED and freeze.measurements["longest_still_s"] == 0.0
+    assert decide(report) is QcDecision.PASSED
+    flagged = check_capture_quality(_episode(tmp_path, _hand(), right), _config(tracking_gap_marks_bad=True))
+    assert decide(flagged) is QcDecision.FLAGGED_BAD
+    assert flagged.issues == (f"glove: only {posed} of {ROWS} rows hold a pose",)
 
 
-def test_neither_wrist_tracked_in_the_whole_take_names_both_hands(tmp_path):
-    nothing = np.zeros((ROWS, 25, 4, 4))
-    nothing[5] = _hand()[5]  # one row with a pose is still nothing to judge a hand by
-    report = check_capture_quality(_episode(tmp_path, nothing, nothing.copy()), _config())
-
-    assert decide(report) is QcDecision.FLAGGED_BAD
-    assert report.issues == (
-        f"glove/{LEFT}: only 1 of {ROWS} rows hold a pose",
-        f"glove/{RIGHT}: only 1 of {ROWS} rows hold a pose",
-    )
+def test_a_source_that_recorded_one_row_in_all_says_that_and_nothing_of_poses(tmp_path):
+    report = check_capture_quality(_episode(tmp_path, _hand(1), _hand(1)), _config())
+    gap = _by_name(report)["tracking_gap_warning:glove"]
+    assert gap.issues == ("glove: only 1 row(s) recorded",)
+    assert gap.measurements == {"longest_gap_s": 0.0, "limit_s": 1.0, "rows": 1}
 
 
 def test_one_hands_lost_wrist_does_not_hide_the_other_hand_holding_still(tmp_path):

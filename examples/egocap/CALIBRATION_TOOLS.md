@@ -1809,9 +1809,9 @@ takes").
    is counted meanwhile: only a moment the take holds the headset, both controllers and both gloves for can be
    labelled.*): the recorder writes a tracking row only while the headset and both controllers are tracked, and a
    glove row holds a pose for both hands only while both gloves' wrists are (a row kept for a glove that still
-   reports its raw sensors holds no pose for a hand whose wrist is not). The take is ready when each hand has been counted 40 times. The
-   hints name what is missing: the headset or a controller not tracked, a glove not sending joints, the hands out
-   of view.
+   reports its raw sensors holds no pose for a hand whose wrist is not). The take is ready when each hand has
+   been counted 40 times. The hints name what is missing: the headset or a controller not tracked, a glove not
+   sending joints, the hands out of view.
 2. **Label.** The tool samples 40 frames of the take, spread evenly over every frame that shows a gloved hand,
    from the first of them to the last (`hand_view.build_samples`). A frame shows a hand when the take holds the
    headset, both controllers and both gloves for its moment, and a wrist is in the picture or within 200 px of

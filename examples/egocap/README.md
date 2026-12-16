@@ -116,7 +116,7 @@ that file is the authority, and this table follows it.
 | A stream that barely moved | 2 s | Warning |
 | A stream unchanged for the whole take, a zeroed pose, a video encoded at another size than declared | | Warning |
 | Camera frame counts that differ across cameras | Off | Rejects it and removes its media, when switched on |
-| Storage integrity: readable files of the declared shape, every required source present, as many video frames as timestamps | Always on | Rejects it and keeps its data |
+| Storage integrity: readable files of the declared shape, every required source present (for the gloves, a moment with both wrists tracked), as many video frames as timestamps | Always on | Rejects it and keeps its data |
 
 A camera's expected rate is the one the capture session declares for it, unless the station file states another
 (`guardrails.camera_expected_fps`). A warning never decides: it is listed with the take and counted on the page.

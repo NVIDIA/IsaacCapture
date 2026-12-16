@@ -285,6 +285,9 @@ def _digest(config: ServiceConfig) -> str:
     # What an exempt take may leave empty changes no take's layout, and leaving it out keeps every digest
     # written before the field existed.
     del qc["not_required_when_exempt"]
+    # Which rows of a required source count as its data changes no layout either, and a take recorded before a
+    # source kept rows without a pose is judged the same with the rule as without it.
+    del qc["posed_rows"]
     if config.qc.capture is None:
         del qc["capture"]  # absent, not null, so a take recorded before capture QC existed keeps its digest
     else:
@@ -1011,6 +1014,21 @@ class RecordingService:
         unknown = [s for s in cfg.qc.not_required_when_exempt if s not in cfg.qc.required_sources]
         if unknown:
             raise ConfigurationError(f"sources not required of an exempt take are not required sources: {unknown}")
+        stacks = {
+            (spec.name, f.name)
+            for spec in cfg.numeric_sources
+            for f in spec.fields
+            if len(f.shape) == 3 and tuple(f.shape[-2:]) == (4, 4)
+        }
+        for source, fields in cfg.qc.posed_rows:
+            if source not in cfg.qc.required_sources:
+                raise ConfigurationError(
+                    f"rows with a pose are asked of {source!r}, which is not a required source"
+                )
+            # Only a stack of transforms has a row with no pose in it; any other field would count every row.
+            wrong = [f for f in fields if (source, f) not in stacks]
+            if wrong or not fields:
+                raise ConfigurationError(f"{source}: rows with a pose need joint-stack fields, not {wrong}")
         if cfg.routing is not None and (problems := cfg.routing.problems()):
             raise ConfigurationError("routing: " + "; ".join(problems))
         try:  # first, so the capture checks below only ever see well-formed source declarations
@@ -1785,6 +1803,7 @@ class RecordingService:
                         self._required_sources(m),
                         {s: c["accepted"] for s, c in m.counts.items()},
                         self._stand_aside if handed_over else None,
+                        dict(self._config.qc.posed_rows),
                     )
                 if report.outcome is Outcome.ERROR:
                     return await self._retain(take, "quality check errored: " + "; ".join(report.issues))

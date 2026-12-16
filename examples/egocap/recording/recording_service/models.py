@@ -129,11 +129,17 @@ class QcConfig:
     (recorded as SKIPPED, never as passed). ``not_required_when_exempt`` names the required sources a take
     started as exempt from the capture checks may leave empty: a calibration recording is judged by its own
     tool, and one that films a board holds no glove rows.
+
+    ``posed_rows`` says, as ``(source, fields)`` pairs, which rows of a required source are its data: those
+    that hold a pose in every one of the named joint-stack fields. A source may keep a row for a device that
+    was not tracked, its pose all zero (a glove that still reports its sensors while a wrist is lost); a take
+    with rows of that kind alone is rejected like one with no row. A source not named counts every row.
     """
 
     required_sources: tuple[str, ...] = ()
     capture: CaptureQcConfig | None = None
     not_required_when_exempt: tuple[str, ...] = ()
+    posed_rows: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
 
 @dataclass(frozen=True)

@@ -155,6 +155,9 @@ def _pose_streams(spec: NumericSourceSpec) -> tuple[tuple[str, str], ...]:
 #: is a float too, but it rests at one value for a whole take, so only transforms are poses.
 PICO_POSE_STREAMS = _pose_streams(PICO_CONTROLLER_SPEC)
 MANUS_POSE_STREAMS = _pose_streams(MANUS_GLOVE_SPEC)
+#: The fields a glove row holds both hands in. A row kept for the sensors while a wrist is untracked holds no
+#: pose in one of them, and is not a row of the hands: a take needs a row with a pose in both.
+MANUS_HAND_FIELDS = tuple(field for _source, field in MANUS_POSE_STREAMS)
 
 
 class RecordingAdapterError(ValueError):

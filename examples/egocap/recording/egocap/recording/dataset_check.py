@@ -24,6 +24,7 @@ import cv2
 import numpy as np
 import zarr
 
+from .capture_measure import rows_without_pose
 from .episode_store import SEQUENCE_FIELD, TIMESTAMP_FIELDS, NumericSourceSpec, VideoSourceSpec
 
 
@@ -123,6 +124,22 @@ def _decoded_frames(path: Path, stand_aside: Callable[[], None] | None = None) -
     return count, None
 
 
+def no_posed_row_issue(source: str, fields: tuple[str, ...]) -> str:
+    """The finding for a required source that has rows, none of which holds a pose in every one of ``fields``."""
+    named = fields[0] if len(fields) == 1 else f"{', '.join(fields[:-1])} and {fields[-1]}"
+    held = {1: "holds", 2: "both hold"}.get(len(fields), "all hold")
+    return f"{source}: required source has no row in which {named} {held} a pose"
+
+
+def _posed_rows(source: zarr.Group, fields: tuple[str, ...]) -> int:
+    """How many rows of a source hold a pose in every one of ``fields`` that it has."""
+    held = np.ones(source["capture_time"].shape[0], dtype=bool)
+    for name in fields:
+        if name in source:
+            held &= ~rows_without_pose(source[name][: len(held)])
+    return int(held.sum())
+
+
 def check_episode(
     pending_dir: Path,
     numeric: tuple[NumericSourceSpec, ...],
@@ -130,12 +147,17 @@ def check_episode(
     required_sources: tuple[str, ...],
     expected_counts: Mapping[str, int],
     stand_aside: Callable[[], None] | None = None,
+    posed_rows: Mapping[str, tuple[str, ...]] | None = None,
 ) -> QualityReport:
     """Run the mandatory storage-integrity checks on a staged episode and return the report.
 
     The decode of the videos is by far the longest part. ``stand_aside`` is called before every frame of it,
     from the decoding threads, and may block for as long as the decode should wait; what it raises ends the
     check with that exception.
+
+    ``posed_rows`` names, by source, the transform fields a row must hold a pose in to count as that source's
+    data: a required source named there needs such a row, not just a row. A source may keep a row for a device
+    that was not tracked, its pose all zero, and a take made of those alone holds nothing of the device.
     """
     results: list[CheckResult] = []
     try:
@@ -151,14 +173,13 @@ def check_episode(
     record("schema_readable", _check_schema(group, numeric, video))
     lengths = _source_lengths(group, names)
 
-    record(
-        "required_sources_nonempty",
-        [
-            f"{s}: required source has no rows"
-            for s in required_sources
-            if not lengths.get(s, {}).get("capture_time")
-        ],
-    )
+    empty_issues = []
+    for source in required_sources:
+        if not lengths.get(source, {}).get("capture_time"):
+            empty_issues.append(f"{source}: required source has no rows")
+        elif (fields := (posed_rows or {}).get(source)) and not _posed_rows(group[source], fields):
+            empty_issues.append(no_posed_row_issue(source, fields))
+    record("required_sources_nonempty", empty_issues)
 
     count_issues = []
     for source in names:

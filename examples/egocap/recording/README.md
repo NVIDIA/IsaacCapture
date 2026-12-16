@@ -426,7 +426,9 @@ block; readers treat each as unknown (`EpisodeReader.has_joint_validity`, `track
 never as "nothing was omitted", and the integrity check still accepts them. A `manus_glove` row is written
 for a tick where both hands' wrists are tracked and, in a session that runs the `manus` plugin, for any tick
 where a glove reports its raw sensors; on such a row a hand without its wrist frame has zero pose and no valid
-joint slots, never a stale pose. Any other tick has no `manus_glove` row. The
+joint slots, never a stale pose. Any other tick has no `manus_glove` row. Where the gloves are required, a
+take needs a row with a pose for both hands: one whose rows all lack a hand is rejected by the integrity check
+like one with no glove row. The
 OpenXR-to-this-skeleton hand-joint mapping is implemented but not yet validated against real
 hardware (see `capture_server/README.md`'s "implemented but not exercised on hardware" note).
 

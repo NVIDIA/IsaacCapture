@@ -87,6 +87,7 @@ from .recording_adapter import (
     MANUS_GLOVE_EARLIER_SPECS,
     MANUS_GLOVE_SENSORS_SPEC,
     MANUS_GLOVE_SPEC,
+    MANUS_HAND_FIELDS,
     MANUS_POSE_STREAMS,
     PICO_CONTROLLER_SPEC,
     PICO_POSE_STREAMS,
@@ -461,11 +462,12 @@ def _recording_config_factory(
         # A supported profile must record actual tracking AND the
         # selected cameras -- pico_controller and every configured camera
         # are required for a KEPT result. manus_glove is required only
-        # where the station expects gloves: elsewhere a hand legitimately
-        # going untracked (the whole-row omission policy in
-        # recording_adapter.py) must not by itself invalidate an
-        # otherwise-good take, and a station without gloves records no
-        # glove row at all. A take exempt from the capture checks (a
+        # where the station expects gloves: elsewhere a take in which
+        # the hands were never both tracked must not be invalid for
+        # that alone, and a station without gloves records no glove
+        # row at all. Required, the gloves need a row with a pose for
+        # both hands: a row kept for the sensors while a wrist is
+        # untracked is not one. A take exempt from the capture checks (a
         # calibration recording) is let off the glove: its tool films a
         # board, and no hand need be tracked meanwhile.
         gloves = (MANUS_GLOVE_SPEC.name,) if qc_policy.gloves_expected else ()
@@ -486,7 +488,12 @@ def _recording_config_factory(
             if manus_sensors
             else (),
             video_sources=video_sources,
-            qc=QcConfig(required_sources=required, capture=capture_qc, not_required_when_exempt=gloves),
+            qc=QcConfig(
+                required_sources=required,
+                capture=capture_qc,
+                not_required_when_exempt=gloves,
+                posed_rows=tuple((source, MANUS_HAND_FIELDS) for source in gloves),
+            ),
             # A take the checks mark bad is finalized apart from its session where the station says so.
             quarantine=qc_policy.quarantine,
             calibration_assets=_session_calibration_assets(session_files, opens_sessions=opens_sessions)

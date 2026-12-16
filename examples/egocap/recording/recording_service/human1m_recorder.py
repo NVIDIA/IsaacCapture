@@ -490,8 +490,13 @@ class Human1MFormat:
         required_sources: tuple[str, ...],
         expected_counts: Mapping[str, int],
         stand_aside: Callable[[], None] | None = None,
+        posed_rows: Mapping[str, tuple[str, ...]] | None = None,
     ) -> QualityReport:
-        """The published shard is present, owned, and agrees with the delivery record and every required source."""
+        """The published shard is present, owned, and agrees with the delivery record and every required source.
+
+        ``posed_rows`` is not read: the delivery record counts the samples that reached the dataset, and a
+        sample without a pose is not told apart there.
+        """
         issues: list[str] = []
         delivery = _read_json(pending_dir / DELIVERY_FILE)
         shard = pending_dir / SHARD_DIR
