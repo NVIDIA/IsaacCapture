@@ -97,10 +97,14 @@ def _alignment(shard, episode, captures, p) -> None:
                 video_id=video_id, source_id=reference, frame_index=worst,
                 observed=float(skew[worst]), expected=allowed, unit="s",
             )  # fmt: skip
-    if episode.tracking is None or ref.uncertainty is None:
+    if episode.tracking is None:
+        return
+    # Taken out of the episode: they are judged here once and must not stay reachable after it closes.
+    source_times, episode.tracking.source_times = episode.tracking.source_times, {}
+    if ref.uncertainty is None:
         return
     allowed = p.tracking_alignment_tolerance_s + ref.uncertainty
-    for key, samples in episode.tracking.source_times.items():
+    for key, samples in source_times.items():
         idx = np.array([i for i, _, _ in samples], dtype=np.int64)
         early = np.array([lo for _, lo, _ in samples])
         late = np.array([hi for _, _, hi in samples])

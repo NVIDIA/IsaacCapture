@@ -213,7 +213,7 @@ class ShardWriter:
         try:
             self._open_shard(config, destination)
         except BaseException:
-            self._findings.stop()
+            self._findings.stop(wait=False)  # a refusal returns without waiting for the handler
             raise
 
     def _open_shard(self, config, destination: Path) -> None:

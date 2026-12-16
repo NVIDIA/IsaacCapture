@@ -340,3 +340,31 @@ def test_a_lost_finding_makes_every_waiting_call_return_false(tmp_path, monkeypa
     finally:
         held.release()
         world.shard.discard()
+
+
+def test_a_lost_backlog_never_counts_the_stop_marker_as_a_finding(dispatchers, tmp_path):
+    d, held = make(dispatchers, memory=1)
+    d.spill_to(tmp_path / "spill")
+    d.post(finding(0))
+    assert held.entered.wait(TIMEOUT)
+    for n in range(1, 5):
+        d.post(finding(n))
+    d._backlog._spill.seek(0)
+    d._backlog._spill.write(b"\x00garbage")
+    stopper, _ = in_thread(d.stop)  # the marker is queued behind the findings that cannot be read back
+    held.release()
+    assert stopper.wait(TIMEOUT)
+    assert d.lost == 3 and d._done <= d._posted
+
+
+def test_stop_without_waiting_returns_while_the_handler_is_parked(dispatchers):
+    d, held = make(dispatchers)
+    d.post(finding(0))
+    assert held.entered.wait(TIMEOUT)
+    thread = d.thread
+    stopped, _ = in_thread(lambda: d.stop(wait=False))
+    assert stopped.wait(TIMEOUT)  # the parked handler is not waited for
+    assert thread.is_alive()
+    held.release()
+    thread.join(TIMEOUT)
+    assert not thread.is_alive() and held.received == [0]
