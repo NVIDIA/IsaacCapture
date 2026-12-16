@@ -98,5 +98,5 @@ The local camera id may differ. Explicit streams are required because the transp
 contract does not provide stream discovery.
 ## LiveKit backend
 
-See the [LiveKit backend instructions](../../core/media_transport/cpp/livekit/README.md)
+See the [LiveKit backend instructions](../../core/media_transport/cpp/backends/livekit/README.md)
 for SDK requirements, the optional Go RTP helper and connection configuration.
