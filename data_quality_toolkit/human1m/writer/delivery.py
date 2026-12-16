@@ -98,8 +98,11 @@ class Dispatcher:
         if thread is not None and thread is not threading.current_thread():
             thread.join()
 
-    def stop(self) -> None:
-        """Deliver what is queued, then end the thread for good."""
+    def stop(self, wait: bool = True) -> None:
+        """Deliver what is queued, then end the thread for good.
+
+        With ``wait=False`` the call returns at once and the thread finishes the queue on its own, so a caller
+        that must not block (a refused shard) never waits for a slow handler."""
         if self._handler is None or threading.current_thread() is self._thread:
             return
         with self._cv:
@@ -107,9 +110,10 @@ class Dispatcher:
                 return
             self._stopped = True
         thread = self._retire()
-        if thread is not None:
+        if thread is not None and wait:
             thread.join()
-        self._backlog.release()
+        if thread is None or wait:
+            self._backlog.release()
         with self._cv:
             self._cv.notify_all()
 
@@ -126,14 +130,23 @@ class Dispatcher:
             return thread
 
     def _run(self) -> None:
+        try:
+            self._deliver()
+        finally:
+            if self._stopped:
+                self._backlog.release()  # a stop that did not wait leaves the spill file to this thread
+
+    def _deliver(self) -> None:
         while True:
             try:
                 finding = self._backlog.get()
             except BacklogLost as gone:
                 logger.exception("validation findings could not be read back")
                 with self._cv:
-                    self.lost += gone.items
-                    self._done += gone.items  # they will never be delivered; drain must not wait for them
+                    # Only posted findings are owed a delivery; the stop marker can be among the lost items.
+                    lost = min(gone.items, self._posted - self._done)
+                    self.lost += lost
+                    self._done += lost  # they will never be delivered; drain must not wait for them
                     self._cv.notify_all()
                     if self._thread is not threading.current_thread():
                         return  # retired: the stop marker may be among the lost items
