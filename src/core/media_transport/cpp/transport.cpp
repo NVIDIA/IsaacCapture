@@ -3,7 +3,7 @@
 
 #include "inc/media_transport/transport.hpp"
 #ifdef BUILD_MEDIA_TRANSPORT_TCP
-#    include "tcp/backend.hpp"
+#    include "backends/tcp/backend.hpp"
 #endif
 #include <stdexcept>
 
