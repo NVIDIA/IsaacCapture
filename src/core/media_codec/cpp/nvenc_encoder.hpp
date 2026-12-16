@@ -12,14 +12,14 @@ class NvencEncoder final : public Encoder
 public:
     NvencEncoder(std::uint32_t width, std::uint32_t height, std::uint32_t fps, std::uint32_t bitrate, EncoderOptions options);
     ~NvencEncoder() override;
-    void prepare_input(const core::camera::ImageView&) override;
-    std::vector<std::uint8_t> encode(std::uint64_t timestamp_us,
-                                     bool force_keyframe,
-                                     std::vector<std::uint8_t> storage = {}) override;
-    bool keyframe(const std::vector<std::uint8_t>&) const override;
+    EncodedAccessUnit encode(const camera::ImageView& image,
+                             std::uint64_t timestamp_us,
+                             bool force_keyframe,
+                             std::vector<std::uint8_t> storage = {}) override;
     void set_bitrate(std::uint32_t bitrate) override;
 
 private:
+    void prepare_input(const camera::ImageView& image);
     struct State;
     std::unique_ptr<State> state;
 };

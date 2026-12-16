@@ -326,11 +326,13 @@ void V4L2Encoder::prepare_input(const core::camera::ImageView& image)
     prepared = true;
 }
 
-std::vector<std::uint8_t> V4L2Encoder::encode(std::uint64_t timestamp_us,
-                                              bool force_keyframe,
-                                              std::vector<std::uint8_t> storage)
+EncodedAccessUnit V4L2Encoder::encode(const camera::ImageView& image,
+                                      std::uint64_t timestamp_us,
+                                      bool force_keyframe,
+                                      std::vector<std::uint8_t> storage)
 try
 {
+    prepare_input(image);
     if (!prepared)
     {
         throw std::logic_error("Encoder requires prepared input");
@@ -456,10 +458,10 @@ try
         complete.insert(complete.end(), sps.begin(), sps.end());
         complete.insert(complete.end(), pps.begin(), pps.end());
         complete.insert(complete.end(), bytes.begin(), bytes.end());
-        return metadata.apply(complete, std::move(storage));
+        return { metadata.apply(complete, std::move(storage)), last_keyframe };
     }
 
-    return metadata.apply(bytes, std::move(storage));
+    return { metadata.apply(bytes, std::move(storage)), last_keyframe };
 }
 
 catch (...)
@@ -469,9 +471,5 @@ catch (...)
     throw;
 }
 
-bool V4L2Encoder::keyframe(const std::vector<std::uint8_t>&) const
-{
-    return last_keyframe;
-}
 
 }
