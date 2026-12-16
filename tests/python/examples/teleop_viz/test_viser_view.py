@@ -6,7 +6,7 @@
 import numpy as np
 import pytest
 
-import support
+import session_support as support
 from isaaccapture_examples.teleop_viz.render.viser_view import ViserView
 from isaaccapture_examples.teleop_viz.scene import (
     Frame,

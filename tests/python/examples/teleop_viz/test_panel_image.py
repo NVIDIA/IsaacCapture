@@ -8,7 +8,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-import support
+import session_support as support
 from isaaccapture_examples.teleop_viz.pipelines.hand import HandView
 from isaaccapture_examples.teleop_viz.render.panel_image import (
     BACKGROUND,

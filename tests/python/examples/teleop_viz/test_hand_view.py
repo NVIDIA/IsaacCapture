@@ -6,7 +6,7 @@
 import numpy as np
 import pytest
 
-import support
+import session_support as support
 from isaaccapture_examples.teleop_viz.pipelines.hand import HandView
 
 # OpenXR hand joints: 0 palm, 1 wrist, then thumb 2-5, index 6-10, middle 11-15,

@@ -11,7 +11,7 @@ import sys
 import numpy as np
 import pytest
 
-import support
+import session_support as support
 from fake_viz import OXR_HANDLES, FakeViz, GpuArray
 from isaaccapture_examples.teleop_viz.app import main
 

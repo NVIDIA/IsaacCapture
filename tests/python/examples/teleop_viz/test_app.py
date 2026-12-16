@@ -7,7 +7,7 @@ import io
 import itertools
 import json
 
-import support
+import session_support as support
 from isaaccapture.teleop_session_manager import SessionMode
 from isaaccapture_examples.teleop_viz.app import Limits, Pacer, main, run
 from isaaccapture_examples.teleop_viz.render.viser_view import ViserView

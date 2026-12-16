@@ -4,7 +4,7 @@
 """The session configuration ``--record`` asks for. No recording is made here:
 that takes a live OpenXR session."""
 
-import support
+import session_support as support
 from isaaccapture.teleop_session_manager import SessionMode
 from isaaccapture_examples.teleop_viz import cli
 from isaaccapture_examples.teleop_viz.app import main

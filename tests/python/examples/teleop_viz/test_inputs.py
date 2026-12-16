@@ -7,7 +7,7 @@ import re
 
 import pytest
 
-import support
+import session_support as support
 from isaaccapture_examples.teleop_viz import cli
 from repo_paths import repo_root
 from isaaccapture_examples.teleop_viz.app import main

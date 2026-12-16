@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 import fixtures
-import support
+import session_support as support
 from isaaccapture_examples.teleop_viz import cli
 from isaaccapture_examples.teleop_viz.app import main
 

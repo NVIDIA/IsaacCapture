@@ -6,7 +6,7 @@
 import pytest
 
 import gripper_support as given
-import support
+import session_support as support
 from isaaccapture_examples.teleop_viz import cli
 from isaaccapture_examples.teleop_viz.app import main
 
