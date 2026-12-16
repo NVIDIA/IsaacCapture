@@ -8,11 +8,13 @@ on:
     paths:
       - '.github/workflows/media-livekit-rtp.yml'
       - 'src/core/media_transport/cpp/backends/livekit/**'
+      - 'tests/cpp/core/media_transport_livekit_process/**'
   push:
     branches: [main, 'release/*.*.x']
     paths:
       - '.github/workflows/media-livekit-rtp.yml'
       - 'src/core/media_transport/cpp/backends/livekit/**'
+      - 'tests/cpp/core/media_transport_livekit_process/**'
   workflow_dispatch:
 
 permissions:
@@ -69,12 +71,21 @@ jobs:
           mkdir -p "$fixture"
           cat > "$fixture/CMakeLists.txt" <<'CMAKE'
           cmake_minimum_required(VERSION 3.24)
-          project(LiveKitRtpCI NONE)
+          project(LiveKitRtpCI LANGUAGES CXX)
           add_subdirectory("$ENV{GITHUB_WORKSPACE}/src/core/media_transport/cpp/backends/livekit/rtp" rtp)
           CMAKE
           cmake -S "$fixture" -B "$fixture/build"
           cmake --build "$fixture/build" --target media_bridge_livekit_rtp
           "$fixture/build/rtp/media_bridge_livekit_rtp" --help
+      - name: Native helper lifecycle tests
+        run: |
+          source_root="$GITHUB_WORKSPACE/src/core/media_transport/cpp"
+          c++ -std=c++20 -pthread -Wall -Wextra -Werror \
+            -I"$source_root/inc" -I"$source_root/backends" \
+            "$GITHUB_WORKSPACE/tests/cpp/core/media_transport_livekit_process/main.cpp" \
+            "$source_root/backends/livekit/helper_process.cpp" \
+            -o "$RUNNER_TEMP/media_transport_livekit_process_test"
+          timeout 45s "$RUNNER_TEMP/media_transport_livekit_process_test"
       - name: Verify module files remain unchanged
         if: always()
         run: git diff --exit-code -- go.mod go.sum
