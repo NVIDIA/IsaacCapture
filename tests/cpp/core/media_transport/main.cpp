@@ -21,11 +21,24 @@ struct Session
 
     explicit Session(mt::VideoCodec codec = mt::VideoCodec::H264)
     {
-        auto reservation = core::TcpSocket::listen({ "127.0.0.1", 0 }, 1);
-        const auto address = "127.0.0.1:" + std::to_string(reservation.local_port());
-        reservation.close();
-        publisher = transport->publisher(
-            { "tcp-listen://" + address + "/camera", "" }, { "left", 320, 240, 30, 4000000, codec });
+        std::string address;
+        for (unsigned attempt = 0; attempt < 20; ++attempt)
+        {
+            auto reservation = core::TcpSocket::listen({ "127.0.0.1", 0 }, 1);
+            address = "127.0.0.1:" + std::to_string(reservation.local_port());
+            reservation.close();
+            try
+            {
+                publisher = transport->publisher(
+                    { "tcp-listen://" + address + "/camera", "" }, { "left", 320, 240, 30, 4000000, codec });
+                break;
+            }
+            catch (const std::runtime_error&)
+            {
+                if (attempt == 19)
+                    throw;
+            }
+        }
         REQUIRE_FALSE(publisher->feedback().ready);
         subscriber = transport->subscriber({ "tcp://" + address + "/viewer", "" }, "camera", "left");
         // The ack can arrive before the server finishes attaching the lane.

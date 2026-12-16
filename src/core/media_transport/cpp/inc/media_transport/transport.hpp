@@ -54,7 +54,9 @@ struct Feedback
 {
     bool keyframe_requested = false; ///< Generate a random-access frame on the next submission.
     std::optional<std::uint64_t> target_bitrate_bps; ///< Absent means retain the current target.
-    bool ready = true; ///< False means skip encoding until a subscriber is ready; true may mean unknown.
+    /// False lets the sender skip encoding. Backends unable to detect subscribers must return true,
+    /// which means the sender may spend encoder work even when nobody is listening.
+    bool ready = true;
 };
 
 /// Single application thread per session. Factories and I/O may throw on
