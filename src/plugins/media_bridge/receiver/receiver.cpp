@@ -43,6 +43,7 @@ struct Stream
     std::unique_ptr<mt::Subscriber> subscriber;
     std::unique_ptr<mc::Decoder> decoder;
     std::optional<mc::Image> image;
+    mt::EncodedFrame encoded;
     std::uint64_t generation = 0;
     std::chrono::steady_clock::time_point last_frame = std::chrono::steady_clock::now();
 };
@@ -140,8 +141,8 @@ private:
             {
                 continue;
             }
-            auto frame = stream.subscriber->next(std::chrono::milliseconds(100));
-            if (!frame)
+            auto& frame = stream.encoded;
+            if (!stream.subscriber->next(frame, std::chrono::milliseconds(100)))
             {
                 // An open connection can outlive its sender's capture loop.
                 if (std::chrono::steady_clock::now() - stream.last_frame >= std::chrono::seconds(5))
@@ -151,12 +152,12 @@ private:
                 continue;
             }
             stream.last_frame = std::chrono::steady_clock::now();
-            mc::Packet packet{ frame->data, frame->capture_ns, frame->sequence, frame->keyframe };
+            mc::Packet packet{ frame.data, frame.capture_ns, frame.sequence, frame.keyframe };
             mc::Image image;
             if (stream.decoder->decode(packet, image))
             {
                 stream.image = std::move(image);
-                stream.generation = frame->generation;
+                stream.generation = frame.generation;
             }
             if (packet.needs_keyframe)
             {
