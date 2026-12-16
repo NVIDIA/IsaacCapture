@@ -38,8 +38,7 @@ to clone the repository for a couple quick samples to run.
 .. note::
 
    Upgrading from 1.5 or earlier? The import package and the distribution were both
-   renamed from ``isaacteleop`` in 1.6. Installing ``isaaccapture`` automatically
-   replaces the legacy package and keeps old imports working temporarily.
+   renamed from ``isaacteleop`` in 1.6, and ``import isaacteleop`` stopped working in 1.9.
    See :doc:`/development/migration`.
 
 Install the package into a virtual environment. Without one, ``pip install`` fails on Ubuntu 24.04
@@ -200,6 +199,13 @@ might need to whitelist them manually.
       sudo ufw allow 48010,48322/tcp
       sudo ufw allow 47998:48000,48005,48008,48012/udp
 
+If a device plugin runs on another machine through the :doc:`/references/remote_device_bridge`, also allow
+the bridge's port (47500 unless ``--listen`` names another):
+
+.. code-block:: bash
+
+   sudo ufw allow 47500/tcp
+
 Please see the `CloudXR network setup`_ for more details for other network configurations (such as
 running the CloudXR runtime and wss proxy in containerized environment; or using Vision Pro client).
 
@@ -219,6 +225,7 @@ running the CloudXR runtime and wss proxy in containerized environment; or using
    emulates a Meta Quest 3 headset.
 
    For a real headset, open the same URL in your **Meta Quest or PICO browser**.
+   On PICO Space Pro, select **PICO Space Pro** under **Advanced settings → Device Profile**.
 
    .. note::
 
@@ -236,11 +243,10 @@ running the CloudXR runtime and wss proxy in containerized environment; or using
 
    .. note::
 
-      Out of the box, Quest headsets stream at 72 FPS and 25 Mbps (Pico 4 Ultra at 90 FPS
-      and 100 Mbps). You can raise both under **Advanced settings** in the control panel,
-      up to 120 FPS and 200 Mbps, but on a typical 5 GHz Wi-Fi link the higher bitrates
-      saturate the connection and you get reprojection judder within a few minutes. The
-      defaults are the values that held stable over long sessions in our testing.
+      The default streaming settings are 72 FPS and 25 Mbps for Quest headsets,
+      72 FPS and 100 Mbps for PICO 4 Ultra, and 90 FPS and 100 Mbps for PICO Space Pro.
+      You can adjust both under **Advanced settings** in the control panel.
+      Higher bitrates can saturate a typical 5 GHz Wi-Fi link and cause reprojection judder.
 
       The client remembers your settings between sessions. A saved profile other than
       ``Custom`` picks up the current recommended values on the next load, so updated
@@ -436,8 +442,8 @@ More Information
 
 - :doc:`teleop_session` — learn how ``TeleopSession`` works and how to build
   custom retargeting pipelines
-- :doc:`../development/televiz` — visualize robot camera and sensor feeds in an XR headset with
-  the Televiz compositor (and share a single XR session with your teleop pipeline)
+- :doc:`../development/visualization` — visualize robot camera and sensor feeds in an XR headset
+  (and share a single XR session with your teleop pipeline)
 - :doc:`../development/build_from_source/index` — build the C++ core, Python bindings, and plugins
   from source
 

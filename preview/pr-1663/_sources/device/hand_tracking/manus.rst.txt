@@ -195,6 +195,23 @@ haptic read. Restrict datasets with ``--datasets=`` (comma-separated):
    ./install/plugins/manus/manus_hand_plugin --datasets=human          # skeleton only
    ./install/plugins/manus/manus_hand_plugin --datasets=sensors        # flex sensors only
 
+``--remote=<host>[:<port>]`` sends the glove data over TCP to a
+``remote_device_bridge`` on the machine with the OpenXR runtime, instead of
+pushing to a runtime on this machine; without ``:port`` the plugin dials the
+bridge's default port. ``--remote`` is part of the default build on Linux; on
+other systems, or with ``BUILD_PLUGIN_REMOTE_DEVICE_BRIDGE`` off, the plugin
+stops when it is given. In that mode only the ``human`` and ``sensors``
+datasets are available, and they are the default; ``--datasets=`` naming
+``haptic`` is rejected. The plugin treats the bridge as it treats a local
+runtime: if the session cannot start (no bridge answers, or the bridge
+refuses it), it logs a warning and keeps running without pushing (started by
+TeleopSession, with ``--plugin-root-id``, it stops instead). If the bridge
+goes away later, the plugin logs ``the session with the bridge is lost:
+<reason>`` and exits with status 1 at its next hand or sensor push; as with a
+lost local runtime, while it has no glove data to push it keeps running.
+See :doc:`/references/remote_device_bridge` for building, starting and running
+the bridge.
+
 4. Load glove calibration files (optional)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -298,9 +315,38 @@ actively tracked wrist pose; otherwise it falls back to the controller pose.
 Controller offsets
 ~~~~~~~~~~~~~~~~~~
 
-When the wrist comes from a controller, the plugin applies a fixed per-hand
-offset from the controller's aim pose to the wrist. To use a different
-controller or mount, pass your own offsets to the plugin:
+When the wrist pose comes from a controller, the plugin places the hand at the
+controller pose combined with a fixed per-hand offset. The offset depends on
+the controller model and on how the controller is mounted on the glove, so it
+has to match your hardware.
+
+The built-in offsets are tuned for Meta Quest 3 controllers in the official
+MANUS Meta Quest 3 mount. For any other controller or mount, supply your own.
+
+What the values represent
+^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Each offset is the pose of the wrist relative to the controller: a rigid
+transform from the controller's aim pose to the wrist joint. The plugin
+computes the wrist as:
+
+.. code-block:: text
+
+   T_world_wrist = T_world_aim * T_aim_to_wrist
+
+The translation is therefore measured along the axes of the aim frame, and the
+rotation turns the aim frame into the wrist frame.
+
+- **Aim frame** — the controller's OpenXR aim pose. By OpenXR convention
+  its −Z axis points forward along the pointing ray.
+- **Wrist frame** — the OpenXR wrist joint (``XR_HAND_JOINT_WRIST_EXT``), at
+  the pivot point of the wrist. Its +Z axis points away from the fingertips and
+  its +Y axis out of the back of the hand.
+
+Setting the offsets
+^^^^^^^^^^^^^^^^^^^
+
+Pass a value for one or both hands to replace the built-in offsets:
 
 .. code-block:: bash
 
@@ -308,10 +354,13 @@ controller or mount, pass your own offsets to the plugin:
        --left-aim-to-wrist=px,py,pz,qx,qy,qz,qw \
        --right-aim-to-wrist=px,py,pz,qx,qy,qz,qw
 
-Each value is the wrist pose in the controller's aim frame: position in
-meters, then an ``(x, y, z, w)`` quaternion. For mirror-image mounts, the left
-value is the right one with ``px``, ``qy`` and ``qz`` negated. When
-``TeleopSession`` starts the plugin, add the same flags to
+- ``px,py,pz`` is the translation in meters. ``qx,qy,qz,qw`` is the rotation
+  as a quaternion in ``(x, y, z, w)`` order.
+- Either flag can be given alone; the other hand keeps its built-in offset.
+- For mirror-image mounts, the left value is the right one with ``px``, ``qy``
+  and ``qz`` negated.
+
+When ``TeleopSession`` starts the plugin, add the same flags to
 ``PluginConfig.plugin_args``. The plugin logs each offset it applies and exits
 with an error on a value it cannot use.
 
