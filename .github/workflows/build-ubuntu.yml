@@ -234,7 +234,7 @@ jobs:
           -DMEDIA_CODEC_ENCODER_BACKEND=NVENC -DMEDIA_CODEC_DECODER_BACKEND=NVDEC \
           -DBUILD_MEDIA_LIVEKIT_RTP=ON -DBUILD_MEDIA_TRANSPORT_LIVEKIT=ON -DLiveKit_DIR="$sdk/lib/cmake/LiveKit"
         cmake --build build-media-ci --parallel "$(nproc)" \
-          --target media_codec media_bridge_sender media_bridge_receiver media_bridge_settings_test \
+          --target media_codec media_bridge_sender media_bridge_receiver media_bridge_settings_test media_bridge_receiver_test \
           media_transport_livekit_test media_transport_livekit_process_test
         ctest --test-dir build-media-ci --output-on-failure -R "^(media_bridge_settings|media_transport_livekit|media_transport_livekit_process)$"
 
