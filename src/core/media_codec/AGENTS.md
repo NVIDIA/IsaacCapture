@@ -12,3 +12,4 @@ SPDX-License-Identifier: Apache-2.0
 - Jetson decoding must copy surfaces before requeue and retain the CUDA context with every exported image lease.
 - Keep one codec library and one public header directory; hardware backend files name their implementation.
 - Express colour overrides with camera colour enums; UNKNOWN means inherit source metadata.
+- Skip the codec target when both components are disabled, and enable CUDA before creating a target with CUDA sources so architecture defaults are initialized.

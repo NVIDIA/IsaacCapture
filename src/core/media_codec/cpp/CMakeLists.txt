@@ -2,6 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 
 find_package(CUDAToolkit REQUIRED)
+if(BUILD_MEDIA_CODEC_ENCODER)
+    enable_language(CUDA)
+endif()
 add_library(media_codec STATIC)
 add_library(media_codec::media_codec ALIAS media_codec)
 target_compile_features(media_codec PUBLIC cxx_std_20)
@@ -11,7 +14,6 @@ target_link_libraries(media_codec PUBLIC camera::camera
     PRIVATE CUDA::cudart CUDA::cuda_driver ${CMAKE_DL_LIBS} log_bridge::log_bridge_core)
 
 if(BUILD_MEDIA_CODEC_ENCODER)
-    enable_language(CUDA)
     target_sources(media_codec PRIVATE encoder.cpp pixel_converter.cu)
     set_target_properties(media_codec PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)
     if(_media_codec_encoder_backend STREQUAL "V4L2")

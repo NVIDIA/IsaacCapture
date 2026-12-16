@@ -1,6 +1,11 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+# A camera-only build needs no codec target or CUDA language initialization.
+if(NOT BUILD_MEDIA_CODEC_ENCODER AND NOT BUILD_MEDIA_CODEC_DECODER)
+    return()
+endif()
+
 if(BUILD_MEDIA_CODEC_ENCODER)
     string(TOUPPER "${MEDIA_CODEC_ENCODER_BACKEND}" _media_codec_encoder_backend)
     if(_media_codec_encoder_backend STREQUAL "AUTO")
