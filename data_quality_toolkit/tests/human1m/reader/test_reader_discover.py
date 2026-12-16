@@ -168,7 +168,29 @@ def test_an_unlistable_subtree_is_reported_and_the_other_shards_are_still_found(
         with pytest.raises(OSError):
             found(tmp_path)  # the default is unchanged: the failure propagates
         problems = []
-        assert found(tmp_path, on_error=lambda path, exc: problems.append(path)) == [good]
+        shards = found(tmp_path, on_error=lambda path, exc: problems.append(path))
+        assert shards == [good]
         assert problems == [tmp_path / "b"]
     finally:
         (tmp_path / "b").chmod(0o755)
+
+
+def test_a_partial_delivery_path_is_refused(tmp_path):
+    staging = stub(tmp_path / "delivery.partial")
+    with pytest.raises(reader.ReaderError, match="partial") as caught:
+        reader.discover_shards(staging)
+    assert str(staging) in str(caught.value)
+
+
+def test_a_partial_version_is_refused(tmp_path):
+    stub(tmp_path / "v3.partial" / "shard")
+    with pytest.raises(reader.ReaderError, match="v3.partial") as caught:
+        reader.discover_shards(tmp_path, version="v3.partial")
+    assert str(tmp_path) in str(caught.value)
+
+
+def test_a_shard_given_directly_is_still_discovered_beside_a_partial_one(tmp_path):
+    shard = stub(tmp_path / "shard")
+    stub(tmp_path / "other.partial")
+    assert found(shard) == [shard]
+    assert found(tmp_path) == [shard]

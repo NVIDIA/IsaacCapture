@@ -41,7 +41,7 @@ with reader.open_shard(shard_path) as shard:  # or: for path in reader.discover_
   as a masked array whose mask is true everywhere, and `field.nullable` is true. A stored zero, such as a
   zero-confidence hand sentinel, is data and is not masked. A null in a field that is not declared nullable raises
   `ShardFormatError`.
-- **Masked values and writability.** Masked entries hold 0 underneath, so dropping a mask (`.data`, `.filled()`)
+- **Masked values and writability.** Masked entries hold 0 underneath, so dropping a mask (`.data`, `.filled(0)`)
   reads 0, e.g. a hand confidence of 0.0; keep the mask when it matters. Arrays may be read-only views of Arrow
   buffers; copy before writing in place.
 - **Reference portability.** A reference holds the shard's resolved absolute path and a revision derived from file

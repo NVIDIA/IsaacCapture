@@ -55,8 +55,8 @@ def discover_shards(
     A directory that cannot be listed raises ``OSError`` during iteration, unless ``on_error`` is given: it is then
     called with the directory and the error, that subtree is skipped and the other shards are still found."""
     root = Path(delivery_path)
-    if not root.is_dir():
-        raise ReaderError("the delivery path is not a directory", path=root)
+    if not root.is_dir() or root.name.endswith(".partial"):
+        raise ReaderError("the delivery path is not a directory, or is a .partial staging directory", path=root)
     if version is not None:
         if version == "latest_complete":
             candidates = sorted(
@@ -72,7 +72,7 @@ def discover_shards(
             root = candidates[-1]
         else:
             root = root / version
-            if not root.is_dir():
+            if not root.is_dir() or root.name.endswith(".partial"):
                 raise ReaderError(f"the delivery has no version {version!r}", path=delivery_path)
     return _search(root, MAX_DEPTH, on_error)
 

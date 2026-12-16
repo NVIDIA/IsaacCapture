@@ -46,17 +46,28 @@ def per_frame_shape(name: str, declared_shape: list[int]) -> tuple[int, ...]:
 
 
 def field_from_feature(name: str, feature: dict[str, Any], unavailable: frozenset[str]) -> Field | None:
-    """The ``Field`` of a non-video feature declaration, or None for a video."""
+    """The ``Field`` of a non-video feature declaration, or None for a video.
+
+    Raises ``ValueError`` naming the feature when its shape is not a list of non-negative integers or its dtype
+    string is unknown."""
     kind = feature.get("dtype")
     if kind == "video":
         return None
     dtype = _STRING if kind == "string" else _DTYPES.get(kind)
-    if dtype is None:
-        dtype = np.dtype(kind) if isinstance(kind, str) else _STRING
+    if dtype is None and isinstance(kind, str):
+        try:
+            dtype = np.dtype(kind)
+        except TypeError as error:
+            raise ValueError(f"feature {name!r} declares the unknown dtype {kind!r}") from error
+    declared = feature.get("shape") or [1]
+    if not isinstance(declared, list) or not all(
+        isinstance(n, int) and not isinstance(n, bool) and n >= 0 for n in declared
+    ):
+        raise ValueError(f"feature {name!r} declares the shape {declared!r}, not a list of non-negative integers")
     return Field(
         name,
-        dtype,
-        per_frame_shape(name, list(feature.get("shape") or [1])),
+        _STRING if dtype is None else dtype,
+        per_frame_shape(name, declared),
         nullable=name in unavailable or name in _NULLABLE_STRINGS,
         declaration=feature,
     )
@@ -67,7 +78,7 @@ def to_numpy(column: Any, field: Field, *, location: dict[str, Any]):
 
     A null in a field that is not declared nullable, a list of the wrong length and a null component inside a
     vector are located ``ShardFormatError`` s in every field; a nullable field keeps only whole-value nulls
-    as masked entries. Masked entries hold 0 underneath, so a dropped mask (``.data``, ``.filled()``) reads 0,
+    as masked entries. Masked entries hold 0 underneath, so a dropped mask (``.data``, ``.filled(0)``) reads 0,
     such as a hand confidence of 0.0. Arrays come from ``to_numpy(zero_copy_only=False)`` and may be read-only
     views of Arrow buffers; copy before writing in place."""
     import pyarrow as pa
@@ -131,7 +142,7 @@ def to_numpy(column: Any, field: Field, *, location: dict[str, Any]):
         if component_null is not None:
             component_null = component_null.reshape(data.shape)
     else:
-        if width != 1:
+        if width != 1 or field.shape:
             raise ShardFormatError(
                 f"{field.name} is stored as {kind} but declares shape {field.shape}", **location
             )
@@ -140,7 +151,12 @@ def to_numpy(column: Any, field: Field, *, location: dict[str, Any]):
         else:
             data = (column.fill_null(0) if nulls else column).to_numpy(zero_copy_only=False)
     if field.dtype != _STRING and data.dtype != field.dtype:
-        data = data.astype(field.dtype)
+        try:
+            data = data.astype(field.dtype)
+        except (TypeError, ValueError) as error:
+            raise ShardFormatError(
+                f"{field.name} holds values that are not {field.dtype}: {error}", **location
+            ) from error
     if not field.nullable:
         return data
     if row_null is None and component_null is None:
