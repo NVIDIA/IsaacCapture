@@ -449,9 +449,16 @@ class _Layout:
             return None
         grouped: dict[int, list[tuple[float, float, int]]] = {}
         damaged: list[tuple[Any, ...]] = []
+        known = set(eps["episode_index"])
         for row in zip(*stored.values(), strict=True):
             owner, start, end, label = row
-            if None in row or not (math.isfinite(start) and math.isfinite(end) and start < end):
+            if None in row or not (
+                owner in known
+                and all(isinstance(t, (int, float)) and not isinstance(t, bool) for t in (start, end))
+                and math.isfinite(start)
+                and math.isfinite(end)
+                and start < end
+            ):
                 damaged.append(row)
             else:
                 grouped.setdefault(owner, []).append((start, end, label))
@@ -608,7 +615,8 @@ class _Layout:
         for owner, start, end, label in self.damaged:
             self._block(
                 "audit.reference_mismatch", owner if isinstance(owner, int) else None,
-                f"a subtask row (episode {owner}, {start} to {end}, subtask {label}) has a null or unusable value",
+                f"a subtask row (episode {owner}, {start} to {end}, subtask {label}) has a null or unusable value "
+                "or names an episode the episode table lacks",
                 path=sub_rel, field="subtasks", observed=[owner, start, end, label],
-                expected="finite start < end, with an episode and a subtask index",
+                expected="finite start < end, with an episode of the episode table and a subtask index",
             )  # fmt: skip

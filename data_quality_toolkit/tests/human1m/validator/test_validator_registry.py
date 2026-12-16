@@ -255,7 +255,8 @@ def test_every_other_writer_rule_is_integrity_except_the_readback_failure():
         "audit.index_mismatch": "audit",
         "audit.reference_mismatch": "audit",
     }
-    assert {c: others.pop(c) for c in later} == later
+    popped = {c: others.pop(c) for c in later}
+    assert popped == later
     assert others and set(others.values()) == {"integrity"}
 
 
