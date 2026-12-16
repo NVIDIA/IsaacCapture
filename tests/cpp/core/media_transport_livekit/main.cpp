@@ -122,14 +122,15 @@ void test(bool malformed)
         require(!rejected);
         require(subscriber->config().width == 640 && subscriber->config().height == 480 &&
                 subscriber->config().bitrate_bps == 15000000);
-        auto frame = subscriber->next(std::chrono::milliseconds(1));
-        require(frame && frame->generation == 7654 && frame->sequence == 0x100000002ULL &&
-                frame->capture_ns == 123000 && frame->keyframe && frame->data == std::vector<std::uint8_t>({ 1, 2, 3 }));
+        core::media_transport::EncodedFrame frame;
+        const bool ready = subscriber->next(frame, std::chrono::milliseconds(1));
+        require(ready && frame.generation == 7654 && frame.sequence == 0x100000002ULL && frame.capture_ns == 123000 &&
+                frame.keyframe && frame.data == std::vector<std::uint8_t>({ 1, 2, 3 }));
         subscriber->request_keyframe();
         bool restarted = false;
         try
         {
-            subscriber->next(std::chrono::seconds(1));
+            subscriber->next(frame, std::chrono::seconds(1));
         }
         catch (const std::runtime_error&)
         {

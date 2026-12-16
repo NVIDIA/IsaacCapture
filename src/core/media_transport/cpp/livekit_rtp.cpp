@@ -135,8 +135,8 @@ public:
             sent += count;
         }
         config_.track = track;
-        pending_ = read_frame(std::chrono::seconds(3));
-        if (!pending_)
+        pending_.emplace();
+        if (!read_frame(*pending_, std::chrono::seconds(3)))
         {
             throw std::runtime_error("No video from RTP helper");
         }
@@ -147,15 +147,15 @@ public:
         return config_;
     }
 
-    std::optional<EncodedFrame> next(std::chrono::milliseconds timeout) override
+    bool next(EncodedFrame& frame, std::chrono::milliseconds timeout) override
     {
         if (pending_)
         {
-            auto frame = std::move(pending_);
+            frame = std::move(*pending_);
             pending_.reset();
-            return frame;
+            return true;
         }
-        return read_frame(timeout);
+        return read_frame(frame, timeout);
     }
 
     void request_keyframe() override
@@ -169,7 +169,7 @@ public:
     }
 
 private:
-    std::optional<EncodedFrame> read_frame(std::chrono::milliseconds timeout)
+    bool read_frame(EncodedFrame& frame, std::chrono::milliseconds timeout)
     {
         if (!socket_.ready(timeout))
         {
@@ -204,7 +204,6 @@ private:
             throw std::runtime_error("RTP video format changed");
         }
         config_ = config;
-        EncodedFrame frame;
         frame.keyframe = flags & 1;
         frame.sequence = read_le(descriptor.data() + 20, 8);
         frame.generation = read_le(descriptor.data() + 28, 8);
@@ -223,7 +222,7 @@ private:
         frame.capture_ns = flags & 4 ? capture_us * 1000 : 0;
         frame.data.resize(size);
         socket_.read(frame.data.data(), frame.data.size(), deadline);
-        return frame;
+        return true;
     }
 
     Socket socket_;
