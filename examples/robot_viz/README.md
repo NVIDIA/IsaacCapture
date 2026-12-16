@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 
 # Robot Viz
 
-A robot twin rendered stereoscopically into an Isaac Teleop Televiz XR session: a follower arm the operator drags around by hand (`--arm`, SO-101 by default), and a gripper ghost that replaces it once the clutch engages. One process, one OpenXR session, two threads — `TeleopSession` creates the session the trackers and the compositor share and runs the twin's frame loop on a thread of its own.
+A robot twin rendered stereoscopically into an Isaac Teleop XR session: a follower arm the operator drags around by hand (`--arm`, SO-101 by default), and a gripper ghost that replaces it once the clutch engages. One process, one OpenXR session, two threads — `TeleopSession` creates the session the trackers and the compositor share and runs the twin's frame loop on a thread of its own.
 
 `isaaccapture.viz.robot` holds no `mjModel` and no `mjData`: it addresses the scene by name and publishes what moved, and `twin.py` applies the lot on the render thread. That bound is what lets the backend link against a MuJoCo the user's environment knows nothing about, and is why this example is pure Python — no compiled extension, no ABI tag, no `mujoco` pin.
 
@@ -24,7 +24,7 @@ The fullscreen pass exists for two conversions, both silent failures on anything
 
 The depth line is `1.0 - d`, which is what MuJoCo's own `mjr_readPixels` does on the CPU (`flipDepthIfRequired`, render_gl2.c); doing it in the shader keeps the host out of the loop. What it buys: every geom type, and the scene XML's materials, lights, shadows and reflections.
 
-The backend lives in `src/viz/robot_twin/`, ships with Televiz on Linux, and ships its own MuJoCo under a private name. Whatever `mujoco` the environment has, at whatever version or none at all, is unrelated to the twin's. A Windows Televiz build omits the twin — its headless OpenGL context is EGL.
+The backend lives in `src/viz/robot_twin/`, ships with the visualization module on Linux, and ships its own MuJoCo under a private name. Whatever `mujoco` the environment has, at whatever version or none at all, is unrelated to the twin's. A Windows build of the module omits the twin — its headless OpenGL context is EGL.
 
 ## Status
 
@@ -40,7 +40,7 @@ Two calibrations, different in kind. `src/viz/robot_twin/cpp/frames.hpp` is a co
 
 ## Build
 
-Nothing here is compiled; what has to be built is `isaaccapture` itself. Complete the [source-build prerequisites](https://nvidia.github.io/IsaacCapture/main/development/build_from_source/index.html) first, including the Televiz ones that `BUILD_VIZ=ON` needs.
+Nothing here is compiled; what has to be built is `isaaccapture` itself. Complete the [source-build prerequisites](https://nvidia.github.io/IsaacCapture/main/development/build_from_source/index.html) first, including the ones that `BUILD_VIZ=ON` needs.
 
 ```bash
 cmake -B build -DBUILD_VIZ=ON

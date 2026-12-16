@@ -28,7 +28,7 @@ Prerequisites
 - **Internet connection** for downloading dependencies via CMake FetchContent
 
 .. note::
-   **Optional — only needed to build the Televiz visualization module,** ``BUILD_VIZ``.
+   **Optional — only needed to build the visualization module,** ``BUILD_VIZ``.
    ``BUILD_VIZ`` is auto-detected from the GPU stack: it defaults to ``ON`` when both of the
    following are found at configure time and to ``OFF`` otherwise, so a core-only source
    build still configures on a machine without them. Watch the
@@ -43,7 +43,7 @@ Prerequisites
    (``glslang-tools`` on Linux, ``brew install glslang`` on macOS; ships with the Vulkan SDK
    on Windows). On Linux, GLFW's Wayland backend also requires **wayland-scanner**
    (``libwayland-dev``) and **xkbcommon >= 0.5.0** (``libxkbcommon-dev``). Pass
-   ``-DGLFW_BUILD_WAYLAND=OFF`` to build Televiz against X11 only instead.
+   ``-DGLFW_BUILD_WAYLAND=OFF`` to build the visualization module against X11 only instead.
    These dependencies do not gate the auto-default: if one is missing, configure fails
    naming it rather than quietly dropping the module. Most users do not need any of this:
    ``pip install isaaccapture`` already ships the compiled ``isaaccapture.viz`` module. See
@@ -129,7 +129,7 @@ tarballs such as:
 - ``CloudXR-<version-for-runtime-sdk>-Linux-<arch>-sdk.tar.gz`` (CloudXR Runtime SDK)
 - ``CloudXR-exp-<version-for-runtime-sdk>-Linux-<arch>-sdk.tar.gz`` (experimental
   runtime). Packaged by default as ``isaaccapture.cloudxr_exp``; needed for Jetson Orin
-  support (for example :doc:`/development/televiz`) until the default runtime covers
+  support (for example :doc:`/development/visualization`) until the default runtime covers
   those platforms.
 - ``nvidia-cloudxr-<version-for-web-sdk>.tgz`` (CloudXR Web SDK)
 
@@ -246,7 +246,7 @@ The CMake options (defined in root :code-file:`CMakeLists.txt` and :code-file:`c
    * - **Clang-format check**
      - ``ENABLE_CLANG_FORMAT_CHECK``
      - ``ON`` on Linux
-   * - **Televiz visualization**
+   * - **Visualization module**
      - ``BUILD_VIZ``
      - Auto: ``ON`` when Vulkan and the CUDA Toolkit are detected, else ``OFF``. Force with ``-DBUILD_VIZ=ON`` / ``-DBUILD_VIZ=OFF``. (Most users don't need this — ``pip install isaaccapture`` already ships the compiled ``isaaccapture.viz`` module.)
 
@@ -345,9 +345,8 @@ The CI uses ``ctest`` (see :code-file:`build-ubuntu.yml <.github/workflows/build
 4. Install the ``isaaccapture`` pip package
 -------------------------------------------
 
-The build writes two wheels to ``./install/wheels/``: ``isaaccapture`` and the ``isaacteleop``
-transition wheel it depends on. The ``isaaccapture`` wheel only installs on the Python version it
-was built for (``ISAAC_TELEOP_PYTHON_VERSION``, 3.11 by default), so install it into a virtual
+The build writes the ``isaaccapture`` wheel to ``./install/wheels/``. It only installs on the
+Python version it was built for (``ISAAC_TELEOP_PYTHON_VERSION``, 3.11 by default), so install it into a virtual
 environment with that version. Without one, ``pip install`` fails on Ubuntu 24.04 with
 ``externally-managed-environment`` and ``uv pip install`` with ``No virtual environment found``.
 From the repository root:
@@ -364,8 +363,8 @@ to another Python, rerun ``uv venv`` with ``--clear``, which deletes everything 
 Install it by version. A local build is always ``X.Y+local``, where ``X.Y`` is the first two
 numbers of the repository's ``VERSION`` file; they also appear in the wheel's file name. The pin
 selects your build for the venv's Python, so a newer published ``isaaccapture`` cannot replace it.
-``--find-links`` supplies the ``isaacteleop`` transition wheel and the other dependencies come
-from the package index, so do not add ``--no-index``. Run it with ``uv`` from the repository
+``--find-links`` supplies that wheel and its dependencies come from the package index, so do not
+add ``--no-index``. Run it with ``uv`` from the repository
 root. Viser, which ``ui`` installs, caps ``websockets`` below the 17.3 that ``cloudxr`` requires,
 and only uv reading the root :code-file:`pyproject.toml` ignores that cap, so ``pip`` (and ``uv``
 run from another directory) fails with ``ResolutionImpossible`` / ``No solution found``.
@@ -402,11 +401,6 @@ an example that starts CloudXR stops with ``The CloudXR service exited during st
 service log reads ``CloudXR SDK missing native/libcloudxr.so``. After a rebuild, run
 ``cmake --install build`` so ``./install/wheels/`` holds the new wheel, then rerun the wheel install
 above; the example does not need reinstalling.
-
-The wheel carries the ``isaacteleop`` compatibility alias, which will be removed
-in 1.9, so
-``import isaacteleop`` resolves without installing anything else. See
-:doc:`/development/migration`.
 
 Alternative: install directly from source with pip
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -468,12 +462,6 @@ What this path does and how it differs from the classic flow:
   tagged ``+local``; the git-aware release versioning (tags, ``a1`` / ``rc1`` /
   ``.devN`` labels) stays with the classic flow via
   :code-file:`cmake/IsaacTeleopVersion.cmake`.
-
-.. admonition:: ``import isaacteleop`` under this path
-
-   Both ``pip install .`` and ``pip install -e .`` serve the alias: the shim's
-   source (:code-file:`src/compat/isaacteleop.py`) is mapped beside ``isaaccapture``'s
-   and ships in the same wheel (:doc:`/development/migration`).
 
 .. admonition:: Editable installs and iterating on pure-Python subpackages
 

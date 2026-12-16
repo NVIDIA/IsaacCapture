@@ -7,6 +7,7 @@ find_package(Threads REQUIRED)
 
 # The camera library; this module's README.md says what is in it. Linux only.
 add_library(camera STATIC
+    calibration.cpp
     camera_host.cpp
     camera_plugin.cpp
     camera_reader.cpp
@@ -17,21 +18,28 @@ add_library(camera STATIC
     endpoint.cpp
     endpoint_path.cpp
     host_pool.cpp
+    imu_ring.cpp
+    dmabuf_pool.cpp
     message_socket.cpp
     options.cpp
     publisher.cpp
+    inc/camera/calibration.hpp
     inc/camera/camera_host.hpp
     inc/camera/camera_plugin.hpp
     inc/camera/camera_reader.hpp
     inc/camera/camera_source.hpp
     inc/camera/config.hpp
+    inc/camera/counter_clock.hpp
     inc/camera/cuda_pool.hpp
     inc/camera/endpoint.hpp
     inc/camera/endpoint_path.hpp
     inc/camera/host_pool.hpp
+    inc/camera/imu_ring.hpp
+    inc/camera/dmabuf_pool.hpp
     inc/camera/message_socket.hpp
     inc/camera/messages.hpp
     inc/camera/options.hpp
+    inc/camera/pair_matcher.hpp
     inc/camera/publisher.hpp
     inc/camera/types.hpp
     inc/camera/unique_fd.hpp
@@ -56,6 +64,18 @@ if(CUDAToolkit_FOUND)
     target_compile_definitions(camera PRIVATE CAMERA_HAS_CUDA)
     target_include_directories(camera SYSTEM PRIVATE ${CUDAToolkit_INCLUDE_DIRS})
     target_link_libraries(camera PRIVATE ${CMAKE_DL_LIBS})
+endif()
+
+# Dmabuf memory is built in on a Jetson: where the Jetson Multimedia API's headers are, which
+# bring the EGL headers that CUDA's EGL interface needs. Nothing links the board's libraries
+# either.
+find_path(CAMERA_JETSON_INCLUDE_DIR nvbufsurface.h
+    PATHS /usr/src/jetson_multimedia_api/include
+    DOC "Where the Jetson Multimedia API's nvbufsurface.h is"
+)
+if(CUDAToolkit_FOUND AND CAMERA_JETSON_INCLUDE_DIR)
+    target_compile_definitions(camera PRIVATE CAMERA_HAS_DMABUF)
+    target_include_directories(camera SYSTEM PRIVATE ${CAMERA_JETSON_INCLUDE_DIR})
 endif()
 
 add_library(camera::camera ALIAS camera)

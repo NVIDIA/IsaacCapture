@@ -18,6 +18,15 @@ so this feature never touches the main capture-preview app's toolchain.
 renders a breadcrumb/grid view; clicking a file hits
 `GET /recordings/files/<path>` to download it.
 
+The listing says, for each camera of a finished take, whether its video
+holds the corrected picture, and the page shows it: a take's folder carries
+one mark for each camera ("Corrected", "As received", or "Not known" when
+the take's records cannot say), and inside a take each camera's video
+carries its own. The backend reads this from the take's own records, the
+session's `rectification.json`; a take in the session it was recorded in
+that has no such record was recorded as received. `src/marks.ts` turns the
+listing's answer into the words.
+
 Once `EGOCAP_RECORDINGS_ENABLED=1` is set, the listing and every file need
 the run's control token, the one the backend prints at startup. The page
 shows a sign-in form until it has it: `POST /recordings/api/session` with the
@@ -68,6 +77,14 @@ page mounted.
 npm run lint   # tsc -b --noEmit
 ```
 
-No test suite yet -- this is a PoC; see `recordings.py`'s own docstring and
-the backend's `tests/backend/test_recordings.py` for what's actually
-covered.
+## Tests
+
+```bash
+npm test   # node --test tests/
+```
+
+Node's own test runner reads the TypeScript source as it is, which needs
+Node 22.18 or newer; no test dependency is installed. It covers the marks'
+wording (`tests/marks.test.mjs`). The listing itself, and everything else
+the backend does, is covered by the backend's
+`tests/backend/test_recordings.py`.

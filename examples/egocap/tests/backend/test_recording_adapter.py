@@ -24,22 +24,24 @@ import numpy as np
 import pytest
 
 from capture_server import protocol as capture_protocol
-from capture_server.client import CameraImage, CaptureFrame
+from capture_server.client import CaptureFrame
 from egocap_web.recording_adapter import (
+    MANUS_GLOVE_SENSORS_SPEC,
     MANUS_GLOVE_SPEC,
     PICO_CONTROLLER_SPEC,
     RecordingAdapterError,
     RecordingIngress,
+    TrackingSkipLog,
     _raw_item_bytes,
     build_manus_glove_fields,
     build_pico_controller_fields,
     button_pressed,
-    convert_camera_image,
     convert_capture_frame,
     convert_controller_aim_pose,
     convert_hand_pose,
     convert_head_pose,
     convert_raw_item,
+    convert_sensor_pose,
     oxr_fingertips_to_manus_skeleton,
     pose7d_to_matrix,
     validate_tracking_descriptor,
@@ -99,6 +101,10 @@ def default_tracking_values() -> dict[str, object]:
     values.update(_controller_defaults("controller_right"))
     values.update(_hand_defaults("hand_left"))
     values.update(_hand_defaults("hand_right"))
+    for prefix in ("manus_left", "manus_right"):
+        values[f"{prefix}.sensor_present"] = 1
+        values[f"{prefix}.sensor_positions"] = (np.arange(15, dtype=np.float32).reshape(5, 3) + 1.0) * 0.01
+        values[f"{prefix}.sensor_orientations"] = np.tile(np.array(IDENTITY_QUAT, dtype=np.float32), (5, 1))
     return values
 
 
@@ -127,6 +133,12 @@ def test_head_pose_valid():
     pose = convert_head_pose(t)
     assert pose is not None
     assert np.allclose(pose[:3, 3], [1.0, 0.0, 0.0], atol=1e-6)
+
+
+def test_a_valid_identity_head_pose_is_kept_and_an_invalid_nonidentity_one_is_dropped():
+    assert np.array_equal(convert_head_pose(tracking_dict()), np.eye(4))
+    moved = tracking_dict(**{"head.position": (1.0, 2.0, 3.0), "head.is_valid": 0})
+    assert convert_head_pose(moved) is None and build_pico_controller_fields(moved) is None
 
 
 def test_head_pose_invalid_is_none_not_identity():
@@ -273,6 +285,81 @@ def test_build_manus_glove_fields_present_when_both_hands_valid():
     assert fields is not None
     assert fields["left_hand_pose"].shape == (25, 4, 4)
     assert fields["right_hand_pose"].shape == (25, 4, 4)
+    assert set(fields) == {spec.name for spec in MANUS_GLOVE_SPEC.fields}, "no sensors unless requested"
+
+
+def test_convert_sensor_pose_is_all_zero_when_the_glove_reported_none():
+    t = tracking_dict(**{"manus_left.sensor_present": 0})
+    assert not convert_sensor_pose(t, "left").any()
+    assert convert_sensor_pose(t, "right")[:, 3, 3].tolist() == [1.0] * 5
+
+
+def test_convert_sensor_pose_is_the_same_for_either_sign_of_a_quaternion():
+    quats = np.tile(np.array([0.0, 0.6, 0.0, 0.8], dtype=np.float32), (5, 1))
+    pose = convert_sensor_pose(tracking_dict(**{"manus_left.sensor_orientations": quats}), "left")
+    flipped = convert_sensor_pose(tracking_dict(**{"manus_left.sensor_orientations": -quats}), "left")
+
+    np.testing.assert_allclose(flipped, pose, atol=1e-7)
+    np.testing.assert_allclose(
+        pose[0, :3, :3], [[0.28, 0.0, 0.96], [0.0, 1.0, 0.0], [-0.96, 0.0, 0.28]], atol=1e-6
+    )
+    np.testing.assert_allclose(pose[2, :3, 3], [0.07, 0.08, 0.09], atol=1e-7)
+
+
+def test_requested_sensors_are_recorded_with_how_many_each_glove_reported():
+    fields = build_manus_glove_fields(tracking_dict(**{"manus_right.sensor_present": 0}), sensors=True)
+
+    assert set(fields) == {spec.name for spec in MANUS_GLOVE_SENSORS_SPEC.fields}
+    assert (fields["left_sensor_count"], fields["right_sensor_count"]) == (5, 0)
+    assert fields["left_sensor_pose"].shape == (5, 4, 4)
+    assert not fields["right_sensor_pose"].any()
+
+
+def test_requested_sensors_are_kept_when_a_hand_skeleton_is_untracked():
+    valid = np.ones(26, dtype=np.uint8)
+    valid[1] = 0  # right wrist untracked
+    fields = build_manus_glove_fields(tracking_dict(**{"hand_right.joint_valid": valid}), sensors=True)
+
+    assert fields["right_sensor_count"] == 5
+    assert not fields["right_hand_pose"].any(), "an untracked hand is all zero, never fabricated"
+    assert not fields["right_hand_joint_valid"].any()
+    assert fields["left_hand_pose"].any()
+    assert fields["left_hand_joint_valid"].all()
+
+
+def test_requested_sensors_row_is_omitted_when_neither_skeleton_nor_sensors_are_there():
+    valid = np.ones(26, dtype=np.uint8)
+    valid[1] = 0
+    absent = {"hand_right.joint_valid": valid, "manus_left.sensor_present": 0, "manus_right.sensor_present": 0}
+    assert build_manus_glove_fields(tracking_dict(**absent), sensors=True) is None
+
+
+@pytest.mark.parametrize("sensors,present", [(False, True), (True, True), (True, False)])
+def test_sensor_rows_preserve_joint_validity_and_only_omitted_rows_count_as_skips(sensors, present):
+    values = default_tracking_values()
+    values["hand_left.joint_valid"][6] = 0
+    values["hand_right.joint_valid"][1] = 0
+    values["manus_left.sensor_present"] = int(present)
+    values["manus_right.sensor_present"] = int(present)
+    frame = dataclasses.replace(
+        _tracking_frame(1_000_000_000, 1_000_100_000),
+        sequence=7,
+        payload=capture_protocol.encode_tracking_frame(values),
+    )
+    skips = TrackingSkipLog()
+    samples = convert_raw_item(frame, skips=skips, manus_sensors=sensors)
+    glove = [sample for sample in samples if sample.source == "manus_glove"]
+
+    assert bool(glove) is (sensors and present)
+    assert skips.summary()["ticks"] == int(not glove)
+    if glove:
+        fields = glove[0].fields
+        assert not fields["right_hand_joint_valid"].any()
+        assert not fields["left_hand_joint_valid"][5]
+        assert fields["left_hand_joint_valid"].sum() == 24
+        assert fields["right_sensor_count"] == 5
+    else:
+        assert skips.summary()["by_side_and_reason"]["right"] == {"wrist_invalid": 1}
 
 
 # --- descriptor validation ----------------------------------------------------
@@ -317,40 +404,6 @@ def test_validate_tracking_descriptor_rejects_mismatched_fields():
     bad_fields = tuple(capture_protocol.ic_tracking_v1_layout().fields[:-1])  # drop the last field
     with pytest.raises(RecordingAdapterError):
         validate_tracking_descriptor(_descriptor(fields=bad_fields))
-
-
-# --- camera conversion ---------------------------------------------------------
-
-
-class _FakeCameraImage:
-    def __init__(
-        self, rgb: np.ndarray, capture_time_ns: int, receive_time_ns: int, name: str = "cam", session_id: str = "s"
-    ):
-        self.session_id = session_id
-        self._rgb = rgb
-        self.capture_time_ns = capture_time_ns
-        self.receive_time_ns = receive_time_ns
-        self.name = name
-
-    def decode(self) -> np.ndarray:
-        return self._rgb
-
-
-def test_convert_camera_image_is_rgb8_with_seconds_timestamps():
-    rgb = np.zeros((4, 4, 3), dtype=np.uint8)
-    image = _FakeCameraImage(rgb, capture_time_ns=2_000_000_000, receive_time_ns=3_000_000_000)
-    sample = convert_camera_image(image, "head_human_camera")  # type: ignore[arg-type]
-    assert isinstance(sample, VideoSample)
-    assert sample.pixel_format.value == "rgb8"
-    assert sample.capture_time == pytest.approx(2.0)
-    assert sample.receive_time == pytest.approx(3.0)
-    assert sample.image is rgb
-
-
-def test_convert_camera_image_records_the_transport_session_as_its_continuity():
-    image = _FakeCameraImage(np.zeros((4, 4, 3), dtype=np.uint8), 1, 2, session_id="sess-a")
-    sample = convert_camera_image(image, "head_human_camera")  # type: ignore[arg-type]
-    assert sample.continuity == ("capture_session", "sess-a")
 
 
 # --- bounded ingress -----------------------------------------------------------
@@ -616,9 +669,6 @@ def test_raw_item_bytes_sizes_a_decoded_frame_by_its_pixels():
 
 
 def test_raw_item_bytes_keeps_sizing_the_existing_types():
-    jpeg = CameraImage(
-        session_id="s", stream_id=1, sequence=0, capture_time_ns=0, receive_time_ns=0, name="c", jpeg=b"j" * 123
-    )
     frame = CaptureFrame(
         session_id="s",
         description=None,
@@ -628,7 +678,6 @@ def test_raw_item_bytes_keeps_sizing_the_existing_types():
         receive_time_ns=0,
         payload=b"x" * 77,
     )
-    assert _raw_item_bytes(jpeg) == 123
     assert _raw_item_bytes(frame) == 77
 
 
@@ -739,6 +788,13 @@ def _tracking_frame(capture_time_ns: int, receive_time_ns: int) -> CaptureFrame:
     )
 
 
+def test_tracking_samples_carry_the_frame_sequence():
+    frame = _tracking_frame(capture_time_ns=5_000_000_000, receive_time_ns=5_000_100_000)
+    frame = dataclasses.replace(frame, sequence=9)
+    samples = convert_capture_frame(frame, None)
+    assert len(samples) == 2 and {s.source_sequence for s in samples} == {9}
+
+
 def test_pico_and_manus_samples_are_both_stamped_with_the_one_host_poll_frame_time():
     # The recorded tracking time is when the host polled the devices (HOST_POLL), not a device measurement time:
     # every sample from one frame carries that frame's single timestamp, whichever source it is.
@@ -755,8 +811,8 @@ def test_pico_and_manus_samples_are_both_stamped_with_the_one_host_poll_frame_ti
 async def test_livekit_video_and_tracking_from_one_frame_share_the_pc_monotonic_timeline():
     from collections import defaultdict
 
-    from egocap_web.clock_exchange import ClockEstimator, Exchange
-    from egocap_web.livekit_receiver import ReceivedFrame, StreamCounters
+    from capture_server.clock_exchange import ClockEstimator, Exchange
+    from capture_server.livekit_receiver import ReceivedFrame, StreamCounters
     from egocap_web.livekit_recording import LiveKitRecordingFeed
 
     S = 1_000_000_000

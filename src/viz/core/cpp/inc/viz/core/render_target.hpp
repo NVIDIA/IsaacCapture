@@ -14,7 +14,7 @@ namespace viz
 
 class VkContext;
 
-// Off-screen render target: an intermediate framebuffer Televiz renders into
+// Off-screen render target: an intermediate framebuffer the viz module renders into
 // before blitting to the display backend (XR swapchain, GLFW window) or
 // reading back (kOffscreen).
 //

@@ -15,9 +15,36 @@
 namespace core;
 
 // Zero means "a value this build does not know" for the kinds a newer peer may extend.
-enum CameraPixelFormat : uint32 { Unknown = 0, Bgra8 = 1, Rgba8 = 2, Nv12 = 3, Gray8 = 4 }
-enum CameraMemoryKind : uint32 { Unknown = 0, Host = 1, Cuda = 2 }
+enum CameraPixelFormat : uint32 { Unknown = 0, Bgra8 = 1, Rgba8 = 2, Nv12 = 3, Gray8 = 4, Yuyv = 5 }
+enum CameraMemoryKind : uint32 { Unknown = 0, Host = 1, Cuda = 2, Dmabuf = 3 }
+
+// How a dmabuf stores an image, of the two ways a Jetson's hardware buffers do: row after
+// row, which CUDA has an address for, or in blocks, which the board's encoder and image
+// hardware read and nothing else.
+enum CameraDmabufLayout : uint32 { Unknown = 0, Rows = 1, Blocks = 2 }
 enum CameraDeliveryOrder : uint32 { Default = 0, Newest = 1, InOrder = 2 }
+
+// How a lens bends its image: which coefficients CameraIntrinsics.distortion holds. None is
+// an ideal pinhole, as a rectified image is. OpenCv is OpenCV's model, its coefficients in
+// OpenCV's order (k1 k2 p1 p2 k3 k4 k5 k6 s1 s2 s3 s4 tx ty, as many as the lens has).
+// Fisheye is OpenCV's fisheye model (k1 k2 k3 k4).
+enum CameraDistortionModel : uint32 { Unknown = 0, None = 1, OpenCv = 2, Fisheye = 3 }
+
+// How a sensor exposes an image: every row over the same time, or row after row.
+enum CameraShutter : uint32 { Unknown = 0, Global = 1, Rolling = 2 }
+
+// The moment of a stream's exposure that CameraFrameSet.capture_ns marks; ReadoutEnd is
+// when the last row has left the sensor. Of a rolling shutter it is the first row's exposure
+// that is meant. Unknown also stands for a time that marks none of these.
+enum CameraCaptureMoment : uint32 {
+  Unknown = 0, ExposureStart = 1, ExposureMiddle = 2, ExposureEnd = 3, ReadoutEnd = 4
+}
+
+// How the values of a luma and chroma format such as NV12 are to be read: which values are
+// black and white (Limited is 16 to 235 for luma, Full 0 to 255), and which matrix takes
+// them to RGB. They mean nothing for an RGB or a gray format.
+enum CameraColorRange : uint32 { Unknown = 0, Limited = 1, Full = 2 }
+enum CameraColorMatrix : uint32 { Unknown = 0, Bt601 = 1, Bt709 = 2, Bt2020 = 3 }
 
 // Bits of CameraFrameRef.flags. A bit this build does not know is passed on untouched.
 enum CameraFrameFlag : uint32 (bit_flags) {
@@ -29,6 +56,44 @@ enum CameraFrameFlag : uint32 (bit_flags) {
 struct CameraPlaneLayout {
   offset_bytes: uint32;
   stride_bytes: uint32;
+}
+
+// A place and an orientation in a camera's reference frame: metres, and a unit quaternion
+// x y z w that turns the described frame into the reference frame. Frames are optical ones:
+// x to the right, y down, z forward. A struct, and so never extended.
+struct CameraPose {
+  position_x: float64;
+  position_y: float64;
+  position_z: float64;
+  orientation_x: float64;
+  orientation_y: float64;
+  orientation_z: float64;
+  orientation_w: float64;
+}
+
+// How a stream's pixels map to rays, for the image as it is published: a pinhole in pixels,
+// and what the lens does to it. Pixels are counted from the centre of the upper-left pixel.
+table CameraIntrinsics {
+  fx: float64 (id: 0);
+  fy: float64 (id: 1);
+  cx: float64 (id: 2);
+  cy: float64 (id: 3);
+  distortion_model: CameraDistortionModel (id: 4);
+  distortion: [float64] (id: 5);
+}
+
+// The inertial sensor of a group's camera. Its samples are in a ring in shared host memory:
+// a count of the samples written so far, a uint64 at offset 0, and from offset 64 `capacity`
+// samples of 40 bytes, sample n at index n modulo capacity. A sample is two int64 (its time
+// on the host's monotonic clock and the sensor's own time, nanoseconds, -1 where not known)
+// and six float32: acceleration x y z in metres per second squared, angular velocity x y z
+// in radians per second.
+table CameraImu {
+  rate: float64 (id: 0);
+  capacity: uint32 (id: 1);
+
+  // Where the sensor is in the camera's reference frame; absent when that is not known.
+  pose: CameraPose (id: 2);
 }
 
 // One sensor's images, and the pool they are in.
@@ -48,6 +113,26 @@ table CameraStream {
 
   // CameraMemoryKind.Cuda only: the UUID of the device the pool is on, 16 bytes.
   cuda_device: [ubyte] (id: 9);
+
+  // What the camera says of its lens, and where the sensor is in the camera's reference
+  // frame. Each is absent when the camera says nothing.
+  intrinsics: CameraIntrinsics (id: 10);
+  pose: CameraPose (id: 11);
+
+  // What the camera says of its sensor. Each is Unknown when the camera does not say.
+  shutter: CameraShutter (id: 12);
+  capture_moment: CameraCaptureMoment (id: 13);
+
+  // CameraMemoryKind.Dmabuf only: how a slot's buffer stores the image, and for one in
+  // blocks the height of a block in each plane, as a power of two. A slot is one buffer of
+  // slot_bytes; a plane ends where the next one starts, the last one at the buffer's end.
+  dmabuf_layout: CameraDmabufLayout (id: 14);
+  block_heights_log2: [uint32] (id: 15);
+
+  // What the camera says of a luma and chroma image's values. Each is Unknown when the
+  // camera does not say.
+  color_range: CameraColorRange (id: 16);
+  color_matrix: CameraColorMatrix (id: 17);
 }
 
 // Streams that are captured together and published as one frame set.
@@ -58,6 +143,9 @@ table CameraGroup {
   // Names one run of the group, from the plugin starting to publish it until that plugin
   // ends. With CameraFrameSet.sequence it identifies a capture for good.
   session_id: uint64 (id: 2);
+
+  // Absent for a camera without an inertial sensor.
+  imu: CameraImu (id: 3);
 }
 
 // Reader to plugin, the first message on a connection. With a group it asks for that group's
@@ -75,10 +163,13 @@ table CameraHandshakeRequest {
 // `error` set the reader is refused and the connection ends. Otherwise `groups` is the group
 // that was asked for, or every group the plugin publishes when the request named none.
 //
-// Attachments, for a group that was asked for: one file descriptor per stream, in stream
-// order, for the stream's pool: the sealed memory file of CameraMemoryKind.Host, or the
-// descriptor the CUDA driver exports for the allocation of CameraMemoryKind.Cuda. A kind of
-// memory that needs something else says so when it is added.
+// Attachments, for a group that was asked for: the file descriptors of each stream's memory,
+// in stream order. A stream of CameraMemoryKind.Host has one, the sealed memory file of its
+// pool, and one of CameraMemoryKind.Cuda the descriptor the CUDA driver exports for the
+// pool's allocation. A stream of CameraMemoryKind.Dmabuf has slot_count of them, the DMA-BUF
+// of each slot in slot order, and is read on a connection of version 3 or newer. On a
+// connection of version 2 or newer, a group with an inertial sensor has one descriptor more,
+// after the streams': the sealed memory file of its sample ring.
 table CameraHandshakeResponse {
   // The version both sides speak on this connection: the reader's or the plugin's newest,
   // whichever is older.
@@ -120,6 +211,9 @@ table CameraFrameSet {
 
   // One per stream of the group, in stream order.
   frames: [CameraFrameRef] (id: 8);
+
+  // Samples the group's inertial sensor had written when the frame set was published.
+  imu_count: uint64 (id: 9);
 }
 
 // Reader to plugin: done with a frame set.

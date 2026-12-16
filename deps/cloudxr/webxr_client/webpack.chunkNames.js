@@ -5,15 +5,15 @@
  * Human-readable chunk names for production builds.
  *
  * Target layout (two JS artifacts):
- * - ``bundle.js`` — main application (UIKit, MSDF text, Lucide icons, runtime)
+ * - ``bundle.js`` — main application (GooeyXR panel and its Regular font, runtime)
  * - ``bundle.emulator.js`` — desktop XR / IWER code and its transitive deps
  *
  * Routing (no per-package allowlists):
  *   lazy ``import()`` under ``@pmndrs/xr/dist`` → ``bundle.emulator.js``
  *   LoadIWER's explicit lazy imports → ``bundle.emulator.js``
- *   other dynamic imports (UIKit → msdf, zustand, fonts, …) → eager → ``bundle.js``
+ *   other dynamic imports (zustand, …) → eager → ``bundle.js``
  *
- * The MSDF web worker is inlined via ``asset/inline`` (no separate worker file).
+ * The panel font is inlined via ``asset/inline`` (see webpack.common.js; no separate font file).
  * OOB/--host-client sync downloads ``index.html``, ``bundle.js``, and
  * ``bundle.emulator.js``.
  */
@@ -70,19 +70,8 @@ function chunkFilename(pathData) {
   );
 }
 
-/** Inline MSDF worker as a data URL inside ``bundle.js`` (no extra worker file). */
-const msdfInlineRules = {
-  rules: [
-    {
-      test: /[\\/]@zappar[\\/]msdf-generator[\\/]dist[\\/]worker\.js$/,
-      type: 'asset/inline',
-    },
-  ],
-};
-
 module.exports = {
   chunkFilename,
   chunkOptimization,
   eagerExceptEmulatorParserRules,
-  msdfInlineRules,
 };

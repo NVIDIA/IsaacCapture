@@ -8,10 +8,15 @@
 //                                            n modulo 256.
 //   camera_test_peer hold ENDPOINT MARKER    reads "head" in order with a window of three, keeps
 //                                            the three frame sets, then creates the file MARKER.
+//   camera_test_peer serve_dmabuf ENDPOINT   serves "head" in dmabuf memory: two NV12
+//                                            64x48 streams in rows, 8 slots. Every byte of both
+//                                            planes of frame set n is n modulo 256.
 //
-// Either runs until it is killed.
+// Each runs until it is killed.
 
 #include <camera/camera_reader.hpp>
+#include <camera/cuda_pool.hpp>
+#include <camera/dmabuf_pool.hpp>
 #include <camera/endpoint.hpp>
 #include <camera/host_pool.hpp>
 
@@ -102,6 +107,73 @@ constexpr std::uint32_t SLOTS = 8;
     }
 }
 
+[[noreturn]] void serve_dmabuf(const std::string& endpoint_path)
+{
+    GroupDescription group;
+    group.id = "head";
+    for (const char* eye : { "left", "right" })
+    {
+        StreamDescription stream;
+        stream.id = std::string("head/") + eye;
+        stream.pixel_format = PixelFormat::NV12;
+        stream.width = WIDTH;
+        stream.height = HEIGHT;
+        stream.slot_count = SLOTS;
+        stream.frame_rate = 200.0;
+        describe_dmabuf_stream(stream);
+        group.streams.push_back(stream);
+    }
+
+    Publisher publisher;
+    const GroupId head = publisher.add_group(group);
+    DmabufPool left(group.streams[0]);
+    DmabufPool right(group.streams[1]);
+    DmabufPool* pools[] = { &left, &right };
+    std::vector<int> descriptors;
+    for (const DmabufPool* pool : pools)
+    {
+        for (std::uint32_t slot = 0; slot < SLOTS; ++slot)
+        {
+            descriptors.push_back(pool->descriptor(slot));
+        }
+    }
+    Endpoint endpoint(publisher, endpoint_path);
+    endpoint.set_group_memory(head, descriptors);
+    endpoint.start();
+
+    const CudaDeviceUuid device = cuda_device_uuid(0);
+    std::vector<std::byte> rows;
+    for (std::uint64_t sequence = 1;; ++sequence)
+    {
+        std::vector<ImageInfo> images(2);
+        for (std::size_t stream = 0; stream < 2; ++stream)
+        {
+            // Eight slots for a ring of one and a reader or two: there is always a free one.
+            const std::optional<std::uint32_t> slot = publisher.acquire_slot(head, stream);
+            if (!slot)
+            {
+                std::fprintf(stderr, "camera_test_peer: no free slot\n");
+                ::_exit(4);
+            }
+            for (std::uint32_t plane = 0; plane < 2; ++plane)
+            {
+                const PlaneSize size = plane_size_of(PixelFormat::NV12, WIDTH, HEIGHT, plane);
+                rows.assign(group.streams[stream].planes[plane].stride_bytes * (size.rows - 1) + size.row_bytes,
+                            static_cast<std::byte>(sequence & 0xff));
+                // The copy has finished when the call returns, so the image is whole when published.
+                copy_to_cuda(device, pools[stream]->cuda_plane(*slot, plane), rows);
+            }
+            images[stream].slot = *slot;
+        }
+        if (publisher.publish(head, images, {}) != sequence)
+        {
+            std::fprintf(stderr, "camera_test_peer: the publisher's sequence is not the peer's\n");
+            ::_exit(4);
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+}
+
 [[noreturn]] void hold(const std::string& endpoint_path, const std::string& marker)
 {
     CameraReader reader =
@@ -136,7 +208,13 @@ int main(int argc, char** argv)
         {
             hold(argv[2], argv[3]);
         }
-        std::fprintf(stderr, "usage: camera_test_peer serve ENDPOINT [GROUP] | hold ENDPOINT MARKER\n");
+        if (mode == "serve_dmabuf" && argc == 3)
+        {
+            serve_dmabuf(argv[2]);
+        }
+        std::fprintf(stderr,
+                     "usage: camera_test_peer serve ENDPOINT [GROUP] | hold ENDPOINT MARKER | "
+                     "serve_dmabuf ENDPOINT\n");
         return 2;
     }
     catch (const std::exception& error)

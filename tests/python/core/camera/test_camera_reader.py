@@ -23,6 +23,7 @@ import pytest
 
 from isaaccapture.camera import (
     CameraDisconnected,
+    CameraGroupNotPublished,
     CameraReader,
     CameraReaderError,
     CameraWindowExhausted,
@@ -100,7 +101,7 @@ def plugin(short_directory, start_plugin):
     process = start_plugin(
         f"--endpoint={endpoint}",
         "--camera=head:width=160,height=120,fps=120",
-        "--camera=wrist:width=64,height=48,streams=1,format=gray8,fps=120",
+        "--camera=wrist:width=64,height=48,streams=1,format=gray8,fps=120,imu=500",
         "--camera=sky:width=64,height=48,streams=1,format=nv12,fps=120",
         "--camera=slow:width=64,height=48,streams=1,format=gray8,fps=1",
     )
@@ -206,6 +207,52 @@ def test_each_pixel_format_has_its_shape(plugin):
         assert nv12.data.shape == (64 * 48 * 3 // 2,)
         with pytest.raises(IndexError):
             nv12.plane(2)
+
+
+def test_a_yuyv_image_is_an_array_of_luma_and_chroma_pairs(
+    short_directory, start_plugin
+):
+    endpoint = str(short_directory / "yuyv.sock")
+    start_plugin(
+        f"--endpoint={endpoint}",
+        "--camera=usb:width=64,height=48,streams=1,format=yuyv,fps=120",
+    )
+    assert wait_until(lambda: published(endpoint=endpoint)), (
+        "the camera plugin did not start serving"
+    )
+    with (
+        CameraReader.open("usb", endpoint=endpoint) as reader,
+        reader.next(2.0) as frames,
+    ):
+        assert reader.group.streams[0].pixel_format == "yuyv"
+        assert reader.group.streams[0].strides == [128]
+        yuyv = frames.image(0)
+        assert yuyv.array().shape == (48, 64, 2)
+        assert yuyv.data.shape == (64 * 48 * 2,)
+        assert_synthetic(yuyv, 0)
+
+
+def test_a_yuyv_image_of_odd_width_is_as_wide_as_the_image(
+    short_directory, start_plugin
+):
+    endpoint = str(short_directory / "yuyv.sock")
+    start_plugin(
+        f"--endpoint={endpoint}",
+        "--camera=usb:width=63,height=48,streams=1,format=yuyv,fps=120",
+    )
+    assert wait_until(lambda: published(endpoint=endpoint)), (
+        "the camera plugin did not start serving"
+    )
+    with (
+        CameraReader.open("usb", endpoint=endpoint) as reader,
+        reader.next(2.0) as frames,
+    ):
+        # A row is 32 pairs, and the last one is half a pixel's: the array leaves it out,
+        # and the flat bytes have it.
+        assert reader.group.streams[0].strides == [128]
+        yuyv = frames.image(0)
+        assert yuyv.array().shape == (48, 63, 2)
+        assert yuyv.data.shape == (64 * 48 * 2,)
 
 
 def test_an_image_is_asked_for_in_the_memory_it_is_in(plugin):
@@ -508,15 +555,128 @@ def test_a_reader_is_read_from_an_event_loop(plugin, order):
         assert sequences == sorted(set(sequences))
 
 
+def test_a_calibration_file_gives_a_camera_its_lenses(short_directory, start_plugin):
+    # The file says what the left stream's lens is and where the right sensor is; it takes
+    # the place of what the camera says itself, and the rest stays the camera's.
+    calibration = short_directory / "head.yaml"
+    calibration.write_text(
+        "streams:\n"
+        "  left:\n"
+        "    width: 160\n"
+        "    height: 120\n"
+        "    intrinsics:\n"
+        "      fx: 151.5\n"
+        "      fy: 150.25\n"
+        "      cx: 80.5\n"
+        "      cy: 58.5\n"
+        "      distortion_model: opencv\n"
+        "      distortion: [0.1, -0.2, 0.001, 0.002, 0.03]\n"
+        "  right:\n"
+        "    pose:\n"
+        "      position: [0.05, 0.0, 0.0]\n"
+        "      orientation: [0.0, 0.0, 0.0, 1.0]\n"
+    )
+    endpoint = str(short_directory / "cameras.sock")
+    start_plugin(
+        f"--endpoint={endpoint}",
+        f"--camera=head:width=160,height=120,fps=120,calibration={calibration}",
+    )
+    assert wait_until(lambda: published(endpoint=endpoint)), (
+        "the camera plugin did not start serving"
+    )
+    with CameraReader.open("head", endpoint=endpoint) as reader:
+        left, right = reader.group.streams
+        assert np.array_equal(
+            left.intrinsics.matrix, [[151.5, 0, 80.5], [0, 150.25, 58.5], [0, 0, 1]]
+        )
+        assert left.intrinsics.distortion_model == "opencv"
+        assert left.intrinsics.distortion == [0.1, -0.2, 0.001, 0.002, 0.03]
+        assert left.pose.position == [0.0, 0.0, 0.0]
+        assert right.intrinsics.fx == 160.0
+        assert right.pose.position == [0.05, 0.0, 0.0]
+
+
+def test_a_camera_says_what_it_knows_of_its_lenses(plugin):
+    endpoint, _ = plugin
+    with CameraReader.open("head", endpoint=endpoint) as reader:
+        left, right = reader.group.streams
+        lens = left.intrinsics
+        # The synthetic camera's lens is an ideal one over the middle of its image.
+        assert (lens.fx, lens.fy, lens.cx, lens.cy) == (160.0, 160.0, 79.5, 59.5)
+        assert lens.distortion_model == "none"
+        assert lens.distortion == []
+        assert np.array_equal(lens.matrix, [[160, 0, 79.5], [0, 160, 59.5], [0, 0, 1]])
+        # And its sensors are side by side.
+        assert left.pose.position == [0.0, 0.0, 0.0]
+        assert right.pose.position == [0.06, 0.0, 0.0]
+        assert right.pose.orientation == [0.0, 0.0, 0.0, 1.0]
+        # And of its sensors: how they expose, and what the capture time marks.
+        assert (left.shutter, left.capture_moment) == ("global", "exposure_end")
+        # Its images are not luma and chroma, so it says nothing of their range or matrix.
+        assert (left.color_range, left.color_matrix) == ("unknown", "unknown")
+
+        # A camera without an inertial sensor has no samples.
+        assert reader.group.imu is None
+        with reader.next(2.0) as frames:
+            assert len(frames.imu) == 0
+            assert frames.imu_count == 0
+        assert len(reader.imu(0)) == 0
+
+
+def test_a_frame_set_comes_with_the_samples_of_the_inertial_sensor(plugin):
+    endpoint, _ = plugin
+    with CameraReader.open(
+        "wrist", endpoint=endpoint, window=2, order="in_order"
+    ) as reader:
+        imu = reader.group.imu
+        assert imu.rate == 500.0
+        assert imu.capacity == 1000  # two seconds of samples
+        assert imu.pose.position == [0.0, 0.0, 0.0]
+
+        batches = []
+        for _ in range(30):
+            frames = reader.next(2.0)
+            samples = frames.imu
+            assert len(samples) == frames.imu_count
+            batches.append(samples)
+            frames.release()
+        every = np.concatenate(batches)
+        assert every.dtype.names == (
+            "time_ns",
+            "device_time_ns",
+            "acceleration",
+            "angular_velocity",
+        )
+        assert every["acceleration"].shape == (len(every), 3)
+        assert len(every) > 50
+        # One after the other without a gap, two milliseconds apart: the sensor's own time
+        # says which sample each is, and its turning says so too.
+        assert np.all(np.diff(every["device_time_ns"]) == 2_000_000)
+        assert np.all(np.diff(every["time_ns"]) == 2_000_000)
+        assert np.allclose(every["acceleration"], [0.0, -9.80665, 0.0])
+        numbers = every["device_time_ns"] // 2_000_000
+        assert np.allclose(every["angular_velocity"][:, 2], (numbers % 1000) * 0.001)
+
+        # Between frame sets a reader reads on from the end of its last one.
+        frames = reader.next(2.0)
+        end = frames.imu_end
+        frames.release()
+        with pytest.raises(RuntimeError, match="given back"):
+            len(frames.imu)
+        assert wait_until(lambda: len(reader.imu(end)) > 0)
+        assert reader.imu(end)["device_time_ns"][0] == end * 2_000_000
+
+
 def test_a_reader_says_why_it_could_not_be_opened(plugin, short_directory):
     endpoint, _ = plugin
-    with pytest.raises(CameraReaderError, match="no group 'chest'"):
+    with pytest.raises(CameraGroupNotPublished, match="no group 'chest'"):
         CameraReader.open("chest", endpoint=endpoint)
-    with pytest.raises(CameraReaderError, match="does not fit the pool"):
+    with pytest.raises(CameraReaderError, match="does not fit the pool") as error:
         CameraReader.open("head", endpoint=endpoint, window=8)
+    assert not isinstance(error.value, CameraGroupNotPublished)
     with pytest.raises(ValueError, match="in_order"):
         CameraReader.open("head", endpoint=endpoint, order="sideways")
-    with pytest.raises(CameraReaderError, match="no camera plugin answers on"):
+    with pytest.raises(CameraGroupNotPublished, match="no camera plugin answers on"):
         CameraReader.open("head", endpoint=str(short_directory / "nobody.sock"))
     closed = CameraReader.open("head", endpoint=endpoint)
     closed.close()
@@ -687,8 +847,9 @@ def test_two_plugins_side_by_side_are_both_found_by_group(
     assert [(group.id, group.endpoint) for group in bench] == [
         ("wrist", str(endpoint_directory / "camera-bench.sock"))
     ]
-    with pytest.raises(CameraReaderError, match="no camera plugin answers on"):
+    with pytest.raises(CameraReaderError, match="no camera plugin answers on") as error:
         CameraReader.list(instance="absent")
+    assert not isinstance(error.value, CameraGroupNotPublished)
 
 
 def test_a_group_on_two_plugins_is_an_error_that_names_both(
@@ -701,6 +862,7 @@ def test_a_group_on_two_plugins_is_an_error_that_names_both(
     # The reader does not pick one of them.
     with pytest.raises(CameraReaderError) as error:
         CameraReader.open("head")
+    assert not isinstance(error.value, CameraGroupNotPublished)
     message = str(error.value)
     assert "published by more than one camera plugin" in message
     assert f"'{endpoint_directory / 'camera-second.sock'}'" in message
@@ -715,7 +877,7 @@ def test_a_group_nobody_publishes_is_an_error_that_says_where_the_reader_looked(
     endpoint_directory, start_plugin
 ):
     # No plugin runs.
-    with pytest.raises(CameraReaderError) as error:
+    with pytest.raises(CameraGroupNotPublished) as error:
         CameraReader.open("head")
     message = str(error.value)
     assert f"in '{endpoint_directory}' publishes group 'head'" in message

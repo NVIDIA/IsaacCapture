@@ -83,6 +83,40 @@ void require_same(const GroupDescription& actual, const GroupDescription& expect
         REQUIRE(a.slot_count == e.slot_count);
         REQUIRE(a.frame_rate == e.frame_rate);
         REQUIRE(a.cuda_device == e.cuda_device);
+        REQUIRE(a.dmabuf_layout == e.dmabuf_layout);
+        REQUIRE(a.block_height_log2 == e.block_height_log2);
+        REQUIRE(a.intrinsics.has_value() == e.intrinsics.has_value());
+        if (e.intrinsics)
+        {
+            REQUIRE(a.intrinsics->fx == e.intrinsics->fx);
+            REQUIRE(a.intrinsics->fy == e.intrinsics->fy);
+            REQUIRE(a.intrinsics->cx == e.intrinsics->cx);
+            REQUIRE(a.intrinsics->cy == e.intrinsics->cy);
+            REQUIRE(a.intrinsics->distortion_model == e.intrinsics->distortion_model);
+            REQUIRE(a.intrinsics->distortion == e.intrinsics->distortion);
+        }
+        REQUIRE(a.shutter == e.shutter);
+        REQUIRE(a.capture_moment == e.capture_moment);
+        REQUIRE(a.color_range == e.color_range);
+        REQUIRE(a.color_matrix == e.color_matrix);
+        REQUIRE(a.pose.has_value() == e.pose.has_value());
+        if (e.pose)
+        {
+            REQUIRE(a.pose->position == e.pose->position);
+            REQUIRE(a.pose->orientation == e.pose->orientation);
+        }
+    }
+    REQUIRE(actual.imu.has_value() == expected.imu.has_value());
+    if (expected.imu)
+    {
+        REQUIRE(actual.imu->rate == expected.imu->rate);
+        REQUIRE(actual.imu->capacity == expected.imu->capacity);
+        REQUIRE(actual.imu->pose.has_value() == expected.imu->pose.has_value());
+        if (expected.imu->pose)
+        {
+            REQUIRE(actual.imu->pose->position == expected.imu->pose->position);
+            REQUIRE(actual.imu->pose->orientation == expected.imu->pose->orientation);
+        }
     }
 }
 
@@ -203,6 +237,7 @@ TEST_CASE("a frame set, its release and a request for one survive the wire", "[u
     event.skipped = 2;
     event.image_count = 2;
     event.timeline = { .capture_ns = 1000, .sdk_ready_ns = 2000, .published_ns = 3000, .sent_ns = 4000 };
+    event.imu_count = 0x0000'7fff'ffff'fff1;
     event.images[0] = { .slot = 5, .flags = IMAGE_FLAG_SDK_WARNING, .device_frame_id = 77, .device_time_ns = 99 };
     // A flag bit this build has no name for is passed on as it is.
     event.images[1] = { .slot = 6, .flags = 1u << 9, .device_frame_id = 78 };
@@ -217,6 +252,7 @@ TEST_CASE("a frame set, its release and a request for one survive the wire", "[u
     REQUIRE(received.timeline.sdk_ready_ns == 2000);
     REQUIRE(received.timeline.published_ns == 3000);
     REQUIRE(received.timeline.sent_ns == 4000);
+    REQUIRE(received.imu_count == event.imu_count);
     REQUIRE(received.images[0].slot == 5);
     REQUIRE(received.images[0].flags == IMAGE_FLAG_SDK_WARNING);
     REQUIRE(received.images[0].device_frame_id == 77);
@@ -250,10 +286,24 @@ TEST_CASE("the numbers of the protocol are the ones it was published with", "[un
     REQUIRE(IMAGE_FLAG_SDK_WARNING == 1u);
     REQUIRE(core::CameraPixelFormat_Bgra8 == 1);
     REQUIRE(core::CameraPixelFormat_Gray8 == 4);
+    REQUIRE(core::CameraPixelFormat_Yuyv == 5);
     REQUIRE(core::CameraMemoryKind_Host == 1);
+    REQUIRE(core::CameraMemoryKind_Dmabuf == 3);
+    REQUIRE(core::CameraDmabufLayout_Rows == 1);
+    REQUIRE(core::CameraDmabufLayout_Blocks == 2);
     REQUIRE(core::CameraDeliveryOrder_InOrder == 2);
     REQUIRE(sizeof(core::CameraPlaneLayout) == 8);
+    REQUIRE(core::CameraDistortionModel_None == 1);
+    REQUIRE(core::CameraDistortionModel_Fisheye == 3);
+    REQUIRE(sizeof(core::CameraPose) == 56);
+    // What readers map: the layout of a sample in the ring of an inertial sensor.
+    REQUIRE(sizeof(ImuSample) == 40);
+    REQUIRE(offsetof(ImuSample, device_time_ns) == 8);
+    REQUIRE(offsetof(ImuSample, acceleration) == 16);
+    REQUIRE(offsetof(ImuSample, angular_velocity) == 28);
     REQUIRE(PROTOCOL_VERSION >= OLDEST_PROTOCOL_VERSION);
+    REQUIRE(IMU_PROTOCOL_VERSION == 2);
+    REQUIRE(DMABUF_PROTOCOL_VERSION == 3);
 }
 
 TEST_CASE("an encoder is reused from message to message", "[unit][camera]")
@@ -313,6 +363,11 @@ TEST_CASE("the encoder refuses counts it cannot write, and cuts nothing short", 
     event.image_count = MAX_STREAMS_PER_GROUP + 1;
     REQUIRE_THROWS_AS(encoder.encode(event), std::invalid_argument);
 
+    GroupDescription lens = stereo_group();
+    lens.streams[0].intrinsics = Intrinsics{ 1000.0, 1000.0, 960.0, 540.0, DistortionModel::OPENCV, {} };
+    lens.streams[0].intrinsics->distortion.assign(MAX_DISTORTION_COEFFICIENTS + 1, 0.0);
+    REQUIRE_THROWS_AS(encoder.encode(response_with({ lens })), std::invalid_argument);
+
     // The largest message a receive buffer has to hold.
     REQUIRE_THROWS_AS(
         encoder.encode(HandshakeRequest{ .reader_name = std::string(MAX_MESSAGE_BYTES, 'x') }), std::length_error);
@@ -364,6 +419,28 @@ TEST_CASE("a description is decoded as it was sent; whether it makes sense is ch
     REQUIRE(problem_with(round_trip(encoder, response_with({ stereo_group() })).groups[0].group).empty());
 }
 
+TEST_CASE("a stream of luma and chroma pairs is described as it was sent", "[unit][camera]")
+{
+    MessageEncoder encoder;
+    GroupDescription group = gray_group();
+    StreamDescription& stream = group.streams[0];
+    stream.pixel_format = PixelFormat::YUYV;
+    stream.planes[0].stride_bytes = 640 * 2;
+    stream.slot_bytes = 640 * 2 * 480;
+    stream.color_range = ColorRange::LIMITED;
+    stream.color_matrix = ColorMatrix::BT601;
+    const HandshakeResponse response = round_trip(encoder, response_with({ group }));
+    REQUIRE(response.groups.size() == 1);
+    REQUIRE(response.groups[0].unsupported.empty());
+    const StreamDescription& read = response.groups[0].group.streams[0];
+    REQUIRE(read.pixel_format == PixelFormat::YUYV);
+    REQUIRE(read.plane_count == 1);
+    REQUIRE(read.planes[0].stride_bytes == 640 * 2);
+    REQUIRE(read.color_range == ColorRange::LIMITED);
+    REQUIRE(read.color_matrix == ColorMatrix::BT601);
+    REQUIRE(problem_with(response.groups[0].group).empty());
+}
+
 TEST_CASE("a stream in CUDA memory is described with its device", "[unit][camera]")
 {
     GroupDescription group = stereo_group();
@@ -403,6 +480,142 @@ TEST_CASE("a stream in CUDA memory is described with its device", "[unit][camera
         REQUIRE(groups[0].group.streams.empty());
         REQUIRE(groups[0].unsupported.find("CUDA device") != std::string::npos);
     }
+}
+
+TEST_CASE("a stream in dmabuf memory is described with the layout of its buffers", "[unit][camera]")
+{
+    GroupDescription rows = stereo_group();
+    GroupDescription blocks = stereo_group();
+    for (std::size_t i = 0; i < rows.streams.size(); ++i)
+    {
+        rows.streams[i].memory = MemoryKind::DMABUF;
+        blocks.streams[i].memory = MemoryKind::DMABUF;
+        blocks.streams[i].dmabuf_layout = DmabufLayout::BLOCKS;
+        blocks.streams[i].block_height_log2 = { 4, 3 };
+    }
+    MessageEncoder encoder;
+    const HandshakeResponse response = round_trip(encoder, response_with({ rows, blocks }));
+    REQUIRE(response.groups.size() == 2);
+    for (const GroupEntry& entry : response.groups)
+    {
+        REQUIRE(entry.unsupported.empty());
+        REQUIRE(problem_with(entry.group).empty());
+        // Such a stream comes with a descriptor per slot, where a pool has one.
+        REQUIRE(entry.group.streams[0].descriptor_count() == entry.group.streams[0].slot_count);
+    }
+    require_same(response.groups[0].group, rows);
+    require_same(response.groups[1].group, blocks);
+    REQUIRE(stereo_group().streams[0].descriptor_count() == 1);
+
+    // A layout added after this build, or blocks without their heights, are not guessed at.
+    flatbuffers::FlatBufferBuilder builder;
+    const auto dmabuf_stream = [&builder](core::CameraDmabufLayout layout, const std::vector<std::uint32_t>& heights)
+    {
+        const std::vector<core::CameraPlaneLayout> planes(1, core::CameraPlaneLayout(0, 64));
+        return core::CreateCameraStream(
+            builder, builder.CreateString("head/0"), core::CameraPixelFormat_Gray8, core::CameraMemoryKind_Dmabuf, 64,
+            64, builder.CreateVectorOfStructs(planes), 64 * 64, 4, 30.0, 0, 0, nullptr, core::CameraShutter_Unknown,
+            core::CameraCaptureMoment_Unknown, layout, heights.empty() ? 0 : builder.CreateVector(heights));
+    };
+    const auto decoded = [&builder](flatbuffers::Offset<core::CameraStream> stream)
+    {
+        ProtocolMessage message = decode_message(finish_response(builder, { build_group(builder, "head", { stream }) }));
+        return std::get<HandshakeResponse>(std::move(message)).groups.at(0);
+    };
+    builder.Clear();
+    const GroupEntry in_rows = decoded(dmabuf_stream(core::CameraDmabufLayout_Rows, {}));
+    REQUIRE(in_rows.unsupported.empty());
+    REQUIRE(in_rows.group.streams.at(0).dmabuf_layout == DmabufLayout::ROWS);
+    builder.Clear();
+    const GroupEntry newer =
+        decoded(dmabuf_stream(static_cast<core::CameraDmabufLayout>(core::CameraDmabufLayout_MAX + 1), {}));
+    REQUIRE(newer.group.streams.empty());
+    REQUIRE(newer.unsupported.find("layout") != std::string::npos);
+    builder.Clear();
+    REQUIRE(decoded(dmabuf_stream(core::CameraDmabufLayout_Unknown, {})).unsupported.find("layout") != std::string::npos);
+    builder.Clear();
+    REQUIRE(decoded(dmabuf_stream(core::CameraDmabufLayout_Blocks, {})).unsupported.find("block height") !=
+            std::string::npos);
+    builder.Clear();
+    REQUIRE(decoded(dmabuf_stream(core::CameraDmabufLayout_Blocks, { 4, 4 })).unsupported.find("block height") !=
+            std::string::npos);
+}
+
+TEST_CASE("a camera's parameters and its inertial sensor are described as they were sent", "[unit][camera]")
+{
+    MessageEncoder encoder;
+    GroupDescription group = stereo_group();
+    // A lens with OpenCV's five coefficients, a rectified one, and one the camera says nothing of.
+    group.streams[0].intrinsics =
+        Intrinsics{ 1066.5, 1067.25, 960.125, 539.875, DistortionModel::OPENCV, { -0.05, 0.02, 0.001, -0.002, 0.004 } };
+    group.streams[0].pose = Pose{};
+    group.streams[1].intrinsics = Intrinsics{ 1066.5, 1066.5, 960.0, 540.0, DistortionModel::NONE, {} };
+    group.streams[1].pose = Pose{ { 0.12, 0.0, -0.001 }, { 0.0, 0.0, 0.7071067811865476, 0.7071067811865476 } };
+    // A sensor that says how it exposes and what the capture time marks, and one that says half.
+    group.streams[0].shutter = Shutter::GLOBAL;
+    group.streams[0].capture_moment = CaptureMoment::EXPOSURE_END;
+    group.streams[1].shutter = Shutter::ROLLING;
+    // And one that says how its luma and chroma values are to be read, and one that says half.
+    group.streams[0].color_range = ColorRange::FULL;
+    group.streams[0].color_matrix = ColorMatrix::BT709;
+    group.streams[1].color_range = ColorRange::LIMITED;
+    group.imu = ImuDescription{ 400.0, 800, Pose{ { 0.06, 0.01, 0.0 }, { 0.0, 0.0, 0.0, 1.0 } } };
+    require_same(round_trip(encoder, response_with({ group })).groups[0].group, group);
+    REQUIRE(problem_with(group).empty());
+
+    // A fisheye lens, and a sensor whose place is not known.
+    GroupDescription wide = gray_group();
+    wide.streams[0].intrinsics =
+        Intrinsics{ 285.5, 285.25, 320.0, 240.0, DistortionModel::FISHEYE, { 0.1, -0.2, 0.3, -0.4 } };
+    wide.streams[0].capture_moment = CaptureMoment::READOUT_END;
+    wide.imu = ImuDescription{ 200.0, 512, {} };
+    require_same(round_trip(encoder, response_with({ wide })).groups[0].group, wide);
+
+    // A camera that says nothing of its lens, of where its sensors are or of an inertial
+    // sensor: the reader is told nothing, not zeros.
+    const GroupDescription plain = round_trip(encoder, response_with({ stereo_group() })).groups[0].group;
+    REQUIRE_FALSE(plain.streams[0].intrinsics.has_value());
+    REQUIRE_FALSE(plain.streams[0].pose.has_value());
+    REQUIRE(plain.streams[0].shutter == Shutter::UNKNOWN);
+    REQUIRE(plain.streams[0].capture_moment == CaptureMoment::UNKNOWN);
+    REQUIRE(plain.streams[0].color_range == ColorRange::UNKNOWN);
+    REQUIRE(plain.streams[0].color_matrix == ColorMatrix::UNKNOWN);
+    REQUIRE_FALSE(plain.imu.has_value());
+}
+
+TEST_CASE("what a newer plugin says of a lens or a sensor in a way this build does not know is unknown here",
+          "[unit][camera]")
+{
+    flatbuffers::FlatBufferBuilder builder;
+    const std::vector<double> coefficients(20, 0.5);
+    const auto distortion = builder.CreateVector(coefficients);
+    const auto intrinsics = core::CreateCameraIntrinsics(
+        builder, 500.0, 501.0, 320.0, 240.0, static_cast<core::CameraDistortionModel>(9), distortion);
+    const auto stream_id = builder.CreateString("head/0");
+    const core::CameraPlaneLayout plane(0, 640);
+    const auto planes = builder.CreateVectorOfStructs(&plane, 1);
+    const auto stream = core::CreateCameraStream(
+        builder, stream_id, core::CameraPixelFormat_Gray8, core::CameraMemoryKind_Host, 640, 480, planes, 640 * 480, 8,
+        30.0, 0, intrinsics, nullptr, static_cast<core::CameraShutter>(7), static_cast<core::CameraCaptureMoment>(8));
+    const auto streams = builder.CreateVector(&stream, 1);
+    const auto id = builder.CreateString("head");
+    const auto group = core::CreateCameraGroup(builder, id, streams, 1);
+    const auto groups = builder.CreateVector(&group, 1);
+    const auto response = core::CreateCameraHandshakeResponse(builder, PROTOCOL_VERSION, 0, groups);
+    finish_message(builder, core::CameraMessageBody_CameraHandshakeResponse, response.Union());
+
+    const ProtocolMessage decoded = decode_message(bytes_of(builder));
+    const GroupEntry& entry = std::get<HandshakeResponse>(decoded).groups.at(0);
+    REQUIRE(entry.unsupported.empty());
+    const Intrinsics& lens = entry.group.streams.at(0).intrinsics.value();
+    REQUIRE(lens.fx == 500.0);
+    REQUIRE(lens.cy == 240.0);
+    // The pinhole stays, and the coefficients of a model that is not known go.
+    REQUIRE(lens.distortion_model == DistortionModel::UNKNOWN);
+    REQUIRE(lens.distortion.empty());
+    REQUIRE(entry.group.streams.at(0).shutter == Shutter::UNKNOWN);
+    REQUIRE(entry.group.streams.at(0).capture_moment == CaptureMoment::UNKNOWN);
+    REQUIRE(problem_with(entry.group).empty());
 }
 
 TEST_CASE("a group this build cannot read is listed as such, next to the ones it can", "[unit][camera]")
@@ -520,7 +733,7 @@ TEST_CASE("fields added by a newer peer are passed over, and fields an older pee
         REQUIRE(asked.unsupported.empty());
     }
 
-    // Newer plugin: a frame set with a field appended after `frames`, and a frame reference
+    // Newer plugin: a frame set with a field appended after `imu_count`, and a frame reference
     // with one appended after `device_time_ns`.
     {
         builder.Clear();
@@ -533,7 +746,7 @@ TEST_CASE("fields added by a newer peer are passed over, and fields an older pee
         builder.AddElement<std::uint64_t>(core::CameraFrameSet::VT_LEASE_ID, 11, 0);
         builder.AddElement<std::uint64_t>(core::CameraFrameSet::VT_SEQUENCE, 22, 0);
         builder.AddOffset(core::CameraFrameSet::VT_FRAMES, frames);
-        builder.AddElement<std::uint32_t>(core::CameraFrameSet::VT_FRAMES + NEXT, 7, 0);
+        builder.AddElement<std::uint32_t>(core::CameraFrameSet::VT_IMU_COUNT + NEXT, 7, 0);
         const flatbuffers::Offset<void> frame_set(builder.EndTable(start));
         finish_message(builder, core::CameraMessageBody_CameraFrameSet, frame_set);
         const ProtocolMessage decoded = decode_message(bytes_of(builder));
@@ -544,6 +757,7 @@ TEST_CASE("fields added by a newer peer are passed over, and fields an older pee
         REQUIRE(event.images[0].slot == 3);
         REQUIRE(event.images[0].device_time_ns == TIME_UNKNOWN);
         REQUIRE(event.timeline.capture_ns == TIME_UNKNOWN);
+        REQUIRE(event.imu_count == 0);
     }
 
     // Older peer: a group written before `session_id` existed, in a message written before

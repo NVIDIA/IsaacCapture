@@ -10,9 +10,16 @@ Data layout (post Studio/timestamp routing):
     <data_dir>/<Studio>/<YYYY-MM-DD-HH-MM-SS>/episode_*/zarr.json
 
 Each ``<Studio>/<timestamp>`` folder is one session. Its own ``zarr.json``
-carries ``discarded_episode_indices`` (indices that were discarded). Each
+carries ``discarded_episode_indices`` (indices that were discarded) and the
+``studio`` the session is labelled with, which a correction can change without
+moving the folder (see :mod:`egocap.studio.session_studio`). Each
 episode's ``zarr.json`` carries ``episode_duration`` (seconds) and
 ``task_description`` (the instruction string used for that episode).
+
+A folder stamped ``quarantine: true`` holds only takes the capture checks
+marked bad, and each of them says ``quarantined: true`` itself. Every such
+take is counted as excluded whatever the folder's list of discarded indices
+says: that list is rewritten after a take arrives, so it can lag behind.
 
 Library functions only — called by the backend's EOD Report handler. No CLI
 entry point; nothing in the web backend needs a command-line wrapper.
@@ -22,6 +29,12 @@ import json
 from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
+
+from egocap.studio.session_studio import session_studio
+
+#: How the folders of copies made from a session are named beside it: the time-aligned copies, and the
+#: corrected copies of the rectify tool. Neither holds collected data of its own.
+_COPY_SUFFIXES = ("_aligned", "_rectified")
 
 
 def make_session_stats() -> dict:
@@ -46,6 +59,16 @@ def _read_zarr_json(path: Path) -> dict:
     except (OSError, json.JSONDecodeError):
         return {}
     return payload.get("attributes") or {}
+
+
+def _is_excluded(ep_idx: int, ep_attrs: dict, session_attrs: dict) -> bool:
+    """Whether an episode is counted as excluded rather than valid.
+
+    The session folder lists it as discarded, or it is a quarantined take: one that says so itself, or any
+    episode of a folder stamped as quarantine.
+    """
+    listed = ep_idx in set(session_attrs.get("discarded_episode_indices") or [])
+    return listed or session_attrs.get("quarantine") is True or ep_attrs.get("quarantined") is True
 
 
 def _episode_index(episode_dir: Path) -> int | None:
@@ -162,15 +185,14 @@ def compute_station_data_breakdown(
             if not session_dir.is_dir():
                 continue
             # Skip sibling ``<timestamp>_aligned`` folders the background aligner (and its hidden staging folders)
-            # writes — they are processed copies of the raw session, not
-            # separately collected data (else each aligned episode double-counts).
-            if session_dir.name.endswith("_aligned") or session_dir.name.startswith("."):
+            # writes, and the ``<timestamp>_rectified`` folders of corrected copies — they are processed copies
+            # of the raw session, not separately collected data (else each copied episode double-counts).
+            if session_dir.name.endswith(_COPY_SUFFIXES) or session_dir.name.startswith("."):
                 continue
             if _read_session_station_name(session_dir) != station:
                 continue
 
             session_attrs = _read_zarr_json(session_dir / "zarr.json")
-            discarded = set(session_attrs.get("discarded_episode_indices") or [])
 
             for episode_dir in sorted(session_dir.iterdir()):
                 if not episode_dir.is_dir():
@@ -186,7 +208,7 @@ def compute_station_data_breakdown(
                     continue
                 duration = float(ep_attrs.get("episode_duration") or 0.0)
                 breakdown["total_seconds"] += duration
-                if ep_idx in discarded:
+                if _is_excluded(ep_idx, ep_attrs, session_attrs):
                     breakdown["excluded_seconds"] += duration
                 else:
                     breakdown["valid_seconds"] += duration
@@ -224,13 +246,12 @@ def count_trajectories(
             if not session_dir.is_dir():
                 continue
             # Skip sibling ``<timestamp>_aligned`` folders the background aligner (and its hidden staging folders)
-            # writes — they are processed copies of the raw session, not new
-            # trajectories (else each aligned episode double-counts the raw one).
-            if session_dir.name.endswith("_aligned") or session_dir.name.startswith("."):
+            # writes, and the ``<timestamp>_rectified`` folders of corrected copies — they are processed copies
+            # of the raw session, not new trajectories (else each copied episode double-counts the raw one).
+            if session_dir.name.endswith(_COPY_SUFFIXES) or session_dir.name.startswith("."):
                 continue
 
             session_attrs = _read_zarr_json(session_dir / "zarr.json")
-            discarded = set(session_attrs.get("discarded_episode_indices") or [])
 
             # Only accumulate once we see an episode actually recorded
             # on date_str; a session's timestamp folder name prefixing
@@ -253,7 +274,9 @@ def count_trajectories(
                     continue
 
                 stats = sessions[session_key]
-                stats["studio"] = studio_dir.name
+                # The label the session states, which a correction changes; the folder's name is only what a
+                # session that states none is known by. The key above stays the folder: it is where the data is.
+                stats["studio"] = session_studio(session_dir, fallback=studio_dir.name, attributes=session_attrs)
                 stats["timestamp"] = session_dir.name
 
                 duration = float(ep_attrs.get("episode_duration") or 0.0)
@@ -263,7 +286,7 @@ def count_trajectories(
                 if track_language and description:
                     stats["descriptions"].add(description)
 
-                if ep_idx in discarded:
+                if _is_excluded(ep_idx, ep_attrs, session_attrs):
                     stats["excluded"] += 1
                     stats["excluded_seconds"] += duration
                 else:

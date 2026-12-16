@@ -21,8 +21,9 @@ import websockets
 from capture_server import protocol as p
 from capture_server.__main__ import main
 from capture_server.client import CaptureClient, _StreamRegistry
-from capture_server.livekit_streams import load_livekit_streams
-from capture_server.server import ServerConfig, StationCamera
+from capture_server.livekit_streams import load_livekit_offer, load_livekit_streams
+from capture_server.network_check import NetworkCheckPolicy, is_loopback_url, require_secure_livekit_urls
+from capture_server.server import ServerConfig
 from tests.support.capture_server import poll_until, start_capture_server, stop_capture_server
 
 
@@ -90,7 +91,7 @@ def test_session_init_carries_livekit_streams_in_streams_and_round_trips():
     assert p.SessionInit.from_json(wire).streams == streams
 
 
-def test_session_init_mixes_livekit_with_tracking_and_jpeg_streams():
+def test_session_init_mixes_livekit_with_tracking_streams():
     tracking = p.tracking_stream_descriptor((p.SourceType.HEAD,), 60)
     init = _init([tracking, *_two_streams()])
     assert p.SessionInit.from_json(init.to_json()) == init
@@ -210,23 +211,6 @@ def test_session_init_rejects_duplicate_livekit_entries(second, match):
         p.SessionInit.from_json(_wire_with([first, {**other, **second}]))
 
 
-def test_livekit_name_may_not_collide_with_a_jpeg_camera_name():
-    camera = p.camera_stream_descriptor(
-        p.CameraStreamConfig(
-            stream_id=1,
-            name="Head left",
-            type=p.CameraType.OAK_D_COLOR,
-            required=True,
-            width=4,
-            height=3,
-            fps=30.0,
-            jpeg_quality=90,
-        )
-    )
-    with pytest.raises(p.ProtocolError, match="names must be unique"):
-        p.check_livekit_streams([camera, _stream()])
-
-
 @pytest.mark.parametrize(
     "different",
     [{"publisher": "other-host"}, {"room": "other-room"}, {"url": "wss://other.example"}],
@@ -240,13 +224,6 @@ def test_server_config_rejects_livekit_streams_in_several_rooms():
     other = _stream(stream_id=17, name="b", track="u", room="other-room")
     with pytest.raises(ValueError, match="same url, room and publisher"):
         ServerConfig(livekit_streams=(_stream(), other))
-
-
-@pytest.mark.parametrize("field", ["cameras", "known_cameras"])
-def test_server_config_rejects_a_livekit_name_equal_to_a_camera_name(field):
-    value = {"Head left": StationCamera(device_id="dev")} if field == "cameras" else ("Head left",)
-    with pytest.raises(ValueError, match="equal to a camera name"):
-        ServerConfig(livekit_streams=(_stream(),), **{field: value})
 
 
 # ---------------------------------------------------------------------------
@@ -316,6 +293,66 @@ def test_loader_accepts_an_empty_streams_list(tmp_path):
 def test_loader_rejects_unusable_files_with_value_error(tmp_path, text):
     with pytest.raises(ValueError):
         load_livekit_streams(_write(tmp_path, text))
+
+
+_NC_HEAD = (
+    "livekit:\n  url: wss://lk\n  room: r\n  publisher: o\n"
+    "  streams: [{name: A, track: t, width: 6, height: 4, fps: 30}]\n"
+)
+
+
+def _with_check(tmp_path: Path, check_yaml: str) -> Path:
+    return _write(tmp_path, _NC_HEAD + check_yaml)
+
+
+def test_offer_without_network_check_has_no_policy(tmp_path):
+    offer = load_livekit_offer(_write(tmp_path, _GOOD_YAML))
+    assert offer.network_check is None
+    assert offer.streams == load_livekit_streams(_write(tmp_path, _GOOD_YAML))
+
+
+def test_offer_with_null_network_check_has_no_policy(tmp_path):
+    assert load_livekit_offer(_with_check(tmp_path, "  network_check:\n")).network_check is None
+
+
+def test_offer_with_empty_network_check_uses_the_default_policy(tmp_path):
+    offer = load_livekit_offer(_with_check(tmp_path, "  network_check: {}\n"))
+    assert offer.network_check == NetworkCheckPolicy()
+    assert len(offer.streams) == 1
+
+
+def test_offer_with_network_check_values_builds_that_policy(tmp_path):
+    text = "  network_check: {startup_s: 10, window_s: 20.5, max_low_windows: 3, min_delivery_fraction: 0.5}\n"
+    policy = load_livekit_offer(_with_check(tmp_path, text)).network_check
+    assert policy == NetworkCheckPolicy(startup_s=10, window_s=20.5, max_low_windows=3, min_delivery_fraction=0.5)
+
+
+def test_load_livekit_streams_still_returns_only_the_streams_when_a_check_is_present(tmp_path):
+    streams = load_livekit_streams(_with_check(tmp_path, "  network_check: {}\n"))
+    assert [s.name for s in streams] == ["A"]
+
+
+@pytest.mark.parametrize(
+    "check_yaml",
+    [
+        "  network_check: {bogus: 1}\n",
+        "  network_check: [1]\n",
+        "  network_check: 5\n",
+        "  network_check: {window_s: .nan}\n",
+        "  network_check: {window_s: .inf}\n",
+        "  network_check: {window_s: true}\n",
+        "  network_check: {window_s: fast}\n",
+        "  network_check: {max_low_windows: 1.5}\n",
+        "  network_check: {max_low_windows: true}\n",
+        "  network_check: {startup_s: 200, window_s: 200}\n",
+    ],
+)
+def test_offer_rejects_a_bad_network_check_naming_the_file(tmp_path, check_yaml):
+    path = _with_check(tmp_path, check_yaml)
+    with pytest.raises(ValueError, match="livekit.yaml"):
+        load_livekit_offer(path)
+    with pytest.raises(ValueError, match="livekit.yaml"):
+        load_livekit_streams(path)
 
 
 def test_loader_reports_an_unreadable_file_as_value_error(tmp_path):
@@ -390,30 +427,15 @@ async def test_client_started_streams_include_livekit_cameras_and_capture_still_
     assert not hasattr(started[0], "livekit_streams")
 
 
-def test_client_validate_layout_ignores_livekit_entries_when_checking_requested_cameras():
-    begin = p.BeginRequest(
-        tracking=p.TrackingConfig(sources=(p.SourceType.HEAD,)),
-        cameras=(p.CameraRequest(name="camera_left", type=p.CameraType.OAK_D_COLOR),),
-    )
+def test_client_validate_layout_ignores_livekit_entries():
+    begin = p.BeginRequest(tracking=p.TrackingConfig(sources=(p.SourceType.HEAD,)))
     tracking = p.tracking_stream_descriptor(begin.tracking.sources, begin.tracking.rate_hz)
-    camera = p.camera_stream_descriptor(
-        p.CameraStreamConfig(
-            stream_id=1,
-            name="camera_left",
-            type=p.CameraType.OAK_D_COLOR,
-            required=True,
-            width=4,
-            height=3,
-            fps=30.0,
-            jpeg_quality=90,
-        )
-    )
     init = p.session_init_event(
-        session_id="s", mode=p.CaptureMode.MOCK, begin=begin, streams=[tracking, camera, *_two_streams()]
+        session_id="s", mode=p.CaptureMode.MOCK, begin=begin, streams=[tracking, *_two_streams()]
     )
     CaptureClient("ws://127.0.0.1:1")._validate_layout(begin, init)
     registry = _StreamRegistry.from_session_init(init)
-    assert set(registry.cameras) == {1}
+    assert registry.tracking == tracking
 
 
 # ---------------------------------------------------------------------------
@@ -430,6 +452,49 @@ def test_cli_rejects_a_bad_streams_file_with_exit_code_2(tmp_path, capsys):
 def test_cli_rejects_a_missing_streams_file_with_exit_code_2(tmp_path, capsys):
     assert main(["--mock", "--livekit-streams", str(tmp_path / "nope.yaml")]) == 2
     assert "cannot read" in capsys.readouterr().err
+
+
+def test_cli_passes_the_network_check_policy_into_the_server_config(tmp_path, monkeypatch):
+    path = _with_check(tmp_path, "  network_check: {window_s: 12}\n")
+    seen: list[ServerConfig] = []
+
+    class _Stop(Exception):
+        pass
+
+    def fake_server(config, **_):
+        seen.append(config)
+        raise _Stop
+
+    monkeypatch.setattr("capture_server.server.CaptureServer", fake_server)
+    with pytest.raises(_Stop):
+        main(["--mock", "--livekit-streams", str(path)])
+    assert seen[0].network_check == NetworkCheckPolicy(window_s=12)
+    assert [s.name for s in seen[0].livekit_streams] == ["A"]
+
+
+def test_cli_rejects_a_bad_network_check_with_exit_code_2(tmp_path, capsys):
+    path = _with_check(tmp_path, "  network_check: {bogus: 1}\n")
+    assert main(["--mock", "--livekit-streams", str(path)]) == 2
+    assert "bogus" in capsys.readouterr().err
+
+
+def test_server_config_rejects_a_network_check_on_a_stream_without_geometry_or_rate():
+    streams = (_stream(name="Left", fps=None), _stream(stream_id=17, name="Right", track="other"))
+    with pytest.raises(ValueError, match=r"width, height and fps for every LiveKit stream: \['Left'\]"):
+        ServerConfig(livekit_streams=streams, network_check=NetworkCheckPolicy())
+    assert ServerConfig(livekit_streams=streams).livekit_streams
+
+
+def test_cli_rejects_a_network_check_on_a_stream_without_fps_with_exit_code_2(tmp_path, capsys):
+    text = _NC_HEAD.replace(", fps: 30", "") + "  network_check: {}\n"
+    assert main(["--mock", "--livekit-streams", str(_write(tmp_path, text))]) == 2
+    assert "width, height and fps for every LiveKit stream: ['A']" in capsys.readouterr().err
+
+
+def test_server_config_rejects_a_network_check_without_livekit_streams():
+    with pytest.raises(ValueError, match="livekit_streams"):
+        ServerConfig(network_check=NetworkCheckPolicy())
+    assert ServerConfig(livekit_streams=(_stream(),), network_check=NetworkCheckPolicy()).network_check is not None
 
 
 @pytest.mark.asyncio
@@ -534,3 +599,65 @@ def test_loader_rejects_an_unknown_basis(tmp_path, value):
     text = f"livekit: {{url: wss://lk, room: r, publisher: o, timestamp_basis: {value}, streams: []}}\n"
     with pytest.raises(ValueError, match="timestamp_basis"):
         load_livekit_streams(_write(tmp_path, text))
+
+
+def _secure_config(url: str) -> ServerConfig:
+    return ServerConfig(livekit_streams=(_stream(url=url),), network_check=NetworkCheckPolicy())
+
+
+@pytest.mark.parametrize("url", ["ws://192.168.1.50:7880", "ws://example.com"])
+def test_server_config_rejects_a_network_check_on_a_plain_ws_non_loopback_url(url):
+    with pytest.raises(ValueError, match="wss://"):
+        _secure_config(url)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "wss://192.168.1.50:7881",
+        "wss://example.com",
+        "ws://localhost:7880",
+        "ws://127.0.0.1:7880",
+        "ws://[::1]:7880",
+    ],
+)
+def test_server_config_accepts_a_network_check_on_tls_or_loopback_urls(url):
+    assert _secure_config(url).network_check is not None
+
+
+def test_plain_ws_non_loopback_streams_are_fine_without_a_network_check():
+    assert ServerConfig(livekit_streams=(_stream(url="ws://example.com"),)).livekit_streams
+
+
+def test_cli_rejects_a_network_check_on_a_plain_ws_non_loopback_url_with_exit_code_2(tmp_path, capsys):
+    text = _NC_HEAD.replace("wss://lk", "ws://example.com") + "  network_check: {}\n"
+    assert main(["--mock", "--livekit-streams", str(_write(tmp_path, text))]) == 2
+    assert "wss://" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("ws://localhost:7880", True),
+        ("ws://LOCALHOST", True),
+        ("ws://127.0.0.1", True),
+        ("ws://[::1]:7880", True),
+        ("wss://192.168.1.2", False),
+        ("ws://example.com", False),
+        ("ws://", False),
+    ],
+)
+def test_is_loopback_url(url, expected):
+    assert is_loopback_url(url) is expected
+
+
+def test_require_secure_livekit_urls_names_the_offending_url():
+    with pytest.raises(ValueError, match="ws://example.com"):
+        require_secure_livekit_urls((_stream(), _stream(stream_id=17, url="ws://example.com")))
+    require_secure_livekit_urls(())
+
+
+def test_the_backend_still_exposes_is_loopback_url():
+    from egocap_web import livekit_recording
+
+    assert livekit_recording.is_loopback_url is is_loopback_url

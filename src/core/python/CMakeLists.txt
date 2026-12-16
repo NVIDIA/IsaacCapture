@@ -210,9 +210,6 @@ if(NOT SKBUILD)
                 --out-dir "${CMAKE_BINARY_DIR}/wheels" "${CMAKE_BINARY_DIR}/python_package/$<CONFIG>" ||
                 "${Python3_EXECUTABLE}" -m build --wheel
                 --outdir "${CMAKE_BINARY_DIR}/wheels" "${CMAKE_BINARY_DIR}/python_package/$<CONFIG>"
-        COMMAND ${CMAKE_COMMAND} -E env "ISAAC_TELEOP_PYPROJECT_VERSION=${ISAAC_TELEOP_PYPROJECT_VERSION}"
-                uv build --wheel --python ${ISAAC_TELEOP_PYTHON_VERSION}
-                --out-dir "${CMAKE_BINARY_DIR}/wheels" "${CMAKE_SOURCE_DIR}/src/compat"
         DEPENDS python_stubs
         WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
         COMMENT "Building Python wheel with uv (fallback to python -m build)"
@@ -283,7 +280,7 @@ if(SKBUILD)
         PATTERN "__pycache__" EXCLUDE
         # Reused staging can retain a formerly enabled camera helper. The option,
         # not old files in the build tree, owns its inclusion in a scikit wheel.
-        PATTERN "native" EXCLUDE
+        REGEX "/isaaccapture/ovxr_session_manager/native$" EXCLUDE
     )
     if(BUILD_OVXR_CAMERA_QUADS)
         install(TARGETS ovxr_pip_layer

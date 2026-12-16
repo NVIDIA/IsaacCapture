@@ -5,7 +5,14 @@
 import pytest
 
 from capture_server import protocol as p
-from egocap_web.config import PluginConfigError, SourceConfigError, _parse_plugins, _parse_sources, config_from_env
+from egocap_web.config import (
+    PluginConfigError,
+    SourceConfigError,
+    _parse_manus_datasets,
+    _parse_plugins,
+    _parse_sources,
+    config_from_env,
+)
 
 
 @pytest.mark.parametrize("raw", [None, "", "   "])
@@ -50,6 +57,26 @@ def test_config_from_env_fails_at_startup_on_a_bad_plugin_name(monkeypatch):
     monkeypatch.setenv("EGOCAP_CAPTURE_PLUGINS", "gloves")
     with pytest.raises(PluginConfigError):
         config_from_env()
+
+
+def test_manus_raw_sensors_are_requested_only_by_name(monkeypatch):
+    monkeypatch.setenv("EGOCAP_CAPTURE_PLUGINS", "manus")
+    monkeypatch.delenv("EGOCAP_MANUS_DATASETS", raising=False)
+    assert config_from_env().manus_datasets == (p.ManusDataset.HUMAN,)
+    assert not config_from_env().manus_sensors
+
+    monkeypatch.setenv("EGOCAP_MANUS_DATASETS", " Human, sensors ")
+    assert config_from_env().manus_datasets == (p.ManusDataset.HUMAN, p.ManusDataset.SENSORS)
+    assert config_from_env().manus_sensors
+
+    monkeypatch.delenv("EGOCAP_CAPTURE_PLUGINS")
+    assert not config_from_env().manus_sensors, "no Manus plugin, no sensors"
+
+
+@pytest.mark.parametrize("raw", ["human,", "tips", "sensors,sensors"])
+def test_a_malformed_manus_dataset_list_fails_at_startup(raw):
+    with pytest.raises(PluginConfigError):
+        _parse_manus_datasets(raw)
 
 
 @pytest.mark.parametrize("raw", [None, "", "  "])

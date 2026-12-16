@@ -22,3 +22,7 @@ While NVIDIA currently does not have a bug bounty program, we do offer acknowled
 ## NVIDIA Product Security
 
 For all security-related concerns, please visit NVIDIA's Product Security portal at https://www.nvidia.com/en-us/security
+
+## Accepted Risks
+
+- **Fork pull request documentation previews share the project's GitHub Pages origin:** Documentation previews for fork pull requests are published to the project's GitHub Pages site under `preview/pr-N/`. Previews are deployed only for open pull requests against the canonical repository whose head commit, branch, and repository match a successful build run; the publish step re-checks the head commit and repository before writing. Fork-built content therefore runs on the same origin as the production documentation. This is accepted because previews are an intentional feature; revisit if previews are restricted or moved to a separate origin.
