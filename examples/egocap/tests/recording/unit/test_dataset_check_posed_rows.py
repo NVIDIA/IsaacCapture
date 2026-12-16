@@ -11,6 +11,7 @@ integrity check like one with no row. A source not named counts every row.
 
 import numpy as np
 import pytest
+import zarr
 
 from egocap.recording.dataset_check import Outcome, check_episode, no_posed_row_issue
 from egocap.recording.episode_store import EpisodeStore, FieldSpec, NumericSourceSpec
@@ -89,6 +90,17 @@ def test_a_field_the_take_was_not_written_with_asks_nothing_of_its_rows(tmp_path
     counts = _take(tmp_path / "ep", [(POSE, POSE)] * ROWS)
     report, _result = _nonempty(tmp_path / "ep", counts, {"hands": ("left", "added_later")})
     assert report.outcome is Outcome.PASSED
+
+
+@pytest.mark.parametrize("field", ["left", "capture_time"])
+def test_a_source_whose_arrays_differ_in_length_is_reported_for_that_and_not_counted(tmp_path, field):
+    counts = _take(tmp_path / "ep", [(POSE, NONE)] * ROWS)
+    array = zarr.open_group(str(tmp_path / "ep"), mode="r+")["hands"][field]
+    array.resize((ROWS - 2, *array.shape[1:]))
+    report, result = _nonempty(tmp_path / "ep", counts, BOTH)
+    # Rows cannot be told apart where the arrays do not line up; the length finding rejects the take.
+    assert report.outcome is Outcome.FAILED and result.outcome is Outcome.PASSED
+    assert any("hands: array lengths differ" in issue for issue in report.issues)
 
 
 def test_the_finding_names_the_fields_however_many_there_are():

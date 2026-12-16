@@ -438,6 +438,31 @@ def test_sensor_quaternions_that_barely_differ_are_still_unit_length():
     np.testing.assert_allclose(out[0], _quaternions(0.3), atol=1e-12)
 
 
+@pytest.mark.parametrize("size", [1e-200, 1e-9, 1e200])
+def test_a_sensor_quaternion_of_any_length_but_zero_is_a_rotation_and_never_divides_to_nothing(size):
+    # A recorder writes exact zeros for a sensor without a value; anything else is a direction, however long.
+    values = np.stack([size * _quaternions(0.0), size * _quaternions(1.0)])
+    with np.errstate(all="raise"):
+        out = interpolate_field("quaternion", np.array([0.0, 1.0]), values, np.array([0.0, 0.25, 1.0]))
+
+    assert np.isfinite(out).all()
+    np.testing.assert_allclose(out[1], _quaternions(0.25), atol=1e-12)
+    np.testing.assert_allclose(np.linalg.norm(out.reshape(3, 5, 4), axis=-1), 1.0)
+
+
+def test_a_stack_and_a_quaternion_are_unreported_by_the_same_rule():
+    barely = np.tile([0.0, 0.0, 0.0, 1e-300], 5)
+    values = np.stack([np.zeros(20), barely, _quaternions(0.5)])
+    targets = np.array([0.4, 1.5])
+    # One element that is not zero makes a sample reported, for a stack and for a quaternion alike: it is
+    # blended with the next sample, and never with the zeros before it.
+    blended = interpolate_field("present", np.arange(3.0), values, targets)
+    turned = interpolate_field("quaternion", np.arange(3.0), values, targets)
+    assert not blended[0].any() and not turned[0].any()
+    np.testing.assert_allclose(blended[1], (barely + _quaternions(0.5)) / 2.0)
+    np.testing.assert_allclose(np.linalg.norm(turned[1].reshape(5, 4), axis=-1), 1.0)
+
+
 @pytest.mark.parametrize("target", [-0.01, 1.01])
 def test_a_sensor_quaternion_is_not_made_up_outside_its_samples(target):
     values = np.stack([_quaternions(0.0), _quaternions(1.0)])

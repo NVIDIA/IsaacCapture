@@ -225,10 +225,10 @@ def test_a_glove_take_with_no_row_for_both_hands_says_the_wrists_were_never_trac
         )
     )
     assert described["outcome"] == "rejected_data_kept"
-    # The rows were recorded and the gloves were connected: the sentence says neither "no row" nor "battery".
+    # Rows were recorded, and a hand has no pose for more than one reason: the sentence names none.
     assert described["reasons"] == [
-        "In no moment of the take were both gloves' wrists tracked, so the take holds no row with a pose for "
-        "both hands. Check that both hands are tracked, then record the take again.",
+        "The take holds no moment with a pose for both hands. Check that both gloves are tracked and sending, "
+        "then record the take again.",
         "The recorded data failed an integrity check: cam: mp4 missing.",
     ]
 
@@ -311,11 +311,11 @@ def test_a_routed_take_is_located_at_its_slot_under_its_studio():
         # Rows were recorded throughout and some hold no pose: nothing is said of data not sent or of a battery.
         (
             _failed("tracking_gap:manus_glove", "raw", longest_gap_s=0.0, limit_s=1.0, rows=1, rows_recorded=181),
-            "The gloves held a pose in 1 of 181 rows of the take.",
+            "The gloves held a pose for both hands in 1 of 181 rows of the take.",
         ),
         (
             _failed("tracking_gap:manus_glove", "raw", longest_gap_s=0.0, limit_s=1.0, rows=0, rows_recorded=181),
-            "The gloves held a pose in 0 of 181 rows of the take.",
+            "The gloves held a pose for both hands in 0 of 181 rows of the take.",
         ),
         (
             _failed(
@@ -325,8 +325,35 @@ def test_a_routed_take_is_located_at_its_slot_under_its_studio():
                 limit_s=1.0,
                 rows=109,
                 rows_recorded=181,
+                longest_row_gap_s=0.02,
             ),
-            "The gloves held no pose for 1.2 s (limit 1 s).",
+            "The gloves went 1.2 s without a pose for both hands (limit 1 s).",
+        ),
+        # The gloves also sent nothing for longer than the limit: that is what is said, with what to check.
+        (
+            _failed(
+                "tracking_gap:manus_glove",
+                "raw",
+                longest_gap_s=1.52,
+                limit_s=1.0,
+                rows=109,
+                rows_recorded=110,
+                longest_row_gap_s=1.5,
+            ),
+            "The gloves sent no data for 1.5 s (limit 1 s). Check the glove's battery and connection.",
+        ),
+        # A source with no wording of its own for what a whole row holds.
+        (
+            _failed(
+                "tracking_gap:other",
+                "raw",
+                longest_gap_s=1.22,
+                limit_s=1.0,
+                rows=9,
+                rows_recorded=18,
+                longest_row_gap_s=0.1,
+            ),
+            "The other went 1.2 s without a pose (limit 1 s).",
         ),
         (
             _failed("duration", "raw", duration_s=0.42, min_s=1.0, max_s=600.0),

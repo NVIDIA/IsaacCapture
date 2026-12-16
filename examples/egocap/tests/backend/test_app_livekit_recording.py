@@ -92,7 +92,7 @@ def test_config_factory_sensor_declaration_matches_rows_and_keeps_joint_validity
 ):
     monitor = SimpleNamespace(native=SimpleNamespace(started=None))
     config = app_module._recording_config_factory(
-        monitor, None, tmp_path, manus_sensors=sensors, opens_sessions=opens_sessions
+        monitor, None, tmp_path, manus_plugin=sensors, opens_sessions=opens_sessions
     )()
     glove = next(source for source in config.numeric_sources if source.name == "manus_glove")
     fields = {field.name for field in glove.fields}
@@ -110,7 +110,7 @@ def test_config_factory_names_the_glove_layouts_takes_were_left_waiting_with(tmp
 
     def build(sensors):
         return app_module._recording_config_factory(
-            monitor, None, tmp_path, manus_sensors=sensors, opens_sessions=opens_sessions
+            monitor, None, tmp_path, manus_plugin=sensors, opens_sessions=opens_sessions
         )()
 
     with_gloves, without = build(True), build(False)
@@ -134,7 +134,7 @@ EARLIER_LAYOUT_DIGESTS = (
 
 def test_each_earlier_glove_layout_still_has_the_digest_its_takes_were_recorded_with(tmp_path):
     monitor = SimpleNamespace(native=SimpleNamespace(started=None))
-    config = app_module._recording_config_factory(monitor, None, tmp_path, manus_sensors=True)()
+    config = app_module._recording_config_factory(monitor, None, tmp_path, manus_plugin=True)()
     digests = tuple(
         service_module._layout_digest(dataclasses.replace(config, numeric_sources=earlier))
         for earlier in config.earlier_numeric_sources

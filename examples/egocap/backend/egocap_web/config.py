@@ -44,13 +44,13 @@ class CaptureStatusConfig:
     plugins: tuple[p.PluginType, ...] = field(default_factory=tuple)
 
     @property
-    def manus_sensors(self) -> bool:
-        """Whether this session records the gloves' raw fingertip sensors: whenever it runs the Manus plugin."""
+    def manus_plugin(self) -> bool:
+        """Whether this session runs the Manus plugin, and so records the gloves' raw fingertip sensors."""
         return p.PluginType.MANUS in self.plugins
 
 
 class PluginConfigError(ValueError):
-    """Raised for a malformed EGOCAP_CAPTURE_PLUGINS or EGOCAP_MANUS_DATASETS value. Raised while the
+    """Raised for a malformed EGOCAP_CAPTURE_PLUGINS value. Raised while the
     backend is starting, so a typo in a deployment stops the process with a
     message naming the bad value instead of silently running without the
     plugin an operator asked for."""
@@ -92,34 +92,6 @@ def _parse_plugins(raw: str | None) -> tuple[p.PluginType, ...]:
             raise PluginConfigError(f"EGOCAP_CAPTURE_PLUGINS lists {name!r} more than once")
         plugins.append(plugin)
     return tuple(plugins)
-
-
-#: Operator-facing Manus dataset names -> wire types, derived from the protocol enum like ``_PLUGIN_NAMES``.
-_MANUS_DATASET_NAMES: dict[str, p.ManusDataset] = {member.name.lower(): member for member in p.ManusDataset}
-
-
-def _parse_manus_datasets(raw: str | None) -> tuple[p.ManusDataset, ...] | None:
-    """Parses EGOCAP_MANUS_DATASETS: a comma-separated list of Manus dataset names (``human``, ``sensors``;
-    case-insensitive). Returns ``None`` when unset or blank.
-
-    The variable selects nothing: ``MANUS_DATASETS`` is requested whatever it says. It is still read so that a
-    station's existing start-up line keeps working, and a misspelt one still stops the start."""
-    if raw is None or raw.strip() == "":
-        return None
-    datasets: list[p.ManusDataset] = []
-    for item in raw.split(","):
-        name = item.strip().lower()
-        dataset = _MANUS_DATASET_NAMES.get(name)
-        # A blank or unknown entry fails fast with the accepted spellings rather than recording without it.
-        if dataset is None:
-            raise PluginConfigError(
-                f"EGOCAP_MANUS_DATASETS entry {item.strip()!r} is not a known dataset; "
-                f"valid names: {sorted(_MANUS_DATASET_NAMES)}"
-            )
-        if dataset in datasets:
-            raise PluginConfigError(f"EGOCAP_MANUS_DATASETS lists {name!r} more than once")
-        datasets.append(dataset)
-    return tuple(datasets)
 
 
 class SourceConfigError(ValueError):
@@ -164,12 +136,11 @@ def config_from_env() -> CaptureStatusConfig:
     sources = _parse_sources(os.environ.get("EGOCAP_CAPTURE_SOURCES"))
     if sources is not None:
         overrides["sources"] = sources
-    named = _parse_manus_datasets(os.environ.get("EGOCAP_MANUS_DATASETS"))
-    # A line that asks for less is told so once, at the start, rather than quietly given more than it says.
-    if named is not None and set(named) != set(MANUS_DATASETS):
+    # The variable selects nothing, so its value is not read: one warning, whatever it says.
+    if os.environ.get("EGOCAP_MANUS_DATASETS", "").strip():
         _logger.warning(
-            "EGOCAP_MANUS_DATASETS no longer selects anything: with the manus plugin the hand skeleton and the "
-            "raw fingertip sensors are always requested and recorded. The variable can be removed."
+            "EGOCAP_MANUS_DATASETS is ignored and can be removed: with the manus plugin the hand skeleton and "
+            "the raw fingertip sensors are always requested and recorded."
         )
     return CaptureStatusConfig(
         capture_server_url=os.environ.get("EGOCAP_CAPTURE_SERVER_URL", "ws://127.0.0.1:8082"),

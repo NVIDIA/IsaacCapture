@@ -90,6 +90,10 @@ _SOURCE_HINTS = {
 }
 
 
+#: What a row of a source holds when it counts as tracked, where that is more than one pose.
+_WHOLE_POSE = {MANUS_GLOVE_SOURCE: "a pose for both hands"}
+
+
 def _stream(item: str) -> tuple[str, str]:
     """The label and the hint for a ``<source>/<field>`` check item; an unknown stream is named as recorded."""
     source, _, field = item.partition("/")
@@ -111,12 +115,16 @@ def _gap_sentence(item: str, m: Mapping[str, Any]) -> str:
     """A tracking source that went without data, or that recorded next to nothing."""
     label, hint = _source(item)
     recorded = m.get("rows_recorded")
-    if recorded is not None:
-        # The source sent rows all along and some hold no pose: its device was on and was not tracked, so
-        # nothing is said of data not sent or of a battery.
+    # Rows that hold no pose were recorded. Unless the source also sent nothing for as long as the limit, what
+    # was missing is a pose, so nothing is said of data not sent or of a battery.
+    if recorded is not None and m.get("longest_row_gap_s", 0.0) < m["limit_s"]:
+        whole = _WHOLE_POSE.get(item, "a pose")
         if m["rows"] < 2:
-            return f"The {label} held a pose in {m['rows']:.0f} of {recorded:.0f} rows of the take."
-        return f"The {label} held no pose for {m['longest_gap_s']:.1f} s (limit {m['limit_s']:g} s)."
+            return f"The {label} held {whole} in {m['rows']:.0f} of {recorded:.0f} rows of the take."
+        return f"The {label} went {m['longest_gap_s']:.1f} s without {whole} (limit {m['limit_s']:g} s)."
+    if recorded is not None:
+        found = f"The {label} sent no data for {m['longest_row_gap_s']:.1f} s (limit {m['limit_s']:g} s)."
+        return _with_hint(found, hint)
     if m["rows"] < 2:
         rows = "1 row" if m["rows"] == 1 else "no row"
         return _with_hint(f"The {label} recorded {rows} in the whole take.", hint)
@@ -211,8 +219,8 @@ def _dead_sentence(item: str, _m: Mapping[str, Any]) -> str:
 #: The sentence for an integrity finding that has one of its own, by the finding as the check writes it.
 _INTEGRITY_SENTENCES = {
     no_posed_row_issue(MANUS_GLOVE_SOURCE, MANUS_HAND_FIELDS): (
-        "In no moment of the take were both gloves' wrists tracked, so the take holds no row with a pose for "
-        "both hands. Check that both hands are tracked, then record the take again."
+        "The take holds no moment with a pose for both hands. Check that both gloves are tracked and sending, "
+        "then record the take again."
     ),
 }
 

@@ -416,7 +416,7 @@ def test_a_sensor_whose_value_cannot_be_used_is_a_zero_slot_and_the_row_is_still
     frame = dataclasses.replace(
         _tracking_frame(1_000_000_000, 1_000_100_000), payload=capture_protocol.encode_tracking_frame(values)
     )
-    (glove,) = [s for s in convert_raw_item(frame, manus_sensors=True) if s.source == "manus_glove"]
+    (glove,) = [s for s in convert_raw_item(frame, manus_plugin=True) if s.source == "manus_glove"]
     fields = glove.fields
 
     assert all(np.isfinite(value).all() for value in fields.values())
@@ -464,7 +464,7 @@ def test_sensor_rows_preserve_joint_validity_and_only_omitted_rows_count_as_skip
         payload=capture_protocol.encode_tracking_frame(values),
     )
     skips = TrackingSkipLog()
-    samples = convert_raw_item(frame, skips=skips, manus_sensors=sensors)
+    samples = convert_raw_item(frame, skips=skips, manus_plugin=sensors)
     glove = [sample for sample in samples if sample.source == "manus_glove"]
 
     assert bool(glove) is (sensors and present)

@@ -384,9 +384,10 @@ Recorded numeric sources, exactly as written by `backend/egocap_web/recording_ad
 | `manus_glove` | `left_sensor_orientation`, `right_sensor_orientation` | `(20,)` | `float64` | With the sensor transforms: the same five sensors' quaternions as sent, each `[w, x, y, z]`, same order and frame; all zero when none were reported, so a zero quaternion means "not reported". Time alignment turns each along the shorter arc at unit length, and takes the nearer row where one of the two was not reported. |
 
 The raw sensors are not an option: a session that runs the `manus` plugin always asks CaptureServer for them and
-records every sensor field above. A take recorded before that has the sensor transforms and counts only when its
-station was started with `EGOCAP_MANUS_DATASETS=human,sensors`, and never the position and orientation fields;
-it is not rewritten, and one left waiting is finished with the fields it was written with. A time-aligned copy
+records every sensor field above. `EGOCAP_MANUS_DATASETS` selects nothing; a set value is logged once as ignored
+and can be removed. Takes on disk can have two other glove layouts: the hands alone, and the hands with the
+sensor transforms and counts but no position and orientation fields. Such a take is not rewritten, and one left
+waiting is finished with the fields it was written with (`ServiceConfig.earlier_layouts`). A time-aligned copy
 holds each sensor field on the kept frames as `<field>_interp`, e.g. `manus_glove/left_sensor_position_interp`,
 in place of the raw array.
 

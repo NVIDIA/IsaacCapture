@@ -75,6 +75,7 @@ def test_an_untracked_wrist_is_a_tracking_gap_and_not_a_frozen_hand(tmp_path):
         "limit_s": 1.0,
         "rows": ROWS - 71,
         "rows_recorded": ROWS,
+        "longest_row_gap_s": pytest.approx(1 / HZ),
     }
     assert report.warnings[0] == "glove: no row with a pose for 1.20s (limit 1.0s)"
     # The rows without a pose are the gap already reported, not zeroed joints of a tracked hand.
@@ -135,7 +136,13 @@ def test_a_source_with_next_to_no_row_holding_a_pose_says_how_many_of_its_rows_d
 
     gap = results["tracking_gap_warning:glove"]
     assert gap.issues == (f"glove: only {posed} of {ROWS} rows hold a pose",)
-    assert gap.measurements == {"longest_gap_s": 0.0, "limit_s": 1.0, "rows": posed, "rows_recorded": ROWS}
+    assert gap.measurements == {
+        "longest_gap_s": 0.0,
+        "limit_s": 1.0,
+        "rows": posed,
+        "rows_recorded": ROWS,
+        "longest_row_gap_s": pytest.approx(1 / HZ),
+    }
     freeze = results[f"sustained_freeze:glove/{RIGHT}"]
     assert freeze.outcome is Outcome.PASSED and freeze.measurements["longest_still_s"] == 0.0
     assert decide(report) is QcDecision.PASSED

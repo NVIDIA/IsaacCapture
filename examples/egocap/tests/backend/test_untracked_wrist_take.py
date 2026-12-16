@@ -33,8 +33,8 @@ POLICIES = {
     "gap-marks-bad": {"tracking_gap_marks_bad": True},
 }
 NEVER_BOTH_TRACKED = (
-    "In no moment of the take were both gloves' wrists tracked, so the take holds no row with a pose for both "
-    "hands. Check that both hands are tracked, then record the take again."
+    "The take holds no moment with a pose for both hands. Check that both gloves are tracked and sending, then "
+    "record the take again."
 )
 
 
@@ -51,12 +51,12 @@ def _coordinator(root, **switches) -> RecordingSessionCoordinator:
             root,
             video_encoder="opencv_mp4v",
             qc_policy=_policy(**switches),
-            manus_sensors=True,
+            manus_plugin=True,
         ),
         queue_capacity=8192,
         readiness_check=qc_takes.ALWAYS_READY,
         watch_seconds=0.0,
-        manus_sensors=True,
+        manus_plugin=True,
     )
 
 
@@ -125,7 +125,10 @@ async def test_a_wrist_untracked_for_over_a_second_is_warned_of_as_a_gap_and_doe
     assert gap in result.capture_quality.warnings
     assert not results["zero_pose:manus_glove/right_hand_pose"].issues
     described = describe_result(result)
-    assert described["reasons"] == [] and "The gloves held no pose for 1.2 s (limit 1 s)." in described["warnings"]
+    assert (
+        described["reasons"] == []
+        and "The gloves went 1.2 s without a pose for both hands (limit 1 s)." in described["warnings"]
+    )
     assert not any("sent no data" in warning or "battery" in warning for warning in described["warnings"])
     # The rows are in the take, with the sensors the glove went on reporting.
     glove = zarr.open_group(str(result.final_path), mode="r")["manus_glove"]
@@ -149,7 +152,7 @@ async def test_one_row_holding_both_hands_is_data_enough_to_keep_and_is_judged_a
     )
 
     assert result.disposition is Disposition.KEPT and result.qc_decision is decision
-    sentence = "The gloves held a pose in 1 of 181 rows of the take."
+    sentence = "The gloves held a pose for both hands in 1 of 181 rows of the take."
     described = describe_result(result)
     flagged = decision is QcDecision.FLAGGED_BAD
     assert described["reasons"] == ([sentence] if flagged else [])

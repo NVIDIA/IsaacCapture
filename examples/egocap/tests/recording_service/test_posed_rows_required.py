@@ -11,8 +11,10 @@ the integrity check, so no capture switch lets it through.
 
 import numpy as np
 import pytest
+import zarr
 from synthetic import CAMERA, CAPTURE, take_samples
 
+import recording_service.native_recorder as native
 from recording_service import (
     Disposition,
     FieldSpec,
@@ -81,3 +83,19 @@ async def test_a_source_that_does_not_ask_for_a_pose_keeps_such_a_take(tmp_path,
     service = own(RecordingService(_config(tmp_path / "out", capture=None, posed=False)))
     result = await _recorded(service, _samples())
     assert result.disposition is Disposition.KEPT and result.quality.issues == ()
+
+
+async def test_a_take_whose_pose_array_came_out_short_is_rejected_and_not_left_waiting(tmp_path, own, monkeypatch):
+    real_check = native.check_episode
+
+    def shorten_then_check(pending_dir, *args):
+        pose = zarr.open_group(str(pending_dir), mode="r+")["tracker"]["pose"]
+        pose.resize((pose.shape[0] - 3, *pose.shape[1:]))
+        return real_check(pending_dir, *args)
+
+    monkeypatch.setattr(native, "check_episode", shorten_then_check)
+    service = own(RecordingService(_config(tmp_path / "out", capture=CAPTURE)))
+    result = await _recorded(service, _samples(posed_rows=range(41)))
+    assert result.disposition is Disposition.REJECTED
+    assert any("tracker: array lengths differ" in issue for issue in result.quality.issues)
+    assert service.pending_episodes() == ()

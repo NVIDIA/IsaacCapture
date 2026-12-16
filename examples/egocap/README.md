@@ -109,7 +109,7 @@ that file is the authority, and this table follows it.
 | --- | --- | --- |
 | Camera minimum rate, for each recorded camera | An average below 0.86 of the camera's expected rate (25.8 fps of 30), or fewer than 0.86 of the frames a take of that length holds | Rejects it and removes its media |
 | Frozen stream: the headset and each controller, and each glove where `gloves_expected` is set | No change for 1 s | Marks it bad: flagged or quarantined |
-| Tracking gap: a tracking source that sent no data | 1 s | Warning; marks it bad with `tracking_gap_marks_bad` |
+| Tracking gap: a tracking source that sent no data, or the gloves without a pose for both hands | 1 s | Warning; marks it bad with `tracking_gap_marks_bad` |
 | Take length | Outside 1 s to 600 s | Warning; marks it bad with `duration.marks_bad` |
 | Dropped camera frames | More than 6 within any 2 s | Warning |
 | Camera rate far from the expected one | 10 % above or below | Warning |

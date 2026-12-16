@@ -34,9 +34,9 @@ WIDER = NumericSourceSpec("tracker", (*TRACKER.fields, FieldSpec("grip", "float6
 
 def _upgraded(root, *, names_earlier=True, capture=CAPTURE):
     """The configuration of a build whose tracker has the added field."""
-    earlier = ((TRACKER,),) if names_earlier else ()
+    earlier = {"tracker": (TRACKER,)} if names_earlier else {}
     return dataclasses.replace(
-        make_config(root, capture=capture), numeric_sources=(WIDER,), earlier_numeric_sources=earlier
+        make_config(root, capture=capture), numeric_sources=(WIDER,), earlier_layouts=earlier
     )
 
 

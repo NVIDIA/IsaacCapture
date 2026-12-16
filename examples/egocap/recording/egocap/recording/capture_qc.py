@@ -533,11 +533,13 @@ def check_capture_quality(pending_dir: Path, config: CaptureQcConfig) -> Quality
     def tracking_gap(source: str):
         """The longest time one tracking source went without a row; too few rows to measure is a finding too.
 
-        A row kept without a pose is no row here. Where a source has such rows the finding says so, and how
-        many rows it recorded in all is stored, so that nothing reads as if the source had sent no data.
+        A row kept without a pose is no row here. Where a source has such rows the finding says so, and the
+        rows it recorded in all and the longest time between two of them are stored, which tells a pose that
+        was missing from a source that sent nothing.
         """
-        recorded = len(times(source))
-        stamps = times(source)[tracked(source)]
+        every = times(source)
+        recorded = len(every)
+        stamps = every[tracked(source)]
         rows, gap, limit = len(stamps), longest_gap_seconds(stamps), config.tracking_gap_seconds
         kept_unposed = rows != recorded
         issues = []
@@ -550,7 +552,7 @@ def check_capture_quality(pending_dir: Path, config: CaptureQcConfig) -> Quality
             issues.append(f"{source}: no {row} for {gap:.2f}s (limit {limit}s)")
         measured = {"longest_gap_s": gap, "limit_s": limit, "rows": rows}
         if kept_unposed:
-            measured["rows_recorded"] = recorded
+            measured.update(rows_recorded=recorded, longest_row_gap_s=longest_gap_seconds(every))
         return issues, f"longest gap {gap:.2f}s over {rows} rows (limit {limit}s)", measured
 
     def take_seconds() -> float:

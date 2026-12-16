@@ -279,12 +279,10 @@ this repository.
   recorded layout and the plugin's arguments are what they were before. Absent data needs its own marker,
   and a rule that never blends it with reported data when the episode is time aligned.
 - A commit's README hunks describe only what that commit ships; check each against the branch, not a local tree.
-- The gloves' raw fingertip sensors are the one exception to opt-in recording: off on the wire unless requested,
-  but the backend names them in every Manus request (`config.MANUS_DATASETS`) and records them whenever it runs
-  the plugin. Nothing a station is started with may leave them out.
-- A numeric source gains fields only at its end, and the layout it had before is named in
-  `ServiceConfig.earlier_numeric_sources` (the glove's: `MANUS_GLOVE_EARLIER_SPECS`): a field added without that
-  strands every take waiting to be finished. Test that a take left waiting before the field existed is recovered.
+- Nothing a station is started with may leave the gloves' raw fingertip sensors out of a Manus session
+  (`recording/README.md`).
+- A numeric source gains fields only at its end, and its previous layout goes into
+  `ServiceConfig.earlier_layouts`, with a test that a take waiting in that layout is recovered.
 
 ## Command-line tools carry their own procedure
 

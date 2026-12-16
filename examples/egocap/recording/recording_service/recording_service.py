@@ -267,9 +267,9 @@ def _layout_digest(config: ServiceConfig) -> str:
     return _digest(replace(config, qc=replace(config.qc, capture=None), quarantine=False))
 
 
-def _laid_out_as(manifest: EpisodeManifest, config: ServiceConfig) -> bool:
-    """Whether a take's record says its data is laid out as ``config`` lays data out."""
-    layout = _layout_digest(config)
+def _laid_out_as(manifest: EpisodeManifest, config: ServiceConfig, layout: str) -> bool:
+    """Whether a take's record says its data is laid out as ``config`` lays data out; ``layout`` is that
+    configuration's layout digest."""
     if manifest.layout_digest is not None:
         return manifest.layout_digest == layout
     # Written before the layout digest existed: only a take recorded with no capture policy has it as its
@@ -285,8 +285,8 @@ def _digest(config: ServiceConfig) -> str:
     # What an exempt take may leave empty changes no take's layout, and leaving it out keeps every digest
     # written before the field existed.
     del qc["not_required_when_exempt"]
-    # Which rows of a required source count as its data changes no layout either, and a take recorded before a
-    # source kept rows without a pose is judged the same with the rule as without it.
+    # Which rows of a required source count as its data changes no layout either: a take whose every row holds
+    # a pose is judged the same with the rule as without it.
     del qc["posed_rows"]
     if config.qc.capture is None:
         del qc["capture"]  # absent, not null, so a take recorded before capture QC existed keeps its digest
@@ -433,6 +433,11 @@ class RecordingService:
             resolved = self._config.qc.capture.resolved(self._config.video_sources)
             self._config = replace(self._config, qc=replace(self._config.qc, capture=resolved))
         config = self._config
+        # Every configuration a take on disk may be laid out by, this one first, each with its layout digest.
+        self._layouts = tuple(
+            (c, _layout_digest(c))
+            for c in (config, *(replace(config, numeric_sources=s) for s in config.earlier_numeric_sources))
+        )
         # Set while no take is being started, recorded or stopped. The checks of earlier takes wait for it on
         # their own threads, so they never compete with a take for the processor.
         self._clear = threading.Event()
@@ -1014,6 +1019,9 @@ class RecordingService:
         unknown = [s for s in cfg.qc.not_required_when_exempt if s not in cfg.qc.required_sources]
         if unknown:
             raise ConfigurationError(f"sources not required of an exempt take are not required sources: {unknown}")
+        for name, layouts in cfg.earlier_layouts.items():
+            if name not in {s.name for s in cfg.numeric_sources} or any(spec.name != name for spec in layouts):
+                raise ConfigurationError(f"earlier layouts of {name!r} must declare that numeric source")
         stacks = {
             (spec.name, f.name)
             for spec in cfg.numeric_sources
@@ -1374,7 +1382,7 @@ class RecordingService:
 
     def _same_configuration(self, manifest: EpisodeManifest) -> bool:
         """Whether this service may finish the take: its data is laid out as this configuration lays it out, or
-        as it did with the numeric declarations of an earlier take (``earlier_numeric_sources``).
+        as it lays it out with one of a source's ``earlier_layouts`` in place.
 
         Only the layout-affecting parts must match, so a new capture policy, a changed quarantine switch or a
         newer checking algorithm cannot strand a take that is completely written. A CHECKED take already carries
@@ -1382,18 +1390,18 @@ class RecordingService:
         policy in force now, exactly as it would have been had nothing stopped the recorder; its record then names
         that policy (see ``_judged_under``).
         """
-        return self._laid_out_by(manifest) is not None
+        return any(_laid_out_as(manifest, config, layout) for config, layout in self._layouts)
 
-    def _laid_out_by(self, manifest: EpisodeManifest) -> ServiceConfig | None:
-        """The configuration the take's data is laid out by: this one, else this one with the numeric
-        declarations of an earlier take that the take's record matches; None when it matches neither."""
-        earlier = (replace(self._config, numeric_sources=s) for s in self._config.earlier_numeric_sources)
-        return next((c for c in (self._config, *earlier) if _laid_out_as(manifest, c)), None)
+    def _laid_out_by(self, manifest: EpisodeManifest) -> ServiceConfig:
+        """The configuration the take's data is laid out by: this one, or this one with the earlier
+        declaration of a source that the take's record matches. A take that matches none is held to this one."""
+        matching = (config for config, layout in self._layouts if _laid_out_as(manifest, config, layout))
+        return next(matching, self._config)
 
     def _settings_changed(self, manifest: EpisodeManifest) -> bool:
         """Whether a take still to be judged was recorded under other checking rules than the ones in force."""
         # A take of an earlier layout is held to that layout under today's rules, never to today's layout.
-        config = self._laid_out_by(manifest) or self._config
+        config = self._laid_out_by(manifest)
         return manifest.storage_phase == "SEALED" and manifest.config_digest != _digest(config)
 
     def _judged_under(self, manifest: EpisodeManifest) -> dict[str, Any]:
@@ -1408,7 +1416,7 @@ class RecordingService:
             return {}
         capture = self._config.qc.capture
         # The digests stay those of the layout the take was written by: its data is not rewritten.
-        config = self._laid_out_by(manifest) or self._config
+        config = self._laid_out_by(manifest)
         return {
             "config_digest": _digest(config),
             "layout_digest": _layout_digest(config),
@@ -1798,7 +1806,7 @@ class RecordingService:
                         self._format.check_integrity,
                         session_path / m.pending_path,
                         # The arrays the take was written with: one of an earlier layout lacks a later field.
-                        (self._laid_out_by(m) or self._config).numeric_sources,
+                        self._laid_out_by(m).numeric_sources,
                         self._config.video_sources,
                         self._required_sources(m),
                         {s: c["accepted"] for s, c in m.counts.items()},

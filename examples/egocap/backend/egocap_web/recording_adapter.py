@@ -96,10 +96,10 @@ MANUS_GLOVE_SPEC = NumericSourceSpec(
     ),
     "ManusFrame",
 )
-#: The glove layouts a station with gloves recorded takes with before the sensors were always recorded: the
-#: hands alone, then the hands with the raw fingertip sensors as transforms only. A take left waiting with one
-#: of them is finished by it (``ServiceConfig.earlier_numeric_sources``). Each is written out in full and
-#: shares nothing with the specs above, so that a field added to those cannot change a layout already on disk.
+#: Glove layouts that takes on disk can have besides the one above: the hands alone, and the hands with the
+#: raw fingertip sensors as transforms only. A take waiting with one of them is finished by it
+#: (``ServiceConfig.earlier_layouts``). Each is written out in full and shares nothing with the specs above,
+#: so that a field added to those cannot change a layout already on disk.
 MANUS_GLOVE_EARLIER_SPECS = (
     NumericSourceSpec(
         MANUS_GLOVE_SOURCE,
@@ -552,7 +552,7 @@ def convert_capture_frame(
     frame: CaptureFrame,
     latency: Mapping[str, float] | None = None,
     skips: TrackingSkipLog | None = None,
-    manus_sensors: bool = False,
+    manus_plugin: bool = False,
 ) -> list[NumericSample]:
     """Decodes one raw tracking payload and converts it into zero, one or
     two ``NumericSample``s (``pico_controller``/``manus_glove``), each
@@ -576,7 +576,7 @@ def convert_capture_frame(
                 PICO_CONTROLLER_SOURCE, capture_time, receive_time, pico_fields, continuity, frame.sequence
             )
         )
-    manus_fields, skip_reasons = build_manus_glove_row(tracking, manus_sensors)
+    manus_fields, skip_reasons = build_manus_glove_row(tracking, manus_plugin)
     if manus_fields is None and skips is not None:
         # Deliberate gating, kept with its sequence so it is not mistaken for a gap of unknown cause.
         skips.record(frame.sequence, *skip_reasons)
@@ -614,13 +614,13 @@ def convert_raw_item(
     raw_item: RawItem,
     latency: Mapping[str, float] | None = None,
     skips: TrackingSkipLog | None = None,
-    manus_sensors: bool = False,
+    manus_plugin: bool = False,
 ) -> list[NumericSample | VideoSample]:
     """The default, real conversion dispatch -- CPU-bound (pose math), so ``RecordingIngress`` always runs this
     inside its bounded consumer (off the synchronous capture-callback path that
     calls ``offer()``), via a worker executor, never before the queue."""
     if isinstance(raw_item, CaptureFrame):
-        return list(convert_capture_frame(raw_item, latency, skips, manus_sensors))
+        return list(convert_capture_frame(raw_item, latency, skips, manus_plugin))
     if isinstance(raw_item, VideoSample):
         # Already a decoded frame with its capture time (LiveKit video): nothing to convert.
         return [raw_item]

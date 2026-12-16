@@ -132,11 +132,12 @@ def no_posed_row_issue(source: str, fields: tuple[str, ...]) -> str:
 
 
 def _posed_rows(source: zarr.Group, fields: tuple[str, ...]) -> int:
-    """How many rows of a source hold a pose in every one of ``fields`` that it has."""
+    """How many rows of a source hold a pose in every one of ``fields`` that it has. The source's arrays are
+    of one length."""
     held = np.ones(source["capture_time"].shape[0], dtype=bool)
     for name in fields:
         if name in source:
-            held &= ~rows_without_pose(source[name][: len(held)])
+            held &= ~rows_without_pose(source[name][:])
     return int(held.sum())
 
 
@@ -151,13 +152,9 @@ def check_episode(
 ) -> QualityReport:
     """Run the mandatory storage-integrity checks on a staged episode and return the report.
 
-    The decode of the videos is by far the longest part. ``stand_aside`` is called before every frame of it,
-    from the decoding threads, and may block for as long as the decode should wait; what it raises ends the
-    check with that exception.
-
-    ``posed_rows`` names, by source, the transform fields a row must hold a pose in to count as that source's
-    data: a required source named there needs such a row, not just a row. A source may keep a row for a device
-    that was not tracked, its pose all zero, and a take made of those alone holds nothing of the device.
+    ``stand_aside`` is called before every frame of the video decode, from the decoding threads, and may
+    block for as long as the decode should wait; what it raises ends the check. ``posed_rows`` names, by
+    source, the joint-stack fields a row must hold a pose in to count as a required source's data.
     """
     results: list[CheckResult] = []
     try:
@@ -177,6 +174,9 @@ def check_episode(
     for source in required_sources:
         if not lengths.get(source, {}).get("capture_time"):
             empty_issues.append(f"{source}: required source has no rows")
+        elif len(set(lengths[source].values())) > 1:
+            # Rows cannot be told apart where the arrays do not line up; the count check below rejects the take.
+            continue
         elif (fields := (posed_rows or {}).get(source)) and not _posed_rows(group[source], fields):
             empty_issues.append(no_posed_row_issue(source, fields))
     record("required_sources_nonempty", empty_issues)

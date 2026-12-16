@@ -55,8 +55,8 @@ __all__ = [
 
 #: How one field is resampled onto the kept times.
 FieldRule = Literal["pose", "linear", "present", "quaternion", "nearest", "raw"]
-#: A quaternion shorter than this was not reported: a recorder writes zeros for a sensor it has no value of.
-_ZERO_QUATERNION = 1e-6
+#: The ``[w, x, y, z]`` quaternion of no rotation.
+_IDENTITY = np.array([1.0, 0.0, 0.0, 0.0])
 
 
 class AlignmentError(ValueError):
@@ -171,17 +171,38 @@ def _linear(times: np.ndarray, values: np.ndarray, targets: np.ndarray) -> np.nd
     return interpolate.interp1d(times, values, kind="linear", axis=0)(targets)
 
 
+def _reported(values: np.ndarray) -> np.ndarray:
+    """Which entries along the last axis hold a value: a recorder writes exact zeros for what was not reported,
+    so anything else is one."""
+    return values.any(axis=-1)
+
+
 def _present(times: np.ndarray, values: np.ndarray, targets: np.ndarray) -> np.ndarray:
     """Element-wise linear between two samples that are both reported or both all zero (absent); where only
     one is reported, the nearest sample, since a blend of an absent sample and a reported one is neither."""
     times, values = _clean(times, values)
     out = interpolate.interp1d(times, values, kind="linear", axis=0)(targets)
-    # Read from the values themselves: an absent sample is written as zeros, so no other field is needed.
-    reported = values.reshape(len(values), -1).any(axis=1)
+    reported = _reported(values.reshape(len(values), -1))
     after = np.clip(np.searchsorted(times, targets), 1, len(times) - 1)
     mixed = reported[after - 1] != reported[after]
     out[mixed] = values[find_nearest_timestamp_indices(times, targets)][mixed]
     return out
+
+
+def _slerp_unit(first: np.ndarray, second: np.ndarray, weight: np.ndarray) -> np.ndarray:
+    """Unit quaternions ``weight`` of the way from ``first`` to ``second`` along the shorter arc; both are unit
+    quaternions along the last axis."""
+    # q and -q are one rotation, and a glove reports either: the nearer of the two is the shorter arc.
+    second = np.where((first * second).sum(axis=-1, keepdims=True) < 0.0, -second, second)
+    angle = np.arccos(np.clip((first * second).sum(axis=-1, keepdims=True), -1.0, 1.0))
+    # Too small an angle to divide by its sine: the chord is the arc there.
+    small = np.sin(angle) < 1e-9
+    sine = np.where(small, 1.0, np.sin(angle))
+    out = (
+        np.where(small, 1.0 - weight, np.sin((1.0 - weight) * angle) / sine) * first
+        + np.where(small, weight, np.sin(weight * angle) / sine) * second
+    )
+    return out / np.linalg.norm(out, axis=-1, keepdims=True)
 
 
 def _quaternion(times: np.ndarray, values: np.ndarray, targets: np.ndarray) -> np.ndarray:
@@ -193,25 +214,19 @@ def _quaternion(times: np.ndarray, values: np.ndarray, targets: np.ndarray) -> n
     if np.any((targets < times[0]) | (targets > times[-1])):
         raise ValueError("a target time lies outside the range of the samples")
     stack = np.asarray(values, dtype=np.float64).reshape(len(values), -1, 4)
-    length = np.linalg.norm(stack, axis=-1, keepdims=True)
-    reported = length[..., 0] > _ZERO_QUATERNION
-    unit = stack / np.where(reported[..., None], length, 1.0)
-    after = np.clip(np.searchsorted(times, targets), 1, len(times) - 1)
-    first, second = unit[after - 1], unit[after]
-    # q and -q are one rotation, and a glove reports either: the nearer of the two is the shorter arc.
-    second = np.where((first * second).sum(axis=-1, keepdims=True) < 0.0, -second, second)
-    angle = np.arccos(np.clip((first * second).sum(axis=-1, keepdims=True), -1.0, 1.0))
-    weight = ((targets - times[after - 1]) / (times[after] - times[after - 1]))[:, None, None]
-    # Too small an angle to divide by its sine: the chord is the arc there.
-    small = np.sin(angle) < 1e-9
-    sine = np.where(small, 1.0, np.sin(angle))
-    out = (
-        np.where(small, 1.0 - weight, np.sin((1.0 - weight) * angle) / sine) * first
-        + np.where(small, weight, np.sin(weight * angle) / sine) * second
+    reported = _reported(stack)[..., None]
+    # Scaled by the largest element first, so that no length under- or overflows on its way to one. An
+    # unreported quaternion stands in as the identity, which keeps the blend finite until it is replaced.
+    unit = np.where(
+        reported, stack / np.where(reported, np.abs(stack).max(axis=-1, keepdims=True), 1.0), _IDENTITY
     )
+    unit /= np.linalg.norm(unit, axis=-1, keepdims=True)
+    # The two samples either side of each target, and how far between them it lies.
+    after = np.clip(np.searchsorted(times, targets), 1, len(times) - 1)
+    weight = ((targets - times[after - 1]) / (times[after] - times[after - 1]))[:, None, None]
+    out = _slerp_unit(unit[after - 1], unit[after], weight)
     # A blend of a sensor that reported and one that did not is neither: such a slot is copied, as recorded.
-    mixed = ~(reported[after - 1] & reported[after])
-    out /= np.where(mixed[..., None], 1.0, np.linalg.norm(out, axis=-1, keepdims=True))
+    mixed = ~(reported[after - 1] & reported[after])[..., 0]
     out[mixed] = stack[find_nearest_timestamp_indices(times, targets)][mixed]
     return out.reshape(len(targets), *values.shape[1:])
 

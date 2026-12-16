@@ -37,7 +37,7 @@ def _backend(root: Path, sensors: bool) -> RecordingSessionCoordinator:
             root,
             video_encoder="opencv_mp4v",
             opens_sessions=opens_sessions,
-            manus_sensors=sensors,
+            manus_plugin=sensors,
         )
 
     return RecordingSessionCoordinator(
@@ -46,7 +46,7 @@ def _backend(root: Path, sensors: bool) -> RecordingSessionCoordinator:
         queue_capacity=8192,
         readiness_check=qc_takes.ALWAYS_READY,
         watch_seconds=0.0,
-        manus_sensors=sensors,
+        manus_plugin=sensors,
     )
 
 

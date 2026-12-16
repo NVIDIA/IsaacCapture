@@ -31,6 +31,8 @@ VIDEO = VideoSourceSpec("cam", 64, 48, 30.0)
         ({"qc": QcConfig(required_sources=("missing",))}, "required sources"),
         ({"qc": QcConfig(required_sources=("s",), not_required_when_exempt=("cam",))}, "exempt take"),
         ({"qc": QcConfig(required_sources=("s",), posed_rows=(("cam", ("v",)),))}, "not a required source"),
+        ({"earlier_layouts": {"other": (NUMERIC,)}}, "earlier layouts of 'other'"),
+        ({"earlier_layouts": {"s": (NumericSourceSpec("t", NUMERIC.fields),)}}, "earlier layouts of 's'"),
         ({"qc": QcConfig(required_sources=("s",), posed_rows=(("s", ("v",)),))}, "joint-stack fields"),
         ({"qc": QcConfig(required_sources=("s",), posed_rows=(("s", ()),))}, "joint-stack fields"),
         ({"video_sources": (VideoSourceSpec("cam", 64, 48, 30.0, "bogus"),)}, "encoder"),
