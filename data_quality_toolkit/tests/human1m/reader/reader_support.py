@@ -115,7 +115,8 @@ def build_shard(
             with episode.begin_frame(i, times[i]) as frame:
                 for key, value in data.items():
                     if key not in spec.unavailable:
-                        assert frame.write(key, value) is True
+                        written_ok = frame.write(key, value)
+                        assert written_ok is True
             for key, value in data.items():
                 rows.setdefault(key, []).append(value)
         written[spec.episode_id] = {k: np.asarray(v) for k, v in rows.items()}
@@ -127,7 +128,8 @@ def build_shard(
             attributes = spec.attributes[n] if spec.attributes else None
             assert episode.write_subtask(label, start=start, end=end, source_id="annot-1", attributes=attributes)
         episode.end_episode()
-    assert world.shard.end_shard() is True, world.rules(None)
+    ended = world.shard.end_shard()
+    assert ended is True, world.rules(None)
     assert world.published is not None
     return Built(world.published, specs, written, stamps)
 

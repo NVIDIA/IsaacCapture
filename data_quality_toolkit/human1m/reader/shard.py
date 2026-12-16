@@ -82,7 +82,10 @@ class Shard:
             raise ShardFormatError("meta/info.json is not a JSON object", shard=self.path)
         self.info: dict[str, Any] = info
         self._check_versions()
-        self.features: Mapping[str, Any] = MappingProxyType(self.info.get("features") or {})
+        features = self.info.get("features") or {}
+        if not isinstance(features, dict):
+            raise ShardFormatError("meta/info.json features is not a JSON object", shard=self.path)
+        self.features: Mapping[str, Any] = MappingProxyType(features)
         self._lock = threading.RLock()
         self._files: dict[Path, Any] = {}
         self._bounds: dict[Path, tuple[list[int], list[int], int]] = {}  # row-group starts, ends, base index
@@ -232,7 +235,10 @@ class Shard:
     def _fields(self, unavailable: frozenset[str]) -> Mapping[str, Field]:
         out = {}
         for name, feature in self.features.items():
-            field = field_from_feature(name, feature, unavailable) if isinstance(feature, dict) else None
+            try:
+                field = field_from_feature(name, feature, unavailable) if isinstance(feature, dict) else None
+            except ValueError as error:
+                raise ShardFormatError(str(error), shard=self.path) from error
             if field is not None:
                 out[name] = field
         return MappingProxyType(out)
