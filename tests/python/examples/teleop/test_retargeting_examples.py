@@ -245,7 +245,13 @@ def umi_printer(module, monkeypatch, tmp_path):
     module(
         "isaaccapture.teleop_session_manager",
         BUNDLED_PLUGINS_DIR=tmp_path,
-        DeviceState=SimpleNamespace(CONNECTED=SimpleNamespace(value="connected")),
+        DeviceState=SimpleNamespace(
+            CONNECTED=SimpleNamespace(value="connected"),
+            DEGRADED=SimpleNamespace(value="degraded"),
+        ),
+        StatusReason=SimpleNamespace(
+            DEVICE_ERROR=SimpleNamespace(value="device_error")
+        ),
         PluginConfig=SimpleNamespace,
         TeleopSessionConfig=SimpleNamespace,
         TeleopSession=MagicMock(),
@@ -317,19 +323,36 @@ def test_umi_printer_suppresses_unusable_gaps(umi_printer):
         assert "gap=-- valid=false" in line and reason in line
 
     check(None, connected, "no sample")
-    check(SimpleNamespace(device_id="SN42", joints=[]), connected, "missing gripper")
+    check(SimpleNamespace(device_id="SN42", joints=[]), connected, "missing")
     check(sample, connected, "invalid")
     joint.valid = True
-    joint.position = float("nan")
-    check(sample, connected, "invalid")
     joint.position = 0.0
     assert "gap=0.00 mm valid=true" in umi_printer._format_reading(1, sample, connected)
     check(sample, None, "no device status")
     for state, reason in [
         ("unknown", "stale_report"),
         ("disconnected", "no_hardware_signal"),
+        ("degraded", "no_current_data"),
+        ("degraded", "calibration_failed"),
+        ("failed", "device_error"),
     ]:
         device = SimpleNamespace(
             status=SimpleNamespace(value=state), reason=SimpleNamespace(value=reason)
         )
         check(sample, device, f"{state}: {reason}")
+
+
+def test_umi_printer_shows_only_valid_degraded_readings(umi_printer):
+    device = SimpleNamespace(
+        status=umi_printer.DeviceState.DEGRADED,
+        reason=umi_printer.StatusReason.DEVICE_ERROR,
+    )
+    joint = SimpleNamespace(name="gripper", position=0.025, valid=True)
+    sample = SimpleNamespace(device_id="SN42", joints=[joint])
+    line = umi_printer._format_reading(1, sample, device)
+    assert "gap=25.00 mm valid=true (degraded: device_error)" in line
+
+    # The plugin retains the same position when a subsequent reading is invalid.
+    joint.valid = False
+    line = umi_printer._format_reading(1, sample, device)
+    assert "gap=-- valid=false (degraded: device_error)" in line

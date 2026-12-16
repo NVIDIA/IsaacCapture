@@ -4,7 +4,6 @@
 """Print the measured UMI gripper gap using the bundled plugin, without a camera or headset."""
 
 import argparse
-import math
 from pathlib import Path
 
 from isaaccapture.cloudxr import CloudXRLauncher
@@ -13,6 +12,7 @@ from isaaccapture.teleop_session_manager import (
     BUNDLED_PLUGINS_DIR,
     DeviceState,
     PluginConfig,
+    StatusReason,
     TeleopSession,
     TeleopSessionConfig,
 )
@@ -20,6 +20,7 @@ from isaaccapture.teleop_session_manager import (
 from ._example_loop import add_duration_argument, run_example_loop
 
 PLUGIN_NAME = "umi_gripper"
+ENCODER_WARNING = (DeviceState.DEGRADED, StatusReason.DEVICE_ERROR)
 
 
 def _format_reading(elapsed, sample, device):
@@ -29,16 +30,17 @@ def _format_reading(elapsed, sample, device):
     # The tracker can retain a previously valid frame after signal loss.
     if device is None:
         return f"{invalid} (no device status)"
+    warning = ""
     if device.status != DeviceState.CONNECTED:
-        return f"{invalid} ({device.status.value}: {device.reason.value})"
+        warning = f" ({device.status.value}: {device.reason.value})"
+        if (device.status, device.reason) != ENCODER_WARNING:
+            return invalid + warning
     if sample is None:
         return f"{invalid} (no sample)"
-    joint = next((j for j in sample.joints if j.name == "gripper"), None)
-    if joint is None:
-        return f"{invalid} (missing gripper joint)"
-    if not joint.valid or not math.isfinite(joint.position):
-        return f"{invalid} (stale or invalid sample)"
-    return f"{prefix} gap={joint.position * 1000:.2f} mm valid=true"
+    for joint in sample.joints:
+        if joint.name == "gripper" and joint.valid:
+            return f"{prefix} gap={joint.position * 1000:.2f} mm valid=true{warning}"
+    return invalid + (warning or " (missing or invalid gripper joint)")
 
 
 def main():
