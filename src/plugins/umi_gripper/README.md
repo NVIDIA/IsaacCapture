@@ -60,9 +60,10 @@ invalid samples retain the last valid opening with `valid=false`. Always
 check `valid` before using the position, even when it is nonzero.
 
 Missing encoder health excludes a frame from calibration and results in
-`DEGRADED` device status. A disconnect or 250 ms without fresh samples
-invalidates the last reading once and closes the port. The plugin retries
-after 250 ms, even if the device never sent its first sample.
+`DEGRADED` device status. After 250 ms without fresh samples, the plugin
+reports `DEGRADED / NO_CURRENT_DATA` and invalidates the last reading once.
+It keeps polling the same port and resumes on the next fresh frame. Only a
+disconnect or I/O error closes the port and triggers a retry after 250 ms.
 
 MCU timestamps are in nanoseconds (millisecond counters are unwrapped;
 a reboot starts a new epoch). Local sample time estimates host receipt,

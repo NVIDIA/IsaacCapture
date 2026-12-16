@@ -56,6 +56,7 @@ public:
 private:
     void open_device();
     void close_device();
+    void invalidate_sample(int64_t now_ns);
     void process_frame(const Frame& frame);
     void set_status(core::PluginDeviceState state, core::PluginDeviceReason reason, std::string error = {});
 
@@ -67,9 +68,9 @@ private:
     Clock clock_;
     core::PluginDeviceStatusT status_;
     int64_t next_open_ns_ = 0;
-    int64_t sample_deadline_ns_ = 0;
+    std::optional<int64_t> sample_deadline_ns_;
     std::optional<double> last_valid_opening_m_;
-    bool received_frame_since_open_ = false;
+    bool has_fresh_frame_ = false;
     size_t sample_count_ = 0;
     size_t rejected_ = 0;
     std::vector<GripperSample> samples_;

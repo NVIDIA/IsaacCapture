@@ -622,7 +622,7 @@ TEST_CASE("UMI retries missing and busy devices, then reads without restarting",
     CHECK(status.reason == core::PluginDeviceReason_NONE);
 }
 
-TEST_CASE("UMI closes a silent port and retries without inventing an initial sample", "[umi][unit]")
+TEST_CASE("UMI keeps a silent port open while waiting for the first frame", "[umi][unit]")
 {
     TestGripper device;
     device.plug_in();
@@ -632,16 +632,19 @@ TEST_CASE("UMI closes a silent port and retries without inventing an initial sam
     CHECK(connection.poll().empty());
     CHECK(connection.status().state == core::PluginDeviceState_DEGRADED);
     CHECK(connection.status().reason == core::PluginDeviceReason_NO_CURRENT_DATA);
-    CHECK(connection.retry_delay() == 250ms);
-    device.now_ns += 250'000'000;
+    CHECK(connection.status().error == "Stale UMI data");
+    CHECK(connection.retry_delay() == 0ns);
+    CHECK_THROWS_WITH(Reader{ device.descriptor() }, ContainsSubstring("lock UMI data port"));
+    device.now_ns += 10'000'000'000;
     CHECK(connection.poll().empty());
     CHECK(connection.retry_delay() == 0ns);
     device.send(make_packet());
     REQUIRE(connection.poll().size() == 1);
     CHECK(connection.status().state == core::PluginDeviceState_CONNECTED);
+    CHECK(connection.status().error.empty());
 }
 
-TEST_CASE("UMI invalidates a cached reading once on timeout or unplug and recovers", "[umi][unit]")
+TEST_CASE("UMI invalidates once per stale episode and recovers on the same port", "[umi][unit]")
 {
     TestGripper device;
     device.plug_in();
@@ -655,53 +658,81 @@ TEST_CASE("UMI invalidates a cached reading once on timeout or unplug and recove
     const auto opening = initial.front().opening_m;
     REQUIRE(opening > 0);
 
-    SECTION("duplicates do not refresh the deadline")
-    {
-        device.now_ns = 349'999'999;
-        device.send(make_packet());
-        CHECK(connection.poll().empty());
-        CHECK(connection.stats().duplicates == 1);
-        CHECK(connection.status().state == core::PluginDeviceState_CONNECTED);
-        ++device.now_ns;
-    }
-    SECTION("unplug before the deadline")
-    {
-        device.unplug();
-    }
+    // Neither a duplicate nor a stale timeout should require rediscovery.
+    std::filesystem::remove(device.paths.dev_dir / "ttyACM0");
+    device.now_ns = 349'999'999;
+    device.send(make_packet());
+    CHECK(connection.poll().empty());
+    CHECK(connection.stats().duplicates == 1);
+    CHECK(connection.status().state == core::PluginDeviceState_CONNECTED);
 
+    ++device.now_ns;
     const auto invalid = connection.poll();
     REQUIRE(invalid.size() == 1);
     CHECK_FALSE(invalid.front().valid);
     CHECK(invalid.front().opening_m == opening);
     CHECK(invalid.front().local_ns == device.now_ns);
-    if (device.master < 0)
-    {
-        CHECK(connection.status().state == core::PluginDeviceState_DISCONNECTED);
-        CHECK(connection.status().reason == core::PluginDeviceReason_NO_HARDWARE_SIGNAL);
-        CHECK_THAT(connection.status().error, ContainsSubstring((device.paths.dev_dir / "ttyACM0").string()));
-        device.plug_in();
-    }
-    else
-    {
-        CHECK(connection.status().state == core::PluginDeviceState_DEGRADED);
-        CHECK(connection.status().reason == core::PluginDeviceReason_NO_CURRENT_DATA);
-    }
+    CHECK(connection.status().state == core::PluginDeviceState_DEGRADED);
+    CHECK(connection.status().reason == core::PluginDeviceReason_NO_CURRENT_DATA);
+    CHECK(connection.retry_delay() == 0ns);
+    device.now_ns += 10'000'000'000;
     CHECK(connection.poll().empty());
-    CHECK(connection.retry_delay() == 250ms);
-    device.now_ns += 250'000'000;
+    device.send(make_packet());
     CHECK(connection.poll().empty());
-    // A silent reopen must not invalidate the same reading again.
-    device.now_ns += 250'000'000;
-    CHECK(connection.poll().empty());
-    device.now_ns += 250'000'000;
-    CHECK(connection.poll().empty());
+    CHECK(connection.status().reason == core::PluginDeviceReason_NO_CURRENT_DATA);
+
     device.send(make_packet({ .ticks = 4329, .angle_deg = 0 }));
     const auto recovered = connection.poll();
     REQUIRE(recovered.size() == 1);
     CHECK(recovered.front().valid);
     CHECK(recovered.front().opening_m == 0.0);
     CHECK(connection.status().state == core::PluginDeviceState_CONNECTED);
+    CHECK(connection.status().error.empty());
     CHECK(connection.stats().samples == 2);
+
+    device.now_ns += 250'000'000;
+    const auto stale_again = connection.poll();
+    REQUIRE(stale_again.size() == 1);
+    CHECK_FALSE(stale_again.front().valid);
+    CHECK(stale_again.front().opening_m == 0.0);
+}
+
+TEST_CASE("UMI reconnects after unplug without invalidating a stale reading twice", "[umi][unit]")
+{
+    TestGripper device;
+    device.plug_in();
+    auto connection = device.connection();
+    REQUIRE(connection.poll().empty());
+    device.send(make_packet());
+    REQUIRE(connection.poll().size() == 1);
+
+    SECTION("unplug with a fresh reading")
+    {
+        device.unplug();
+        const auto invalid = connection.poll();
+        REQUIRE(invalid.size() == 1);
+        CHECK_FALSE(invalid.front().valid);
+        CHECK(invalid.front().opening_m == Approx(0.0408407045));
+    }
+    SECTION("unplug after timeout")
+    {
+        device.now_ns += 250'000'000;
+        REQUIRE(connection.poll().size() == 1);
+        device.unplug();
+        CHECK(connection.poll().empty());
+    }
+    CHECK(connection.status().state == core::PluginDeviceState_DISCONNECTED);
+    CHECK(connection.status().reason == core::PluginDeviceReason_NO_HARDWARE_SIGNAL);
+    CHECK_THAT(connection.status().error, ContainsSubstring((device.paths.dev_dir / "ttyACM0").string()));
+    CHECK(connection.retry_delay() == 250ms);
+    device.plug_in();
+    device.now_ns += 250'000'000;
+    CHECK(connection.poll().empty());
+    device.send(make_packet({ .ticks = 4329 }));
+    const auto recovered = connection.poll();
+    REQUIRE(recovered.size() == 1);
+    CHECK(recovered.front().valid);
+    CHECK(connection.status().state == core::PluginDeviceState_CONNECTED);
 }
 
 TEST_CASE("UMI invalid frames retain the latest valid opening until recovery", "[umi][unit]")

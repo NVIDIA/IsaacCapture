@@ -49,7 +49,7 @@ void UmiGripperConnection::open_device()
         if (auto device = discover(port_, calibration_.serial(), paths_))
         {
             reader_.emplace(*device);
-            // A port that never sends its first frame must also expire.
+            // Report silence even if the first frame never arrives.
             sample_deadline_ns_ = now_ns_() + kSampleTimeoutNs;
             set_status(core::PluginDeviceState_DEGRADED, core::PluginDeviceReason_NO_CURRENT_DATA);
             isaaccapture::Logger::get(kLogger)->info(
@@ -79,10 +79,16 @@ void UmiGripperConnection::close_device()
     reader_.reset();
     const auto now = now_ns_();
     next_open_ns_ = now + kRetryIntervalNs;
+    invalidate_sample(now);
+}
+
+void UmiGripperConnection::invalidate_sample(int64_t now_ns)
+{
+    sample_deadline_ns_.reset();
     // The live tracker caches its final sample when the collection goes quiet.
-    if (received_frame_since_open_ && last_valid_opening_m_)
-        samples_.push_back({ *last_valid_opening_m_, false, now, 0 });
-    received_frame_since_open_ = false;
+    if (has_fresh_frame_ && last_valid_opening_m_)
+        samples_.push_back({ *last_valid_opening_m_, false, now_ns, 0 });
+    has_fresh_frame_ = false;
 }
 
 void UmiGripperConnection::process_frame(const Frame& frame)
@@ -94,7 +100,7 @@ void UmiGripperConnection::process_frame(const Frame& frame)
     const auto opening = frame.can_stream_angle() ? calibration_.opening_m(frame.angle_deg) : std::nullopt;
     const auto received_ns = now_ns_();
     sample_deadline_ns_ = received_ns + kSampleTimeoutNs;
-    received_frame_since_open_ = true;
+    has_fresh_frame_ = true;
     if (opening)
         last_valid_opening_m_ = opening;
     if (last_valid_opening_m_)
@@ -134,9 +140,10 @@ std::span<const GripperSample> UmiGripperConnection::poll()
         set_status(core::PluginDeviceState_DISCONNECTED, core::PluginDeviceReason_NO_HARDWARE_SIGNAL, e.what());
         return samples_;
     }
-    if (now_ns_() >= sample_deadline_ns_)
+    const auto now = now_ns_();
+    if (sample_deadline_ns_ && now >= *sample_deadline_ns_)
     {
-        close_device();
+        invalidate_sample(now);
         set_status(core::PluginDeviceState_DEGRADED, core::PluginDeviceReason_NO_CURRENT_DATA, "Stale UMI data");
     }
     return samples_;
