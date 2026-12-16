@@ -23,21 +23,15 @@ Keep decoding and camera publication in the receiver.
 ## Build
 
 Follow the repository [build prerequisites](../../../CONTRIBUTING.md).
-Configure with `-DBUILD_PLUGINS=ON -DBUILD_PLUGIN_MEDIA_BRIDGE=ON` and enable
-`-DBUILD_MEDIA_BRIDGE_SENDER=ON` on the camera machine or
-`-DBUILD_MEDIA_BRIDGE_RECEIVER=ON` on the NVIDIA GPU host. Build the corresponding
-`media_bridge_sender` or `media_bridge_receiver` target. Both require CUDA.
-`MEDIA_CODEC_ENCODER_BACKEND=AUTO` selects Jetson V4L2 on aarch64 and Video Codec
-SDK NVENC on other architectures; choose `NVENC` explicitly for an ARM discrete
-GPU or `V4L2` for a Jetson cross-build. V4L2 requires matching JetPack Multimedia
-API sources/libraries (`JETSON_MMAPI_ROOT`); NVENC requires the NVIDIA encode
-driver. `MEDIA_CODEC_DECODER_BACKEND=AUTO` selects Jetson V4L2 on aarch64 and
-SDK `NVDEC` elsewhere; select `NVDEC` explicitly on ARM discrete-GPU systems.
-The Jetson decoder accepts 8-bit H.264/HEVC without B-frame reordering and returns
-leased CUDA NV12 images through EGL interop. GPU camera input remains on the
-GPU during NVENC preparation; host camera input is uploaded. No FFmpeg or software
-codec fallback is used.
-TCP is enabled by default with `BUILD_MEDIA_TRANSPORT_TCP`.
+Enable `BUILD_PLUGINS` and choose the plugin needed on each machine:
+
+- Camera machine: `-DBUILD_PLUGIN_MEDIA_BRIDGE_SENDER=ON`; build `media_bridge_sender`.
+- NVIDIA GPU host: `-DBUILD_PLUGIN_MEDIA_BRIDGE_RECEIVER=ON`; build `media_bridge_receiver`.
+
+Both require CUDA and automatically enable the codec components they need.
+See the [codec library](../../core/media_codec/README.md) for hardware backend
+selection, SDK locations and Jetson cross-build requirements. TCP is enabled
+by default with `BUILD_MEDIA_TRANSPORT_TCP`.
 
 ## Configure and run
 

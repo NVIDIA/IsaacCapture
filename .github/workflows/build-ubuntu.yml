@@ -189,6 +189,23 @@ jobs:
     - name: Build
       run: cmake --build "${BUILD_DIR}" --parallel "$(nproc)"
 
+    - name: Compile media codecs and TCP plugins
+      if: ${{ matrix.build_type == 'Release' && matrix.python_version == '3.11' && matrix.arch == 'x64' }}
+      run: |
+        set -euo pipefail
+        cmake -S . -B build-media-ci \
+          -DCMAKE_BUILD_TYPE=Release -DISAAC_TELEOP_PYTHON_VERSION=3.11 \
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+          -DBUILD_VIZ=OFF -DBUILD_EXAMPLES=OFF -DBUILD_TESTING=ON \
+          -DBUILD_PYTHON_BINDINGS=OFF -DENABLE_CLOUDXR_BUNDLE_CHECK=OFF \
+          -DBUILD_PLUGINS=ON -DBUILD_PLUGIN_MEDIA_BRIDGE_SENDER=ON \
+          -DBUILD_PLUGIN_MEDIA_BRIDGE_RECEIVER=ON \
+          -DMEDIA_CODEC_ENCODER_BACKEND=NVENC -DMEDIA_CODEC_DECODER_BACKEND=NVDEC \
+          -DBUILD_MEDIA_TRANSPORT_LIVEKIT=OFF
+        cmake --build build-media-ci --parallel "$(nproc)" \
+          --target media_codec media_bridge_sender media_bridge_receiver media_bridge_settings_test
+        ctest --test-dir build-media-ci --output-on-failure -R "^media_bridge_settings$"
+
     - name: ccache stats
       run: |
         ccache --show-stats
