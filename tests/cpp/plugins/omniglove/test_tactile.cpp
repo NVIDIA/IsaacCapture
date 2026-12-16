@@ -8,6 +8,7 @@
 #include <schema/tactile_array_generated.h>
 #include <schema/tactile_metadata_generated.h>
 
+#include <XR_NVX1_push_tensor.h>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -408,28 +409,31 @@ TEST_CASE("publisher announces metadata, retains SDK times and expires on silenc
     pushed.clear();
     collections.clear();
     device_token = "test-token";
-    TactileSource source(config(), true, "/test/left", collection_creation_mutex);
+    int64_t now = core::os_monotonic_now_ns();
+    TactileSource source(config(), true, "/test/left", collection_creation_mutex, [&now] { return now; });
     Sample s;
+    s.sample.sample_monotonic_ns = static_cast<uint64_t>(now - 1);
     s.sample.flags = OMNIGLOVE_STREAM_SAMPLE_DEVICE_TIME_VALID;
     s.sample.device_time_ms = 1'700'000'000'000;
     s.sample.device_time_us = 123;
     source.on_sample(s.sample);
-    source.pump(handles(), device(), core::os_monotonic_now_ns());
+    source.pump(handles(), device());
     REQUIRE(source.active());
     REQUIRE(pushed.size() == 2);
     CHECK(pushed[0].collection == "/test/left/metadata");
     CHECK(pushed[1].time == static_cast<int64_t>(s.sample.sample_monotonic_ns));
     CHECK(pushed[1].raw == 1'700'000'000'000'123'000ULL);
     source.on_sample(s.sample);
-    source.pump(handles(), device(), core::os_monotonic_now_ns());
+    source.pump(handles(), device());
     CHECK(pushed.size() == 2);
-    source.pump(handles(), device(), static_cast<int64_t>(s.sample.sample_monotonic_ns) + 200'000'000);
+    now = static_cast<int64_t>(s.sample.sample_monotonic_ns) + 200'000'000;
+    source.pump(handles(), device());
     CHECK(collections.empty());
     CHECK_FALSE(source.active());
     ++s.sample.source_sequence;
-    s.sample.sample_monotonic_ns = static_cast<uint64_t>(core::os_monotonic_now_ns());
+    s.sample.sample_monotonic_ns = static_cast<uint64_t>(++now);
     source.on_sample(s.sample);
-    source.pump(handles(), device(), core::os_monotonic_now_ns());
+    source.pump(handles(), device());
     REQUIRE(pushed.size() == 4);
     CHECK(pushed[2].collection == "/test/left/metadata");
 }
@@ -445,27 +449,27 @@ TEST_CASE("invalid samples withdraw collections and reconnect checks BONE", "[un
     TactileSource source(std::move(cfg), true, "/test/left", collection_creation_mutex);
     Sample s;
     source.on_sample(s.sample);
-    source.pump(handles(), device(), core::os_monotonic_now_ns());
+    source.pump(handles(), device());
     REQUIRE(source.active());
     REQUIRE(pushed.size() == 2);
     CHECK(bone_reads == 1);
     s.pose.mapped = 0;
     source.on_sample(s.sample);
-    source.pump(handles(), device(), core::os_monotonic_now_ns());
+    source.pump(handles(), device());
     CHECK(collections.empty());
     CHECK_FALSE(source.active());
     s.pose.mapped = 1;
     ++s.sample.source_sequence;
     s.sample.sample_monotonic_ns = static_cast<uint64_t>(core::os_monotonic_now_ns());
     source.on_sample(s.sample);
-    source.pump(handles(), device(), core::os_monotonic_now_ns());
+    source.pump(handles(), device());
     CHECK(source.active());
     CHECK(bone_reads == 1);
     ++s.sample.connection_generation;
     s.sample.sample_monotonic_ns = static_cast<uint64_t>(core::os_monotonic_now_ns());
     bone_matches = false;
     source.on_sample(s.sample);
-    CHECK_THROWS(source.pump(handles(), device(), core::os_monotonic_now_ns()));
+    CHECK_THROWS(source.pump(handles(), device()));
     CHECK(bone_reads == 2);
     CHECK(pushed.size() == 4);
     device_token = "other-device";
@@ -487,7 +491,7 @@ TEST_CASE("a BONE read timeout withholds only the reconnecting tactile source", 
     Sample input;
     auto& sample = input.sample;
     reconnecting.on_sample(sample);
-    reconnecting.pump(handles(), device(), core::os_monotonic_now_ns());
+    reconnecting.pump(handles(), device());
     REQUIRE(reconnecting.active());
     REQUIRE(bone_reads == 1);
 
@@ -495,7 +499,7 @@ TEST_CASE("a BONE read timeout withholds only the reconnecting tactile source", 
     sample.sample_monotonic_ns = static_cast<uint64_t>(core::os_monotonic_now_ns());
     bone_timeouts = 1;
     reconnecting.on_sample(sample);
-    reconnecting.pump(handles(), device(), core::os_monotonic_now_ns());
+    reconnecting.pump(handles(), device());
     CHECK_FALSE(reconnecting.active());
     CHECK(collections.empty());
     CHECK(pushed.size() == 2);
@@ -503,19 +507,19 @@ TEST_CASE("a BONE read timeout withholds only the reconnecting tactile source", 
     ++sample.source_sequence;
     sample.sample_monotonic_ns = static_cast<uint64_t>(core::os_monotonic_now_ns());
     reconnecting.on_sample(sample);
-    reconnecting.pump(handles(), device(), core::os_monotonic_now_ns());
+    reconnecting.pump(handles(), device());
     CHECK(bone_reads == 2);
     unaffected.on_sample(sample);
-    unaffected.pump(handles(), device(), core::os_monotonic_now_ns());
+    unaffected.pump(handles(), device());
     REQUIRE(unaffected.active());
 
     std::this_thread::sleep_for(std::chrono::seconds(1));
     ++sample.source_sequence;
     sample.sample_monotonic_ns = static_cast<uint64_t>(core::os_monotonic_now_ns());
     unaffected.on_sample(sample);
-    unaffected.pump(handles(), device(), core::os_monotonic_now_ns());
+    unaffected.pump(handles(), device());
     reconnecting.on_sample(sample);
-    reconnecting.pump(handles(), device(), core::os_monotonic_now_ns());
+    reconnecting.pump(handles(), device());
     CHECK(bone_reads == 3);
     CHECK(reconnecting.active());
     CHECK(unaffected.active());
@@ -537,11 +541,11 @@ TEST_CASE("a blocked BONE read leaves the other tactile worker publishing", "[un
     const auto xr_handles = handles();
     Sample reconnect_sample;
     reconnecting.on_sample(reconnect_sample.sample);
-    reconnecting.pump(xr_handles, device(), core::os_monotonic_now_ns());
+    reconnecting.pump(xr_handles, device());
     REQUIRE(reconnecting.active());
     Sample healthy_sample(false);
     healthy.on_sample(healthy_sample.sample);
-    healthy.pump(xr_handles, device(false), core::os_monotonic_now_ns());
+    healthy.pump(xr_handles, device(false));
     REQUIRE(healthy.active());
 
     BlockedBoneRead read;
@@ -619,10 +623,10 @@ TEST_CASE("tactile sources serialize collection creation on their shared session
             [&]
             {
                 start.arrive_and_wait();
-                left.pump(xr_handles, device(), core::os_monotonic_now_ns());
+                left.pump(xr_handles, device());
             });
         start.arrive_and_wait();
-        right.pump(xr_handles, device(false), core::os_monotonic_now_ns());
+        right.pump(xr_handles, device(false));
     };
 
     CollectionCreationProbe probe;
@@ -644,29 +648,32 @@ TEST_CASE("bounded queues, future frames, metadata refresh and dual collection i
     pushed.clear();
     collections.clear();
     device_token = "test-token";
-    TactileSource first(config(), true, "/test/left", collection_creation_mutex);
+    int64_t now = core::os_monotonic_now_ns();
+    TactileSource first(config(), true, "/test/left", collection_creation_mutex, [&now] { return now; });
     Sample s;
+    s.sample.sample_monotonic_ns = static_cast<uint64_t>(now - 1'000'000);
     for (uint64_t i = 0; i < 70; ++i)
     {
         s.sample.source_sequence = i + 1;
         ++s.sample.sample_monotonic_ns;
         first.on_sample(s.sample);
     }
-    first.pump(handles(), device(), core::os_monotonic_now_ns());
+    first.pump(handles(), device());
     REQUIRE(pushed.size() == 65);
-    const auto now = core::os_monotonic_now_ns();
+    const auto base_time = now;
     s.sample.source_sequence = 100;
     s.sample.sample_monotonic_ns = static_cast<uint64_t>(now + 1'000'000'000);
     first.on_sample(s.sample);
-    first.pump(handles(), device(), now);
+    first.pump(handles(), device());
     CHECK(pushed.size() == 65);
     // Refresh metadata without withdrawing either collection during steady input.
     for (uint64_t i = 1; i <= 12; ++i)
     {
         s.sample.source_sequence = 100 + i;
-        s.sample.sample_monotonic_ns = static_cast<uint64_t>(now) + i * 100'000'000;
+        now = base_time + static_cast<int64_t>(i) * 100'000'000;
+        s.sample.sample_monotonic_ns = static_cast<uint64_t>(now);
         first.on_sample(s.sample);
-        first.pump(handles(), device(), static_cast<int64_t>(s.sample.sample_monotonic_ns));
+        first.pump(handles(), device());
     }
     REQUIRE(pushed.size() == 78);
     CHECK(std::count_if(pushed.begin(), pushed.end(),
@@ -674,12 +681,50 @@ TEST_CASE("bounded queues, future frames, metadata refresh and dual collection i
     TactileSource second(config(), true, "/test/other", collection_creation_mutex);
     s.sample.sample_monotonic_ns = static_cast<uint64_t>(core::os_monotonic_now_ns());
     second.on_sample(s.sample);
-    second.pump(handles(), device(), core::os_monotonic_now_ns());
+    second.pump(handles(), device());
     REQUIRE(collections.size() == 4);
     first.stop();
     REQUIRE(collections.size() == 2);
     for (const auto& entry : collections)
         CHECK(entry.second.starts_with("/test/other"));
+}
+
+TEST_CASE("a callback at the age check is published on the next pump", "[unit][omniglove]")
+{
+    pushed.clear();
+    collections.clear();
+    device_token = "test-token";
+    int64_t now = core::os_monotonic_now_ns();
+    Sample input;
+    auto& sample = input.sample;
+    TactileSource* callback_target = nullptr;
+    TactileSource source(config(), true, "/test/left", collection_creation_mutex,
+                         [&]
+                         {
+                             if (callback_target)
+                             {
+                                 sample.source_sequence = 3;
+                                 sample.sample_monotonic_ns = static_cast<uint64_t>(now + 1);
+                                 callback_target->on_sample(sample);
+                                 callback_target = nullptr;
+                             }
+                             return now;
+                         });
+    const auto xr_handles = handles();
+    sample.sample_monotonic_ns = static_cast<uint64_t>(now - 2);
+    source.on_sample(sample);
+    ++sample.source_sequence;
+    ++sample.sample_monotonic_ns;
+    source.on_sample(sample);
+
+    callback_target = &source;
+    source.pump(xr_handles, device());
+    REQUIRE(pushed.size() == 3); // metadata and two force frames
+    ++now;
+    source.pump(xr_handles, device());
+    REQUIRE(pushed.size() == 4);
+    CHECK(pushed.back().collection == "/test/left");
+    CHECK(pushed.back().time == now);
 }
 
 TEST_CASE("a tactile worker retries SDK configuration and startup independently", "[unit][omniglove]")
@@ -712,7 +757,7 @@ TEST_CASE("a tactile worker retries SDK configuration and startup independently"
 
     Sample unaffected(false);
     healthy.on_sample(unaffected.sample);
-    healthy.pump(xr_handles, device(false), core::os_monotonic_now_ns());
+    healthy.pump(xr_handles, device(false));
     REQUIRE(healthy.active());
     {
         const std::lock_guard lock(publication_mutex);
@@ -789,7 +834,7 @@ TEST_CASE("tactile worker failures stay local and transient OpenXR errors recove
 
     Sample unaffected(false);
     healthy.on_sample(unaffected.sample);
-    healthy.pump(xr_handles, device(false), core::os_monotonic_now_ns());
+    healthy.pump(xr_handles, device(false));
     CHECK(healthy.active());
 
     if (failing_id)
@@ -831,7 +876,7 @@ TEST_CASE("tactile shutdown retries a failed collection close", "[unit][omniglov
     Sample input;
     const auto xr_handles = handles();
     source.on_sample(input.sample);
-    source.pump(xr_handles, device(), core::os_monotonic_now_ns());
+    source.pump(xr_handles, device());
     REQUIRE(source.active());
 
     {
@@ -856,7 +901,8 @@ TEST_CASE("failed tactile withdrawal retains the handle until cleanup succeeds",
     collections.clear();
     device_token = "test-token";
     failed_destroys = 0;
-    TactileSource source(config(), true, "/test/left", collection_creation_mutex);
+    int64_t now = core::os_monotonic_now_ns();
+    TactileSource source(config(), true, "/test/left", collection_creation_mutex, [&now] { return now; });
     struct ResetDestroy
     {
         ~ResetDestroy()
@@ -868,8 +914,9 @@ TEST_CASE("failed tactile withdrawal retains the handle until cleanup succeeds",
     Sample input;
     auto& sample = input.sample;
     const auto xr_handles = handles();
+    sample.sample_monotonic_ns = static_cast<uint64_t>(now);
     source.on_sample(sample);
-    source.pump(xr_handles, device(), core::os_monotonic_now_ns());
+    source.pump(xr_handles, device());
     REQUIRE(source.active());
     const auto old_force = std::find_if(
         collections.begin(), collections.end(), [](const auto& entry) { return entry.second == "/test/left"; });
@@ -879,7 +926,7 @@ TEST_CASE("failed tactile withdrawal retains the handle until cleanup succeeds",
     failing_destroy_id = "/test/left";
     input.pose.mapped = 0;
     source.on_sample(sample);
-    source.pump(xr_handles, device(), core::os_monotonic_now_ns());
+    source.pump(xr_handles, device());
     CHECK_FALSE(source.active());
     CHECK(source.state() == TactileSource::State::Error);
     CHECK(failed_destroys == 1);
@@ -888,10 +935,9 @@ TEST_CASE("failed tactile withdrawal retains the handle until cleanup succeeds",
 
     input.pose.mapped = 1;
     ++sample.source_sequence;
-    auto now = core::os_monotonic_now_ns();
     sample.sample_monotonic_ns = static_cast<uint64_t>(now);
     source.on_sample(sample);
-    source.pump(xr_handles, device(), now);
+    source.pump(xr_handles, device());
     CHECK(failed_destroys == 1);
     CHECK(pushed.size() == 2);
     CHECK(collections.contains(old_handle));
@@ -901,7 +947,7 @@ TEST_CASE("failed tactile withdrawal retains the handle until cleanup succeeds",
     ++sample.source_sequence;
     sample.sample_monotonic_ns = static_cast<uint64_t>(now);
     source.on_sample(sample);
-    source.pump(xr_handles, device(), now);
+    source.pump(xr_handles, device());
     CHECK_FALSE(collections.contains(old_handle));
     CHECK(collections.size() == 2);
     CHECK(source.active());

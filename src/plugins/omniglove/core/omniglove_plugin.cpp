@@ -9,7 +9,6 @@
 
 #include <algorithm>
 #include <chrono>
-#include <cstdlib>
 #include <limits>
 #include <stdexcept>
 #include <vector>
@@ -76,7 +75,9 @@ void SdkSessionDeleter::operator()(omniglove_session_t* session) const noexcept
     omniglove_session_destroy(session);
 }
 
-OmniglovePlugin::OmniglovePlugin(const std::string& plugin_root_id)
+OmniglovePlugin::OmniglovePlugin(const std::string& plugin_root_id,
+                                 const std::string& left_tactile_config,
+                                 const std::string& right_tactile_config)
 {
     m_logger->info("initializing with root {}", plugin_root_id);
 
@@ -91,8 +92,8 @@ OmniglovePlugin::OmniglovePlugin(const std::string& plugin_root_id)
     m_logger->info("wrist source {}", plugin_utils::to_string(wrist_config.mode));
     for (bool is_left : { true, false })
     {
-        const char* path = std::getenv(is_left ? "OMNIGLOVE_TACTILE_LEFT_CONFIG" : "OMNIGLOVE_TACTILE_RIGHT_CONFIG");
-        if (path != nullptr && *path != '\0')
+        const auto& path = is_left ? left_tactile_config : right_tactile_config;
+        if (!path.empty())
         {
             auto& hand = hand_state(is_left);
             hand.tactile_requested = true;

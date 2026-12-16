@@ -36,8 +36,8 @@ python src/plugins/omniglove/tools/prepare_tactile.py /path/to/layout.json \
   --allow-estimated-layout
 ./install/plugins/omniglove/omniglove_plugin \
   --check-tactile-right=/path/to/right-config/config.json
-export OMNIGLOVE_TACTILE_RIGHT_CONFIG=/path/to/right-config/config.json
-./install/plugins/omniglove/omniglove_plugin
+./install/plugins/omniglove/omniglove_plugin \
+  --right-tactile-config=/path/to/right-config/config.json
 ```
 
 The example scale is valid when one SDK count is confirmed to be one gram-force.
@@ -56,8 +56,9 @@ verifies hand, opaque device token and any BONE snapshot before the first
 publication in each SDK connection generation. A short data gap within a
 generation reuses the prior verification.
 
-Set `OMNIGLOVE_TACTILE_LEFT_CONFIG` independently for the left glove. Unset
-variables disable tactile input. Read `/glove/omniglove_right` or
+Use `--left-tactile-config` for the left glove. `TeleopSession` accepts the same
+flags in `PluginConfig.plugin_args`. Omitting a side's path disables tactile
+input for that side. Read `/glove/omniglove_right` or
 `/glove/omniglove_left` with `TactileTracker`; the companion `/metadata`
 collection carries the `metadata` tensor. Metadata precedes forces and refreshes
 periodically. Invalid or 200 ms stale samples trigger withdrawal of both
@@ -66,10 +67,9 @@ recreating the collections. A tactile configuration, startup or publication
 error affects only that side's tactile output. The per-hand worker retries
 SDK stream configuration or startup after one second. The device monitor
 reports disabled, disconnected or degraded tactile paths alongside hand
-tracking. `TactileTracker` applies a 200 ms capture-age limit during live session
-updates for both OmniGlove collections. Pass `max_sample_age_ns` to override
-it. Read forces after a successful update because `get_data()` returns a cached
-snapshot. Shutdown checks up to three close attempts on the worker and one
+tracking. Read forces after a successful session update. The tracker can retain
+its last sample while the runtime still reports the collection as registered.
+Shutdown checks up to three close attempts on the worker and one
 final attempt at channel destruction. If they all fail, the plugin logs the
 error and OpenXR handles cleanup at session teardown. Removal and ID reuse
 after that failure depend on the runtime.

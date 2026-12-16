@@ -81,17 +81,16 @@ After starting the runtime and configuring the wrist source:
 
    ./install/plugins/omniglove/omniglove_plugin \
      --check-tactile-left=/path/to/left-config/config.json
-   export OMNIGLOVE_TACTILE_LEFT_CONFIG=/path/to/left-config/config.json
-   ./install/plugins/omniglove/omniglove_plugin
+   ./install/plugins/omniglove/omniglove_plugin \
+     --left-tactile-config=/path/to/left-config/config.json
 
-Set ``OMNIGLOVE_TACTILE_RIGHT_CONFIG`` for an independently prepared right glove.
-The offline check validates the files and schema. Live publication also checks
-the device identity. An unconfigured side publishes no tactile collection.
+Use ``--right-tactile-config`` for the right glove. With ``TeleopSession``,
+pass the same arguments in ``PluginConfig.plugin_args``. Omitting a side's
+path disables tactile input for that side. The offline check validates the
+files and schema. Live publication also checks the device identity.
 
-``TactileTracker("/glove/omniglove_left")`` applies a 200 ms capture-age limit
-during live session updates. Use ``/glove/omniglove_right`` for the right glove
-and pass ``max_sample_age_ns`` to override the limit. Read forces after a
-successful update. See :ref:`tactile-publishing` for how cached frames expire.
+Read forces with ``TactileTracker("/glove/omniglove_left")`` or
+``TactileTracker("/glove/omniglove_right")`` after a successful session update.
 Companion collections append ``/metadata`` and publish the standard
 ``metadata`` tensor. Forces have shape ``(746, 3)`` in N; by default
 ``Fz = -raw * newtons_per_lsb``, with unmeasured shear components set to zero.
@@ -119,8 +118,8 @@ gap in the same generation it uses the previous verification.
 
 If OpenXR rejects a withdrawal, the plugin reports the tactile path as
 ``DEGRADED`` with ``DEVICE_ERROR`` and retries closing the collection before
-recreating it. During live session updates, the tracker's capture-age limit
-also expires cached frames while both collections remain registered.
+recreating it. The tracker can retain its last sample while the runtime still
+reports the collection as registered.
 During shutdown, each worker checks up to three close attempts. If its retries
 are exhausted, channel destruction checks one final attempt. If OpenXR rejects
 them all, the plugin logs the failure. OpenXR session teardown is the final

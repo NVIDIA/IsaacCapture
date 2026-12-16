@@ -7,11 +7,8 @@
 
 #include <flatbuffers/flatbuffers.h>
 #include <mcap/tracker_channels.hpp>
-#include <oxr_utils/os_time.hpp>
 #include <schema/serialized.hpp>
 
-#include <algorithm>
-#include <cstdint>
 #include <memory>
 #include <optional>
 
@@ -67,8 +64,7 @@ public:
      *
      * @param out Receives the final sample of this tick when any were read; left
      *            untouched when the collection is present but produced nothing (the
-     *            last-known sample is retained); emptied when the collection is absent
-     *            or the configured age limit expires.
+     *            last-known sample is retained); emptied when the collection is absent.
      * @param record False reads the samples without writing them to MCAP.
      * @throws std::runtime_error On critical OpenXR/tensor API failures propagated
      *         from SchemaTrackerBase.
@@ -78,34 +74,13 @@ public:
     void update(Serialized<DataTableT>& out, bool record = true)
     {
         samples_.clear();
-        const auto previous_collection = collection_instance_id();
-        const bool present = read_all_samples(samples_);
-        const auto max_sample_age = config().max_sample_age;
-        if (max_sample_age)
-        {
-            // The runtime can deliver frames captured after the session tick started.
-            const int64_t now_ns = os_monotonic_now_ns();
-            const auto is_fresh = [now_ns, max_sample_age](int64_t capture_ns)
-            { return capture_ns > 0 && capture_ns <= now_ns && now_ns - capture_ns < max_sample_age->count(); };
-            if (collection_instance_id() != previous_collection || !is_fresh(last_capture_ns_))
-            {
-                out.reset();
-                last_capture_ns_ = 0;
-            }
-            std::erase_if(samples_, [&is_fresh](const SampleResult& sample)
-                          { return !is_fresh(sample.timestamp.sample_time_local_common_clock()); });
-            if (!present)
-            {
-                samples_.clear();
-            }
-        }
+        bool present = read_all_samples(samples_);
 
         if (samples_.empty())
         {
             if (!present)
             {
                 out.reset();
-                last_capture_ns_ = 0;
             }
             return;
         }
@@ -141,10 +116,6 @@ public:
         // Adopt the final sample's bytes rather than copying them: the wire type is the
         // published type. Each tick owns its own buffer, so a consumer still holding last
         // tick's handle keeps last tick's values.
-        if (max_sample_age)
-        {
-            last_capture_ns_ = samples_.back().timestamp.sample_time_local_common_clock();
-        }
         out = Serialized<DataTableT>::adopt(std::move(samples_.back().buffer));
     }
 
@@ -153,7 +124,6 @@ private:
     size_t mcap_channel_index_;
     std::optional<size_t> mcap_channel_tracked_index_;
     std::vector<SampleResult> samples_;
-    int64_t last_capture_ns_ = 0;
 };
 
 } // namespace core

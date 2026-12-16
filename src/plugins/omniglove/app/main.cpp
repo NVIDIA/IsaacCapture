@@ -9,6 +9,7 @@
 #include <csignal>
 #include <exception>
 #include <string>
+#include <string_view>
 #include <thread>
 
 namespace
@@ -32,28 +33,35 @@ int main(int argc, char** argv)
 try
 {
     std::string plugin_root_id = "omniglove";
-    for (int index = 1; index < argc; ++index)
-    {
-        const std::string argument = argv[index];
-        constexpr const char* prefix = "--plugin-root-id=";
-        if (argument.rfind(prefix, 0) == 0)
-        {
-            plugin_root_id = argument.substr(std::char_traits<char>::length(prefix));
-        }
-    }
-
+    std::string left_tactile_config;
+    std::string right_tactile_config;
     bool checked = false;
+    constexpr std::string_view root_option = "--plugin-root-id=";
+    constexpr std::string_view left_option = "--left-tactile-config=";
+    constexpr std::string_view right_option = "--right-tactile-config=";
+    constexpr std::string_view check_left_option = "--check-tactile-left=";
+    constexpr std::string_view check_right_option = "--check-tactile-right=";
     for (int index = 1; index < argc; ++index)
     {
         const std::string argument = argv[index];
-        for (bool is_left : { true, false })
+        if (argument.starts_with(root_option))
         {
-            const std::string prefix = is_left ? "--check-tactile-left=" : "--check-tactile-right=";
-            if (argument.rfind(prefix, 0) == 0)
-            {
-                plugins::omniglove::TactileConfig::load(argument.substr(prefix.size()), is_left);
-                checked = true;
-            }
+            plugin_root_id = argument.substr(root_option.size());
+        }
+        else if (argument.starts_with(left_option))
+        {
+            left_tactile_config = argument.substr(left_option.size());
+        }
+        else if (argument.starts_with(right_option))
+        {
+            right_tactile_config = argument.substr(right_option.size());
+        }
+        else if (argument.starts_with(check_left_option) || argument.starts_with(check_right_option))
+        {
+            const bool is_left = argument.starts_with(check_left_option);
+            const auto option = is_left ? check_left_option : check_right_option;
+            plugins::omniglove::TactileConfig::load(argument.substr(option.size()), is_left);
+            checked = true;
         }
     }
     if (checked)
@@ -63,7 +71,7 @@ try
     std::signal(SIGINT, signal_handler);
     std::signal(SIGTERM, signal_handler);
 
-    plugins::omniglove::OmniglovePlugin plugin(plugin_root_id);
+    plugins::omniglove::OmniglovePlugin plugin(plugin_root_id, left_tactile_config, right_tactile_config);
     while (!stop_requested.load(std::memory_order_relaxed))
     {
         plugin.update();

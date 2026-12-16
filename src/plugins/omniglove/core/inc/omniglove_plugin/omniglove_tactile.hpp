@@ -4,13 +4,14 @@
 #pragma once
 
 #include <omniglove/omniglove.h>
+#include <oxr_utils/os_time.hpp>
 #include <oxr_utils/oxr_session_handles.hpp>
-#include <pusherio/schema_pusher.hpp>
 
 #include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <stop_token>
@@ -62,7 +63,9 @@ public:
     TactileSource(TactileConfig config,
                   bool is_left,
                   const std::string& collection_id,
-                  std::mutex& collection_creation_mutex);
+                  std::mutex& collection_creation_mutex,
+                  std::function<int64_t()> clock = core::os_monotonic_now_ns);
+    ~TactileSource();
     // Returns false if the BONE read needs a retry. Confirmed mismatches throw.
     bool check_device(omniglove_device_t* device) const;
     void on_sample(const omniglove_stream_sample_t& sample);
@@ -71,7 +74,7 @@ public:
              omniglove_device_t* device,
              std::chrono::milliseconds interval,
              std::chrono::milliseconds timeout);
-    void pump(const core::OpenXRSessionHandles& handles, omniglove_device_t* device, int64_t now_ns);
+    void pump(const core::OpenXRSessionHandles& handles, omniglove_device_t* device);
     bool stop();
     bool active() const noexcept
     {
@@ -83,6 +86,8 @@ public:
     }
 
 private:
+    class Collection;
+
     static void stream_callback(const omniglove_stream_sample_t* sample, void* user_data) noexcept;
 
     static constexpr size_t kCapacity = 64;
@@ -91,6 +96,7 @@ private:
     bool m_is_left;
     std::string m_collection_id;
     std::mutex& m_collection_creation_mutex;
+    const std::function<int64_t()> m_clock;
     std::mutex m_mutex;
     std::array<TactileFrame, kCapacity> m_frames{};
     size_t m_head = 0;
@@ -109,8 +115,8 @@ private:
     bool m_have_generation = false;
     bool m_device_verified = false;
     bool m_withdraw_pending = false;
-    std::unique_ptr<core::SchemaPusher> m_data_pusher;
-    std::unique_ptr<core::SchemaPusher> m_metadata_pusher;
+    std::unique_ptr<Collection> m_data_pusher;
+    std::unique_ptr<Collection> m_metadata_pusher;
 };
 
 } // namespace plugins::omniglove

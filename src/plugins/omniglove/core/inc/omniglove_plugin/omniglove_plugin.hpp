@@ -42,7 +42,9 @@ class OmniglovePlugin
 public:
     static constexpr auto kSourceInterval = std::chrono::milliseconds(8);
 
-    explicit OmniglovePlugin(const std::string& plugin_root_id);
+    OmniglovePlugin(const std::string& plugin_root_id,
+                    const std::string& left_tactile_config,
+                    const std::string& right_tactile_config);
     ~OmniglovePlugin();
 
     void update();

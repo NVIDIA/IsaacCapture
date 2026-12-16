@@ -5,14 +5,18 @@
 
 #include <flatbuffers/flatbuffers.h>
 #include <log_bridge/logger.hpp>
-#include <oxr_utils/os_time.hpp>
+#include <oxr_utils/oxr_funcs.hpp>
+#include <oxr_utils/oxr_time.hpp>
+#include <pusherio/schema_push_channel.hpp>
 #include <schema/tactile_array_generated.h>
 #include <schema/tactile_metadata_validation.hpp>
 #include <schema/tracker_metadata.hpp>
 
+#include <XR_NVX1_push_tensor.h>
 #include <algorithm>
 #include <cmath>
 #include <condition_variable>
+#include <cstddef>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -220,16 +224,136 @@ TactileConfig TactileConfig::load(const std::string& path, bool is_left)
     return result;
 }
 
+// Retain a collection handle when withdrawal fails so the worker can retry before reusing its ID.
+class TactileSource::Collection
+{
+public:
+    Collection(const core::OpenXRSessionHandles& handles, core::SchemaPusherConfig config)
+        : m_id(std::move(config.collection_id)),
+          m_time_converter(handles),
+          m_buffer(config.max_flatbuffer_size),
+          m_push(load<PFN_xrPushTensorCollectionDataNV>(handles, "xrPushTensorCollectionDataNV")),
+          m_destroy(load<PFN_xrDestroyPushTensorCollectionNV>(handles, "xrDestroyPushTensorCollectionNV"))
+    {
+        const auto create = load<PFN_xrCreatePushTensorCollectionNV>(handles, "xrCreatePushTensorCollectionNV");
+        XrPushTensorDlpackCreateInfoNV dlpack{};
+        dlpack.type = XR_TYPE_PUSH_TENSOR_DLPACK_CREATE_INFO_NV;
+        dlpack.data.versionMajor = 1;
+        dlpack.data.dtype = (1 << 8) | 8; // DLPack uint8
+        dlpack.data.ndim = 1;
+        dlpack.data.shape[0] = static_cast<int64_t>(m_buffer.size());
+        dlpack.data.strides[0] = sizeof(uint8_t);
+
+        XrPushTensorCreateInfoNV tensor{};
+        tensor.type = XR_TYPE_PUSH_TENSOR_CREATE_INFO_NV;
+        tensor.next = &dlpack;
+        tensor.properties.dataType = XR_TENSOR_DATA_TYPE_DLPACK_NV;
+        tensor.properties.dataTypeSize = m_buffer.size();
+        std::strncpy(
+            tensor.properties.identifier, config.tensor_identifier.c_str(), sizeof(tensor.properties.identifier) - 1);
+
+        XrPushTensorCollectionCreateInfoNV info{};
+        info.type = XR_TYPE_PUSH_TENSOR_COLLECTION_CREATE_INFO_NV;
+        info.tensors = &tensor;
+        info.data.tensorCount = 1;
+        info.data.totalSampleSize = m_buffer.size();
+        std::strncpy(info.data.identifier, m_id.c_str(), sizeof(info.data.identifier) - 1);
+        std::strncpy(info.data.localizedName, config.localized_name.c_str(), sizeof(info.data.localizedName) - 1);
+
+        XrPushTensorCollectionCreateResultNV result{};
+        result.type = XR_TYPE_PUSH_TENSOR_COLLECTION_CREATE_RESULT_NV;
+        const XrResult status = create(handles.session, &info, &result, &m_handle);
+        if (status != XR_SUCCESS)
+        {
+            throw std::runtime_error(m_id + ": could not create tactile collection, result=" + std::to_string(status));
+        }
+    }
+
+    Collection(const Collection&) = delete;
+    Collection& operator=(const Collection&) = delete;
+
+    ~Collection()
+    {
+        const auto status = close();
+        if (XR_FAILED(status))
+        {
+            isaaccapture::Logger::get("isaaccapture.plugins.omniglove.TactileSource")
+                ->warn("{} final collection close failed (result {}); cleanup left to the OpenXR session", m_id,
+                       static_cast<int>(status));
+        }
+    }
+
+    const std::string& id() const noexcept
+    {
+        return m_id;
+    }
+
+    XrResult close() noexcept
+    {
+        if (m_handle == XR_NULL_HANDLE)
+        {
+            return XR_SUCCESS;
+        }
+        const auto status = m_destroy(m_handle);
+        if (XR_SUCCEEDED(status))
+        {
+            m_handle = XR_NULL_HANDLE;
+        }
+        return status;
+    }
+
+    void push(const std::vector<uint8_t>& bytes, int64_t sample_ns, int64_t raw_ns)
+    {
+        if (bytes.size() > m_buffer.size())
+        {
+            throw std::runtime_error(m_id + ": tactile sample exceeds collection capacity");
+        }
+        std::fill(std::copy(bytes.begin(), bytes.end(), m_buffer.begin()), m_buffer.end(), uint8_t{ 0 });
+
+        XrPushTensorCollectionDataNV data{};
+        data.type = XR_TYPE_PUSH_TENSOR_COLLECTION_DATA_NV;
+        data.timestamp = m_time_converter.convert_monotonic_ns_to_xrtime(sample_ns);
+        data.rawDeviceTimestamp = static_cast<uint64_t>(raw_ns);
+        data.buffer = m_buffer.data();
+        data.bufferSize = static_cast<uint32_t>(m_buffer.size());
+        const auto status = m_push(m_handle, &data);
+        if (status != XR_SUCCESS)
+        {
+            throw std::runtime_error(m_id + ": could not push tactile sample, result=" + std::to_string(status));
+        }
+    }
+
+private:
+    template <typename Function>
+    static Function load(const core::OpenXRSessionHandles& handles, const char* name)
+    {
+        PFN_xrVoidFunction function = nullptr;
+        core::loadExtensionFunction(handles.instance, handles.xrGetInstanceProcAddr, name, &function);
+        return reinterpret_cast<Function>(function);
+    }
+
+    std::string m_id;
+    core::XrTimeConverter m_time_converter;
+    std::vector<uint8_t> m_buffer;
+    PFN_xrPushTensorCollectionDataNV m_push;
+    PFN_xrDestroyPushTensorCollectionNV m_destroy;
+    XrPushTensorCollectionNV m_handle = XR_NULL_HANDLE;
+};
+
 TactileSource::TactileSource(TactileConfig config,
                              bool is_left,
                              const std::string& collection_id,
-                             std::mutex& collection_creation_mutex)
+                             std::mutex& collection_creation_mutex,
+                             std::function<int64_t()> clock)
     : m_config(std::move(config)),
       m_is_left(is_left),
       m_collection_id(collection_id),
-      m_collection_creation_mutex(collection_creation_mutex)
+      m_collection_creation_mutex(collection_creation_mutex),
+      m_clock(std::move(clock))
 {
 }
+
+TactileSource::~TactileSource() = default;
 
 bool TactileSource::check_device(omniglove_device_t* device) const
 {
@@ -354,7 +478,7 @@ void TactileSource::run(std::stop_token stop_token,
     {
         try
         {
-            pump(handles, device, core::os_monotonic_now_ns());
+            pump(handles, device);
         }
         catch (const std::exception& error)
         {
@@ -362,7 +486,7 @@ void TactileSource::run(std::stop_token stop_token,
             logger->error("{} tactile publication suspended: {}", m_collection_id, error.what());
             stop();
             m_device_verified = false;
-            m_next_retry_ns = core::os_monotonic_now_ns() + kRetryNs;
+            m_next_retry_ns = m_clock() + kRetryNs;
         }
         std::this_thread::sleep_for(interval);
     }
@@ -402,8 +526,7 @@ bool TactileSource::stop()
         {
             // Retain the handle and finish withdrawal before recreating these IDs.
             isaaccapture::Logger::get("isaaccapture.plugins.omniglove.TactileSource")
-                ->warn("{} collection withdrawal failed (result {})", (*pusher)->config().collection_id,
-                       static_cast<int>(result));
+                ->warn("{} collection withdrawal failed (result {})", (*pusher)->id(), static_cast<int>(result));
             m_withdraw_pending = true;
         }
     }
@@ -411,13 +534,13 @@ bool TactileSource::stop()
     if (m_withdraw_pending)
     {
         m_state.store(State::Error, std::memory_order_release);
-        m_next_retry_ns = core::os_monotonic_now_ns() + kRetryNs;
+        m_next_retry_ns = m_clock() + kRetryNs;
     }
     m_last_metadata_ns = 0;
     return !m_withdraw_pending;
 }
 
-void TactileSource::pump(const core::OpenXRSessionHandles& handles, omniglove_device_t* device, int64_t now_ns)
+void TactileSource::pump(const core::OpenXRSessionHandles& handles, omniglove_device_t* device)
 {
     auto logger = isaaccapture::Logger::get("isaaccapture.plugins.omniglove.TactileSource");
     std::array<TactileFrame, kCapacity> frames;
@@ -439,6 +562,8 @@ void TactileSource::pump(const core::OpenXRSessionHandles& handles, omniglove_de
         m_head = (m_head + count) % kCapacity;
         m_size = 0;
     }
+    // The SDK can enqueue a newer sample until the worker takes the queue lock.
+    auto now_ns = m_clock();
     if (invalid != m_reported_invalid)
     {
         logger->warn("{} rejected {} invalid tactile samples", m_collection_id, invalid - m_reported_invalid);
@@ -496,7 +621,7 @@ void TactileSource::pump(const core::OpenXRSessionHandles& handles, omniglove_de
                 continue;
             }
             m_device_verified = check_device(device);
-            now_ns = core::os_monotonic_now_ns();
+            now_ns = m_clock();
             if (!m_device_verified)
             {
                 m_next_device_check_ns = now_ns + kRetryNs;
@@ -514,13 +639,13 @@ void TactileSource::pump(const core::OpenXRSessionHandles& handles, omniglove_de
                 // Both workers create collections on the same XrSession. Keep USB reads
                 // and writes to individual collection handles outside the session lock.
                 const std::lock_guard lock(m_collection_creation_mutex);
-                m_metadata_pusher = std::make_unique<core::SchemaPusher>(
+                m_metadata_pusher = std::make_unique<Collection>(
                     handles,
                     core::SchemaPusherConfig{ .collection_id = core::tracker_metadata_collection_id(m_collection_id),
                                               .max_flatbuffer_size = m_config.metadata.size(),
                                               .tensor_identifier = std::string(core::TRACKER_METADATA_TENSOR_IDENTIFIER),
                                               .localized_name = "OmniGlove tactile layout" });
-                m_data_pusher = std::make_unique<core::SchemaPusher>(
+                m_data_pusher = std::make_unique<Collection>(
                     handles, core::SchemaPusherConfig{ .collection_id = m_collection_id,
                                                        .max_flatbuffer_size = 16384,
                                                        .tensor_identifier = "tactile",
@@ -531,7 +656,7 @@ void TactileSource::pump(const core::OpenXRSessionHandles& handles, omniglove_de
         }
         if (!m_last_metadata_ns || now_ns - m_last_metadata_ns >= kMetadataPeriodNs)
         {
-            m_metadata_pusher->push_buffer(m_config.metadata.data(), m_config.metadata.size(), now_ns, now_ns);
+            m_metadata_pusher->push(m_config.metadata, now_ns, now_ns);
             m_last_metadata_ns = now_ns;
         }
         if (frame.source_gaps || (m_last_sample_ns && frame.sequence - m_last_sequence > 1))
@@ -540,7 +665,7 @@ void TactileSource::pump(const core::OpenXRSessionHandles& handles, omniglove_de
                          frame.sequence, frame.source_gaps);
         }
         const auto bytes = encode_tactile_forces(frame, m_config.newtons_per_lsb, m_config.normal_sign);
-        m_data_pusher->push_buffer(bytes.data(), bytes.size(), frame.sample_ns, frame.raw_ns);
+        m_data_pusher->push(bytes, frame.sample_ns, frame.raw_ns);
         m_last_sample_ns = frame.sample_ns;
         m_last_sequence = frame.sequence;
         m_state.store(State::Publishing, std::memory_order_release);
