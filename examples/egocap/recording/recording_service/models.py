@@ -177,6 +177,10 @@ class ServiceConfig:
     # config.yaml meta.egocap_station_name so analytics tools (count_daily_trajectories.py) can map
     # a recorded session back to the station that produced it. None skips the write entirely.
     station_label: str | None = None
+    # Numeric declarations takes recorded earlier were laid out by, each a whole ``numeric_sources``. A waiting
+    # take whose record matches this configuration with one of them in place is finished by that one, so a source
+    # that gains a field strands no take. Nothing is recorded by them, and they are part of no digest.
+    earlier_numeric_sources: tuple[tuple[NumericSourceSpec, ...], ...] = ()
 
 
 @dataclass(frozen=True)

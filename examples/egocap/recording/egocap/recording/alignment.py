@@ -20,8 +20,9 @@ expect these values:
   interpolated at the kept times by their declared rule, written as ``<field>_interp``: ``pose`` (4x4
   transforms: linear position, slerp rotation), ``linear`` (element-wise, also used for a 4x4 field with extra
   leading dimensions), ``present`` (``linear``, but the nearest sample where one neighbour is all zero, the
-  mark of a sample that was not reported) or ``nearest`` (the value at the nearest sample); ``raw`` fields are
-  not resampled.
+  mark of a sample that was not reported), ``quaternion`` (``[w, x, y, z]`` quaternions: each along the shorter
+  arc at unit length, and the nearest sample's where one neighbour is zero) or ``nearest`` (the value at the
+  nearest sample); ``raw`` fields are not resampled.
 
 There is no file access here. The times passed in are each source's recorded capture time; the only adjustment
 made to them is the camera lag the caller passes, which is zero unless the caller knows one.
@@ -53,7 +54,9 @@ __all__ = [
 ]
 
 #: How one field is resampled onto the kept times.
-FieldRule = Literal["pose", "linear", "present", "nearest", "raw"]
+FieldRule = Literal["pose", "linear", "present", "quaternion", "nearest", "raw"]
+#: A quaternion shorter than this was not reported: a recorder writes zeros for a sensor it has no value of.
+_ZERO_QUATERNION = 1e-6
 
 
 class AlignmentError(ValueError):
@@ -180,6 +183,34 @@ def _present(times: np.ndarray, values: np.ndarray, targets: np.ndarray) -> np.n
     return out
 
 
+def _quaternion(times: np.ndarray, values: np.ndarray, targets: np.ndarray) -> np.ndarray:
+    """Rows of ``[w, x, y, z]`` quaternions, flat or stacked: each turns along the shorter arc between its two
+    neighbours and has unit length. Where either neighbour is zero (not reported) it is the nearest sample's."""
+    times, values = _clean(times, values)
+    stack = np.asarray(values, dtype=np.float64).reshape(len(values), -1, 4)
+    length = np.linalg.norm(stack, axis=-1, keepdims=True)
+    reported = length[..., 0] > _ZERO_QUATERNION
+    unit = stack / np.where(reported[..., None], length, 1.0)
+    after = np.clip(np.searchsorted(times, targets), 1, len(times) - 1)
+    first, second = unit[after - 1], unit[after]
+    # q and -q are one rotation, and a glove reports either: the nearer of the two is the shorter arc.
+    second = np.where((first * second).sum(axis=-1, keepdims=True) < 0.0, -second, second)
+    angle = np.arccos(np.clip((first * second).sum(axis=-1, keepdims=True), -1.0, 1.0))
+    weight = np.clip((targets - times[after - 1]) / (times[after] - times[after - 1]), 0.0, 1.0)[:, None, None]
+    # Too small an angle to divide by its sine: the chord is the arc there.
+    small = np.sin(angle) < 1e-9
+    sine = np.where(small, 1.0, np.sin(angle))
+    out = (
+        np.where(small, 1.0 - weight, np.sin((1.0 - weight) * angle) / sine) * first
+        + np.where(small, weight, np.sin(weight * angle) / sine) * second
+    )
+    # A blend of a sensor that reported and one that did not is neither: such a slot is copied, as recorded.
+    mixed = ~(reported[after - 1] & reported[after])
+    out /= np.where(mixed[..., None], 1.0, np.linalg.norm(out, axis=-1, keepdims=True))
+    out[mixed] = stack[find_nearest_timestamp_indices(times, targets)][mixed]
+    return out.reshape(len(targets), *values.shape[1:])
+
+
 def _pose(times: np.ndarray, values: np.ndarray, targets: np.ndarray) -> np.ndarray:
     """Rigid transforms ``(N, 4, 4)``: linear position and slerp rotation, with a bottom row of [0, 0, 0, 1]."""
     times, values = _clean(times, values)
@@ -210,6 +241,8 @@ def interpolate_field(
         return _linear(times, values, targets)
     if rule == "present":
         return _present(times, values, targets)
+    if rule == "quaternion":
+        return _quaternion(times, values, targets)
     raise AlignmentError(f"unknown field rule {rule!r}")
 
 
@@ -244,7 +277,8 @@ class AlignedEpisode:
 #: How each field of a frame type is resampled when an episode is time aligned. A session's config.yaml names the
 #: frame type of each source. Head and controller poses are rigid transforms (slerp); the glove's transform stacks
 #: are interpolated element-wise, so their shape never selects slerp, and a sensor stack is never blended with
-#: an unreported (all-zero) one; triggers and sensor values are continuous;
+#: an unreported (all-zero) one, whether it is recorded as transforms, as positions or as quaternions; triggers
+#: and sensor values are continuous;
 #: a count is the nearest sample's; buttons and flags are not resampled, so they are absent here (raw).
 FRAME_FIELD_RULES: dict[str, dict[str, FieldRule]] = {
     "RGBCameraFrame": {"pose": "pose"},
@@ -258,12 +292,9 @@ FRAME_FIELD_RULES: dict[str, dict[str, FieldRule]] = {
     },
     "ManusFrame": {
         **{f"{side}_hand_pose": "linear" for side in ("left", "right")},
-        **{f"{side}_sensor_pose": "present" for side in ("left", "right")},
-        **{
-            f"{side}_sensor_{kind}": "linear"
-            for side in ("left", "right")
-            for kind in ("position", "orientation", "rotation")
-        },
+        **{f"{side}_sensor_{kind}": "present" for side in ("left", "right") for kind in ("pose", "position")},
+        **{f"{side}_sensor_orientation": "quaternion" for side in ("left", "right")},
+        **{f"{side}_sensor_rotation": "linear" for side in ("left", "right")},
         **{f"{side}_sensor_count": "nearest" for side in ("left", "right")},
     },
 }

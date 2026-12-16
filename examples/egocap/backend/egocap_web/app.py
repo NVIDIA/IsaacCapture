@@ -84,6 +84,7 @@ from .operator_settings import router as operator_settings_router
 from .preview_protocol import capture_session_facts
 from .preview_routes import router as preview_router
 from .recording_adapter import (
+    MANUS_GLOVE_EARLIER_SPECS,
     MANUS_GLOVE_SENSORS_SPEC,
     MANUS_GLOVE_SPEC,
     MANUS_POSE_STREAMS,
@@ -418,6 +419,9 @@ def _recording_config_factory(
     same two names with nothing to copy. ``roles_record``, read at each session open too, is the session's
     record of which camera filled each role (session_roles.py).
 
+    ``manus_sensors`` says the session runs the Manus plugin: the glove source then holds the raw fingertip
+    sensors, and the glove layouts takes were recorded with before are named so that one left waiting is finished.
+
     ``qc_policy`` is the station's capture-QC policy, resolved once at backend start. Every camera, however it
     arrives, and the tracking pose streams are judged by it, so no take is recorded as unjudged unless the
     policy switches the checks off. None means the policy could not be read: no configuration is built, since
@@ -476,6 +480,11 @@ def _recording_config_factory(
                 PICO_CONTROLLER_SPEC,
                 MANUS_GLOVE_SENSORS_SPEC if manus_sensors else MANUS_GLOVE_SPEC,
             ),
+            # A station with gloves recorded other glove layouts before the sensors were always recorded: a take
+            # it left waiting with one of them is still finished.
+            earlier_numeric_sources=tuple((PICO_CONTROLLER_SPEC, spec) for spec in MANUS_GLOVE_EARLIER_SPECS)
+            if manus_sensors
+            else (),
             video_sources=video_sources,
             qc=QcConfig(required_sources=required, capture=capture_qc, not_required_when_exempt=gloves),
             # A take the checks mark bad is finalized apart from its session where the station says so.

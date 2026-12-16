@@ -22,10 +22,12 @@ import threading
 
 import numpy as np
 import pytest
+from scipy.spatial.transform import Rotation
 
 from capture_server import protocol as capture_protocol
 from capture_server.client import CaptureFrame
 from egocap_web.recording_adapter import (
+    MANUS_GLOVE_EARLIER_SPECS,
     MANUS_GLOVE_SENSORS_SPEC,
     MANUS_GLOVE_SPEC,
     PICO_CONTROLLER_SPEC,
@@ -313,6 +315,70 @@ def test_requested_sensors_are_recorded_with_how_many_each_glove_reported():
     assert (fields["left_sensor_count"], fields["right_sensor_count"]) == (5, 0)
     assert fields["left_sensor_pose"].shape == (5, 4, 4)
     assert not fields["right_sensor_pose"].any()
+
+
+def test_the_sensor_layout_adds_the_split_fields_after_the_ones_earlier_takes_were_written_with():
+    without, transforms_only = MANUS_GLOVE_EARLIER_SPECS
+    names = [field.name for field in MANUS_GLOVE_SENSORS_SPEC.fields]
+
+    assert without is MANUS_GLOVE_SPEC
+    assert [field.name for field in transforms_only.fields][len(MANUS_GLOVE_SPEC.fields) :] == [
+        "left_sensor_pose",
+        "right_sensor_pose",
+        "left_sensor_count",
+        "right_sensor_count",
+    ]
+    assert MANUS_GLOVE_SENSORS_SPEC.fields[: len(transforms_only.fields)] == transforms_only.fields
+    assert names[len(transforms_only.fields) :] == [
+        "left_sensor_position",
+        "right_sensor_position",
+        "left_sensor_orientation",
+        "right_sensor_orientation",
+    ]
+    declared = {field.name: (field.dtype, field.shape) for field in MANUS_GLOVE_SENSORS_SPEC.fields}
+    assert declared["left_sensor_position"] == declared["right_sensor_position"] == ("float64", (15,))
+    assert declared["left_sensor_orientation"] == declared["right_sensor_orientation"] == ("float64", (20,))
+    assert declared["left_sensor_count"] == ("int64", ())
+    assert {spec.frame_type for spec in (MANUS_GLOVE_SENSORS_SPEC, *MANUS_GLOVE_EARLIER_SPECS)} == {"ManusFrame"}
+
+
+def test_split_sensor_fields_are_the_values_as_sent_flat_with_w_first_quaternions():
+    positions = (np.arange(15, dtype=np.float32).reshape(5, 3) - 7.0) * 0.01
+    xyzw = np.tile(np.array([0.0, 0.6, 0.0, 0.8], dtype=np.float32), (5, 1))
+    xyzw[1] = [0.5, -0.5, 0.5, -0.5]  # a negative w is kept: the row is what the glove sent
+    sent = {"manus_left.sensor_positions": positions, "manus_left.sensor_orientations": xyzw}
+    fields = build_manus_glove_fields(tracking_dict(**sent), sensors=True)
+
+    position, orientation = fields["left_sensor_position"], fields["left_sensor_orientation"]
+    assert (position.shape, position.dtype) == ((15,), np.float64)
+    assert (orientation.shape, orientation.dtype) == ((20,), np.float64)
+    np.testing.assert_array_equal(position, positions.astype(np.float64).reshape(15))
+    np.testing.assert_array_equal(
+        orientation.reshape(5, 4)[0], np.float32([0.8, 0.0, 0.6, 0.0]).astype(np.float64)
+    )
+    np.testing.assert_array_equal(orientation.reshape(5, 4)[1], [-0.5, 0.5, -0.5, 0.5])
+
+
+def test_split_sensor_fields_agree_with_the_sensor_transforms_of_the_same_row():
+    xyzw = Rotation.from_euler("xyz", np.linspace(-1.0, 1.0, 15).reshape(5, 3)).as_quat().astype(np.float32)
+    fields = build_manus_glove_fields(tracking_dict(**{"manus_right.sensor_orientations": xyzw}), sensors=True)
+
+    wxyz = fields["right_sensor_orientation"].reshape(5, 4)
+    composed = Rotation.from_quat(wxyz[:, [1, 2, 3, 0]]).as_matrix()
+    np.testing.assert_allclose(composed, fields["right_sensor_pose"][:, :3, :3], atol=1e-12)
+    np.testing.assert_array_equal(
+        fields["right_sensor_position"].reshape(5, 3), fields["right_sensor_pose"][:, :3, 3]
+    )
+
+
+def test_split_sensor_fields_of_a_glove_that_reported_none_are_zero():
+    # The wire's placeholder for an unreported glove is an identity quaternion: it is not recorded as a value.
+    fields = build_manus_glove_fields(tracking_dict(**{"manus_right.sensor_present": 0}), sensors=True)
+
+    assert fields["right_sensor_count"] == 0
+    assert not fields["right_sensor_position"].any() and not fields["right_sensor_orientation"].any()
+    assert fields["right_sensor_position"].shape == (15,) and fields["right_sensor_orientation"].shape == (20,)
+    assert fields["left_sensor_count"] == 5 and fields["left_sensor_orientation"].any()
 
 
 def test_requested_sensors_are_kept_when_a_hand_skeleton_is_untracked():

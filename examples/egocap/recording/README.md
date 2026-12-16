@@ -378,8 +378,17 @@ Recorded numeric sources, exactly as written by `backend/egocap_web/recording_ad
 | `pico_controller` | `a_button`, `b_button`, `x_button`, `y_button` | scalar | `bool` | Controller buttons. |
 | `manus_glove` | `left_hand_pose`, `right_hand_pose` | `(25, 4, 4)` | `float64` | Root-relative transform stacks, one per hand joint. |
 | `manus_glove` | `left_hand_joint_valid`, `right_hand_joint_valid` | `(25,)` | `bool` | The native validity of each joint slot. An invalid slot is zeroed in the pose; only this mask tells it from a valid joint whose transform is zero. |
-| `manus_glove` | `left_sensor_pose`, `right_sensor_pose` | `(5, 4, 4)` | `float64` | Only when the session requested the raw sensors (`EGOCAP_MANUS_DATASETS=human,sensors`). Raw fingertip-sensor transforms in the Manus SDK frame, thumb to little finger; all zero when none were reported. Time alignment never blends a reported stack with an unreported one: it takes the nearer sample. |
-| `manus_glove` | `left_sensor_count`, `right_sensor_count` | scalar | `int64` | With the sensor transforms: how many sensors that glove reported on the row, 5 or 0. |
+| `manus_glove` | `left_sensor_pose`, `right_sensor_pose` | `(5, 4, 4)` | `float64` | Whenever the session runs the `manus` plugin. Raw fingertip-sensor transforms in the Manus SDK frame, thumb to little finger; all zero when none were reported. Time alignment never blends a reported stack with an unreported one: it takes the nearer sample. |
+| `manus_glove` | `left_sensor_count`, `right_sensor_count` | scalar | `int64` | With the sensor transforms: how many sensors that glove reported on the row, 5 or 0. Time alignment takes the nearest row's count. |
+| `manus_glove` | `left_sensor_position`, `right_sensor_position` | `(15,)` | `float64` | With the sensor transforms: the same five sensors' `x, y, z` as the glove sent them, thumb to little finger, in metres in the Manus SDK frame (not relative to the wrist, no axis change); all zero when none were reported. Aligned like the transforms. |
+| `manus_glove` | `left_sensor_orientation`, `right_sensor_orientation` | `(20,)` | `float64` | With the sensor transforms: the same five sensors' quaternions as sent, each `[w, x, y, z]`, same order and frame; all zero when none were reported, so a zero quaternion means "not reported". Time alignment turns each along the shorter arc at unit length, and takes the nearer row where one of the two was not reported. |
+
+The raw sensors are not an option: a session that runs the `manus` plugin always asks CaptureServer for them and
+records every sensor field above. A take recorded before that has the sensor transforms and counts only when its
+station was started with `EGOCAP_MANUS_DATASETS=human,sensors`, and never the position and orientation fields;
+it is not rewritten, and one left waiting is finished with the fields it was written with. A time-aligned copy
+holds each sensor field on the kept frames as `<field>_interp`, e.g. `manus_glove/left_sensor_position_interp`,
+in place of the raw array.
 
 Both groups carry `capture_time`/`receive_time` as seconds (converted from CaptureServer's
 nanosecond timestamps) and `source_sequence` (int64), the producer's own count for that row, or
@@ -416,8 +425,8 @@ recorded before these fields existed have no `source_sequence` array, no joint v
 block; readers treat each as unknown (`EpisodeReader.has_joint_validity`, `tracking_skips()` returns `None`),
 never as "nothing was omitted", and the integrity check still accepts them. A `manus_glove` row is omitted
 entirely for a tick where either hand's wrist is untracked, never backfilled with a stale or fabricated zero
-pose. With raw sensors requested, a tick where a glove reports them is kept; a hand without its wrist frame
-has zero pose and no valid joint slots. The
+pose. In a session that runs the `manus` plugin, a tick where a glove reports its raw sensors is kept; a hand
+without its wrist frame has zero pose and no valid joint slots. The
 OpenXR-to-this-skeleton hand-joint mapping is implemented but not yet validated against real
 hardware (see `capture_server/README.md`'s "implemented but not exercised on hardware" note).
 

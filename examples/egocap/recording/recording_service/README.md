@@ -358,6 +358,14 @@ ServiceConfig(
   declared with `in_configuration=False`, which only describes a session and changes nothing about how its data is
   laid out or read. Its name is left out of both digests, so adding it strands no pending take; a session written
   before it existed is reopened as it is and nothing is written into it.
+- The digests cover every numeric source's fields, so a source that gains a field makes a new layout. The layouts
+  takes were recorded with before are named in `ServiceConfig.earlier_numeric_sources`, each a whole
+  `numeric_sources`. A pending take whose record matches the configuration with one of them in place is recoverable:
+  its integrity check runs against that one, so the later field is not asked of it, and its record keeps the
+  digests of its own layout (a SEALED one judged later gets that layout's digests under the policy in force). They
+  are part of no digest and nothing is recorded by them; a layout that is not named is refused as before. A reopened
+  session keeps its `config.yaml`, which names sources and frame types and no fields, and its next take is recorded
+  with the fields in force.
 - `config.yaml` (the station identity, `{"meta": {"egocap_station_name": ...}}`, and `produced_by`, the software
   that opened the session; NOT a full source description) and the session's preserved calibration-asset files are copied into each routed group's root the
   first time that group exists (from the session's own preserved copies, never re-read from live settings); see

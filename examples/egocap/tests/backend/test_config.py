@@ -2,10 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+import logging
+
 import pytest
 
 from capture_server import protocol as p
 from egocap_web.config import (
+    MANUS_DATASETS,
     PluginConfigError,
     SourceConfigError,
     _parse_manus_datasets,
@@ -59,18 +62,42 @@ def test_config_from_env_fails_at_startup_on_a_bad_plugin_name(monkeypatch):
         config_from_env()
 
 
-def test_manus_raw_sensors_are_requested_only_by_name(monkeypatch):
+def test_manus_raw_sensors_are_always_requested_with_the_plugin(monkeypatch):
     monkeypatch.setenv("EGOCAP_CAPTURE_PLUGINS", "manus")
     monkeypatch.delenv("EGOCAP_MANUS_DATASETS", raising=False)
-    assert config_from_env().manus_datasets == (p.ManusDataset.HUMAN,)
-    assert not config_from_env().manus_sensors
-
-    monkeypatch.setenv("EGOCAP_MANUS_DATASETS", " Human, sensors ")
-    assert config_from_env().manus_datasets == (p.ManusDataset.HUMAN, p.ManusDataset.SENSORS)
+    assert MANUS_DATASETS == (p.ManusDataset.HUMAN, p.ManusDataset.SENSORS)
     assert config_from_env().manus_sensors
 
     monkeypatch.delenv("EGOCAP_CAPTURE_PLUGINS")
     assert not config_from_env().manus_sensors, "no Manus plugin, no sensors"
+
+
+@pytest.mark.parametrize("raw", ["human", " Human, sensors ", "sensors"])
+def test_a_start_up_line_that_still_names_manus_datasets_starts_and_drops_no_sensors(monkeypatch, raw):
+    monkeypatch.setenv("EGOCAP_CAPTURE_PLUGINS", "manus")
+    monkeypatch.setenv("EGOCAP_MANUS_DATASETS", raw)
+    config = config_from_env()
+    assert config.manus_sensors
+    assert not hasattr(config, "manus_datasets"), "the variable selects nothing any more"
+
+
+def test_a_manus_dataset_list_that_asks_for_less_is_said_to_change_nothing(monkeypatch, caplog):
+    monkeypatch.setenv("EGOCAP_MANUS_DATASETS", "human")
+    with caplog.at_level(logging.WARNING, logger="isaaccapture.egocap.backend.config"):
+        config_from_env()
+    assert "EGOCAP_MANUS_DATASETS" in caplog.text and "always" in caplog.text
+
+    caplog.clear()
+    monkeypatch.setenv("EGOCAP_MANUS_DATASETS", "human,sensors")
+    with caplog.at_level(logging.WARNING, logger="isaaccapture.egocap.backend.config"):
+        config_from_env()
+    assert caplog.text == ""
+
+
+def test_a_misspelt_manus_dataset_list_still_stops_the_start(monkeypatch):
+    monkeypatch.setenv("EGOCAP_MANUS_DATASETS", "human,tips")
+    with pytest.raises(PluginConfigError):
+        config_from_env()
 
 
 @pytest.mark.parametrize("raw", ["human,", "tips", "sensors,sensors"])

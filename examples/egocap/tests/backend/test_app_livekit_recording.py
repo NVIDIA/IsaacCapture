@@ -17,8 +17,9 @@ from capture_server import protocol as p
 from capture_server.livekit_receiver import RECEIVER_FRAMES_PER_STREAM
 from egocap.recording.capture_qc_policy import CaptureQcPolicy, resolve_policy
 from egocap_web import app as app_module
-from egocap_web.recording_adapter import RecordingIngress
+from egocap_web.recording_adapter import MANUS_GLOVE_EARLIER_SPECS, PICO_CONTROLLER_SPEC, RecordingIngress
 from recording_service import ConfigurationError, PixelFormat, RecordingService, VideoSample
+from recording_service import recording_service as service_module
 
 
 def _stream(stream_id: int, basis, width=6) -> p.LiveKitCameraStream:
@@ -99,6 +100,28 @@ def test_config_factory_sensor_declaration_matches_rows_and_keeps_joint_validity
     assert {"left_hand_joint_valid", "right_hand_joint_valid"} <= fields
     assert ("left_sensor_pose" in fields) is sensors
     assert ("right_sensor_count" in fields) is sensors
+    assert ("left_sensor_position" in fields) is sensors
+    assert ("right_sensor_orientation" in fields) is sensors
+
+
+@pytest.mark.parametrize("opens_sessions", [False, True])
+def test_config_factory_names_the_glove_layouts_takes_were_left_waiting_with(tmp_path, opens_sessions):
+    monitor = SimpleNamespace(native=SimpleNamespace(started=None))
+
+    def build(sensors):
+        return app_module._recording_config_factory(
+            monitor, None, tmp_path, manus_sensors=sensors, opens_sessions=opens_sessions
+        )()
+
+    with_gloves, without = build(True), build(False)
+    assert without.earlier_numeric_sources == (), "a station without the plugin records what it did"
+    assert with_gloves.earlier_numeric_sources == tuple(
+        (PICO_CONTROLLER_SPEC, spec) for spec in MANUS_GLOVE_EARLIER_SPECS
+    )
+    # What a backend that did not ask for the sensors recorded is the first of them, digest for digest.
+    as_before = dataclasses.replace(with_gloves, numeric_sources=with_gloves.earlier_numeric_sources[0])
+    assert service_module._layout_digest(as_before) == service_module._layout_digest(without)
+    assert service_module._digest(as_before) == service_module._digest(without)
 
 
 def test_recorder_token_is_signed_when_the_key_pair_is_set(monkeypatch):

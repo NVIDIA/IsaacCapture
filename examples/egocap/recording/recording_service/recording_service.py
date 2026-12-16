@@ -267,6 +267,18 @@ def _layout_digest(config: ServiceConfig) -> str:
     return _digest(replace(config, qc=replace(config.qc, capture=None), quarantine=False))
 
 
+def _laid_out_as(manifest: EpisodeManifest, config: ServiceConfig) -> bool:
+    """Whether a take's record says its data is laid out as ``config`` lays data out."""
+    layout = _layout_digest(config)
+    if manifest.layout_digest is not None:
+        return manifest.layout_digest == layout
+    # Written before the layout digest existed: only a take recorded with no capture policy has it as its
+    # one digest. A sealed one recorded under a policy can still be told to match when nothing changed.
+    if manifest.storage_phase == "CHECKED":
+        return manifest.config_digest == layout
+    return manifest.config_digest in (layout, _digest(config))
+
+
 def _digest(config: ServiceConfig) -> str:
     """Stable digest of the parts of the configuration an episode's data layout depends on."""
     qc = asdict(config.qc)
@@ -1343,7 +1355,8 @@ class RecordingService:
         return tuple(s for s in required if s not in self._config.qc.not_required_when_exempt)
 
     def _same_configuration(self, manifest: EpisodeManifest) -> bool:
-        """Whether this service may finish the take: its data is laid out as this configuration lays it out.
+        """Whether this service may finish the take: its data is laid out as this configuration lays it out, or
+        as it did with the numeric declarations of an earlier take (``earlier_numeric_sources``).
 
         Only the layout-affecting parts must match, so a new capture policy, a changed quarantine switch or a
         newer checking algorithm cannot strand a take that is completely written. A CHECKED take already carries
@@ -1351,18 +1364,19 @@ class RecordingService:
         policy in force now, exactly as it would have been had nothing stopped the recorder; its record then names
         that policy (see ``_judged_under``).
         """
-        layout = _layout_digest(self._config)
-        if manifest.layout_digest is not None:
-            return manifest.layout_digest == layout
-        # Written before the layout digest existed: only a take recorded with no capture policy has it as its
-        # one digest. A sealed one recorded under a policy can still be told to match when nothing changed.
-        if manifest.storage_phase == "CHECKED":
-            return manifest.config_digest == layout
-        return manifest.config_digest in (layout, _digest(self._config))
+        return self._laid_out_by(manifest) is not None
+
+    def _laid_out_by(self, manifest: EpisodeManifest) -> ServiceConfig | None:
+        """The configuration the take's data is laid out by: this one, else this one with the numeric
+        declarations of an earlier take that the take's record matches; None when it matches neither."""
+        earlier = (replace(self._config, numeric_sources=s) for s in self._config.earlier_numeric_sources)
+        return next((c for c in (self._config, *earlier) if _laid_out_as(manifest, c)), None)
 
     def _settings_changed(self, manifest: EpisodeManifest) -> bool:
         """Whether a take still to be judged was recorded under other checking rules than the ones in force."""
-        return manifest.storage_phase == "SEALED" and manifest.config_digest != _digest(self._config)
+        # A take of an earlier layout is held to that layout under today's rules, never to today's layout.
+        config = self._laid_out_by(manifest) or self._config
+        return manifest.storage_phase == "SEALED" and manifest.config_digest != _digest(config)
 
     def _judged_under(self, manifest: EpisodeManifest) -> dict[str, Any]:
         """What a take's record says about the rules that judge it, for the checkpoint that holds the verdict.
@@ -1375,9 +1389,11 @@ class RecordingService:
         if not self._settings_changed(manifest):
             return {}
         capture = self._config.qc.capture
+        # The digests stay those of the layout the take was written by: its data is not rewritten.
+        config = self._laid_out_by(manifest) or self._config
         return {
-            "config_digest": _digest(self._config),
-            "layout_digest": _layout_digest(self._config),
+            "config_digest": _digest(config),
+            "layout_digest": _layout_digest(config),
             "capture_policy": policy_to_dict(capture) if capture else None,
             "issues": [*manifest.issues, JUDGED_LATER_NOTE],
         }
@@ -1763,7 +1779,8 @@ class RecordingService:
                         take,
                         self._format.check_integrity,
                         session_path / m.pending_path,
-                        self._config.numeric_sources,
+                        # The arrays the take was written with: one of an earlier layout lacks a later field.
+                        (self._laid_out_by(m) or self._config).numeric_sources,
                         self._config.video_sources,
                         self._required_sources(m),
                         {s: c["accepted"] for s, c in m.counts.items()},

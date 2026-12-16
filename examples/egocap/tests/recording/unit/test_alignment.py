@@ -363,10 +363,108 @@ def test_a_sensor_stack_is_never_blended_with_an_unreported_one(side):
 
 
 @pytest.mark.parametrize("side", ["left", "right"])
-def test_glove_sensors_are_linear_and_their_counts_nearest(side):
+def test_split_glove_sensors_follow_the_sensor_stack_and_their_counts_are_nearest(side):
     rules = FRAME_FIELD_RULES["ManusFrame"]
-    assert [rules[f"{side}_sensor_{kind}"] for kind in ("position", "orientation", "rotation")] == ["linear"] * 3
+    assert rules[f"{side}_sensor_position"] == "present"
+    assert rules[f"{side}_sensor_orientation"] == "quaternion"
+    assert rules[f"{side}_sensor_rotation"] == "linear"
     assert rules[f"{side}_sensor_count"] == "nearest"
+
+
+def _quaternions(angle: float) -> np.ndarray:
+    """Five flat [w, x, y, z] quaternions, each a turn of ``angle`` about z."""
+    return np.tile([np.cos(angle / 2.0), 0.0, 0.0, np.sin(angle / 2.0)], 5)
+
+
+def test_flat_sensor_positions_are_never_blended_with_an_unreported_row():
+    reported, later = np.arange(15.0) + 1.0, np.arange(15.0) + 3.0
+    values = np.stack([np.zeros(15), reported, later, np.zeros(15)])
+    out = interpolate_field("present", np.arange(4.0), values, np.array([0.4, 0.6, 1.5, 2.4, 2.6]))
+
+    assert out.shape == (5, 15)
+    assert not out[0].any() and not out[4].any(), "nearer the unreported row"
+    np.testing.assert_array_equal(out[1], reported)
+    np.testing.assert_array_equal(out[3], later)
+    np.testing.assert_allclose(out[2], reported + 1.0)
+
+
+def test_sensor_quaternions_turn_along_the_shorter_arc_and_keep_unit_length():
+    values = np.stack([_quaternions(0.0), _quaternions(1.0)])
+    out = interpolate_field("quaternion", np.array([0.0, 1.0]), values, np.array([0.0, 0.25, 1.0]))
+
+    assert out.shape == (3, 20) and out.dtype == np.float64
+    np.testing.assert_allclose(out[0], _quaternions(0.0), atol=1e-12)
+    np.testing.assert_allclose(out[1], _quaternions(0.25), atol=1e-12)
+    np.testing.assert_allclose(out[2], _quaternions(1.0), atol=1e-12)
+    np.testing.assert_allclose(np.linalg.norm(out.reshape(3, 5, 4), axis=-1), 1.0)
+
+
+def test_a_sensor_quaternion_whose_sign_flips_between_samples_is_the_same_rotation():
+    # The glove SDK reports q or -q for one rotation; an element-wise blend of the two passes through zero.
+    values = np.stack([_quaternions(0.4), -_quaternions(0.6)])
+    out = interpolate_field("quaternion", np.array([0.0, 1.0]), values, np.array([0.5]))
+
+    np.testing.assert_allclose(out[0], _quaternions(0.5), atol=1e-12)
+
+
+def test_sensor_quaternions_that_barely_differ_are_still_unit_length():
+    values = np.stack([_quaternions(0.3), _quaternions(0.3)])
+    out = interpolate_field("quaternion", np.array([0.0, 1.0]), values, np.array([0.5]))
+
+    np.testing.assert_allclose(out[0], _quaternions(0.3), atol=1e-12)
+
+
+def test_sensor_quaternions_are_never_blended_with_an_unreported_row():
+    reported, later = _quaternions(0.2), _quaternions(0.8)
+    values = np.stack([np.zeros(20), reported, later, np.zeros(20)])
+    out = interpolate_field("quaternion", np.arange(4.0), values, np.array([0.4, 0.6, 1.5, 2.4, 2.6]))
+
+    assert not out[0].any() and not out[4].any(), "a zero quaternion still says not reported"
+    np.testing.assert_array_equal(out[1], reported)
+    np.testing.assert_array_equal(out[3], later)
+    np.testing.assert_allclose(out[2], _quaternions(0.5), atol=1e-12)
+
+
+def test_one_unreported_sensor_takes_the_nearest_sample_and_leaves_the_others_turning():
+    first, second = _quaternions(0.0).reshape(5, 4), _quaternions(1.0).reshape(5, 4)
+    second[2] = 0.0
+    out = interpolate_field("quaternion", np.array([0.0, 1.0]), np.stack([first, second]), np.array([0.25, 0.75]))
+
+    assert out.shape == (2, 5, 4), "a stack keeps its shape"
+    np.testing.assert_array_equal(out[0, 2], first[2])
+    assert not out[1, 2].any()
+    np.testing.assert_allclose(out[:, 0], [_quaternions(0.25)[:4], _quaternions(0.75)[:4]], atol=1e-12)
+
+
+def test_an_aligned_glove_keeps_pose_position_orientation_and_count_of_one_sample_together():
+    # Row 1 is the only one a glove reported; a kept time between it and an unreported row takes one of the two.
+    glove_times = np.array([0.0, 1.0, 2.0])
+    pose = np.zeros((3, 5, 4, 4))
+    pose[1] = np.eye(4)
+    fields = {
+        "manus_glove": {
+            "left_sensor_pose": pose,
+            "left_sensor_position": np.stack([np.zeros(15), np.arange(15.0) + 1.0, np.zeros(15)]),
+            "left_sensor_orientation": np.stack([np.zeros(20), _quaternions(0.0), np.zeros(20)]),
+            "left_sensor_count": np.array([0, 5, 0]),
+        }
+    }
+    result = align_episode(
+        "head_camera",
+        {"head_camera": np.array([0.2, 0.8, 1.3, 1.9]), "manus_glove": glove_times},
+        ["head_camera"],
+        fields,
+        {"manus_glove": FRAME_FIELD_RULES["ManusFrame"]},
+    )
+    aligned = result.sources["manus_glove"].interpolated
+
+    reported = [False, True, True, False]
+    assert aligned["left_sensor_count"].tolist() == [0, 5, 5, 0]
+    for name in ("left_sensor_pose", "left_sensor_position", "left_sensor_orientation"):
+        assert aligned[name].reshape(4, -1).any(axis=1).tolist() == reported, name
+    np.testing.assert_allclose(
+        np.linalg.norm(aligned["left_sensor_orientation"].reshape(4, 5, 4)[1:3], axis=-1), 1.0
+    )
 
 
 def test_camera_frames_resample_a_pose_and_generic_numeric_frames_nothing():

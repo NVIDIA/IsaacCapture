@@ -854,7 +854,7 @@ Fixed defaults the backend starts with, set in `backend/egocap_web/config.py`'s
 | Profile label | `Headset and hands` | fixed |
 | Sources | head, controllers, hands | fixed |
 | Plugins | none | `EGOCAP_CAPTURE_PLUGINS`, a comma-separated list of plugin names (case-insensitive); only `manus` exists today, so `manus` requests glove hand tracking. An unknown name stops the backend at startup. |
-| Manus datasets | human | `EGOCAP_MANUS_DATASETS`, a comma-separated list of `human`, `sensors`; `human,sensors` also sends and records each glove's raw fingertip sensors. Used only with the `manus` plugin. |
+| Manus datasets | human, sensors | fixed: with the `manus` plugin the hand skeleton and each glove's raw fingertip sensors are always requested and recorded. `EGOCAP_MANUS_DATASETS` (a comma-separated list of `human`, `sensors`) is still accepted so that an existing start-up line keeps working, and selects nothing: `human` alone no longer leaves the sensors out. A misspelt name still stops the backend at startup, and a value that asks for less is logged as ignored. |
 | Tracking sources | head, controllers, hands | `EGOCAP_CAPTURE_SOURCES`, a comma-separated list of `head`, `controllers`, `hands`, or `none` for a session with no tracking, which needs no headset and no IsaacCapture (it cannot be combined with `EGOCAP_CAPTURE_PLUGINS`). |
 | Preview sample rate | 10 Hz tracking | `EGOCAP_TRACKING_SAMPLE_HZ`: how often the page is sent tracking samples (positive Hz). Raise to the capture rate (e.g. `60`) to see the native feed; every viewer pays for each sample. |
 

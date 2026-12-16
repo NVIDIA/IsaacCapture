@@ -44,7 +44,8 @@ STATION_KIND = "wrist_sensor_fit"
 #: Why a full recording can lack a source, as told to the operator.
 GLOVE_ROWS_HINT = (
     "A full recording has glove data only while a glove is on and connected, and the fingertip sensors only "
-    "when it was started with EGOCAP_MANUS_DATASETS=human,sensors."
+    "when it ran the manus plugin. One made before the sensors were always recorded has them only when it was "
+    "started with EGOCAP_MANUS_DATASETS=human,sensors."
 )
 CONTROLLER_ROWS_HINT = "A full recording has controller data only while the headset sees both controllers."
 SENSOR_HINT = "Check that the glove is on and connected."

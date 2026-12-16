@@ -96,9 +96,9 @@ MANUS_GLOVE_SPEC = NumericSourceSpec(
     ),
     "ManusFrame",
 )
-#: The glove source of a session that requested the raw fingertip sensors: per hand, the sensor transforms
-#: and how many of them the glove reported.
-MANUS_GLOVE_SENSORS_SPEC = NumericSourceSpec(
+#: The glove source with the raw fingertip sensors as transforms only, the layout of takes recorded before the
+#: split fields below existed.
+_MANUS_GLOVE_SENSOR_POSE_SPEC = NumericSourceSpec(
     MANUS_GLOVE_SOURCE,
     (
         *MANUS_GLOVE_SPEC.fields,
@@ -109,6 +109,23 @@ MANUS_GLOVE_SENSORS_SPEC = NumericSourceSpec(
     ),
     "ManusFrame",
 )
+#: The glove source of a session that runs the Manus plugin: per hand, the raw fingertip sensors as transforms,
+#: how many of them the glove reported, and the same sensors as sent (flat positions, flat ``[w, x, y, z]``
+#: quaternions). Fields are only ever added at the end: a layout a take was written with is never reordered.
+MANUS_GLOVE_SENSORS_SPEC = NumericSourceSpec(
+    MANUS_GLOVE_SOURCE,
+    (
+        *_MANUS_GLOVE_SENSOR_POSE_SPEC.fields,
+        FieldSpec("left_sensor_position", "float64", (15,)),
+        FieldSpec("right_sensor_position", "float64", (15,)),
+        FieldSpec("left_sensor_orientation", "float64", (20,)),
+        FieldSpec("right_sensor_orientation", "float64", (20,)),
+    ),
+    "ManusFrame",
+)
+#: The glove layouts a station with gloves recorded takes with before the sensors were always recorded: a take
+#: left waiting with one of them is finished by it (``ServiceConfig.earlier_numeric_sources``).
+MANUS_GLOVE_EARLIER_SPECS = (MANUS_GLOVE_SPEC, _MANUS_GLOVE_SENSOR_POSE_SPEC)
 
 
 def _pose_streams(spec: NumericSourceSpec) -> tuple[tuple[str, str], ...]:
@@ -357,8 +374,9 @@ def build_manus_glove_row(
 ) -> tuple[dict[str, np.ndarray] | None, tuple[int, int]]:
     """One glove row and per-hand reasons when the row is omitted.
 
-    Without sensors both wrist frames are required. Requested sensors keep a row when a glove reports them;
-    a hand without its wrist frame then has zero pose and no valid output joint slots.
+    Without sensors both wrist frames are required. With them (a session that runs the Manus plugin) a row is
+    kept when a glove reports them; a hand without its wrist frame then has zero pose and no valid output joint
+    slots.
     """
     hands = {side: convert_hand(tracking, side) for side in ("left", "right")}
     counts = {side: 5 * int(tracking[f"manus_{side}.sensor_present"]) for side in hands} if sensors else {}
@@ -381,6 +399,9 @@ def build_manus_glove_row(
         for side in hands:
             row[f"{side}_sensor_pose"] = convert_sensor_pose(tracking, side)
             row[f"{side}_sensor_count"] = np.int64(counts[side])
+            row[f"{side}_sensor_position"], row[f"{side}_sensor_orientation"] = convert_sensor_values(
+                tracking, side
+            )
     return row, (SKIP_NONE, SKIP_NONE)
 
 
@@ -399,6 +420,23 @@ def convert_sensor_pose(tracking: dict[str, np.ndarray], side: Side) -> np.ndarr
         pose[:, :3, 3] = tracking[f"{prefix}.sensor_positions"]
         pose[:, 3, 3] = 1.0
     return pose
+
+
+def convert_sensor_values(tracking: dict[str, np.ndarray], side: Side) -> tuple[np.ndarray, np.ndarray]:
+    """One hand's raw fingertip sensors as the glove sent them, thumb to little finger, in the Manus SDK frame:
+    flat (15,) positions in metres and flat (20,) ``[w, x, y, z]`` quaternions.
+
+    Both are all zero when the glove reported none this tick: a zero quaternion is no rotation, so a reader
+    cannot take the wire's placeholder for a value."""
+    prefix = f"manus_{side}"
+    positions, quaternions = np.zeros(15, dtype=np.float64), np.zeros(20, dtype=np.float64)
+    # Only a reported set is copied: placeholder values are not data.
+    if bool(tracking[f"{prefix}.sensor_present"]):
+        positions = np.asarray(tracking[f"{prefix}.sensor_positions"], dtype=np.float64).reshape(15)
+        # The wire's quaternions are x, y, z, w.
+        xyzw = np.asarray(tracking[f"{prefix}.sensor_orientations"], dtype=np.float64)
+        quaternions = xyzw[:, [3, 0, 1, 2]].reshape(20)
+    return positions, quaternions
 
 
 def build_manus_glove_fields(

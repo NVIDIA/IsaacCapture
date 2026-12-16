@@ -46,7 +46,7 @@ from capture_server.client import (
 )
 
 from .capture_preview import LatestPreviewCache
-from .config import CaptureStatusConfig
+from .config import MANUS_DATASETS, CaptureStatusConfig
 from .preview_protocol import MAX_WS_VIEWERS, NativeFacts, without_file_names
 from .reasons import quoted
 
@@ -481,12 +481,13 @@ class CaptureStatusMonitor:
     def set_plugins(self, plugins: Sequence[PluginChoice]) -> None:
         """Chooses the plugins the next attempt asks CaptureServer to start. An attempt already accepted is
         not changed: ``restart`` is what makes a new choice take effect."""
-        # Calibration changes replace the Manus request, but its selected datasets belong to this run.
+        # Every Manus request, a calibration change's included, asks for the raw fingertip sensors: CaptureServer
+        # sends them only on request, and a take recorded without them cannot be given them later.
         self._plugins = tuple(
-            replace(plugin, datasets=self._config.manus_datasets)
+            replace(plugin, datasets=MANUS_DATASETS)
             if isinstance(plugin, ManusPluginConfig)
-            else ManusPluginConfig(datasets=self._config.manus_datasets)
-            if plugin is p.PluginType.MANUS and self._config.manus_sensors
+            else ManusPluginConfig(datasets=MANUS_DATASETS)
+            if plugin is p.PluginType.MANUS
             else plugin
             for plugin in plugins
         )
