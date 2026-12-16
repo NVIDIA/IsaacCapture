@@ -177,11 +177,36 @@ def _write_delivery_record(staging: Path, report: Report, delivery: meta.Deliver
         episodes=episodes,
         outputs=outputs,
         external_inputs=inputs,
+        validation=_validation_summary(report),
     )
     path = staging / DELIVERY_FILE
     path.write_text(json.dumps(record, indent=2, sort_keys=True, default=str))
     with path.open("rb") as handle:
         os.fsync(handle.fileno())
+
+
+def _validation_summary(report: Report) -> dict[str, Any]:
+    """What validation reported over the run, per code: how many findings, their severities and the rule
+    versions that produced them, so a reader of the record can tell which rules were applied."""
+    codes: dict[str, dict[str, Any]] = {}
+    for finding in [*report.findings, *(f for take in report.takes for f in take.findings)]:
+        entry = codes.setdefault(finding.code, {"count": 0, "severities": set(), "rule_versions": set()})
+        entry["count"] += 1
+        entry["severities"].add(finding.severity)
+        version = finding.detail.get("rule_version")
+        if version is not None:
+            entry["rule_versions"].add(version)
+    return {
+        "blocking": sum(f.blocking for f in [*report.findings, *(f for t in report.takes for f in t.findings)]),
+        "codes": {
+            code: {
+                "count": entry["count"],
+                "severities": sorted(entry["severities"]),
+                "rule_versions": sorted(entry["rule_versions"]),
+            }
+            for code, entry in sorted(codes.items())
+        },
+    }
 
 
 def _write_shard(group: Sequence[Prepared], shard_dir: Path, delivery: meta.Delivery, report: Report) -> None:

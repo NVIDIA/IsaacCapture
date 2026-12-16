@@ -333,3 +333,12 @@ def test_validate_rejects_an_omit_video_whose_episode_end_is_not_its_last_frames
     table = table.set_column(table.column_names.index(name), name, pa.array(moved, type=table.column(name).type))
     pq.write_table(table, path)
     assert any(f.code == "verify.video_timing" for f in converter.validate(out_dir).findings)
+
+
+def test_the_delivery_record_summarizes_validation_by_code(make_take, out_dir, delivery):
+    take = make_take(synth.Spec(frames=12, synthetic_capture=True))
+    assert _convert(take, out_dir, delivery).ok
+    summary = json.loads((out_dir / "delivery.json").read_text())["validation"]
+    assert summary["blocking"] == 0
+    assert summary["codes"]["source.mock_data"]["count"] == 1
+    assert summary["codes"]["source.mock_data"]["severities"] == ["warning"]
