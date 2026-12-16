@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #pragma once
-#include <media_codec/types.hpp>
+#include "types.hpp"
 
 #include <memory>
 #include <stdexcept>

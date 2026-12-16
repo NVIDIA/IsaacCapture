@@ -3,8 +3,9 @@
 
 #pragma once
 
+#include "types.hpp"
+
 #include <camera/camera_reader.hpp>
-#include <media_codec/types.hpp>
 
 #include <cstdint>
 #include <memory>
@@ -17,10 +18,8 @@ struct EncoderOptions
 {
     Codec codec = Codec::H264;
     std::uint32_t idr_frames = 0; // Zero selects one second at the camera frame rate.
-    bool full_range = false;
-    bool bt709 = false;
-    bool color_range_override = false;
-    bool color_matrix_override = false;
+    camera::ColorRange color_range = camera::ColorRange::UNKNOWN;
+    camera::ColorMatrix color_matrix = camera::ColorMatrix::UNKNOWN;
 };
 
 EncoderOptions encoder_options_for_stream(const core::camera::StreamDescription&, EncoderOptions options = {});
