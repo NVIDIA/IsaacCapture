@@ -492,7 +492,7 @@ def _ledger_header_problem(record: Mapping[str, Any]) -> str | None:
     return None
 
 
-def _shard_identity(shard: Path) -> str | None:
+def shard_identity(shard: Path) -> str | None:
     """The episode ID in a published shard's episode table, or None when it cannot be read."""
     try:
         import pyarrow.parquet as pq
@@ -655,7 +655,7 @@ class Human1MFormat:
         for spec in video:
             issues.extend(_video_issues(shard, spec.name, delivery, rows))
         owner = Human1MFormat._marker(pending_dir)
-        if owner is None or _shard_identity(shard) != owner:
+        if owner is None or shard_identity(shard) != owner:
             issues.append("the episode table's owner is not the take's")
         return issues
 
@@ -747,13 +747,13 @@ class Human1MFormat:
         if pending.exists():
             if final.exists():
                 # An interrupted publication leaves the container behind a shard that already moved.
-                if (pending / SHARD_DIR).exists() or _shard_identity(final) != manifest.episode_id:
+                if (pending / SHARD_DIR).exists() or shard_identity(final) != manifest.episode_id:
                     raise FileExistsError(f"both {pending} and {final} exist; refusing to choose")
                 return "final"
             self._owned_container(pending, manifest)
             return "pending"
         if final.exists():
-            if _shard_identity(final) != manifest.episode_id:
+            if shard_identity(final) != manifest.episode_id:
                 raise FileExistsError(f"{final} exists but is not owned by episode {manifest.episode_id!r}")
             return "final"
         raise FileNotFoundError(f"neither {pending} nor {final} exists")
@@ -778,7 +778,7 @@ class Human1MFormat:
                 pending.rmdir()
                 break
             # Re-verified per step: an owner that changed since the last step ends the cleanup untouched.
-            if self._marker(pending) != manifest.episode_id or _shard_identity(final) != manifest.episode_id:
+            if self._marker(pending) != manifest.episode_id or shard_identity(final) != manifest.episode_id:
                 raise PermissionError(f"{pending} is not owned by episode {manifest.episode_id!r}")
             child = children[0]
             if child.is_dir() and not child.is_symlink():
@@ -793,7 +793,7 @@ class Human1MFormat:
         final = final_dir(session_path, manifest)
         shard = pending / SHARD_DIR
         if not shard.exists():
-            if final.exists() and _shard_identity(final) == manifest.episode_id:
+            if final.exists() and shard_identity(final) == manifest.episode_id:
                 # The rename already happened; only the container is left to clear.
                 self._destroy_published_container(session_path, pending, final, manifest)
                 return final
@@ -801,7 +801,7 @@ class Human1MFormat:
         if final.exists():
             raise FileExistsError(f"both {shard} and {final} exist; refusing to overwrite")
         # Ownership of both the container and the shard is checked right before the rename that publishes it.
-        if self._marker(pending) != manifest.episode_id or _shard_identity(shard) != manifest.episode_id:
+        if self._marker(pending) != manifest.episode_id or shard_identity(shard) != manifest.episode_id:
             raise PermissionError(f"{shard} is not owned by episode {manifest.episode_id!r}")
         final.parent.mkdir(parents=True, exist_ok=True)
         shard.rename(final)
@@ -822,7 +822,7 @@ class Human1MFormat:
                     final = final_dir(session_path, manifest)
                 except (ValueError, PermissionError):
                     return pending
-                if final.exists() and _shard_identity(final) == manifest.episode_id:
+                if final.exists() and shard_identity(final) == manifest.episode_id:
                     raise AlreadyPublished(
                         "the take is already in its final place and is never deleted by discard"
                     )
