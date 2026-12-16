@@ -23,7 +23,6 @@ from recording_service import (
     RecordingService,
     ServiceConfig,
 )
-from recording_service.native_recorder import NativeFormat
 from recording_service.recording_service import _Take
 
 CALIBRATION = {"calibration_sha256": {"head_camera_extrinsics.json": "ab" * 32}, "camera_lag_taken_off_s": 0.06}
@@ -31,12 +30,12 @@ TIMING = {"event_time": {"pose": {"meaning": "host_poll_time", "qualified": Fals
 SESSION = {"session_id": "s1", "pipeline": {"status": "complete"}}
 
 
-class CalibratedFormat(NativeFormat):
+class CalibratedFormat(native.NativeFormat):
     """The native format whose recorders state a calibration, as the Human-1M recorder does."""
 
     @staticmethod
     def open_recorder(context):
-        recorder = NativeFormat.open_recorder(context)
+        recorder = native.NativeFormat.open_recorder(context)
         recorder.calibration = dict(CALIBRATION)
         return recorder
 
