@@ -2,11 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #pragma once
-#include <media_bridge/settings.hpp>
-
-#include <csignal>
+#include <camera/camera_source.hpp>
 
 namespace plugins::media_bridge
 {
-void run_receiver(const Settings& settings, const volatile std::sig_atomic_t& stopped);
+core::camera::Backend receiver_backend();
 }
