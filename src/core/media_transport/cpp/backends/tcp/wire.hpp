@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <media_transport/transport.hpp>
 #include <tcp/tcp_socket.hpp>
 
 #include <array>

@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES.
 // All rights reserved. SPDX-License-Identifier: Apache-2.0
 
-#include "inc/media_transport/transport.hpp"
-#include "tcp/backend.hpp"
-#include "tcp/wire.hpp"
+#include "backend.hpp"
+#include "wire.hpp"
 
 #include <arpa/inet.h>
+#include <media_transport/transport.hpp>
 
 #include <atomic>
 #include <charconv>
