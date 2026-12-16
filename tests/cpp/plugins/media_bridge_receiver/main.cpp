@@ -2,12 +2,18 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <camera/camera_host.hpp>
 #include <camera/camera_reader.hpp>
+#include <camera_plugin_test_support/camera_plugin_process.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <media_transport/transport.hpp>
 
+#include <array>
 #include <chrono>
 #include <cuda_runtime_api.h>
 #include <filesystem>
-#include <iostream>
+#include <fstream>
+#include <map>
+#include <mutex>
 #include <thread>
 #include <unistd.h>
 
@@ -53,11 +59,11 @@ constexpr char fixture[] =
     "\x75\xd7\x5d\x75\xd7\x5d\x75\xd7"
     "\x5d\x75\xd7\x5d\x78";
 
-int main()
+TEST_CASE("TCP receiver owns published CUDA slots", "[gpu][media_bridge]")
 {
     int devices = 0;
     if (cudaGetDeviceCount(&devices) != cudaSuccess || !devices)
-        return 77;
+        SKIP("CUDA device unavailable");
     try
     {
         auto transport = mt::make_transport("tcp");
@@ -148,12 +154,154 @@ int main()
         sender.join();
         if (failure)
             std::rethrow_exception(failure);
-        std::cout << "TCP decode into CameraHost slots and CameraReader retention passed\n";
-        return 0;
+        SUCCEED("TCP decode into CameraHost slots and retained-frame lifetime");
     }
     catch (const std::exception& error)
     {
-        std::cerr << error.what() << '\n';
-        return 1;
+        FAIL(error.what());
     }
 }
+
+#ifdef MEDIA_BRIDGE_SENDER_EXECUTABLE
+namespace
+{
+class RuntimeDirectory
+{
+public:
+    RuntimeDirectory()
+    {
+        if (const char* value = std::getenv("XDG_RUNTIME_DIR"))
+            previous_ = value;
+        std::string pattern = "/tmp/media-e2e-XXXXXX";
+        if (!mkdtemp(pattern.data()))
+            throw std::runtime_error("Cannot create private camera runtime");
+        path = pattern;
+        setenv("XDG_RUNTIME_DIR", path.c_str(), 1);
+    }
+    ~RuntimeDirectory()
+    {
+        if (previous_)
+            setenv("XDG_RUNTIME_DIR", previous_->c_str(), 1);
+        else
+            unsetenv("XDG_RUNTIME_DIR");
+        std::error_code ignored;
+        std::filesystem::remove_all(path, ignored);
+    }
+    std::string path;
+
+private:
+    std::optional<std::string> previous_;
+};
+}
+
+TEST_CASE("Synthetic GPU stereo survives actual sender and receiver", "[gpu][media_bridge]")
+{
+    using namespace camera_plugin_test_support;
+    int devices = 0;
+    if (cudaGetDeviceCount(&devices) != cudaSuccess || !devices)
+        SKIP("CUDA device unavailable");
+    const auto codec = GENERATE("h264", "hevc");
+    CAPTURE(codec);
+    RuntimeDirectory runtime;
+    const auto source_endpoint = runtime.path + "/isaaccapture/camera-synthetic.sock";
+    PluginProcess source(
+        CAMERA_SYNTHETIC_EXECUTABLE, { "--camera=head:width=320,height=240,fps=30,streams=2,format=nv12,memory=gpu" });
+    auto reference = open_when_ready(source_endpoint, "head");
+    REQUIRE(reference);
+    using Pixels = std::array<std::vector<std::byte>, 2>;
+    std::map<std::int64_t, Pixels> originals;
+    std::mutex mutex;
+    std::exception_ptr reference_failure;
+    std::jthread collect(
+        [&](std::stop_token stop)
+        {
+            try
+            {
+                while (!stop.stop_requested())
+                {
+                    if (auto frame = reference->next(100ms))
+                    {
+                        Pixels pixels{ pixels_of(frame->image(0)), pixels_of(frame->image(1)) };
+                        std::lock_guard lock(mutex);
+                        originals.emplace(frame->timeline().capture_ns, std::move(pixels));
+                        if (originals.size() > 300)
+                            originals.erase(originals.begin());
+                    }
+                }
+            }
+            catch (...)
+            {
+                reference_failure = std::current_exception();
+            }
+        });
+    const auto port = 20000 + getpid() % 30000;
+    const auto sender_config = runtime.path + "/sender.yaml";
+    std::ofstream(sender_config)
+        << "backend: tcp\nurl: tcp-listen://127.0.0.1:" << port << "/client-camera\ncodec: " << codec
+        << "\nbitrate: 15000000\nidr_frames: 30\ncameras:\n  - group: head\n";
+    PluginProcess sender(MEDIA_BRIDGE_SENDER_EXECUTABLE, { "--config=" + sender_config });
+    const auto receiver_config = runtime.path + "/receiver.yaml";
+    std::ofstream(receiver_config)
+        << "cameras:\n  remote-head:\n    backend: media-bridge\n    transport: tcp\n    url: tcp://127.0.0.1:" << port
+        << "/receiver\n    publisher: client-camera\n    tracks: head/left,head/right\n";
+    const auto endpoint = runtime.path + "/receiver.sock";
+    PluginProcess receiver(MEDIA_BRIDGE_RECEIVER_EXECUTABLE, { "--config=" + receiver_config, "--endpoint=" + endpoint });
+    auto output = open_when_ready(endpoint, "remote-head");
+    REQUIRE(output);
+    std::uint64_t previous = 0;
+    unsigned compared = 0;
+    const auto deadline = std::chrono::steady_clock::now() + 15s;
+    while (compared < 30 && std::chrono::steady_clock::now() < deadline)
+    {
+        auto frame = output->next(1s);
+        REQUIRE(frame);
+        REQUIRE(frame->image_count() == 2);
+        REQUIRE(frame->image(0).info.device_frame_id > previous);
+        previous = frame->image(0).info.device_frame_id;
+        REQUIRE(frame->image(1).info.device_frame_id == previous);
+        REQUIRE(frame->image(0).info.device_time_ns == frame->image(1).info.device_time_ns);
+        const auto capture = frame->image(0).info.device_time_ns;
+        Pixels expected;
+        bool found = false;
+        for (unsigned retry = 0; retry < 20 && !found; ++retry)
+        {
+            {
+                std::lock_guard lock(mutex);
+                if (auto it = originals.find(capture); it != originals.end())
+                {
+                    expected = it->second;
+                    found = true;
+                }
+            }
+            if (!found)
+                std::this_thread::sleep_for(5ms);
+        }
+        // A reference reader can miss a capture independently of the bridge.
+        if (!found)
+            continue;
+        for (unsigned eye = 0; eye < 2; ++eye)
+        {
+            const auto actual = pixels_of(frame->image(eye));
+            REQUIRE(actual.size() == expected[eye].size());
+            double absolute_error = 0;
+            std::size_t large_errors = 0;
+            for (std::size_t i = 0; i < actual.size(); ++i)
+            {
+                const auto difference = std::abs(int(actual[i]) - int(expected[eye][i]));
+                absolute_error += difference;
+                large_errors += difference > 12;
+            }
+            INFO("eye=" << eye << " capture=" << capture);
+            // Lossy H.264: compare every Y/UV byte, allowing localized ringing at the frame marker.
+            REQUIRE(absolute_error / actual.size() < 3.0);
+            REQUIRE(large_errors < actual.size() / 100);
+        }
+        ++compared;
+    }
+    REQUIRE(compared == 30);
+    collect.request_stop();
+    collect.join();
+    if (reference_failure)
+        std::rethrow_exception(reference_failure);
+}
+#endif
