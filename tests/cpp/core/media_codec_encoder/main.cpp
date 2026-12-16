@@ -144,7 +144,16 @@ void roundtrip(mc::Codec codec, camera::PixelFormat format, bool gpu, bool full_
         }
         mc::Packet packet{ bytes, 1234000 + i, i, key };
         mc::Image image;
-        require(decoder.decode(packet, image), "NVENC output did not decode synchronously");
+        std::shared_ptr<std::uint8_t> output;
+        auto acquire = [&](const mc::Image& decoded) -> mc::Decoder::Destination
+        {
+            image = decoded;
+            void* pointer = nullptr;
+            cuda_check(cudaMalloc(&pointer, decoded.stream.slot_bytes));
+            output = { static_cast<std::uint8_t*>(pointer), [](std::uint8_t* p) { cudaFree(p); } };
+            return { reinterpret_cast<camera::CudaAddress>(pointer), decoded.stream.slot_bytes };
+        };
+        require(decoder.decode(packet, acquire), "NVENC output did not decode synchronously");
         require(image.stream.width == width && image.stream.height == height, "Image dimensions changed");
         require(image.capture_ns == packet.capture_ns && image.sequence == i, "Metadata was reordered");
         require(image.stream.color_range == stream.color_range && image.stream.color_matrix == stream.color_matrix,
@@ -154,7 +163,7 @@ void roundtrip(mc::Codec codec, camera::PixelFormat format, bool gpu, bool full_
             unsigned char luma = 0;
             const auto offset =
                 image.stream.planes[0].offset_bytes + image.stream.planes[0].stride_bytes * (height / 2) + x;
-            cuda_check(cudaMemcpy(&luma, image.pixels.get() + offset, 1, cudaMemcpyDeviceToHost));
+            cuda_check(cudaMemcpy(&luma, output.get() + offset, 1, cudaMemcpyDeviceToHost));
             const double value = x < width / 2 ? 64 : 192;
             const double expected = nv12 || full_range ? value : 16 + value * 219 / 255;
             require(std::abs(luma - expected) < 8, "Decoded pixels differ from input/conversion");
@@ -188,7 +197,7 @@ void roundtrip(mc::Codec codec, camera::PixelFormat format, bool gpu, bool full_
 void resolution_change(mc::Codec codec)
 {
     mc::Decoder decoder(codec);
-    mc::Image retained;
+    std::shared_ptr<std::uint8_t> retained;
     for (unsigned phase = 0; phase < 3; ++phase)
     {
         const unsigned width = phase == 1 ? 640 : 320, height = 240;
@@ -212,14 +221,23 @@ void resolution_change(mc::Codec codec)
         auto bytes = encoder->encode(phase * 33333, true);
         mc::Packet packet{ bytes, 4000 + phase, phase, true };
         mc::Image image;
-        require(decoder.decode(packet, image), "Resolution change produced no image");
+        std::shared_ptr<std::uint8_t> output;
+        auto acquire = [&](const mc::Image& decoded) -> mc::Decoder::Destination
+        {
+            image = decoded;
+            void* pointer = nullptr;
+            cuda_check(cudaMalloc(&pointer, decoded.stream.slot_bytes));
+            output = { static_cast<std::uint8_t*>(pointer), [](std::uint8_t* p) { cudaFree(p); } };
+            return { reinterpret_cast<camera::CudaAddress>(pointer), decoded.stream.slot_bytes };
+        };
+        require(decoder.decode(packet, acquire), "Resolution change produced no image");
         require(image.stream.width == width && image.sequence == phase, "Resolution change metadata mismatch");
         if (phase == 0)
-            retained = image;
+            retained = output;
     }
     unsigned char value = 0;
-    cuda_check(cudaMemcpy(&value, retained.pixels.get(), 1, cudaMemcpyDeviceToHost));
-    require(std::abs(int(value) - 128) < 8, "Resolution change invalidated an existing lease");
+    cuda_check(cudaMemcpy(&value, retained.get(), 1, cudaMemcpyDeviceToHost));
+    require(std::abs(int(value) - 128) < 8, "Resolution change invalidated an caller output");
 }
 
 }

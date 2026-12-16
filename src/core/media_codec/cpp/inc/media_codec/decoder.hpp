@@ -4,6 +4,7 @@
 #pragma once
 #include "types.hpp"
 
+#include <functional>
 #include <memory>
 #include <stdexcept>
 
@@ -17,7 +18,7 @@ public:
 
 /// One hardware session per track. Decode every access unit before newest-frame publication.
 /// Jetson V4L2 accepts 8-bit H.264/HEVC without B-frame reordering; SDK NVDEC also accepts AV1.
-/// Returned CUDA pixels own their lifetime independently of this session. No CPU fallback.
+/// Output belongs to the caller. No CPU fallback.
 class Decoder
 {
 public:
@@ -25,8 +26,19 @@ public:
     ~Decoder();
     Decoder(const Decoder&) = delete;
     Decoder& operator=(const Decoder&) = delete;
-    /// False means no image or output-pool pressure. A gap requires a keyframe; errors throw.
-    bool decode(Packet& packet, Image& output);
+    struct Destination
+    {
+        camera::CudaAddress cuda = 0;
+        std::size_t bytes = 0;
+    };
+    // Called synchronously with decoded format/metadata. Return {} to discard the image
+    // while maintaining codec references (format discovery or publication backpressure).
+    using Acquire = std::function<Destination(const Image&)>;
+
+    /// Writes into the acquired CUDA destination; all writes finish before return.
+    /// The caller retains its slot through this call and releases it on failure.
+    /// False means no image was written. A gap requires a keyframe; errors throw.
+    bool decode(Packet& packet, const Acquire& acquire);
 
 private:
     struct State;

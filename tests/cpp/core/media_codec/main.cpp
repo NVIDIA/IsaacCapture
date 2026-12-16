@@ -52,49 +52,63 @@ int main()
         using namespace core::media_codec;
         std::vector<std::uint8_t> bytes(fixture, std::end(fixture) - 1);
         auto decoder = std::make_unique<Decoder>(Codec::H264);
-        std::vector<Image> leases;
+        void* destination = nullptr;
+        if (cudaMalloc(&destination, 320 * 240 * 3 / 2) != cudaSuccess)
+            throw std::runtime_error("Cannot allocate caller output");
+        std::shared_ptr<void> storage(destination, [](void* p) { cudaFree(p); });
+        Image image;
+        bool discard = false;
+        auto acquire = [&](const Image& decoded) -> Decoder::Destination
+        {
+            image = decoded;
+            return discard ? Decoder::Destination{} :
+                             Decoder::Destination{ reinterpret_cast<core::camera::CudaAddress>(storage.get()),
+                                                   320 * 240 * 3 / 2 };
+        };
         for (unsigned i = 0; i < 18; ++i)
         {
+            discard = i == 16;
             Packet packet{ bytes, 1234, i, true };
-            Image image;
-            const bool ready = decoder->decode(packet, image);
-            if (ready != (i != 16))
-            {
-                throw std::runtime_error("Lease pressure did not recover");
-            }
-            if (ready && (image.capture_ns != 1234 || image.sequence != i || image.stream.width != 320))
-            {
+            if (decoder->decode(packet, acquire) != !discard)
+                throw std::runtime_error("Destination backpressure did not recover");
+            if (image.capture_ns != 1234 || image.sequence != i || image.stream.width != 320)
                 throw std::runtime_error("Decoded image metadata mismatch");
-            }
-            if (i < 16)
-            {
-                leases.push_back(std::move(image));
-            }
-            if (i == 16)
-            {
-                leases.erase(leases.begin());
-            }
         }
         decoder.reset();
         std::uint8_t value = 0;
-        if (cudaMemcpy(&value, leases.back().pixels.get(), 1, cudaMemcpyDeviceToHost) != cudaSuccess)
-        {
-            throw std::runtime_error("Frame lease expired with decoder");
-        }
+        if (cudaMemcpy(&value, storage.get(), 1, cudaMemcpyDeviceToHost) != cudaSuccess)
+            throw std::runtime_error("Caller output expired with decoder");
         decoder = std::make_unique<Decoder>(Codec::H264);
         Packet packet{ bytes, 5678, 30, false, true };
-        Image image;
-        if (decoder->decode(packet, image) || !packet.needs_keyframe)
+        if (decoder->decode(packet, acquire) || !packet.needs_keyframe)
         {
             throw std::runtime_error("Missing keyframe request");
         }
         packet.keyframe = true;
         packet.discontinuity = false;
-        if (!decoder->decode(packet, image) || image.capture_ns != 5678)
+        if (!decoder->decode(packet, acquire) || image.capture_ns != 5678)
         {
             throw std::runtime_error("Recovery failed");
         }
-        std::cout << "NVDEC image leases, metadata and recovery passed\n";
+        packet.sequence++;
+        bool rejected = false;
+        try
+        {
+            decoder->decode(packet,
+                            [&](const Image&) -> Decoder::Destination {
+                                return { reinterpret_cast<core::camera::CudaAddress>(storage.get()), 1 };
+                            });
+        }
+        catch (const DecodeError&)
+        {
+            rejected = true;
+        }
+        if (!rejected)
+            throw std::runtime_error("Undersized destination accepted");
+        packet.sequence++;
+        if (!decoder->decode(packet, acquire))
+            throw std::runtime_error("Decoder did not recover after destination failure");
+        std::cout << "Decoder caller ownership, metadata and recovery passed\n";
         return 0;
     }
     catch (const std::exception& e)
