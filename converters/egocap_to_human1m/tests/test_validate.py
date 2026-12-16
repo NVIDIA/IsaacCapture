@@ -12,7 +12,7 @@ import pytest
 import synth
 
 import egocap_to_human1m as converter
-from egocap_to_human1m import verify
+import egocap_to_human1m.verify as verify  # noqa: PLR0402 -- `from egocap_to_human1m import verify` mixes import styles
 
 
 @pytest.fixture
