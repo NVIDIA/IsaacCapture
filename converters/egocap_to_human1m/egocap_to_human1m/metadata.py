@@ -335,6 +335,17 @@ def source_latency(take: Take, source: str, delivery: Delivery | None = None) ->
     return None, f"no latency recorded for {source}"
 
 
+def timing_qualified(take: Take, source: str, delivery: Delivery) -> bool:
+    """Whether the times this delivery uses for ``source`` are qualified event times.
+
+    Without ``click_reference`` that is the recorded capture clock. Under it the times are ``receive_time -
+    latency``, which the capture clock's qualification says nothing about: only a latency the episode itself
+    recorded qualifies them, a configured or overridden one does not."""
+    if delivery.latency != LATENCY_CLICK_REFERENCE:
+        return take.qualified(source)
+    return source_latency(take, source, delivery)[1] == "episode"
+
+
 def unavailable_fields(delivery: Delivery) -> frozenset[str]:
     """The output fields the delivery declares unavailable: the four hand label fields when ``hands.evidence``
     is ``unavailable``."""

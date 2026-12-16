@@ -64,3 +64,16 @@ def test_unlisted_session_ignores_the_mapping():
 def test_malformed_mapping_is_rejected(spec):
     with pytest.raises(ValueError, match="latency_overrides"):
         _delivery(spec)
+
+
+def test_receive_derived_times_are_qualified_only_by_a_latency_the_episode_recorded():
+    take = FakeTake(SOURCES, recorded={"cam": 0.9})
+    take.qualified = lambda source: True  # the recorded capture clock is qualified for every source
+    plain = meta.load({"version": meta.VERSION})
+    click = meta.load({"version": meta.VERSION, "clock": {"latency": meta.LATENCY_CLICK_REFERENCE}})
+    assert meta.timing_qualified(take, "ctl", plain)  # the capture clock itself is used
+    assert meta.timing_qualified(take, "cam", click)  # the episode recorded this latency
+    assert not meta.timing_qualified(take, "ctl", click)  # only the session config states it
+    overridden = _delivery()
+    overridden.latency = meta.LATENCY_CLICK_REFERENCE
+    assert not meta.timing_qualified(take, "cam", overridden)  # the delivery supplies it

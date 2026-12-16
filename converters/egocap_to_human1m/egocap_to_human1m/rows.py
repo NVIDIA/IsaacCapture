@@ -24,6 +24,7 @@ from .metadata import (
     SIDES,
     Delivery,
     source_latency,
+    timing_qualified,
 )
 from .native import Take
 
@@ -136,7 +137,7 @@ def plan_take(take: Take, delivery: Delivery, reference: str, cameras: list[str]
     problems = empty.problems
     tracking_names = [delivery.pico, delivery.glove]
     for name in [*cameras, *tracking_names]:
-        if not take.qualified(name) and name not in delivery.accept_unqualified:
+        if not timing_qualified(take, name, delivery) and name not in delivery.accept_unqualified:
             problems.append(
                 ("timing.unqualified", f"{name} has no qualified event time in the take's timing", {"source": name})
             )

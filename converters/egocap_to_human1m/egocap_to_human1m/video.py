@@ -63,7 +63,7 @@ def probe(path: Path) -> dict[str, Any]:
             "-select_streams",
             "v:0",
             "-show_entries",
-            "packet=pts_time",
+            "packet=pts_time,duration_time",
             "-of",
             "csv=p=0",
             str(path),
@@ -74,7 +74,14 @@ def probe(path: Path) -> dict[str, Any]:
     )
     if times.returncode != 0:
         return {"ok": False, "error": (times.stderr or "packet times unreadable").strip()[:300]}
-    pts = sorted(float(v) for v in times.stdout.split() if v not in ("", "N/A"))
+    packets = []
+    for line in times.stdout.split():
+        pts_text, _, duration_text = line.partition(",")
+        if pts_text not in ("", "N/A"):
+            packets.append((float(pts_text), float(duration_text) if duration_text not in ("", "N/A") else None))
+    packets.sort()
+    pts = [t for t, _ in packets]
+    durations = [d for _, d in packets]
     num, _, den = str(s.get("r_frame_rate", "0/1")).partition("/")
     return {
         "ok": True,
@@ -85,6 +92,7 @@ def probe(path: Path) -> dict[str, Any]:
         "fps": float(num) / float(den or 1) if float(den or 1) else 0.0,
         "pix_fmt": s.get("pix_fmt"),
         "pts": pts,  # presentation times in seconds, in presentation order
+        "durations": durations,  # each packet's duration in seconds, None where the container states none
     }
 
 

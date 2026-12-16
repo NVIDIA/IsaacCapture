@@ -12,9 +12,10 @@ import pytest
 import synth
 
 import egocap_to_human1m as converter
-from egocap_to_human1m import rows, video
 
 convert = importlib.import_module("egocap_to_human1m.convert")
+rows = importlib.import_module("egocap_to_human1m.rows")
+video = importlib.import_module("egocap_to_human1m.video")
 
 
 def _group_reference(prepared, limit):

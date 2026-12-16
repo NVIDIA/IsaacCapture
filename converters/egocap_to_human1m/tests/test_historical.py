@@ -312,3 +312,24 @@ def test_a_partial_wrong_kind_or_unsupported_record_is_refused(make_take, out_di
     assert _convert(make_take(synth.Spec(frames=12)), out_dir, delivery).ok
     _edit_record(out_dir, mutate)
     assert "verify.record" in {f.code for f in converter.validate(out_dir).findings}
+
+
+@pytest.mark.parametrize("shift", [0.0, 100.0])
+def test_validate_rejects_an_omit_video_whose_episode_end_is_not_its_last_frames_end(
+    make_take, out_dir, delivery, shift
+):
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    take = make_take(synth.Spec(frames=20, drop_wrist_frame=(5,)))
+    assert _convert(take, out_dir, _omit_delivery(delivery)).ok
+    assert converter.validate(out_dir).ok
+    path = next((out_dir / "shard-0000" / "meta" / "episodes").glob("chunk-*/file-*.parquet"))
+    table = pq.read_table(path)
+    name = next(n for n in table.column_names if n.endswith("/to_timestamp"))
+    column = table.column(name).to_pylist()
+    # An end at the last frame's own time (one frame short), or far past it, is not the exclusive end.
+    moved = [value - 1 / 30 if shift == 0.0 else value + shift for value in column]
+    table = table.set_column(table.column_names.index(name), name, pa.array(moved, type=table.column(name).type))
+    pq.write_table(table, path)
+    assert any(f.code == "verify.video_timing" for f in converter.validate(out_dir).findings)

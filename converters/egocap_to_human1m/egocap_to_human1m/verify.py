@@ -406,7 +406,18 @@ def _verify_videos(
             if facts["codec"] not in ("h264", "hevc"):
                 report.add("verify.codec", f"{key} uses {facts['codec']}", shard=shard.name)
             if stamps is not None and stamps[e] is not None:
-                _verify_timeline(report, shard, key, e, np.asarray(facts["pts"]), stamps[e], start, end, ticks)
+                _verify_timeline(
+                    report,
+                    shard,
+                    key,
+                    e,
+                    np.asarray(facts["pts"]),
+                    stamps[e],
+                    start,
+                    end,
+                    ticks,
+                    facts.get("durations"),
+                )
                 if key == keys[-1]:
                     stamps[e] = None  # consumed; release it
             elif abs((end - start) * fps - length) > 0.5:
@@ -441,6 +452,7 @@ def _verify_timeline(
     start: float,
     end: float,
     tol: float,
+    durations: Sequence[float | None] | None = None,
 ) -> None:
     """Each decoded frame must be presented at its row's timestamp (plus the episode's start in the file)."""
     finite = np.isfinite(pts).all() and np.isfinite(stamps).all() and np.isfinite([start]).all()
@@ -451,10 +463,18 @@ def _verify_timeline(
             shard=shard.name,
         )
         return
-    if pts.size and float(pts[-1]) > end + tol:
+    if durations is None or len(durations) != pts.size or any(d is None or not d > 0 for d in durations):
         report.add(
             "verify.video_timing",
-            f"{key} episode {episode}: a frame is presented at {float(pts[-1]):.4f} s, after the episode end {end:.4f} s",
+            f"{key} episode {episode}: a frame has no positive duration, so the episode end cannot be checked",
+            shard=shard.name,
+        )
+        return
+    exclusive_end = float(np.max(pts + np.asarray(durations)))
+    if abs(exclusive_end - end) > tol:
+        report.add(
+            "verify.video_timing",
+            f"{key} episode {episode}: the last frame ends at {exclusive_end:.4f} s, the episode ends at {end:.4f} s",
             shard=shard.name,
         )
         return

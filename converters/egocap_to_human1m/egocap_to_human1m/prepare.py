@@ -203,7 +203,7 @@ def prepare_take(
     report.streams["correspondence"] = {
         camera: {
             "native_rows": [int(plan.index[camera][0]), int(plan.index[camera][-1])],
-            "timing": "qualified" if take.qualified(camera) else "accepted_unqualified",
+            "timing": "qualified" if meta.timing_qualified(take, camera, delivery) else "accepted_unqualified",
             "verified_by_content": False,
         }
         for camera in cameras

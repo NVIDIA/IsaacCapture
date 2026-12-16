@@ -241,7 +241,9 @@ def _attribute(findings: Sequence[Any], group: Sequence[Prepared], report: Repor
         )
         index = getattr(finding, "episode_index", None)
         target = group[index].report if isinstance(index, int) and 0 <= index < len(group) else report
-        target.add("writer." + finding.code, finding.message, severity)
+        rule_version = getattr(finding, "rule_version", None)
+        detail = {} if rule_version is None else {"rule_version": rule_version}
+        target.add("writer." + finding.code, finding.message, severity, **detail)
 
 
 def _cleanup(shard: Any, encoders: dict[str, video.Encoder], shard_dir: Path, report: Report) -> None:
