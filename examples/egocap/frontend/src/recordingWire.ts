@@ -17,12 +17,20 @@ export function setTaskPayload(target: RecordingBatchIdentity, taskText: string,
   return { batch_id: target.batchId, task: taskText, details };
 }
 
-/** Wire payload for batch-only actions (`start_episode`/`new_batch`). */
+/** Wire payload for the batch-only action (`start_episode`). */
 export function batchTargetPayload(target: RecordingBatchIdentity): Record<string, unknown> {
   return { batch_id: target.batchId };
 }
 
-/** Wire payload for episode-targeted actions (`stop_episode`/`discard_episode`). */
+/** Wire payload for `new_batch`: the batch that ends, and whether the one that starts is a practice batch. Always
+ * said, so that the backend never has to guess what the operator chose. */
+export function newBatchPayload(target: RecordingBatchIdentity, practice: boolean): Record<string, unknown> {
+  return { batch_id: target.batchId, practice };
+}
+
+/** Wire payload for episode-targeted actions: `stop_episode`/`discard_episode` for the take being recorded, and
+ * `recover_pending`/`discard_pending` for a pending one, whose id is the one `pending_takes` lists it under. The
+ * batch is the current one in every case, also for a take of an earlier session. */
 export function episodeTargetPayload(target: RecordingEpisodeIdentity): Record<string, unknown> {
   return { batch_id: target.batchId, episode_id: target.episodeId };
 }

@@ -16,6 +16,7 @@ Pytest and Catch2/CTest suites generally live under this tree:
 tests/
   cpp/       ← Catch2 executables (one target per module leaf)
   python/    ← pytest suites (one pyproject.toml per leaf)
+  cmake/     ← configure-time tests: each runs cmake on a fixture project
 ```
 
 Organize by **product area**, mirroring `src/` and `examples/`:
@@ -24,7 +25,7 @@ Organize by **product area**, mirroring `src/` and `examples/`:
 |------|----------|-------------|
 | core | `tests/cpp/core/<module>/` | `tests/python/core/<module>/` |
 | viz | `tests/cpp/viz/<module>/` | `tests/python/viz/` |
-| plugins | `tests/cpp/plugins/<plugin>/` | — |
+| plugins | `tests/cpp/plugins/<plugin>/` | `tests/python/plugins/<plugin>/` (plugin `tools/` scripts) |
 | examples | — | `tests/python/examples/<example>/` |
 
 Shared C++ fixtures (not executables) live under `tests/cpp/viz/support/`
@@ -44,6 +45,10 @@ Shared C++ fixtures (not executables) live under `tests/cpp/viz/support/`
 
 - Each leaf directory has its own `pyproject.toml` so `uv run` resolves deps
   locally (mujoco pins, asyncio, cupy extras, grounding/wuji extras).
+- A leaf's `pyproject.toml` lists every package its tests import, also those
+  reached through another example's code. A developer environment that has
+  them hides the gap: run the leaf as CTest does, `uv run --extra dev pytest`,
+  before pushing.
 - After updating CloudXR import or mock-patch paths for the `isaaccapture`
   package, run `ruff format` on the touched tests; longer paths can change
   multiline layout.

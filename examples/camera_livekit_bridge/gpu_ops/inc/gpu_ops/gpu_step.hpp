@@ -32,9 +32,11 @@ struct ImageSize
  * a color change, an overlay.
  *
  * To add a step:
- *   1. Write a class deriving from GpuStep (see SineWarpStep in sine_warp.hpp for a complete, small example).
+ *   1. Write a class deriving from GpuStep (see SineWarpStep in sine_warp.hpp for a complete, small example, and
+ *      RectifyStep in rectify.hpp for one that uploads a table and changes the size).
  *   2. Add one line to make_gpu_step() in gpu_pipeline.cpp so `--gpu-step NAME[=ARGS]` can create it.
- *   3. Pass `--gpu-step NAME=ARGS` once per step, in the order they should run. Nothing runs unless asked for.
+ *   3. Pass `--gpu-step [STREAM:]NAME=ARGS` once per step, in the order they should run. Nothing runs unless asked
+ *      for.
  *
  * Contract:
  *  - prepare() runs once per input size, before the first frame. Allocate and upload here (lookup tables,
@@ -51,7 +53,14 @@ public:
 
     virtual const char* name() const = 0;
 
-    /// The size of the picture this step produces from one of `input` size. Default: unchanged.
+    /// Called before prepare(): whether the pictures are full range (0-255) rather than video range (16-235). It
+    /// matters to a step that writes a fill, where black is luma 0 rather than 16. Default: ignored.
+    virtual void set_full_range(bool /*full_range*/)
+    {
+    }
+
+    /// The size of the picture this step produces from one of `input` size. Default: unchanged. The pipeline asks
+    /// after a successful prepare(), so a step may learn its output size there.
     virtual ImageSize output_size(const ImageSize& input) const
     {
         return input;
@@ -75,6 +84,12 @@ public:
     GpuPipeline& operator=(const GpuPipeline&) = delete;
 
     void add(std::unique_ptr<GpuStep> step);
+
+    /// Whether the source pictures are full range; prepare() passes it to every step. Video range unless set.
+    void set_full_range(bool full_range)
+    {
+        m_full_range = full_range;
+    }
 
     /// Prepares every step for a picture of `source` size and allocates the intermediate buffers. Returns an empty
     /// string on success, otherwise which step cannot run and why.
@@ -103,11 +118,13 @@ private:
     std::vector<Scratch> m_scratch; // the output of every step except the last
     ImageSize m_source;
     ImageSize m_output;
+    bool m_full_range = false;
 };
 
 /**
- * @brief Creates a step from a command-line spec `NAME` or `NAME=ARG[,ARG...]`; throws std::invalid_argument for an
- * unknown name or bad arguments. The single place that maps names to steps: add new steps here.
+ * @brief Creates a step from a command-line spec `NAME` or `NAME=ARGS`; throws std::invalid_argument for an unknown
+ * name or bad arguments. ARGS is everything after the first `=`, read the step's own way (a number list, a path).
+ * The single place that maps names to steps: add new steps here.
  */
 std::unique_ptr<GpuStep> make_gpu_step(const std::string& spec);
 

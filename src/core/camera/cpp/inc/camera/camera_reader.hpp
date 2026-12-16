@@ -21,6 +21,7 @@ namespace core::camera
 namespace detail
 {
 class ReaderState;
+struct ImuSamples;
 }
 
 /**
@@ -38,6 +39,13 @@ public:
  * @brief The camera plugin closed the connection or is gone.
  */
 class CameraDisconnected : public CameraReaderError
+{
+public:
+    using CameraReaderError::CameraReaderError;
+};
+
+/** @brief The group is not published yet, or the plugin that was named is not running; see open(). */
+class CameraGroupNotPublished : public CameraReaderError
 {
 public:
     using CameraReaderError::CameraReaderError;
@@ -76,7 +84,8 @@ struct PluginLocation
 /**
  * @brief One image of a frame set. The memory is the plugin's pool, mapped read-only, and
  * stays as it is for as long as the FrameSet the view came from is held. It is host memory
- * (`data`, plane()) or on a GPU (cuda_plane()); stream->on_gpu() says which.
+ * (`data`, plane()) or on a GPU (cuda_plane()); stream->on_gpu() says which. An image in
+ * dmabuf memory is also a hardware buffer of this process (`dmabuf`).
  */
 struct ImageView
 {
@@ -91,6 +100,12 @@ struct ImageView
     std::array<CudaAddress, MAX_PLANES_PER_IMAGE> cuda_planes = {};
     std::uint32_t cuda_device_index = 0;
 
+    // Dmabuf memory: the image's buffer as a DMA-BUF of this process, which a Jetson's
+    // encoder and image hardware take as it is (NvBufSurfaceFromFd); -1 otherwise. It is the
+    // reader's and stays open while the reader or a frame set of it exists. A buffer in
+    // blocks (stream->dmabuf_layout) has this and no addresses.
+    int dmabuf = -1;
+
     /**
      * @brief The bytes of one plane of a pixel image in host memory, from its first row to the
      * end of its last. Rows are stream->planes[index].stride_bytes apart.
@@ -103,7 +118,7 @@ struct ImageView
      * @brief Where one plane of a pixel image on a GPU starts on the device, as a CUDA address.
      * Rows are stream->planes[index].stride_bytes apart.
      * @throws std::out_of_range for a plane the image does not have.
-     * @throws std::logic_error for an image in host memory.
+     * @throws std::logic_error for an image in host memory, or in a dmabuf in blocks.
      */
     CudaAddress cuda_plane(std::uint32_t index) const;
 };
@@ -156,16 +171,42 @@ public:
      */
     ImageView image(std::size_t stream) const;
 
+    /**
+     * @brief The samples of the camera's inertial sensor that go with this frame set, the
+     * oldest first: those that had come when it was published, after the ones of the frame set
+     * this reader was given before. The first frame set of a reader has none. They are not
+     * part of what release() gives back.
+     *
+     * Fewer than imu_count() come back when the reader was away for longer than the plugin
+     * keeps samples: the oldest are gone. None for a camera without an inertial sensor.
+     */
+    std::vector<ImuSample> imu() const;
+
+    // How many samples go with this frame set, whether or not all of them can still be had.
+    std::uint64_t imu_count() const
+    {
+        return m_event.imu_count - m_imu_begin;
+    }
+
+    // The number of the first sample after this frame set's, which is where
+    // CameraReader::imu() reads on from.
+    std::uint64_t imu_end() const
+    {
+        return m_event.imu_count;
+    }
+
     // Gives the frame set back before the object is destroyed. Its views are no longer valid:
     // give it back only when nothing reads them any more.
     void release() noexcept;
 
 private:
     friend class CameraReader;
-    FrameSet(std::shared_ptr<detail::ReaderState> state, const FrameEvent& event);
+    FrameSet(std::shared_ptr<detail::ReaderState> state, const FrameEvent& event, std::uint64_t imu_begin);
 
     std::shared_ptr<detail::ReaderState> m_state;
     FrameEvent m_event;
+    std::shared_ptr<const detail::ImuSamples> m_imu; // empty for a camera without an inertial sensor
+    std::uint64_t m_imu_begin = 0; // the number of the first sample that goes with this frame set
 };
 
 /**
@@ -198,11 +239,13 @@ public:
      * With an empty location the reader finds the plugin: it asks each camera plugin of this
      * user what it publishes and reads the group from the one that publishes it. A plugin that
      * is still starting is passed over at once, and one that does not say what it publishes
-     * after a short wait at most.
+     * after a short wait at most. A plugin that was named is asked what it publishes first.
      *
-     * @throws CameraReaderError if no plugin answers, none or more than one publishes the group,
-     * the plugin refuses the subscription, or what it answers is not the group that was asked
-     * for in a form this build can read; the message says why.
+     * @throws CameraGroupNotPublished if no plugin that answers publishes the group, or the plugin
+     * that was named is not running or does not publish it. Opening again is how to wait for it.
+     * @throws CameraReaderError if the plugin that was named does not answer, more than one
+     * publishes the group, the plugin refuses the subscription, or what it answers is not the
+     * group that was asked for in a form this build can read; the message says why.
      */
     static CameraReader open(const std::string& group,
                              const ReaderOptions& options = {},
@@ -215,6 +258,14 @@ public:
     ~CameraReader();
 
     const GroupDescription& group() const;
+
+    /**
+     * @brief The samples of the camera's inertial sensor from number `from` on, the oldest
+     * first, up to the newest there is: for a reader that wants them between frame sets.
+     * FrameSet::imu_end() is where a frame set's samples end. Safe from any thread. None
+     * for a camera without an inertial sensor.
+     */
+    std::vector<ImuSample> imu(std::uint64_t from) const;
 
     /**
      * @brief Wait up to `timeout` for a frame set.

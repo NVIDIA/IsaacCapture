@@ -2,10 +2,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for WS /api/session and GET /stream{stream_id} against the real
-mock CaptureServer transport. Covers: bootstrap-before-data ordering,
-BEGUN-before-tracking, binary header correctness, and MJPEG identity
-binding/error codes.
+"""Tests for WS /api/session against the real mock CaptureServer transport. Covers:
+bootstrap-before-data ordering, BEGUN-before-tracking and binary header correctness.
 
 Uses the app's own lifespan (via TestClient(app) as a context manager,
 exactly like production) to create CaptureStatusMonitor, rather than
@@ -28,14 +26,24 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 from starlette.datastructures import URL
-from starlette.requests import ClientDisconnect
 from starlette.websockets import WebSocketDisconnect, WebSocketState
 
+from capture_server import protocol as p
+from capture_server.client import (
+    CaptureStarted,
+    CaptureStatus,
+    CaptureStatusType,
+    CaptureStopped,
+    ManusPluginConfig,
+    _to_client_started,
+)
+from capture_server.server import ServerConfig
+from egocap_web import preview_routes
 from egocap_web.app import app
 from egocap_web.capture_status import CaptureStatusMonitor
 from egocap_web.config import CaptureStatusConfig
-from egocap_web.preview_protocol import BINARY_HEADER_SIZE, BINARY_KIND_TRACKING
-from egocap_web.preview_routes import _BoundedMjpegResponse, capture_session, trusted_hostnames
+from egocap_web.preview_protocol import BINARY_HEADER_SIZE, BINARY_KIND_TRACKING, NativeFacts, build_snapshot
+from egocap_web.preview_routes import capture_session, trusted_hostnames
 from egocap_web.recording_command import RecordingContext
 from egocap_web.recording_session import RecordingSessionCoordinator
 from tests.support.capture_server import RunningServer, start_capture_server, stop_capture_server
@@ -63,13 +71,14 @@ class _ServerThread:
     down and recreates the loop the server's own internals are bound to.)
     """
 
-    def __init__(self, port: int) -> None:
+    def __init__(self, port: int, *, config: ServerConfig | None = None) -> None:
         self._loop = asyncio.new_event_loop()
         self._thread = threading.Thread(target=self._loop.run_forever, daemon=True)
         self._thread.start()
         try:
             self.server: RunningServer = asyncio.run_coroutine_threadsafe(
-                asyncio.wait_for(start_capture_server(port), timeout=_REAL_SERVER_CALL_BOUND_S), self._loop
+                asyncio.wait_for(start_capture_server(port, config=config), timeout=_REAL_SERVER_CALL_BOUND_S),
+                self._loop,
             ).result(timeout=_OUTER_SAFETY_BOUND_S)
         except BaseException:
             # Startup itself failed -- this thread/loop never got a
@@ -100,11 +109,10 @@ class _ServerThread:
         self._loop.close()
 
 
-def _request_one_camera(monkeypatch, tmp_path):
-    """Configure a station YAML requesting one camera."""
-    path = tmp_path / "station.yaml"
-    path.write_text("video_sources:\n- type: oak_camera\n  name: head_human_camera\n", encoding="utf-8")
-    monkeypatch.setenv("EGOCAP_STATION_CONFIG", str(path))
+def _recording_ready(client) -> None:
+    """Let the app's recording coordinator treat the session as ready: the mock CaptureServer offers no
+    LiveKit camera, which a real station's readiness requires."""
+    client.app.state.recording_context.coordinator._readiness_check = lambda: (True, None)
 
 
 def test_server_thread_stops_its_background_thread_after_startup_failure(unused_tcp_port):
@@ -298,6 +306,162 @@ def test_ws_tracking_binary_message_has_correct_header(unused_tcp_port, monkeypa
         server.stop()
 
 
+# --- what a viewer, who needs no token, is told of the glove calibration files ---------------------------------
+
+
+def _started_with(*plugins: p.PluginRequest) -> CaptureStarted:
+    """An accepted session whose Begin asked for these plugins, as the capture client hands it on."""
+    begin = p.BeginRequest(tracking=p.TrackingConfig(sources=(p.SourceType.HEAD,)), plugins=plugins)
+    return _to_client_started(
+        p.session_init_event(session_id="s1", mode=p.CaptureMode.MOCK, begin=begin, streams=[])
+    )
+
+
+def _told(native: NativeFacts, error_message: str | None = None) -> dict:
+    """The message a viewer is sent for these facts."""
+    return build_snapshot(
+        backend_instance_id="b1",
+        revision=1,
+        station_label="",
+        profile_label="",
+        connecting=False,
+        native=native,
+        error_message=error_message,
+        binary_generation=None,
+        tracking_slot=None,
+        tracking_diagnostic=None,
+        now_monotonic=0.0,
+    )
+
+
+def test_a_snapshot_offers_tracking_samples_and_no_camera_pictures():
+    told = _told(NativeFacts(started=_started_with()))
+    assert set(told["samples"]) == {"tracking"}
+
+
+def test_the_camera_picture_route_is_gone(unused_tcp_port, monkeypatch):
+    server = _ServerThread(unused_tcp_port)
+    monkeypatch.setenv("EGOCAP_CAPTURE_SERVER_URL", f"ws://127.0.0.1:{unused_tcp_port}")
+    try:
+        with TestClient(app) as client:
+            assert client.get("/stream1?backend_instance_id=b1&session_id=x").status_code == 404
+    finally:
+        server.stop()
+
+
+def _glove_plugin(told: dict) -> dict:
+    return told["capture"]["started"]["effective_config"]["plugins"][0]
+
+
+def test_a_viewer_is_told_whether_each_glove_has_a_calibration_loaded_and_never_the_name_of_a_file():
+    both = p.PluginRequest(
+        p.PluginType.MANUS, left_calibration="Alex_left.mcal", right_calibration="Alex_right.mcal"
+    )
+    told = _told(NativeFacts(started=_started_with(both)))
+    assert (_glove_plugin(told)["left_calibration"], _glove_plugin(told)["right_calibration"]) == (True, True)
+    assert "Alex" not in json.dumps(told) and ".mcal" not in json.dumps(told)
+    # A name written by its numbers names its operator as well as a plain one does.
+    encoded = p.PluginRequest(
+        p.PluginType.MANUS, left_calibration="Jos.e9-_left.mcal", right_calibration="Jos.e9-_right.mcal"
+    )
+    assert "Jos" not in json.dumps(_told(NativeFacts(started=_started_with(encoded))))
+    # A hand without a file is told as the capture server tells it: the key is not there.
+    left_only = p.PluginRequest(p.PluginType.MANUS, left_calibration="Alex_left.mcal")
+    one = _glove_plugin(_told(NativeFacts(started=_started_with(left_only))))
+    assert one["left_calibration"] is True and "right_calibration" not in one
+    none = _glove_plugin(_told(NativeFacts(started=_started_with(p.PluginRequest(p.PluginType.MANUS)))))
+    assert "left_calibration" not in none and "right_calibration" not in none
+    # The rest of what the session runs with is told as the capture server gives it.
+    assert (none["plugin"], none["enabled"]) == (int(p.PluginType.MANUS), True)
+
+
+def test_words_of_the_capture_server_that_name_a_calibration_file_reach_a_viewer_without_the_name():
+    refusal = "calibration file 'Alex_left.mcal' is not an available file in the calibration directory"
+    device = p.DeviceStatus(
+        id="device-hand-left",
+        path="/hand/left",
+        type="hand",
+        description="",
+        provider_id="provider-manus",
+        status=p.DeviceState.DEGRADED,
+        reason=p.StatusReason.CALIBRATION_FAILED,
+        error="could not apply /srv/gloves/Alex_left.mcal",
+    )
+    status = p.StatusSnapshot(updated_at_ns=1, devices=(device,))
+    native = NativeFacts(
+        started=_started_with(p.PluginRequest(p.PluginType.MANUS)),
+        status=CaptureStatus("s1", CaptureStatusType.STATUS_CHANGE, True, None, "loading Alex_right.mcal", status),
+        stopped=CaptureStopped(
+            "s1", False, p.StopReason.IC_ERROR, "the glove refused Alex_left.mcal", status, None
+        ),
+        latest_status=status,
+    )
+    told = _told(native, error_message=f"capture is restarting; {refusal}; trying again")
+    assert "Alex" not in json.dumps(told) and ".mcal" not in json.dumps(told)
+    # What was said about the file is still said, and words that name no file are passed on as they are.
+    assert told["capture"]["error_message"] == (
+        "capture is restarting; calibration file '(a glove calibration file)' is not an available file in the "
+        "calibration directory; trying again"
+    )
+    assert told["capture"]["stopped"]["error_message"] == "the glove refused (a glove calibration file)"
+    assert told["capture"]["status"]["message"] == "loading (a glove calibration file)"
+    assert told["capture"]["status"]["status"]["devices"][0]["error"] == (
+        "could not apply /srv/gloves/(a glove calibration file)"
+    )
+    plain = _told(NativeFacts(), error_message="the capture server cannot be reached")
+    assert plain["capture"]["error_message"] == "the capture server cannot be reached"
+
+
+def test_with_a_glove_calibration_loaded_neither_the_viewers_socket_nor_the_capture_status_names_it(
+    unused_tcp_port, monkeypatch, tmp_path
+):
+    folder = tmp_path / "gloves"
+    folder.mkdir()
+    for side in ("left", "right"):
+        (folder / f"Blake_{side}.mcal").write_bytes(b"synthetic calibration")
+    server = _ServerThread(unused_tcp_port, config=ServerConfig(manus_calibration_dir=folder))
+    monkeypatch.setenv("EGOCAP_CAPTURE_SERVER_URL", f"ws://127.0.0.1:{unused_tcp_port}")
+    try:
+        with TestClient(app) as client:
+            monitor = client.app.state.monitor
+            _poll_until_sync(lambda: monitor.snapshot().running)
+            # Capture is restarted with an operator's two files, as it is when that operator records.
+            monitor.set_plugins(
+                [ManusPluginConfig(left_calibration="Blake_left.mcal", right_calibration="Blake_right.mcal")]
+            )
+            client.portal.call(monitor.restart, "capture is restarting")
+            _poll_until_sync(lambda: monitor.snapshot().running)
+            loaded = monitor.native.started.effective_config.plugins[0]
+            assert (loaded.left_calibration, loaded.right_calibration) == (
+                "Blake_left.mcal",
+                "Blake_right.mcal",
+            )
+
+            status = client.get("/api/capture-status")
+            assert status.status_code == 200 and status.json()["running"] is True
+            assert "Blake" not in status.text and ".mcal" not in status.text
+
+            texts: list[str] = []
+            plugin = None
+            with client.websocket_connect("/api/session", headers={"origin": "http://testserver"}) as ws:
+                # Everything a viewer is sent in text over a few heartbeats: snapshots and the recording state.
+                for _ in range(200):
+                    text = ws.receive().get("text")
+                    if text is None:
+                        continue
+                    texts.append(text)
+                    capture = json.loads(text).get("capture")
+                    if capture is not None and capture["started"] is not None:
+                        plugin = capture["started"]["effective_config"]["plugins"][0]
+                    if plugin is not None and len(texts) >= 6:
+                        break
+            assert all("Blake" not in text and ".mcal" not in text for text in texts)
+            # That a calibration is loaded, for each glove, is still told.
+            assert (plugin["left_calibration"], plugin["right_calibration"]) == (True, True)
+    finally:
+        server.stop()
+
+
 def _recv_recording_reply(ws, request_id: str) -> dict:
     """Reads text messages until the correlated recording_reply for
     ``request_id`` arrives, skipping ordinary preview snapshots/heartbeats
@@ -352,9 +516,9 @@ def test_a_second_viewer_sees_the_first_viewers_command_without_sending_one_itse
     that already changed state from its point of view."""
     server = _ServerThread(unused_tcp_port)
     monkeypatch.setenv("EGOCAP_CAPTURE_SERVER_URL", f"ws://127.0.0.1:{unused_tcp_port}")
-    _request_one_camera(monkeypatch, tmp_path)
     try:
         with TestClient(app) as client:
+            _recording_ready(client)
             monitor = client.app.state.monitor
             client.app.state.recording_context.coordinator.set_task("Pour water.")
             batch_id = client.app.state.recording_context.batch_id
@@ -364,16 +528,8 @@ def test_a_second_viewer_sees_the_first_viewers_command_without_sending_one_itse
             ):
                 _recv_recording_snapshot(ws1)  # bootstrap push on each connection
                 _recv_recording_snapshot(ws2)
-                # start_episode requires real, fresh readiness -- a camera
-                # descriptor accepted and an actual preview sample for both
-                # tracking and the configured camera.
-                _poll_until_sync(
-                    lambda: (
-                        monitor.preview.tracking() is not None
-                        and monitor.camera_descriptors
-                        and monitor.preview.camera("head_human_camera") is not None
-                    )
-                )
+                # start_episode requires a fresh preview sample of tracking.
+                _poll_until_sync(lambda: monitor.preview.tracking() is not None)
 
                 ws1.send_text(
                     json.dumps(
@@ -400,6 +556,45 @@ def test_a_second_viewer_sees_the_first_viewers_command_without_sending_one_itse
                 while pushed["snapshot"]["episode_phase"] != "RECORDING":
                     pushed = _recv_recording_snapshot(ws2)
                 assert pushed["snapshot"]["current_episode_id"] == episode_id
+    finally:
+        server.stop()
+
+
+def test_a_reply_and_a_recording_fact_that_changed_are_sent_at_once_not_at_the_senders_next_poll(
+    unused_tcp_port, monkeypatch
+):
+    server = _ServerThread(unused_tcp_port)
+    monkeypatch.setenv("EGOCAP_CAPTURE_SERVER_URL", f"ws://127.0.0.1:{unused_tcp_port}")
+    # A poll so long that nothing sent within this test can have waited for it.
+    monkeypatch.setattr(preview_routes, "SENDER_INTERVAL_S", 60.0)
+    try:
+        with TestClient(app) as client:
+            context = client.app.state.recording_context
+            with (
+                client.websocket_connect("/api/session", headers={"origin": "http://testserver"}) as ws1,
+                client.websocket_connect("/api/session", headers={"origin": "http://testserver"}) as ws2,
+            ):
+                _recv_recording_snapshot(ws1)  # each viewer's first pass sends its bootstrap
+                _recv_recording_snapshot(ws2)
+                asked = time.monotonic()
+                ws1.send_text(
+                    json.dumps(
+                        {
+                            "type": "recording_command",
+                            "operator_token": "<tester>",
+                            "control_token": context.control_token,
+                            "request_id": "r1",
+                            "action": "set_task",
+                            "payload": {"batch_id": context.batch_id, "task": "Stack the cups."},
+                        }
+                    )
+                )
+                # The viewer that asked is woken for its reply, and the other for the fact that changed.
+                assert _recv_recording_reply(ws1, "r1")["outcome"] == "ok"
+                assert _recv_recording_snapshot(ws2)["snapshot"]["task_text"] == "Stack the cups."
+                assert time.monotonic() - asked < 20.0
+            # A viewer that left is woken too: its sender ends without waiting out the poll.
+            assert time.monotonic() - asked < 40.0
     finally:
         server.stop()
 
@@ -434,9 +629,9 @@ def test_recording_context_survives_a_reconnect_not_scoped_per_connection(unused
     owned once for the whole app lifetime (see its own docstring)."""
     server = _ServerThread(unused_tcp_port)
     monkeypatch.setenv("EGOCAP_CAPTURE_SERVER_URL", f"ws://127.0.0.1:{unused_tcp_port}")
-    _request_one_camera(monkeypatch, tmp_path)
     try:
         with TestClient(app) as client:
+            _recording_ready(client)
             monitor = client.app.state.monitor
             # The real backend-assigned batch id -- never a fixed string.
             batch_id = client.app.state.recording_context.batch_id
@@ -458,16 +653,8 @@ def test_recording_context_survives_a_reconnect_not_scoped_per_connection(unused
                 reply = _recv_recording_reply(ws, "r1")
                 assert reply["outcome"] == "ok"
 
-                # start_episode requires real, fresh readiness -- a camera
-                # descriptor accepted and an actual preview sample for both
-                # tracking and the configured camera.
-                _poll_until_sync(
-                    lambda: (
-                        monitor.preview.tracking() is not None
-                        and monitor.camera_descriptors
-                        and monitor.preview.camera("head_human_camera") is not None
-                    )
-                )
+                # start_episode requires a fresh preview sample of tracking.
+                _poll_until_sync(lambda: monitor.preview.tracking() is not None)
 
                 ws.send_text(
                     json.dumps(
@@ -486,7 +673,7 @@ def test_recording_context_survives_a_reconnect_not_scoped_per_connection(unused
                 episode_id = reply["snapshot"]["current_episode_id"]
                 # Let real tracking/camera frames actually flow into the
                 # take before stopping it -- an empty take fails QC
-                # (pico_controller/camera are required sources) and would
+                # (pico_controller is a required source) and would
                 # never report KEPT regardless of this test's own concern.
                 time.sleep(0.3)
                 assert episode_id is not None
@@ -508,7 +695,10 @@ def test_recording_context_survives_a_reconnect_not_scoped_per_connection(unused
                 reply = _recv_recording_reply(ws2, "r3")
                 assert reply["outcome"] == "ok"
                 assert reply["snapshot"]["task_text"] == "Pour water into the cup."
-                assert reply["snapshot"]["saved_count"] == 1
+                # Answered with the take safe on disk; it is counted once its checks have ended.
+                context = client.app.state.recording_context
+                client.portal.call(context.coordinator.verdicts_published)
+                assert context.snapshot()["saved_count"] == 1
     finally:
         server.stop()
 
@@ -732,45 +922,6 @@ def test_a_malformed_binary_or_oversized_recording_command_closes_the_socket_wit
         server.stop()
 
 
-def test_mjpeg_unknown_stream_returns_404(unused_tcp_port, monkeypatch):
-    server = _ServerThread(unused_tcp_port)
-    monkeypatch.setenv("EGOCAP_CAPTURE_SERVER_URL", f"ws://127.0.0.1:{unused_tcp_port}")
-    try:
-        with TestClient(app) as client:
-            resp = client.get("/stream1?backend_instance_id=b1&session_id=x")
-            assert resp.status_code == 404
-    finally:
-        server.stop()
-
-
-def test_mjpeg_superseded_backend_identity_returns_409(unused_tcp_port, monkeypatch, tmp_path):
-    server = _ServerThread(unused_tcp_port)
-    monkeypatch.setenv("EGOCAP_CAPTURE_SERVER_URL", f"ws://127.0.0.1:{unused_tcp_port}")
-    _request_one_camera(monkeypatch, tmp_path)
-    try:
-        with TestClient(app) as client:
-            monitor = client.app.state.monitor
-            _poll_until_sync(lambda: monitor.native.started is not None)
-            resp = client.get(
-                f"/stream{monitor.camera_descriptors[0].stream_id}?backend_instance_id=WRONG&session_id=x"
-            )
-            assert resp.status_code == 409
-    finally:
-        server.stop()
-
-
-# A happy-path MJPEG test (GET /stream{id} returning a real multipart
-# response body) is deliberately not automated here: driving an infinite
-# multipart/x-mixed-replace StreamingResponse through starlette's sync
-# TestClient hung in this environment even before headers were returned,
-# for reasons unrelated to the route's own logic (the 404/409 error-path
-# tests above, which return an ordinary JSONResponse from the same route
-# function, work fine). This is verified instead by the real end-to-end
-# smoke test against a live uvicorn process documented in the
-# implementation report, which confirms actual JPEG bytes arriving over
-# the wire via curl.
-
-
 class _FakeApp:
     def __init__(self, monitor: CaptureStatusMonitor) -> None:
         # Never opened in this test -- only recording_context.snapshot_message()
@@ -835,44 +986,3 @@ async def test_ws_route_completes_and_releases_slot_when_send_and_close_both_han
     # (an actually-unbounded close) hanging the whole test suite.
     await asyncio.wait_for(capture_session(fake_ws), timeout=10.0)
     assert monitor._ws_viewer_count == 0
-
-
-@pytest.mark.asyncio
-async def test_mjpeg_response_releases_admission_when_initial_send_hangs():
-    """A peer that never reads the response (http.response.start itself
-    blocks) must still release the per-camera viewer admission -- this is
-    the failure-before-the-body-generator-starts case a release placed
-    only in the generator's own finally would miss."""
-    released = []
-
-    async def never_finishes_body():
-        yield b"unused"
-
-    async def hanging_send(_message) -> None:
-        await asyncio.sleep(3600)
-
-    response = _BoundedMjpegResponse(
-        never_finishes_body(),
-        media_type="multipart/x-mixed-replace; boundary=frame",
-        release=lambda: released.append(True),
-    )
-
-    async def no_receive():
-        await asyncio.sleep(3600)
-
-    # scope["asgi"]["spec_version"] >= 2.4 (what real uvicorn negotiates)
-    # sends the response body directly rather than racing it against
-    # listen_for_disconnect -- the race would otherwise let a `receive`
-    # that returns immediately short-circuit this test before the send
-    # ever actually blocks.
-    scope = {"type": "http", "asgi": {"spec_version": "2.4"}}
-
-    # _BoundedMjpegResponse's own per-send timeout (SEND_TIMEOUT_S=2.0) is
-    # what should actually fire here, not this outer guard -- the guard is
-    # only a generous safety net against a true regression hanging the
-    # whole test suite. TimeoutError is a stdlib OSError subclass, so
-    # starlette's own spec_version>=2.4 path converts it to ClientDisconnect
-    # before it reaches this caller -- either is proof the send didn't hang.
-    with pytest.raises((TimeoutError, ClientDisconnect)):
-        await asyncio.wait_for(response(scope, no_receive, hanging_send), timeout=8.0)
-    assert released == [True]

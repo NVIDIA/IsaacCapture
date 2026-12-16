@@ -41,7 +41,6 @@ optional-dependencies.cloudxr = {file = ["requirements-cloudxr.txt"]}
 
 [tool.setuptools]
 include-package-data = false
-py-modules = ["isaacteleop"]  # TODO(1.9): drop the compatibility module.
 
 # Packages are discovered from the staged tree: this file is generated into
 # python_package/<config>/, whose isaaccapture/ subtree CMake has already

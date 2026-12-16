@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from egocap.recording.episode_layout import (
+    MANIFEST_DIR,
     ROUTE_ATTR,
     EpisodeManifest,
     final_dir,
@@ -22,7 +23,7 @@ from egocap.recording.episode_layout import (
     remove_owned_episode,
     route_id,
 )
-from egocap.recording.route import RoutingConfig, assign_output, refresh_group_totals, resolve_studio
+from egocap.recording.route import RoutingConfig, assign_output, forget_group, refresh_group_totals, resolve_studio
 
 NOW = datetime.datetime(2026, 10, 20, 9, 30, 0)
 SESSION_ID = "session_1"
@@ -432,3 +433,52 @@ def test_an_unrouted_manifest_still_uses_the_session_layout(tmp_path):
     manifest = _manifest(session)
     manifest.studio = manifest.assignment = None
     assert final_dir(session, manifest) == session / "episode_0"
+
+
+def _bytes(root: Path) -> dict[str, bytes]:
+    return {str(path.relative_to(root)): path.read_bytes() for path in sorted(root.rglob("*")) if path.is_file()}
+
+
+def test_a_group_whose_labels_were_corrected_is_forgotten_so_a_later_take_claims_a_fresh_one(tmp_path):
+    session = _session(tmp_path)
+    output = session.parent
+    group, _slot = _assign(session)
+    other, _slot = _assign(session, task="pour water")
+    routes_file = session / MANIFEST_DIR / "routes.json"
+    # A correction relabels the group's studio after its takes were filed.
+    stamp = json.loads((output / group / "zarr.json").read_text())
+    stamp["attributes"]["studio"] = "Pantry"
+    (output / group / "zarr.json").write_text(json.dumps(stamp))
+    # The session still sends a take of that studio and task to the group, which no longer says the same.
+    with pytest.raises(PermissionError, match="holds 'stack blocks' in 'Pantry', not 'stack blocks' in 'Kitchen'"):
+        _assign(session)
+    before = _bytes(output)
+    assert forget_group(session, group) is True
+    # Only the session's record of its routes changed: the group, its stamp and every other route are as they were.
+    after = _bytes(output)
+    assert [name for name in after if after[name] != before[name]] == [f"{SESSION_ID}/{MANIFEST_DIR}/routes.json"]
+    assert sorted(after) == sorted(before)
+    assert list(json.loads(routes_file.read_text()).values()) == [other]
+    # The next take of the same studio, task and day claims a group of its own, stamped as the take was recorded.
+    later = NOW + datetime.timedelta(minutes=5)
+    fresh, slot = _assign(session, now=later)
+    assert fresh != group and slot == 0
+    assert (_attrs(output / fresh)["studio"], _attrs(output / group)["studio"]) == ("Kitchen", "Pantry")
+    # Forgetting a group the session never routed to, or one already forgotten, changes nothing.
+    recorded = routes_file.read_bytes()
+    assert forget_group(session, group) is False and forget_group(session, "Kitchen/never") is False
+    assert routes_file.read_bytes() == recorded
+    # A session that never routed anything has no record to change, and gains none.
+    bare = output / "session_bare"
+    bare.mkdir()
+    assert forget_group(bare, group) is False and not (bare / MANIFEST_DIR).exists()
+
+
+def test_forgetting_a_group_fails_clearly_on_a_damaged_record_and_changes_nothing(tmp_path):
+    session = _session(tmp_path)
+    group, _slot = _assign(session)
+    routes_file = session / MANIFEST_DIR / "routes.json"
+    routes_file.write_text("not json")
+    with pytest.raises(ValueError, match="unreadable or not valid JSON"):
+        forget_group(session, group)
+    assert routes_file.read_text() == "not json"
