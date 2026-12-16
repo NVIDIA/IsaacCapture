@@ -35,7 +35,7 @@ recorded_main = one_camera.recorded_main
 station_calibration = one_camera.station_calibration
 _entry, _save_plan, _child, _state = one_camera._entry, one_camera._save_plan, one_camera._child, one_camera._state
 
-CAMERA_STREAMER = ss.REPO_ROOT / "examples" / "camera_streamer"
+CAMERA_STREAMER = ss.REPO_ROOT / "examples" / "integrations" / "camera_streamer"
 EXAMPLE_PROFILE = ss.EGOCAP_ROOT / "configs" / "three-camera-settings.example.yaml"
 
 #: Each stream of the three-camera profile: its id, the picture size it sends, and the role the run gives it.

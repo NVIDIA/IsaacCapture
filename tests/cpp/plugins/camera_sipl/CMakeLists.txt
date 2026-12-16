@@ -9,7 +9,7 @@ find_package(Threads REQUIRED)
 # pair by pipeline index. The default is the two-camera rig whose platform file the camera
 # streamer's sender has in the tree.
 set(CAMERA_SIPL_TEST_PLATFORM_CONFIG_JSON
-    "${CMAKE_CURRENT_SOURCE_DIR}/../../../../examples/camera_streamer/argus_sender/configs/shw5g_csi_cd.json"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../../../examples/integrations/camera_streamer/argus_sender/configs/shw5g_csi_cd.json"
     CACHE FILEPATH "The platform file of the rig the camera_sipl tests run on")
 set(CAMERA_SIPL_TEST_PLATFORM_CONFIG_NAME "SHW5G_2" CACHE STRING "The configuration in it")
 set(CAMERA_SIPL_TEST_LEFT "0" CACHE STRING "The pipeline index of the rig's left sensor")

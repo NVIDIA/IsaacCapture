@@ -25,7 +25,7 @@ and stops it all on Ctrl-C. You normally run only that one command.
 
 | Where | Needs |
 | --- | --- |
-| PC | Ubuntu 22.04 or 24.04; NVIDIA GPU with HEVC NVDEC, NVENC and CUDA IPC, a matching driver and the CUDA 12 toolkit with `nvcc`; CMake and a C++17 compiler; `uv` (the project pins Python 3.12); Node and npm; `ffmpeg`; Git LFS; `chrony` (the launcher may install it, with sudo). Details: [`camera_streamer/README.md`](../camera_streamer/README.md#environment). |
+| PC | Ubuntu 22.04 or 24.04; NVIDIA GPU with HEVC NVDEC, NVENC and CUDA IPC, a matching driver and the CUDA 12 toolkit with `nvcc`; CMake and a C++17 compiler; `uv` (the project pins Python 3.12); Node and npm; `ffmpeg`; Git LFS; `chrony` (the launcher may install it, with sudo). Details: [`integrations/camera_streamer/README.md`](../integrations/camera_streamer/README.md#environment). |
 | Orin | The JetPack/L4T release your camera vendor package supports, the SIPL camera drivers installed, SSH key login, and passwordless `sudo` (the deploy stops `nvargus-daemon` with `sudo -n`, and time sync's `configure-remote` needs it too). |
 | Binaries | A `livekit-server` binary from the LiveKit project (the launcher starts it with `--dev`), and the camera bridge you build in step 2 (needs CMake 3.24 or newer and `nlohmann_json`). |
 | Tracking | The real rig always runs real tracking, so it needs the headset, the gloves for a glove station and a running CloudXR service; see [Real tracking](#real-tracking-needed-before-the-real-rig). |
@@ -43,21 +43,21 @@ default `/opt/isaaccapture/camera-platform.json`) must also exist on the Orin; t
 ```bash
 uv sync --extra dev                                   # Python environment, from this directory
 (cd frontend && npm install && npm run build)         # the launcher refuses to start without frontend/dist
-cmake -S ../camera_livekit_bridge -B ../camera_livekit_bridge/build \
-  && cmake --build ../camera_livekit_bridge/build -j  # the bridge; needs the CUDA toolkit and network at configure time
+cmake -S ../integrations/camera_livekit_bridge -B ../integrations/camera_livekit_bridge/build \
+  && cmake --build ../integrations/camera_livekit_bridge/build -j  # the bridge; needs the CUDA toolkit and network at configure time
 ```
 
-The bridge binary is `camera_livekit_bridge/build/bridge/camera_livekit_bridge`. The camera receiver sets up its own
+The bridge binary is `integrations/camera_livekit_bridge/build/bridge/camera_livekit_bridge`. The camera receiver sets up its own
 Python environment and decoder the first time the launcher needs it
-(`camera_streamer/camera_receiver/setup.sh`; the first build downloads the NVIDIA Video Codec SDK).
+(`integrations/camera_streamer/camera_receiver/setup.sh`; the first build downloads the NVIDIA Video Codec SDK).
 
 ## 3. Try it with no hardware
 
 ```bash
 uv run python tools/start_system.py --mock --open \
-  --bridge ../camera_livekit_bridge/build/bridge/camera_livekit_bridge \
+  --bridge ../integrations/camera_livekit_bridge/build/bridge/camera_livekit_bridge \
   --livekit-server /path/to/livekit-server \
-  --mock-sender ../camera_streamer/mock_sender/mock_sender.py
+  --mock-sender ../integrations/camera_streamer/mock_sender/mock_sender.py
 ```
 
 CaptureServer gives synthetic tracking, and a local mock sender stands in for the Orin; the mock video goes
@@ -96,7 +96,7 @@ latency tool. One command then deploys the sender to the Orin and runs everythin
 ```bash
 EGOCAP_CAPTURE_PLUGINS=manus \
 uv run python tools/start_system.py --orin user@192.0.2.10 --open \
-  --bridge ../camera_livekit_bridge/build/bridge/camera_livekit_bridge \
+  --bridge ../integrations/camera_livekit_bridge/build/bridge/camera_livekit_bridge \
   --livekit-server /path/to/livekit-server \
   --station-config ~/egocap_station.yaml
 ```
@@ -138,7 +138,7 @@ Ctrl-C stops everything, last started first. If a camera is stuck, `deploy_sende
 | Understand the design | [`DESIGN.md`](DESIGN.md) |
 | Change camera, rate or bitrate settings; install the SIPL platform file | [`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md) |
 | Calibrate the station, rectify, measure camera latency | [`CALIBRATION_TOOLS.md`](CALIBRATION_TOOLS.md) |
-| Run the sender, receiver or bridge on their own | [`camera_streamer/README.md`](../camera_streamer/README.md), [`camera_livekit_bridge/README.md`](../camera_livekit_bridge/README.md) |
+| Run the sender, receiver or bridge on their own | [`integrations/camera_streamer/README.md`](../integrations/camera_streamer/README.md), [`integrations/camera_livekit_bridge/README.md`](../integrations/camera_livekit_bridge/README.md) |
 | Preview or record LiveKit cameras without the launcher | [`LIVEKIT_PREVIEW.md`](LIVEKIT_PREVIEW.md) |
 | Configure the backend and station file | [`backend/README.md`](backend/README.md) |
 | Time sync | [`src/core/timesync/README.md`](../../src/core/timesync/README.md) |

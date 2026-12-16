@@ -523,7 +523,7 @@ release's own detected profile is read back. The sender runs
 for `--seconds` (default one hour) and the launcher stops the whole stack when it ends, so a take in progress is
 cut off; the launcher prints the stop time at startup. The deploy tool and the timesync tool are found in this repository
 (`--deploy-script` and `--timesync-tool` override them); `--orin` needs the timesync tool and refuses to start without it.
-The LiveKit server and the bridge are built separately (the bridge from `examples/camera_livekit_bridge`), so pass their
+The LiveKit server and the bridge are built separately (the bridge from `examples/integrations/camera_livekit_bridge`), so pass their
 paths (or set `EGOCAP_LIVEKIT_SERVER`, `EGOCAP_BRIDGE`). The page is served on `--backend-port` (default 8010), not the
 8000 of the three-terminal quickstart above. `--orin` also needs an IPv4 address, because the bridge finds the sender's chrony
 by it. After the bridge starts, the launcher runs time sync through `src/core/timesync/tools/timesync_tool.py` (see that

@@ -78,7 +78,7 @@ The CTS records one scripted take from a hand-tracking or full-body device and c
 
 ### Synthetic XR Teleoperation (Preview)
 
-Try desktop controller input without an XR headset using the [Synthetic XR example](examples/synthetic_xr/README.md). Build this checkout's WebXR client to enable the controls. Host CloudXR requirements still apply.
+Try desktop controller input without an XR headset using the [Synthetic XR example](examples/integrations/synthetic_xr/README.md). Build this checkout's WebXR client to enable the controls. Host CloudXR requirements still apply.
 
 ### Install & Run Isaac Lab
 
