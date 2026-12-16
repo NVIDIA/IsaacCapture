@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-#include "inc/media_transport/transport.hpp"
-#include "livekit/rtp.hpp"
+#include "rtp.hpp"
 
+#include <media_transport/transport.hpp>
 #include <sys/socket.h>
 #include <sys/un.h>
 

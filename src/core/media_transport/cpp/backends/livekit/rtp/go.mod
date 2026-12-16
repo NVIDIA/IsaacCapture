@@ -2,14 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 module nvidia.com/isaaccapture/livekit-rtp
 
-go 1.27.5
+go 1.26.8
 
 require (
 	github.com/livekit/protocol v1.56.0
-	github.com/livekit/server-sdk-go/v2 v2.20.2-0.20261207180510-6c5eab210086
+	github.com/livekit/server-sdk-go/v2 v2.20.1
 	github.com/pion/rtp v1.10.6
 	github.com/pion/webrtc/v4 v4.2.29
-	golang.org/x/sys v0.50.0
 )
 
 require (
@@ -74,6 +73,7 @@ require (
 	golang.org/x/exp v0.0.0-20261014143641-f0251eb4aa3e // indirect
 	golang.org/x/net v0.63.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
+	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
 	golang.org/x/time v0.16.0 // indirect
 	google.golang.org/genproto/googleapis/api v0.0.0-20261012220534-4341edf3f941 // indirect

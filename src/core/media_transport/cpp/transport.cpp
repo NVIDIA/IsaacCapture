@@ -6,7 +6,7 @@
 #    include "backends/tcp/backend.hpp"
 #endif
 #ifdef BUILD_MEDIA_TRANSPORT_LIVEKIT
-#    include "livekit/backend.hpp"
+#    include "backends/livekit/backend.hpp"
 #endif
 #include <stdexcept>
 
