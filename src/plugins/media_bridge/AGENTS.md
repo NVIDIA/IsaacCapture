@@ -13,3 +13,4 @@ SPDX-License-Identifier: Apache-2.0
 - Both entry points must accept launcher-supplied arguments, including `--plugin-root-id`, alongside their configuration.
 
 - Receiver lifecycle belongs to `run_camera_plugin`; decode directly into acquired camera slots, publishing or abandoning each slot before releasing the output.
+- Parallel stream workers must all finish before releasing their shared camera frame, including error and shutdown paths.
