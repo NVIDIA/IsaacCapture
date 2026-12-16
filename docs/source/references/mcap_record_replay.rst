@@ -154,6 +154,18 @@ contains exactly the matching channels.  To capture more data, add
 additional source nodes (``HeadSource``, ``ControllersSource``, …) in
 ``common.py``.
 
+For joint-state publishers, start the runtime and publishers separately.
+``record_joint_state`` records the selected ``JointStateTracker`` collections;
+``replay_joint_state`` prints tracked positions and per-joint validity once
+without a runtime or viewer. Omit ``--collections`` on replay to read all
+joint-state collections in the file.
+
+.. code-block:: bash
+
+   uv pip install -e ./examples/mcap_record_replay --no-sources
+   python -m isaaccapture_examples.mcap_record_replay.record_joint_state 10 run.mcap --collections umi_gripper
+   python -m isaaccapture_examples.mcap_record_replay.replay_joint_state run.mcap
+
 For a live browser view of **all** human DeviceIO trackers at once (hands, head,
 controllers, and full body), see ``examples/deviceio_live_view/`` and its
 ``README.md``. From the repo root, in a venv set up as in :ref:`step 4 of Build from source <build-from-source-install-package>`:

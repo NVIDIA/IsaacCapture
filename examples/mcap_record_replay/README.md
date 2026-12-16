@@ -5,7 +5,8 @@ SPDX-License-Identifier: Apache-2.0
 
 # MCAP record / replay
 
-Record DeviceIO tracking to an MCAP file and replay it into a viser 3D view.
+Record DeviceIO tracking to an MCAP file and replay it in a viser 3D view
+or print joint states in the terminal.
 Live viewers are included for watching without recording. In a venv set up
 as in [Running an example](../README.md#running-an-example):
 
@@ -22,7 +23,7 @@ match -- no silent fallback to a wrong-type recording.
 
 The live and replay viewers bind every interface, so a browser on another
 machine can reach them at `http://<this-host>:8080`. Pass `--host 127.0.0.1` to
-keep a viewer local. Replay repeats until Ctrl+C; no loop flag is needed.
+keep a viewer local. Viewer replay repeats until Ctrl+C; no loop flag is needed.
 
 | Channel | Live | Record | Replay |
 | --- | --- | --- | --- |
@@ -31,6 +32,7 @@ keep a viewer local. Replay repeats until Ctrl+C; no loop flag is needed.
 | Full body (FullBodyPose or SOMA) | `live_full_body` | `record_full_body` | `replay_full_body` |
 | Raw hand joint SE3 poses | `live_joint_se3_pose` | `record_joint_se3_pose` | `replay_joint_se3_pose` |
 | VIVE SE3 trackers | — | `record_se3_vive` | `replay_se3_vive` |
+| Joint states | — | `record_joint_state` | `replay_joint_state` |
 
 `record_*` takes an optional duration in seconds and an optional output path.
 Recording needs a live OpenXR runtime; replay needs only the file.
@@ -44,6 +46,29 @@ SOMA body mode uses only the body stream by default, including any available
 finger joints. Pass `--controllers` to include controller recording, or
 `--no-controllers` to disable it for FullBodyPose. Standalone hand streams use
 the separate hand commands; they are not extracted from or fused with the body.
+
+## Joint states
+
+Start the OpenXR runtime and the joint-state publishers separately (for
+example, see the [UMI gripper setup](../../src/plugins/umi_gripper/README.md#record-and-replay)).
+In a terminal configured for that runtime, pass the publishers' collection IDs:
+
+```bash
+python -m isaaccapture_examples.mcap_record_replay.record_joint_state 10 recordings/joint_state_demo.mcap --collections left,right
+python -m isaaccapture_examples.mcap_record_replay.replay_joint_state recordings/joint_state_demo.mcap
+```
+
+The recorder defaults to 10 seconds and `recordings/joint_state_<timestamp>.mcap`.
+Choose a fresh output path. Each collection has a raw `<id>/joint_state`
+channel and a `<id>/joint_state_tracked` channel (the latest new sample per
+session update). Check the reported counts; a failed run can leave a partial file.
+
+Replay prints all tracked joint-state collections once, or just those selected
+with `--collections`. Without a path it opens the newest `joint_state_*.mcap`
+under `recordings/`. Each channel advances independently, one record per update;
+the printed indices do not imply time synchronization. Positions use the
+publisher's units. Invalid joints print `invalid` even if they hold a previous
+position. No hardware, viewer or running XR service is needed for replay.
 
 ## SOMA body
 

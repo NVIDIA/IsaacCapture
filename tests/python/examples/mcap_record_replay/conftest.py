@@ -27,7 +27,7 @@ def command_clock(monkeypatch):
     return patch
 
 
-def write_streams(path, streams):
+def write_streams(path, streams, *, initial_raw=False):
     from mcap.writer import CompressionType, Writer
 
     with path.open("wb") as stream:
@@ -47,6 +47,12 @@ def write_streams(path, streams):
             tracked = writer.register_channel(
                 f"{collection}/{suffix}_tracked", "flatbuffer", schema_id
             )
+            if initial_raw and timestamps:
+                # A publisher can send a sample before the first tracker update.
+                t = timestamps[0].available_time_local_common_clock
+                writer.add_message(
+                    raw, t, record_type(payloads[0], timestamps[0]).to_bytes(), t
+                )
             for payload, timestamp in zip(payloads, timestamps, strict=True):
                 log_time = timestamp.available_time_local_common_clock
                 # Replay must select tracked records, not these different raw samples.
@@ -61,6 +67,27 @@ def write_streams(path, streams):
                 )
         writer.finish()
     return path
+
+
+@pytest.fixture
+def joint_state_mcap(tmp_path):
+    from isaaccapture import schema
+
+    def write(collections, path=None):
+        streams = []
+        for cid, values in collections.items():
+            timestamps = [
+                schema.DeviceDataTimestamp(1_000_000_000 + i * 10_000_000, 0, i)
+                for i in range(len(values))
+            ]
+            streams.append(
+                ("joint_state", cid, schema.JointStateOutputRecord, values, timestamps)
+            )
+        return write_streams(
+            path or tmp_path / "joint_state_test.mcap", streams, initial_raw=True
+        )
+
+    return write
 
 
 @pytest.fixture

@@ -9,9 +9,6 @@ endif()
 
 if(BUILD_EXAMPLES AND BUILD_PYTHON_BINDINGS)
     add_subdirectory(examples/teleop)
-    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-        add_subdirectory(examples/umi_device)
-    endif()
 endif()
 
 if(TARGET Teleop::remote_plugin_session)
@@ -26,7 +23,7 @@ if(BUILD_VIZ AND BUILD_PYTHON_BINDINGS)
     add_subdirectory(viz)
 endif()
 
-if(BUILD_EXAMPLES AND BUILD_VIZ)
+if(BUILD_EXAMPLES AND (BUILD_VIZ OR BUILD_PYTHON_BINDINGS))
     add_subdirectory(examples)
 endif()
 

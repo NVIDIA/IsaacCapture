@@ -44,9 +44,6 @@ With the [teleop examples](../../../examples/teleop/README.md) installed:
 python -m isaaccapture_examples.teleop.umi_gripper_printer_example --config gripper.yaml
 ```
 
-For MCAP recording, offline replay and left/right setup see the
-[UMI device example](../../../examples/umi_device/README.md).
-
 When launching the plugin directly, pass `--config=gripper.yaml` and
 optionally `--collection-id=umi_left`. Discovery uses the calibration
 serial, even on reconnect. An explicit port must match that device.
@@ -70,3 +67,39 @@ a reboot starts a new epoch). Local sample time estimates host receipt,
 not a synchronized exposure time. On timeout or disconnect, the invalidation
 retains the last observed MCU timestamp and uses the local time when the host
 detected the loss. No fixed delay correction is applied.
+
+## Record and replay
+
+Use the [joint-state MCAP examples](../../../examples/mcap_record_replay/README.md#joint-states)
+with a calibrated gripper. Stop the live printer first so it releases the port.
+In an activated Isaac Capture environment, start CloudXR if it isn't already running:
+
+```bash
+python -m isaaccapture.cloudxr.service start --accept-eula
+```
+
+Start the publisher in the terminal where you set `plugins` during calibration:
+
+```bash
+source ~/.cloudxr/run/cloudxr.env
+"$plugins/umi_gripper/umi_gripper_plugin" --config=gripper.yaml
+```
+
+In another activated terminal, install the examples and record the default collection:
+
+```bash
+uv pip install -e ./examples/mcap_record_replay --no-sources
+source ~/.cloudxr/run/cloudxr.env
+python -m isaaccapture_examples.mcap_record_replay.record_joint_state 10 run.mcap --collections umi_gripper
+python -m isaaccapture_examples.mcap_record_replay.replay_joint_state run.mcap
+```
+
+For two grippers, launch one publisher per device with its own calibration
+and `--collection-id=umi_left` or `--collection-id=umi_right`. Record both
+in one file with `--collections umi_left,umi_right`.
+
+Stop each publisher with Ctrl+C. If you started CloudXR for this recording,
+stop it with `python -m isaaccapture.cloudxr.service stop`. Replay works
+offline. The MCAP contains the device ID, calibrated openings in metres,
+validity and timestamps, not the calibration parameters. Keep the YAML
+separately for provenance.
