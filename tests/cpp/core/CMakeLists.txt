@@ -38,7 +38,4 @@ endif()
 
 if(TARGET media_codec::media_codec AND BUILD_MEDIA_CODEC_DECODER)
     add_subdirectory(media_codec)
-    if(BUILD_MEDIA_CODEC_ENCODER)
-        add_subdirectory(media_codec_encoder)
-    endif()
 endif()

@@ -61,6 +61,7 @@ struct EglMapping
 {
     NvBufSurface* surface = nullptr;
     CUgraphicsResource resource = nullptr;
+    CUeglFrame frame{};
     ~EglMapping()
     {
         if (resource)
@@ -73,6 +74,7 @@ struct EglMapping
         }
     }
 };
+
 }
 
 struct Decoder::State
@@ -82,6 +84,7 @@ struct Decoder::State
     CUstream copy_stream = nullptr;
     std::shared_ptr<void> context_owner;
     std::unique_ptr<NvVideoDecoder> decoder;
+    std::map<int, std::unique_ptr<EglMapping>> mappings;
     camera::StreamDescription stream;
     v4l2_rect crop{};
     bool configured = false;
@@ -104,6 +107,7 @@ struct Decoder::State
         {
             if (cuCtxPushCurrent(context) == CUDA_SUCCESS)
             {
+                mappings.clear();
                 decoder.reset();
                 if (copy_stream)
                     cuStreamDestroy(copy_stream);
@@ -115,6 +119,7 @@ struct Decoder::State
 
     void reset()
     {
+        mappings.clear();
         decoder.reset();
         configured = false;
         waiting_key = true;
@@ -151,6 +156,8 @@ struct Decoder::State
         {
             throw DecodeError("Jetson decoder requires even 8-bit NV12 output up to 8192");
         }
+        // Unregister while the old capture surfaces and CUDA context are still alive.
+        mappings.clear();
         decoder->capture_plane.deinitPlane();
         check(decoder->setCapturePlaneFormat(
                   format.fmt.pix_mp.pixelformat, format.fmt.pix_mp.width, format.fmt.pix_mp.height),
@@ -212,6 +219,8 @@ struct Decoder::State
             {
                 throw DecodeError("Jetson decoder timed out");
             }
+            // DevicePoll and SetPollInterrupt stall in vendor mutexes on Orin R36.4.3.
+            // Keep a bounded retry until an interruptible readiness path is validated.
             std::this_thread::sleep_for(1ms);
         }
     }
@@ -228,16 +237,24 @@ struct Decoder::State
         {
             throw DecodeError("Decoded output destination is too small");
         }
-        NvBufSurface* surface = nullptr;
-        check(NvBufSurfaceFromFd(buffer.planes[0].fd, reinterpret_cast<void**>(&surface)), "Import decoded surface");
-        check(NvBufSurfaceMapEglImage(surface, 0), "Map decoded EGL image");
-        EglMapping mapping;
-        mapping.surface = surface;
-        cuda_check(cuGraphicsEGLRegisterImage(&mapping.resource, surface->surfaceList[0].mappedAddr.eglImage,
-                                              CU_GRAPHICS_MAP_RESOURCE_FLAGS_READ_ONLY),
-                   "Register decoded EGL image");
-        CUeglFrame frame{};
-        cuda_check(cuGraphicsResourceGetMappedEglFrame(&frame, mapping.resource, 0, 0), "Read decoded CUDA planes");
+        const auto fd = buffer.planes[0].fd;
+        auto found = mappings.find(fd);
+        if (found == mappings.end())
+        {
+            auto mapping = std::make_unique<EglMapping>();
+            NvBufSurface* surface = nullptr;
+            check(NvBufSurfaceFromFd(fd, reinterpret_cast<void**>(&surface)), "Import decoded surface");
+            check(NvBufSurfaceMapEglImage(surface, 0), "Map decoded EGL image");
+            mapping->surface = surface;
+            cuda_check(cuGraphicsEGLRegisterImage(&mapping->resource, surface->surfaceList[0].mappedAddr.eglImage,
+                                                  CU_GRAPHICS_MAP_RESOURCE_FLAGS_READ_ONLY),
+                       "Register decoded EGL image");
+            cuda_check(cuGraphicsResourceGetMappedEglFrame(&mapping->frame, mapping->resource, 0, 0),
+                       "Read decoded CUDA planes");
+            found = mappings.emplace(fd, std::move(mapping)).first;
+        }
+        const auto& frame = found->second->frame;
+        const auto* surface = found->second->surface;
         if (frame.planeCount != 2)
         {
             throw DecodeError("Expected two decoded NV12 planes");
@@ -376,6 +393,7 @@ bool Decoder::decode(Packet& packet, const Acquire& acquire)
     catch (...)
     {
         // A failed dequeue/copy may leave buffers in flight. Recreate the session before reuse.
+        s.mappings.clear();
         s.decoder.reset();
         s.pending.clear();
         s.previous.reset();

@@ -94,3 +94,5 @@ Shared C++ fixtures (not executables) live under `tests/cpp/support/`
   the ones CI runs.
 - ROS2 Docker integration helpers under `examples/teleop_ros2/.../integration_tests/`.
 - `scripts/sbom/tests/` — the SBOM collector's tests, run from its own uv project.
+
+- When migrating codec tests to Catch2, split compound boolean checks into individual assertions so failure diagnostics retain each field.

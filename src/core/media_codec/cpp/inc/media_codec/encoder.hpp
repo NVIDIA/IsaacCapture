@@ -24,6 +24,12 @@ struct EncoderOptions
 
 EncoderOptions encoder_options_for_stream(const core::camera::StreamDescription&, EncoderOptions options = {});
 
+struct EncodedAccessUnit
+{
+    std::vector<std::uint8_t> data;
+    bool keyframe = false;
+};
+
 // Hold the camera lease through encode; DMA-BUF input is borrowed, other input is copied.
 // encode must finish or cancel device reads before returning or throwing.
 // encode returns one complete unit in the selected codec framing, without reordering.
@@ -32,21 +38,17 @@ class Encoder
 {
 public:
     virtual ~Encoder() = default;
-    virtual void prepare_input(const core::camera::ImageView&) = 0;
     // Supply completed transport storage to reuse its allocation for the next access unit.
-    virtual std::vector<std::uint8_t> encode(std::uint64_t timestamp_us,
-                                             bool force_keyframe,
-                                             std::vector<std::uint8_t> storage = {}) = 0;
-    // Inspect the last encoded access unit for a random-access frame.
-    virtual bool keyframe(const std::vector<std::uint8_t>& payload) const;
+    virtual EncodedAccessUnit encode(const camera::ImageView& image,
+                                     std::uint64_t timestamp_us,
+                                     bool force_keyframe,
+                                     std::vector<std::uint8_t> storage = {}) = 0;
     virtual void set_bitrate(std::uint32_t bitrate) = 0;
 };
 
-std::unique_ptr<Encoder> make_encoder(std::uint32_t width,
-                                      std::uint32_t height,
-                                      std::uint32_t fps,
+// The camera description selects input memory and colour semantics automatically.
+std::unique_ptr<Encoder> make_encoder(const camera::StreamDescription& stream,
                                       std::uint32_t bitrate,
-                                      bool dmabuf = false,
                                       EncoderOptions options = {});
 
 }
