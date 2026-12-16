@@ -44,13 +44,17 @@ struct EncodedFrame
     std::uint64_t sequence = 0; ///< Strictly increasing source ordinal per
                                 ///< publication; gaps signal lost references.
     bool keyframe = false; ///< Independently decodable, including sequence/parameter headers.
-    std::uint64_t generation = 0; ///< Shared acquisition epoch across paired tracks; changes on source reopen.
+    // LiveKit publications reconnect independently: paired tracks can temporarily
+    // belong to different camera opens even while their subscriber sockets survive.
+    // Share this epoch across paired tracks and change it when reopening the source.
+    std::uint64_t generation = 0;
 };
 
 struct Feedback
 {
     bool keyframe_requested = false; ///< Generate a random-access frame on the next submission.
     std::optional<std::uint64_t> target_bitrate_bps; ///< Absent means retain the current target.
+    bool ready = true; ///< False means skip encoding until a subscriber is ready; true may mean unknown.
 };
 
 /// Single application thread per session. Factories and I/O may throw on
@@ -73,9 +77,9 @@ class Subscriber
 public:
     virtual ~Subscriber() = default;
     virtual const VideoConfig& config() const = 0;
-    /// In-order access units. Empty means timeout; disconnection throws. Never
-    /// decodes pixels.
-    virtual std::optional<EncodedFrame> next(std::chrono::milliseconds timeout) = 0;
+    /// In-order access units into reusable caller storage. False means timeout;
+    /// disconnection throws. Never decodes pixels.
+    virtual bool next(EncodedFrame& frame, std::chrono::milliseconds timeout) = 0;
     virtual void request_keyframe() = 0;
 };
 
