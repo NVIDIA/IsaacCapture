@@ -405,6 +405,8 @@ def test_station_inputs_provenance_is_the_file_hashes_and_the_lag_taken_off(tmp_
             WRIST_OFFSETS: hashlib.sha256((tmp_path / WRIST_OFFSETS).read_bytes()).hexdigest(),
         },
         "camera_lag_taken_off_s": 0.031,
+        "camera_lag_stated_s": 0.031,
+        "camera_offsets_s": {"cam0": -0.031, "side": -0.031},
     }
 
 
