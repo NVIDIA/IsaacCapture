@@ -47,6 +47,7 @@ import functools
 import json
 import os
 import sys
+from collections.abc import Callable
 from pathlib import Path
 import time
 from typing import NoReturn
@@ -67,7 +68,6 @@ for _p in [str(PROJECT_ROOT), str(PROJECT_ROOT / "scripts")]:
 from inference.camera.types import ImageData
 from inference.pipeline.predictor import EgoHandPredictor
 from inference.pipeline.pipeline import EgoHandInferencePipeline
-from inference.postprocessing import check_hand_results
 from inference.postprocessing.clip_quality_control import looks_like_estimated_K
 from inference.assets import EGOHAND_HF_REPO, hf_download
 from inference.camera.intrinsics import resolve_K
@@ -77,16 +77,15 @@ from inference.camera.square_pixel import (
     rewrite_bbox_json_in_original_frame,
 )
 from inference.preprocessing.crop import crop_and_preprocess
-from inference.hand_detector_2d.hand_bbox_detector import SquarePixelFrameBBoxDetector
-
-# Detector backends (rtdetr, saved_bboxes) are imported dynamically by name
-# in _build_detector_from_config -- this script never imports a detector
-# class directly, only via the capability-checked HandBBoxDetector Protocol
-# (prepare_clip / writes_bbox_json / run).
+from inference.hand_detector_2d.hand_bbox_detector import (
+    SquarePixelFrameBBoxDetector,
+    allows_frame_batching,
+)
+from inference.hand_detector_2d.configs import DetectorConfigError, build_detector
 from inference.perf import LocalPerfWriter, PerfStage
-from inference.pipeline.results_io import save_hand_results, save_hand_results_clip
+from inference.pipeline.results_io import save_predictions, write_quality_report
 from inference.visualization.overlay import render_clip
-from inference.cli import parse_args as parse_pipeline_args
+from inference.pipeline.cli import parse_args as parse_pipeline_args
 from inference.video_io import (
     FPS_FALLBACK,
     UnsupportedVideoCodecError,
@@ -98,10 +97,6 @@ from inference.video_io import (
 )
 
 MESH_COLOR = (1.0, 1.0, 0.9)
-
-
-class DetectorConfigError(ValueError):
-    """A bbox detector config that cannot be loaded or names no known backend."""
 
 
 def _load_detector_config(path: str) -> dict:
@@ -127,35 +122,7 @@ def _load_detector_config(path: str) -> dict:
 
 
 def _build_detector_from_config(cfg: dict, device: str, batch_size: int) -> tuple:
-    """Build (bbox_detector, backend) from a loaded detector config dict.
-
-    Dispatches to ``inference.hand_detector_2d.configs.<detector_backend>.build``
-    by name -- this script never imports a detector backend module or class
-    directly, only the naming convention. Add a backend by adding
-    ``inference/hand_detector_2d/configs/<name>.py`` with a
-    ``build(cfg, device, batch_size, tracking)`` function; nothing here needs to
-    change.
-    """
-    import importlib
-
-    backend = cfg["detector_backend"]
-    tracking = cfg.get("tracking", False)
-    module_name = f"inference.hand_detector_2d.configs.{backend}"
-    try:
-        module = importlib.import_module(module_name)
-    except ModuleNotFoundError as exc:
-        if exc.name == module_name:
-            raise DetectorConfigError(
-                f"Unknown detector_backend {backend!r} in the detector config; see "
-                "inference/hand_detector_2d/configs/ for the available backends"
-            ) from None
-        raise
-    try:
-        return module.build(cfg, device, batch_size, tracking), backend
-    except ValueError as exc:
-        # Backends raise ValueError for invalid settings; missing files and
-        # import failures use other exception types and propagate unchanged.
-        raise DetectorConfigError(f"Invalid {backend} detector config: {exc}") from exc
+    return build_detector(cfg, device, batch_size), cfg["detector_backend"]
 
 
 def parse_args():
@@ -227,10 +194,8 @@ def probe_video(video_path) -> dict:
 
 
 def check_frame_batching(bbox_detector, frame_batch_size) -> None:
-    """Reject --frame_batch_size with a detector that needs the whole clip."""
-    if frame_batch_size is None or not getattr(
-        bbox_detector, "requires_full_clip", False
-    ):
+    """Reject a batch-local restart when the detector forbids it."""
+    if frame_batch_size is None or allows_frame_batching(bbox_detector):
         return
     reject_input(
         "--frame_batch_size cannot be used with bbox_smoothing, which needs "
@@ -293,7 +258,7 @@ def process_video(
     normalized relative to the crop in the corrected image.
     """
     total_wall_start = time.perf_counter()
-    smooth_bboxes = getattr(pipeline.bbox_detector, "requires_full_clip", False)
+    needs_clip_times = getattr(pipeline.bbox_detector, "requires_frame_times", False)
     print(f"\n[infer_video] === {video_path.name} ===")
 
     meta = get_video_meta(str(video_path))
@@ -344,7 +309,7 @@ def process_video(
         for hand in hands:
             (out_dir / f"{video_path.stem}_{hand}_bbox.json").unlink(missing_ok=True)
 
-    # Stream frames in batches to cap peak RAM. When frame_batch_size is None,
+    # Batch decoded images, not the final predictions. When frame_batch_size is None,
     # a single batch holds the full video (original behaviour).
     batch_size = frame_batch_size or 10**9
     inference_results: dict[str, dict] = {"left": {}, "right": {}}
@@ -390,7 +355,7 @@ def process_video(
             for idx, frame in batch
         }
         smoothing_options = {}
-        if smooth or smooth_bboxes:
+        if smooth or needs_clip_times:
             smoothing_options["frame_times"] = {
                 f"{idx:06d}": idx / fps for idx, _ in batch
             }
@@ -457,7 +422,8 @@ def process_video(
         )
 
     if postprocessing_qc:
-        verdict = check_hand_results(
+        write_quality_report(
+            report_path,
             inference_results,
             num_frames=total_frames,
             K=source_camera if source_camera is not None else K_fullimg,
@@ -466,12 +432,6 @@ def process_video(
             max_bad_frac=qc_max_bad_frac,
             clip=video_path.stem,
         )
-        out_dir.mkdir(parents=True, exist_ok=True)
-        report_path.write_text(verdict.to_json(with_frames=True, indent=2) + "\n")
-        print(f"[infer_video] QC: {verdict.summary()}")
-        print(
-            f"[infer_video] QC report written to {report_path}; outputs are preserved"
-        )
 
     if not any(inference_results[h] for h in hands):
         raise RuntimeError(
@@ -479,17 +439,7 @@ def process_video(
             "the requested hands. Check bbox inputs, frame IDs, and detector confidence."
         )
 
-    for h, results in inference_results.items():
-        remapped = [
-            {**r, "hand_poses": r["poses"], "pred_cam_t": r["transl"]}
-            for r in results.values()
-        ]
-        if per_frame_results:
-            save_hand_results(out_dir / h, list(results.keys()), remapped)
-        else:
-            save_hand_results_clip(
-                out_dir / f"{h}_results.npz", list(results.keys()), remapped
-            )
+    save_predictions(out_dir, inference_results, per_frame_results=per_frame_results)
 
     if render_overlays:
         print("[infer_video] rendering overlays ...")
@@ -526,8 +476,12 @@ def process_video(
             ]
             for h in hands
         }
+        # render_clip reads these crops only for the per-hand crop overlays.
+        # Without them (the default, and always with perspective cropping or
+        # full-image undistortion) cropping every frame again would be wasted.
+        render_crop_overlays = save_crop_overlays and source_camera is None
         crops_per_hand = {}
-        for h in hands:
+        for h in hands if render_crop_overlays else ():
             crops, bbxs_viz, Ks_viz = [], [], []
             for frame, fid in zip(valid_frames, valid_fids):
                 bbx = bboxes_per_image.get(fid, {}).get(h)
@@ -563,7 +517,7 @@ def process_video(
             display_size=(W, H)
             if resize_params is not None and source_camera is None
             else None,
-            save_crop_overlays=save_crop_overlays and source_camera is None,
+            save_crop_overlays=render_crop_overlays,
         )
         if perf_reporter is not None and valid_fids:
             overlay_ms_per_frame = (
@@ -583,7 +537,8 @@ def process_video(
             (out_dir / f"{video_path.stem}_{hand}_bbox.json").write_text(
                 json.dumps(boxes)
             )
-    else:
+    elif pipeline.bbox_detector is not None and pipeline.bbox_detector.writes_bbox_json:
+        # Saved boxes are already in the source frame, and may share this directory.
         rewrite_bbox_json_in_original_frame(out_dir, hands, resize_params)
 
     if perf_reporter is not None and total_frames:
@@ -695,11 +650,8 @@ def main():
             f"{args.soma_hand_assets}"
         )
 
-    print(
-        f"[infer_video] loading EgoHand model + {backend} detector (config: {args.bbox_detector_config}) ..."
-    )
-    t0 = time.perf_counter()
-    predictor = EgoHandPredictor.from_checkpoint(
+    # One set of from_checkpoint arguments for both load paths.
+    load_kwargs = dict(
         egohand_ckpt_path=args.egohand_ckpt,
         soma_hand_data_folder=args.soma_hand_assets,
         batch_size=args.batch_size,
@@ -707,25 +659,50 @@ def main():
         dtype=dtype,
         smooth=args.postprocessing_smooth,
         use_perspective_cropping=use_perspective_cropping,
+        soma_batch_size=args.soma_batch_size,
+        mhr_presorted_sparse=args.mhr_presorted_sparse,
+        backbone_compile=args.backbone_compile,
     )
-    if args.dino_compile:
-        predictor.enable_dino_compile()
+    if args.background_model_load:
         print(
-            "[infer_video] DINO per-block compilation enabled: "
+            f"[infer_video] loading EgoHand model in the background + {backend} detector "
+            f"(config: {args.bbox_detector_config}) ..."
+        )
+        # The cfg is read here (fail fast); model construction and tensor
+        # reads overlap decoding and 2D detection.
+        predictor = EgoHandPredictor.load_in_background(**load_kwargs)
+        model_load_ms = None  # known once the worker finishes
+    else:
+        print(
+            f"[infer_video] loading EgoHand model + {backend} detector (config: {args.bbox_detector_config}) ..."
+        )
+        t0 = time.perf_counter()
+        predictor = EgoHandPredictor.from_checkpoint(**load_kwargs)
+        model_load_ms = (time.perf_counter() - t0) * 1000
+    if args.backbone_compile != "off":
+        print(
+            f"[infer_video] Backbone compilation ({args.backbone_compile}): "
             f"full batch {args.batch_size}; training, gradients, and partial "
             "batches use eager"
         )
-    model_load_ms = (time.perf_counter() - t0) * 1000
+    if args.background_model_load:
+        # Checkpoint key set (names only) before any frame is decoded, so a
+        # mismatched checkpoint fails before outputs are written.
+        key_check_wait_s = predictor.wait_until_validated()
+        print(
+            f"[infer_video] checkpoint keys checked ({predictor.validate_seconds:.2f} s "
+            f"on the loader thread, waited {key_check_wait_s:.2f} s)"
+        )
 
     pipeline = EgoHandInferencePipeline(
-        predictor=predictor, bbox_detector=bbox_detector
+        predictor=predictor, bbox_detector=bbox_detector, hands=hands
     )
 
     save_images = args.save_images
     save_videos = not args.no_save_videos
     write_soma_npzs = args.save_npzs
 
-    camera_mode = getattr(predictor.model, "camera_mode", "weak_perspective")
+    camera_mode = predictor.camera_mode
     print(f"[infer_video] checkpoint camera_mode={camera_mode}")
     if args.postprocessing_smooth:
         print(
@@ -757,12 +734,14 @@ def main():
                         else "unknown"
                     ),
                     "batch_size": args.batch_size,
+                    "soma_batch_size": args.soma_batch_size,
                     "dtype": args.dtype,
-                    "dino_compile": args.dino_compile,
+                    "backbone_compile": args.backbone_compile,
                     "perspective_cropping": use_perspective_cropping,
                 },
             )
-            perf_reporter.record_latency(PerfStage.MODEL_LOAD, model_load_ms)
+            if model_load_ms is not None:
+                perf_reporter.record_latency(PerfStage.MODEL_LOAD, model_load_ms)
             pipeline.perf_reporter = perf_reporter
             predictor.perf_reporter = perf_reporter
 
@@ -876,6 +855,15 @@ def main():
             source_camera=source_camera if undistort_maps is not None else None,
         )
 
+        if model_load_ms is None and predictor.load_seconds is not None:
+            # Background load: report the worker's own duration once known,
+            # and how long the main thread actually waited for it.
+            model_load_ms = predictor.load_seconds * 1000
+            perf_reporter.record_latency(PerfStage.MODEL_LOAD, model_load_ms)
+            print(
+                f"[infer_video] background model load: {predictor.load_seconds:.2f} s "
+                f"on the loader thread; main thread waited {predictor.wait_seconds:.2f} s"
+            )
         if not args.perf_output or video_path == videos[-1]:
             out = perf_reporter.write()
             print(f"[infer_video] perf results written to {out}")
@@ -883,5 +871,50 @@ def main():
     print(f"\n[infer_video] all done. results in {output_dir}")
 
 
+#: How long a failing run waits for a background model load before it exits anyway.
+BACKGROUND_LOAD_EXIT_WAIT_S = 300.0
+
+
+def run_main(
+    main_fn: Callable[[], None] | None = None, wait_s: float | None = None
+) -> None:
+    """Run ``main()`` and join active background model loads before error teardown."""
+    import traceback
+
+    from inference.pipeline.predictor import wait_for_background_loads
+
+    try:
+        (main_fn or main)()
+    except BaseException as exc:
+        timeout = (
+            min(5.0, BACKGROUND_LOAD_EXIT_WAIT_S)
+            if isinstance(exc, KeyboardInterrupt) and wait_s is None
+            else (BACKGROUND_LOAD_EXIT_WAIT_S if wait_s is None else wait_s)
+        )
+        try:
+            finished = wait_for_background_loads(timeout)
+        except KeyboardInterrupt:
+            finished = False
+        if finished:
+            raise
+        if isinstance(exc, KeyboardInterrupt):
+            status = 130
+        elif isinstance(exc, SystemExit):
+            code = exc.code
+            if isinstance(code, str):
+                print(code, file=sys.stderr)
+            status = code if isinstance(code, int) else (0 if code is None else 1)
+        else:
+            traceback.print_exc()
+            status = 1
+        print(
+            "[infer_video] the background model load did not finish; exiting without waiting for it",
+            file=sys.stderr,
+        )
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(status)
+
+
 if __name__ == "__main__":
-    main()
+    run_main()

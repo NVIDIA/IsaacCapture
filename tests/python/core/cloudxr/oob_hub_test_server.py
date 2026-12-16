@@ -20,6 +20,9 @@ Protocol on stdout (one line per event, flushed immediately):
                     (clientId, connected, streaming, metricsByCadence) tuple of any
                     headset - i.e. on register/disconnect, sendStreamStatus, and
                     clientMetrics
+  REGISTER accepted|rejected - only with --report-registrations: one line per
+                    registration attempt, printed as the hub decides it, so a caller
+                    need not infer it from polled snapshots
 """
 
 from __future__ import annotations
@@ -178,9 +181,19 @@ def _fingerprint(snapshot: dict) -> tuple:
     )
 
 
+class _ReportingHub(OOBControlHub):
+    """The real hub, reporting each registration outcome on stdout."""
+
+    async def _handle_register(self, ws, client_id, payload) -> bool:
+        ok = await super()._handle_register(ws, client_id, payload)
+        if "--report-registrations" in sys.argv:
+            print("REGISTER " + ("accepted" if ok else "rejected"), flush=True)
+        return ok
+
+
 async def main() -> None:
     """Start the hub, announce readiness, then print a snapshot on every state change."""
-    hub = OOBControlHub(control_token=TEST_CONTROL_TOKEN)
+    hub = _ReportingHub(control_token=TEST_CONTROL_TOKEN)
 
     async def handle_tcp(
         reader: asyncio.StreamReader, writer: asyncio.StreamWriter

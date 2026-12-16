@@ -300,3 +300,4 @@ For the shared library build and contribution workflow, see
 .. seealso::
 
    Once your device publishes hand or full-body poses, prove it with :doc:`/conformance/overview`.
+   To push hand-tracking or schema data from a machine other than the one running the Isaac Capture session, see :ref:`remote-device-bridge-add-remote`.

@@ -38,8 +38,8 @@ needs GitHub access, inference does not.
 
 The image entrypoint is `inference/scripts/run_egohand_inference_pipeline.py`:
 RT-DETR hand-bbox detection (on the fly, or read from precomputed JSONs via
-`--bbox_dir`) followed by `inference/pipeline/pipeline.py:
-EgoHandInferencePipeline`, run directly on decoded video frames.
+`--bbox_dir`) followed by the [v1 mono pipeline](../inference-v1-mono/pipeline.py),
+run directly on decoded video frames.
 
 ### Build
 

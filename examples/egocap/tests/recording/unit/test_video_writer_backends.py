@@ -12,11 +12,13 @@ EGOCAP_TEST_NVENC=1 to opt in on a real GPU.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import queue
 import signal
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -73,6 +75,8 @@ def _wait_until(predicate, timeout: float = 5.0, interval: float = 0.01, what: s
 #                             "drain_then_hang": drain stdin to EOF (so the writer thread finishes
 #                             and joins normally), then ignore SIGTERM and block forever -- models
 #                             a process that's done consuming input but won't actually exit.
+#   FAKE_FFMPEG_EXIT_CODE  -- the code "drain" and "exit_immediately" exit with (default 0); a
+#                             nonzero one models an encoder that exits abnormally.
 _FAKE_FFMPEG_SRC = """#!{python}
 import os, signal, sys
 
@@ -103,8 +107,9 @@ def main():
     ready = os.environ.get("FAKE_FFMPEG_READY_FILE")
     if ready:
         open(ready, "w").close()
+    code = int(os.environ.get("FAKE_FFMPEG_EXIT_CODE", "0"))
     if mode == "exit_immediately":
-        sys.exit(0)
+        sys.exit(code)
     if mode == "never_read_stdin":
         signal.pause()
         return
@@ -116,7 +121,7 @@ def main():
     if mode == "drain_then_hang":
         signal.pause()
         return
-    sys.exit(0)
+    sys.exit(code)
 
 if __name__ == "__main__":
     main()
@@ -135,6 +140,9 @@ class _FakeFfmpeg:
     def set_stderr_bytes(self, n: int) -> None:
         self._monkeypatch.setenv("FAKE_FFMPEG_STDERR_BYTES", str(n))
 
+    def set_exit_code(self, code: int) -> None:
+        self._monkeypatch.setenv("FAKE_FFMPEG_EXIT_CODE", str(code))
+
     def argv(self) -> list[str]:
         # Wait on the ready marker, not just the argv file's own existence -- the fake script
         # only touches "ready" after argv is fully (atomically) published, so this can't observe
@@ -144,6 +152,57 @@ class _FakeFfmpeg:
 
     def wait_until_ready(self, timeout: float = 5.0) -> None:
         _wait_until(self._ready_file.exists, timeout=timeout, what="fake ffmpeg ready marker")
+
+
+#: How long one test of this file may take before it is failed: a writer or a stand-in that hangs must not
+#: hang the run.
+_TEST_SECONDS = 120
+
+
+@pytest.fixture(autouse=True)
+def no_test_hangs_the_run():
+    """Fail a test that exceeds ``_TEST_SECONDS`` instead of waiting on it for ever."""
+
+    def on_timeout(_signum, _frame):
+        raise TimeoutError(f"test exceeded {_TEST_SECONDS}s")
+
+    previous = signal.signal(signal.SIGALRM, on_timeout)
+    signal.alarm(_TEST_SECONDS)
+    try:
+        yield
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+@pytest.fixture(autouse=True)
+def no_writer_outlives_its_test(monkeypatch):
+    """End every FFmpeg pipe writer a test left running, so a failed test cannot keep pytest from exiting.
+
+    The writer's thread is not a daemon and waits for frames for ever, and its stand-in encoder can be one that
+    never ends. A test that fails before it released its writer would leave both behind. Each writer made
+    during the test is noted, and whatever is still running afterwards is killed and joined here.
+    """
+    made = []
+    start = vwb.FFmpegPipeBackend._start
+
+    def noted(self):
+        """Start the writer as it is, and remember it."""
+        made.append(self)
+        start(self)
+
+    monkeypatch.setattr(vwb.FFmpegPipeBackend, "_start", noted)
+    yield
+    for writer in made:
+        proc, thread, waiting = writer._proc, writer._thread, writer._queue
+        if proc is not None and proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=10.0)
+        if waiting is not None:
+            with contextlib.suppress(queue.Full):
+                waiting.put_nowait(None)
+        if thread is not None:
+            thread.join(timeout=10.0)
 
 
 @pytest.fixture
@@ -843,6 +902,10 @@ def test_release_raises_when_ffmpeg_does_not_exit_after_stdin_closes(
     fake_ffmpeg.set_mode("drain_then_hang")
     writer = FFmpegH264Backend(str(tmp_path / "out.mp4"), width=64, height=48, fps=10.0, preset="ultrafast")
     try:
+        # Ready is published only after the SIGTERM handler is installed. Without this wait the release below
+        # can send its terminate, 0.2 s after the start, to a stand-in that is not running yet: the first run of
+        # a script just written can take longer than that to begin, and the terminate then ends it.
+        fake_ffmpeg.wait_until_ready()
         writer.write(_frame(64, 48))
         with pytest.raises(VideoEncodingFailed, match="did not exit"):
             writer.release()
@@ -891,3 +954,202 @@ def test_nvenc_backend_rejects_wrong_dtype_or_shape(tmp_path: Path, fake_ffmpeg)
             writer.write(_frame(32, 32))
     finally:
         writer.release()
+
+
+# --- the encoder process a caller may schedule ---------------------------------------------------
+
+
+def test_a_pipe_writer_names_its_encoder_process_while_it_holds_one(tmp_path: Path, fake_ffmpeg):
+    writer = FFmpegH264Backend(str(tmp_path / "out.mp4"), width=64, height=48, fps=10.0)
+    try:
+        pid = writer.encoder_pid
+        assert isinstance(pid, int) and pid > 0 and pid != os.getpid()
+        # The process is this writer's own: a signal can be sent to it, so it can be scheduled.
+        os.kill(pid, 0)
+    finally:
+        writer.release()
+    assert writer.encoder_pid is None
+
+
+# --- abandon(): stopping an encoder whose output is being thrown away ----------------------------
+# Real child processes throughout, checked in the process table; a stand-in is used only for the two
+# things a real process cannot be made to do on demand (survive SIGKILL, keep a pipe open after it died).
+
+
+def _process_gone(pid: int) -> bool:
+    """Whether no process has this id any more: it ended and was reaped, so not even a zombie is left."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    return False
+
+
+def _nothing_left(writer: FFmpegPipeBackend, pid: int, proc, threads) -> None:
+    """Assert that an abandoned writer left no process, no thread and no open pipe behind."""
+    assert _process_gone(pid), "the encoder process is still in the process table"
+    assert not any(thread.is_alive() for thread in threads)
+    assert proc.stdin.closed and proc.stderr.closed
+    assert writer.encoder_pid is None and writer._thread is None and writer._queue is None
+
+
+def _pipe_writer(tmp_path: Path, **size) -> tuple[FFmpegH264Backend, int, object, list]:
+    """A writer over the stand-in encoder, with what a test needs to look for it afterwards."""
+    writer = FFmpegH264Backend(
+        str(tmp_path / "out.mp4"), fps=10.0, preset="ultrafast", **{"width": 64, "height": 48, **size}
+    )
+    return writer, writer.encoder_pid, writer._proc, [writer._thread, writer._stderr_thread]
+
+
+def test_abandon_stops_an_encoder_that_ends_when_its_input_ends_without_any_signal(tmp_path: Path, fake_ffmpeg):
+    writer, pid, proc, threads = _pipe_writer(tmp_path)
+    fake_ffmpeg.wait_until_ready()
+    writer.write(_frame(64, 48))
+    assert writer.abandon() is True
+    # Asked only: it ended by itself, so no signal was sent.
+    assert proc.returncode == 0
+    _nothing_left(writer, pid, proc, threads)
+    # Abandoning again finds nothing to do, and no frame is taken afterwards.
+    assert writer.abandon() is True
+    with pytest.raises(VideoEncodingFailed, match="after release"):
+        writer.write(_frame(64, 48))
+
+
+def test_abandon_kills_an_encoder_that_ignores_the_end_of_its_input_and_traps_sigterm(
+    tmp_path: Path, fake_ffmpeg, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(vwb, "_ABANDON_STEP_TIMEOUT_S", 0.3)
+    fake_ffmpeg.set_mode("drain_then_hang")
+    writer, pid, proc, threads = _pipe_writer(tmp_path)
+    # Ready is published only after the SIGTERM handler is installed, so the terminate is really ignored.
+    fake_ffmpeg.wait_until_ready()
+    writer.write(_frame(64, 48))
+    assert writer.abandon() is True
+    assert proc.returncode == -signal.SIGKILL
+    _nothing_left(writer, pid, proc, threads)
+
+
+def test_abandon_terminates_an_encoder_that_stopped_reading_and_frees_the_writer_thread_stuck_on_it(
+    tmp_path: Path, fake_ffmpeg, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(vwb, "_ABANDON_STEP_TIMEOUT_S", 0.3)
+    monkeypatch.setattr(vwb, "_QUEUE_PUT_TIMEOUT_S", 0.2)
+    fake_ffmpeg.set_mode("never_read_stdin")
+    writer, pid, proc, threads = _pipe_writer(tmp_path, width=1920, height=1440)
+    fake_ffmpeg.wait_until_ready()
+    # More frames than the queue and the pipe hold: the writer thread is stuck in a write, the queue is full.
+    with pytest.raises(VideoEncodingFailed, match="queue full"):
+        for _ in range(80):
+            writer.write(_frame(1920, 1440))
+    assert writer._queue.full()
+    assert writer.abandon() is True
+    # It could not be asked (nothing reads its input), so it was terminated; that was enough.
+    assert proc.returncode == -signal.SIGTERM
+    _nothing_left(writer, pid, proc, threads)
+
+
+def test_abandon_takes_an_encoder_that_exited_abnormally_as_over_though_release_reports_its_failure(
+    tmp_path: Path, fake_ffmpeg
+):
+    fake_ffmpeg.set_exit_code(3)
+    writer, pid, proc, threads = _pipe_writer(tmp_path)
+    writer.write(_frame(64, 48))
+    # For a file that is kept, the abnormal exit is a failure, and stays one however often it is asked.
+    with pytest.raises(VideoEncodingFailed, match="returncode=3"):
+        writer.release()
+    assert writer.encoder_pid == pid
+    # For a file that is thrown away, the process is gone, and that is all that matters.
+    assert writer.abandon() is True
+    assert proc.returncode == 3
+    _nothing_left(writer, pid, proc, threads)
+
+
+def test_abandon_takes_an_encoder_that_died_before_it_was_asked_as_over(tmp_path: Path, fake_ffmpeg):
+    fake_ffmpeg.set_mode("exit_immediately")
+    fake_ffmpeg.set_exit_code(7)
+    writer, pid, proc, threads = _pipe_writer(tmp_path)
+    _wait_until(lambda: proc.poll() is not None, what="the stand-in encoder to exit")
+    assert writer.abandon() is True
+    assert proc.returncode == 7
+    _nothing_left(writer, pid, proc, threads)
+
+
+def test_abandon_reports_an_encoder_it_cannot_kill_and_succeeds_when_asked_again_once_it_is_gone(
+    tmp_path: Path, fake_ffmpeg, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+):
+    """No real process survives SIGKILL on demand, so the signals are withheld from a real one."""
+    monkeypatch.setattr(vwb, "_ABANDON_STEP_TIMEOUT_S", 0.1)
+    fake_ffmpeg.set_mode("drain_then_hang")
+    writer, pid, proc, threads = _pipe_writer(tmp_path)
+    fake_ffmpeg.wait_until_ready()
+    with monkeypatch.context() as withheld:
+        withheld.setattr(proc, "terminate", lambda: None)
+        withheld.setattr(proc, "kill", lambda: None)
+        assert writer.abandon() is False
+    assert "still running after a kill" in caplog.text
+    # Nothing was let go of: the process is still there and still this writer's, so it can be tried again.
+    assert not _process_gone(pid) and writer.encoder_pid == pid
+    assert writer.abandon() is True
+    _nothing_left(writer, pid, proc, threads)
+
+
+def test_abandon_does_not_call_an_encoder_over_while_a_thread_still_holds_one_of_its_pipes(
+    tmp_path: Path, fake_ffmpeg, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+):
+    """The pipe a dead encoder leaves can be held open by something it started; stood in by a thread that
+    does not end."""
+    monkeypatch.setattr(vwb, "_ABANDON_STEP_TIMEOUT_S", 0.1)
+    writer, pid, proc, threads = _pipe_writer(tmp_path)
+    fake_ffmpeg.wait_until_ready()
+    release = threading.Event()
+    holder = threading.Thread(target=release.wait, daemon=True)
+    holder.start()
+    reader = writer._stderr_thread
+    writer._stderr_thread = holder
+    try:
+        assert writer.abandon() is False
+        assert "did not end after its process did" in caplog.text
+        # The process itself is gone; what is not confirmed is the pipe, which is left open.
+        assert _process_gone(pid) and not proc.stderr.closed
+    finally:
+        release.set()
+        holder.join(timeout=5.0)
+        writer._stderr_thread = reader
+    assert writer.abandon() is True
+    _nothing_left(writer, pid, proc, threads)
+
+
+def test_abandon_handles_an_encoder_with_no_error_pipe(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    import io
+
+    class _FakeCompletedProc:
+        def __init__(self) -> None:
+            self.stdin = io.BytesIO()
+            self.stdout = None
+            self.stderr = None
+            self.returncode = 0
+            self.pid = 0
+
+        def wait(self, timeout=None):
+            return 0
+
+    monkeypatch.setattr(vwb.subprocess, "Popen", lambda *a, **k: _FakeCompletedProc())
+    writer = FFmpegPipeBackend(
+        str(tmp_path / "out.mp4"),
+        4,
+        4,
+        10.0,
+        input_pixel_format="bgr24",
+        encoder_args=["-c:v", "libx264"],
+        writer_name="test",
+    )
+    thread = writer._thread
+    assert writer.abandon() is True
+    assert not thread.is_alive() and writer.encoder_pid is None
+
+
+def test_opencv_backend_abandon_closes_the_file_and_leaves_nothing(tmp_path: Path):
+    writer = OpenCVBackend(str(tmp_path / "out.mp4"), 64, 48, 10.0)
+    writer.write(_frame(64, 48))
+    assert writer.abandon() is True and writer._writer is None
+    assert writer.abandon() is True

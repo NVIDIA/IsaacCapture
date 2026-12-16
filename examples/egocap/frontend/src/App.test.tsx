@@ -10,13 +10,14 @@
  * useCaptureSession is mocked so each test controls phase/snapshot/tracking
  * directly rather than driving a real socket.
  */
-import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import App from "./App";
+import App, { SourceStatusList, liveKitCamerasLine } from "./App";
 import { OPERATOR_SETTINGS_FIXTURE, SETTINGS_FIXTURE } from "./settingsTestDoubles";
 import { useCaptureSession, type AcceptedTracking, type CaptureSessionState } from "./useCaptureSession";
 import { Axes, HandJointOrder, PositionUnit, QuaternionOrder, type PreviewSnapshot } from "./captureProtocol";
+import { DeviceState, StatusReason, type CaptureStatusResponse } from "./captureStatus";
+import { handDisplay, syntheticHand } from "./handTestDoubles";
 import type { ControllerDisplay, DecodedTracking, HandDisplay } from "./trackingDecoder";
 
 vi.mock("./useCaptureSession", async (importOriginal) => {
@@ -45,7 +46,6 @@ function makeSnapshot(overrides: Partial<PreviewSnapshot> = {}): PreviewSnapshot
     error_message: null,
     binary_generation: 1,
     tracking: null,
-    cameras: [],
     visualization: null,
     ...overrides,
   };
@@ -89,7 +89,7 @@ function makeTrackingSample(decoded: DecodedTracking, overrides: Partial<Accepte
     descriptor: {
       kind: "tracking",
       stream_id: 0,
-      payload_size: 1995,
+      payload_size: 2277,
       fields: [],
       positionUnit: PositionUnit.METERS,
       quaternionOrder: QuaternionOrder.XYZW,
@@ -138,101 +138,6 @@ function makeState(overrides: Partial<CaptureSessionState> = {}): CaptureSession
 function mockState(state: CaptureSessionState): void {
   (useCaptureSession as unknown as Mock).mockReturnValue(state);
 }
-
-describe("CameraTile retry outcome ordering", () => {
-  const camera = { stream_id: 1, name: "head_camera", url: "/stream1?a=1", sequence: "5", age_ms: 100, diagnostic: null };
-
-  /** Advances fake time and re-mocks the hook with a fresh
-   * receivedAtMonotonic, simulating the real ~1/s snapshot heartbeat that
-   * keeps the camera's effective sample age from growing unbounded --
-   * without this, CameraGrid's own staleness math would mark the camera
-   * stale partway through a multi-second retry sequence purely from the
-   * test's fake-timer advances, independent of anything under test. */
-  function advanceAndRefreshHeartbeat(rerender: (ui: ReactElement) => void, ms: number): void {
-    act(() => {
-      vi.advanceTimersByTime(ms);
-    });
-    mockState(makeState({ snapshot: makeSnapshot({ cameras: [camera] }), receivedAtMonotonic: performance.now() }));
-    rerender(<App />);
-  }
-
-  it("a final successful automatic retry does not leave Retry image visible", () => {
-    vi.useFakeTimers();
-    mockState(makeState({ snapshot: makeSnapshot({ cameras: [camera] }) }));
-    const { rerender } = render(<App />);
-    let img = screen.getByAltText("head_camera") as HTMLImageElement;
-
-    // Three failures, each scheduling the next automatic retry -- the
-    // third (final, budget-exhausting) retry's own request then succeeds.
-    for (let i = 0; i < 3; i++) {
-      fireEvent.error(img);
-      advanceAndRefreshHeartbeat(rerender, 1000);
-      img = screen.getByAltText("head_camera") as HTMLImageElement;
-    }
-    // The third retry's request is now in flight -- its outcome isn't
-    // known yet, so the button must not appear just because the attempt
-    // count reached the limit. This is the actual window the premature-
-    // outcome bug showed through: a stale currentRequestFailed=true left
-    // over from the PREVIOUS (already-superseded) request's failure.
-    expect(screen.queryByText("Retry image")).toBeNull();
-
-    fireEvent.load(img);
-    expect(screen.queryByText("Retry image")).toBeNull();
-  });
-
-  it("shows Retry image once the budget is exhausted and a request is still failed", () => {
-    vi.useFakeTimers();
-    mockState(makeState({ snapshot: makeSnapshot({ cameras: [camera] }) }));
-    const { rerender } = render(<App />);
-    let img = screen.getByAltText("head_camera") as HTMLImageElement;
-
-    for (let i = 0; i < 3; i++) {
-      fireEvent.error(img);
-      advanceAndRefreshHeartbeat(rerender, 1000);
-      img = screen.getByAltText("head_camera") as HTMLImageElement;
-    }
-    // The fourth (post-budget) request also fails -- no further automatic
-    // retry is scheduled, and the manual control must appear.
-    act(() => {
-      fireEvent.error(img);
-    });
-
-    expect(screen.getByText("Retry image")).toBeTruthy();
-  });
-
-  it("manual retry resets state and no stray automatic retry fires afterward", () => {
-    vi.useFakeTimers();
-    mockState(makeState({ snapshot: makeSnapshot({ cameras: [camera] }) }));
-    const { rerender } = render(<App />);
-    let img = screen.getByAltText("head_camera") as HTMLImageElement;
-
-    for (let i = 0; i < 3; i++) {
-      fireEvent.error(img);
-      advanceAndRefreshHeartbeat(rerender, 1000);
-      img = screen.getByAltText("head_camera") as HTMLImageElement;
-    }
-    act(() => {
-      fireEvent.error(img);
-    });
-    const srcAfterExhaustion = img.src;
-
-    act(() => {
-      fireEvent.click(screen.getByText("Retry image"));
-    });
-    expect(screen.queryByText("Retry image")).toBeNull();
-
-    // No pending timer should still be armed from before the manual retry --
-    // advancing well past the retry interval must not change src again on
-    // its own (that would mean a stray automatic retry fired).
-    advanceAndRefreshHeartbeat(rerender, 5000);
-    img = screen.getByAltText("head_camera") as HTMLImageElement;
-    expect(img.src).not.toBe(srcAfterExhaustion);
-    const srcAfterWait = img.src;
-    advanceAndRefreshHeartbeat(rerender, 5000);
-    img = screen.getByAltText("head_camera") as HTMLImageElement;
-    expect(img.src).toBe(srcAfterWait);
-  });
-});
 
 /** Finds the `<summary>` for a named tree branch (e.g. "Left controller",
  * "Left hand") by its name span, which is unique per branch. */
@@ -444,6 +349,85 @@ describe("CaptureTree staleness advances with wall-clock time alone", () => {
   });
 });
 
+describe("a hand whose glove delivers nothing", () => {
+  /** A capture status with the two gloves in the given states; the sample beside it holds both hands whole. */
+  function withGloves(left: [number, number], right: [number, number]) {
+    const glove = (side: string, [status, reason]: [number, number]) => ({
+      id: `manus/hand/${side}`,
+      path: `/hand/${side}`,
+      type: "hand",
+      description: `${side} Manus glove`,
+      provider_id: "provider-manus",
+      status,
+      reason,
+      error: "",
+    });
+    const status = { updated_at_ns: "1", providers: [], devices: [glove("left", left), glove("right", right)], network_check: null };
+    const hands = makeTracking({ handLeft: handDisplay(syntheticHand("left")), handRight: handDisplay(syntheticHand("right")) });
+    mockState(
+      makeState({
+        phase: "connected",
+        snapshot: makeSnapshot({
+          status: { session_id: "s1", type: 3, running: true, startup_stage: null, message: null, status } as PreviewSnapshot["status"],
+          tracking: { sequence: "1", age_ms: 10, diagnostic: null },
+        }),
+        trackingSample: makeTrackingSample(hands, { snapshotAgeMs: 10 }),
+        receivedAtMonotonic: performance.now(),
+      }),
+    );
+    render(<App />);
+  }
+  const captions = () => Array.from(document.querySelectorAll(".hand-view-caption")).map((caption) => caption.textContent);
+
+  it("is not counted as valid in the tracking data, and is not drawn, though the sample still carries it whole", () => {
+    // Left switched off, right with no current skeleton data: the capture session goes on sending the last poses.
+    withGloves([DeviceState.DISCONNECTED, StatusReason.NO_HARDWARE_SIGNAL], [DeviceState.DEGRADED, StatusReason.NO_CURRENT_DATA]);
+    expect(branchValue(branchSummary("Hands"))).toBe("Left not delivered (glove disconnected)   Right not delivered (glove degraded)");
+    const left = branchSummary("Left hand");
+    expect(branchValue(left)).toBe("not delivered (glove disconnected)");
+    // No joint keeps the value that was left over.
+    expect(new Set(rowCells(left, "Wrist"))).toEqual(new Set(["—"]));
+    expect(captions()).toEqual(["✗No data from the left glove", "✗No data from the right glove"]);
+  });
+
+  it("is counted and drawn again once the glove delivers, a glove whose calibration file was refused included", () => {
+    withGloves([DeviceState.CONNECTED, StatusReason.NONE], [DeviceState.DEGRADED, StatusReason.CALIBRATION_FAILED]);
+    expect(branchValue(branchSummary("Hands"))).toBe("Left 26/26 valid   Right 26/26 valid");
+    expect(branchValue(branchSummary("Left hand"))).toBe("26/26 joints valid");
+    expect(captions()).toEqual(["Left hand", "Right hand"]);
+  });
+});
+
+describe("the cameras of the session details", () => {
+  const statusWith = () => ({ status: { providers: [], devices: [] } }) as unknown as CaptureStatusResponse;
+  const camerasSection = () => screen.getByRole("heading", { name: "Cameras" }).closest("section") as HTMLElement;
+  const overLiveKit = "3 cameras arrive over LiveKit: head, left_wrist, right_wrist. Their state is on the camera tiles and in the Devices checklist.";
+
+  it("names the cameras that arrive over LiveKit and never says that none is selected beside them", () => {
+    render(<SourceStatusList response={statusWith()} live freshnessLabel={null} liveKitCameras={["head", "left_wrist", "right_wrist"]} />);
+    expect(within(camerasSection()).getByText(overLiveKit)).toBeTruthy();
+    expect(screen.queryByText("No cameras selected.")).toBeNull();
+  });
+
+  it("says no camera is selected only of a session with no LiveKit camera", () => {
+    render(<SourceStatusList response={statusWith()} live freshnessLabel={null} />);
+    expect(within(camerasSection()).getByText("No cameras selected.")).toBeTruthy();
+    expect(liveKitCamerasLine([])).toBeNull();
+  });
+
+  it("is given the started session's LiveKit cameras by the page", () => {
+    const stream = (stream_id: number, name: string) => ({ kind: "livekit_camera", stream_id, name, url: "wss://lk", room: "r", publisher: "bridge", track: name, timestamp_basis: 4 });
+    const streams = [stream(16, "head"), stream(17, "left_wrist"), stream(18, "right_wrist")] as never;
+    // The preview of these cameras is not what is looked at here: it is refused its token and stays out of the way.
+    vi.stubGlobal("fetch", vi.fn(async () => ({ status: 503, ok: false, json: async () => ({}) })));
+    mockState(makeState({ phase: "connected", snapshot: makeSnapshot({ started: { session_id: "s1", running: true, mode: 0, streams } }) }));
+    render(<App />);
+    // The camera grid has a heading of the same name; the details' own list is the one read.
+    expect(within(document.querySelector(".source-groups") as HTMLElement).getByText(overLiveKit)).toBeTruthy();
+    expect(within(document.querySelector(".source-groups") as HTMLElement).queryByText("No cameras selected.")).toBeNull();
+  });
+});
+
 describe("CaptureTree diagnostic vs never-had-data", () => {
   it("shows the generic empty label when no tracking sample has ever arrived", () => {
     mockState(makeState({ snapshot: makeSnapshot({ tracking: null }) }));
@@ -477,8 +461,10 @@ describe("Settings modal recording isolation", () => {
       sendRecordingCommand: send,
       recordingSnapshot: {
         batchId: "b1", episodePhase: "RECORDING", currentEpisodeId: "e1", currentEpisodeElapsedMs: 0,
+        currentEpisodeEnding: false,
         taskText: "Fold towel", taskDetails: "", defaultOperator: null, autoFillOperatorName: false,
-        savedCount: 0, lastResult: null, readyToRecord: true, notReadyReason: null, revision: 0,
+        practice: false,
+        savedCount: 0, flaggedCount: 0, quarantinedCount: 0, rejectedCount: 0, lastResult: null, pendingTakes: [], checkingTakes: [], checkedTakes: [], readyToRecord: true, notReadyReason: null, revision: 0,
       },
     }));
     const { container } = render(<App />);

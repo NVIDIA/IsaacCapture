@@ -101,7 +101,7 @@ function(isaac_teleop_check_build_deps)
     if(BUILD_VIZ)
         find_program(GLSLANG_VALIDATOR glslangValidator)
         if(NOT GLSLANG_VALIDATOR)
-            list(APPEND _missing_tools "glslangValidator (BUILD_VIZ=ON -- compiles Televiz shaders to SPIR-V)")
+            list(APPEND _missing_tools "glslangValidator (BUILD_VIZ=ON -- compiles the viz shaders to SPIR-V)")
             list(APPEND _missing_pkgs "glslang-tools")
         endif()
     endif()
@@ -135,13 +135,13 @@ function(isaac_teleop_check_build_deps)
     list(REMOVE_DUPLICATES _missing_pkgs)
     list(JOIN _missing_pkgs " " _pkgs)
     set(_viz_hint "")
-    # Dropping Wayland keeps Televiz -- GLFW's X11 backend is a complete build --
+    # Dropping Wayland keeps the viz module -- GLFW's X11 backend is a complete build --
     # so offer that before offering to drop the module.
     if(_wayland_gap)
-        set(_viz_hint "Or build Televiz against X11 only:\n  cmake -B build -DGLFW_BUILD_WAYLAND=OFF\n")
+        set(_viz_hint "Or build the visualization module against X11 only:\n  cmake -B build -DGLFW_BUILD_WAYLAND=OFF\n")
     endif()
     if(BUILD_VIZ AND (NOT GLSLANG_VALIDATOR OR NOT PkgConfig_FOUND OR _wayland_gap))
-        string(APPEND _viz_hint "Or build Isaac Teleop without Televiz:\n  cmake -B build -DBUILD_VIZ=OFF\n")
+        string(APPEND _viz_hint "Or build Isaac Teleop without the visualization module:\n  cmake -B build -DBUILD_VIZ=OFF\n")
     endif()
     # Single newlines only: message() already blank-lines between unindented lines
     # and keeps 2-space-indented runs together, so "\n\n" renders as three blanks.

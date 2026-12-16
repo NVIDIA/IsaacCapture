@@ -36,8 +36,94 @@ const char* name_of(PixelFormat format)
         return "nv12";
     case PixelFormat::GRAY8:
         return "gray8";
+    case PixelFormat::YUYV:
+        return "yuyv";
     }
     return "unknown";
+}
+
+const char* name_of(DistortionModel model)
+{
+    switch (model)
+    {
+    case DistortionModel::NONE:
+        return "none";
+    case DistortionModel::OPENCV:
+        return "opencv";
+    case DistortionModel::FISHEYE:
+        return "fisheye";
+    case DistortionModel::UNKNOWN:
+        break;
+    }
+    return "unknown";
+}
+
+const char* name_of(Shutter shutter)
+{
+    switch (shutter)
+    {
+    case Shutter::GLOBAL:
+        return "global";
+    case Shutter::ROLLING:
+        return "rolling";
+    case Shutter::UNKNOWN:
+        break;
+    }
+    return "unknown";
+}
+
+const char* name_of(CaptureMoment moment)
+{
+    switch (moment)
+    {
+    case CaptureMoment::EXPOSURE_START:
+        return "exposure_start";
+    case CaptureMoment::EXPOSURE_MIDDLE:
+        return "exposure_middle";
+    case CaptureMoment::EXPOSURE_END:
+        return "exposure_end";
+    case CaptureMoment::READOUT_END:
+        return "readout_end";
+    case CaptureMoment::UNKNOWN:
+        break;
+    }
+    return "unknown";
+}
+
+const char* name_of(ColorRange range)
+{
+    switch (range)
+    {
+    case ColorRange::LIMITED:
+        return "limited";
+    case ColorRange::FULL:
+        return "full";
+    case ColorRange::UNKNOWN:
+        break;
+    }
+    return "unknown";
+}
+
+const char* name_of(ColorMatrix matrix)
+{
+    switch (matrix)
+    {
+    case ColorMatrix::BT601:
+        return "bt601";
+    case ColorMatrix::BT709:
+        return "bt709";
+    case ColorMatrix::BT2020:
+        return "bt2020";
+    case ColorMatrix::UNKNOWN:
+        break;
+    }
+    return "unknown";
+}
+
+// The samples of an inertial sensor as a NumPy array of records, which owns its copy of them.
+py::array records_of(const std::vector<ImuSample>& samples)
+{
+    return py::array_t<ImuSample>(static_cast<py::ssize_t>(samples.size()), samples.data());
 }
 
 DeliveryOrder order_of(const std::string& name)
@@ -93,6 +179,11 @@ Layout plane_layout_of(const StreamDescription& stream, std::uint32_t index)
         [[fallthrough]];
     case PixelFormat::GRAY8:
         return { {}, { rows, row_bytes }, { stride, 1 } };
+    case PixelFormat::YUYV:
+        // A pixel is its luma and the chroma value it shares: U for an even column, V for an odd
+        // one. The array is as wide as the image: the half pair that fills up an odd width is
+        // not a pixel.
+        return { {}, { rows, static_cast<py::ssize_t>(stream.width), 2 }, { stride, 2, 1 } };
     }
     throw std::invalid_argument("the image has a pixel format this binding does not know");
 }
@@ -241,6 +332,8 @@ struct Frames
           skipped(set.skipped()),
           timeline(set.timeline()),
           image_count(set.image_count()),
+          imu_count(set.imu_count()),
+          imu_end(set.imu_end()),
           group(std::move(description)),
           lease(std::make_shared<FrameSet>(std::move(set)))
     {
@@ -253,6 +346,15 @@ struct Frames
             throw std::runtime_error("the frame set was given back");
         }
         return { lease->image(stream), group, stream, lease };
+    }
+
+    py::array imu() const
+    {
+        if (!lease)
+        {
+            throw std::runtime_error("the frame set was given back");
+        }
+        return records_of(lease->imu());
     }
 
     // Lets go of the frame set. It goes back to the plugin now, or when the last array that
@@ -282,6 +384,8 @@ struct Frames
     std::uint32_t skipped;
     FrameTimeline timeline;
     std::size_t image_count;
+    std::uint64_t imu_count;
+    std::uint64_t imu_end;
     std::shared_ptr<const GroupDescription> group;
     Lease lease;
 };
@@ -392,6 +496,11 @@ public:
         return open_reader()->descriptor();
     }
 
+    py::array imu(std::uint64_t from) const
+    {
+        return records_of(open_reader()->imu(from));
+    }
+
 private:
     // Says that a thread is in next(), for as long as it exists.
     class Reading
@@ -436,6 +545,7 @@ PYBIND11_MODULE(_camera, m)
 
     static py::exception<CameraReaderError> reader_error(m, "CameraReaderError", PyExc_RuntimeError);
     static py::exception<CameraDisconnected> disconnected(m, "CameraDisconnected", reader_error.ptr());
+    static py::exception<CameraGroupNotPublished> not_published(m, "CameraGroupNotPublished", reader_error.ptr());
     static py::exception<CameraWindowExhausted> exhausted(m, "CameraWindowExhausted", PyExc_RuntimeError);
     py::register_exception_translator(
         [](std::exception_ptr pointer)
@@ -459,11 +569,61 @@ PYBIND11_MODULE(_camera, m)
             {
                 PyErr_SetString(disconnected.ptr(), error.what());
             }
+            catch (const CameraGroupNotPublished& error)
+            {
+                PyErr_SetString(not_published.ptr(), error.what());
+            }
             catch (const CameraReaderError& error)
             {
                 PyErr_SetString(reader_error.ptr(), error.what());
             }
         });
+
+    PYBIND11_NUMPY_DTYPE(ImuSample, time_ns, device_time_ns, acceleration, angular_velocity);
+
+    py::class_<Intrinsics>(m, "Intrinsics",
+                           "How a stream's pixels map to rays, for the image as it is published: a pinhole in "
+                           "pixels and what the lens does to it.")
+        .def_readonly("fx", &Intrinsics::fx)
+        .def_readonly("fy", &Intrinsics::fy)
+        .def_readonly("cx", &Intrinsics::cx)
+        .def_readonly("cy", &Intrinsics::cy)
+        .def_property_readonly(
+            "distortion_model", [](const Intrinsics& i) { return name_of(i.distortion_model); },
+            "'none' for an ideal pinhole, as a rectified image is; 'opencv' and 'fisheye' for OpenCV's models; "
+            "'unknown' for a model this build does not know")
+        .def_readonly("distortion", &Intrinsics::distortion,
+                      "The model's coefficients in OpenCV's order, as cv2.undistort and cv2.fisheye take them")
+        .def_property_readonly(
+            "matrix",
+            [](const Intrinsics& i)
+            {
+                py::array_t<double> matrix({ 3, 3 });
+                auto at = matrix.mutable_unchecked<2>();
+                at(0, 0) = i.fx;
+                at(0, 1) = 0.0;
+                at(0, 2) = i.cx;
+                at(1, 0) = 0.0;
+                at(1, 1) = i.fy;
+                at(1, 2) = i.cy;
+                at(2, 0) = 0.0;
+                at(2, 1) = 0.0;
+                at(2, 2) = 1.0;
+                return matrix;
+            },
+            "The camera matrix: [[fx, 0, cx], [0, fy, cy], [0, 0, 1]]");
+
+    py::class_<Pose>(m, "Pose",
+                     "A place and an orientation in the camera's reference frame, which the plugin's README "
+                     "names. Frames are optical ones: x to the right, y down, z forward.")
+        .def_readonly("position", &Pose::position, "Metres: x, y, z")
+        .def_readonly("orientation", &Pose::orientation,
+                      "A unit quaternion x, y, z, w that turns the described frame into the reference frame");
+
+    py::class_<ImuDescription>(m, "ImuDescription", "The inertial sensor of a group's camera.")
+        .def_readonly("rate", &ImuDescription::rate, "Samples per second")
+        .def_readonly("capacity", &ImuDescription::capacity, "Samples the plugin keeps for a reader that is away")
+        .def_readonly("pose", &ImuDescription::pose, "Where the sensor is; None when the camera does not say");
 
     py::class_<StreamDescription>(m, "StreamDescription", "One sensor's images.")
         .def_readonly("id", &StreamDescription::id)
@@ -486,13 +646,48 @@ PYBIND11_MODULE(_camera, m)
         .def_readonly("slot_bytes", &StreamDescription::slot_bytes)
         .def_readonly("slot_count", &StreamDescription::slot_count)
         .def_readonly("frame_rate", &StreamDescription::frame_rate)
+        .def_readonly(
+            "intrinsics", &StreamDescription::intrinsics, "What the camera says of its lens; None when it says nothing")
+        .def_readonly("pose", &StreamDescription::pose,
+                      "Where the sensor is in the camera's reference frame; None when the camera does not say")
         .def_property_readonly(
-            "memory", [](const StreamDescription& s) { return s.memory == MemoryKind::CUDA ? "cuda" : "host"; },
-            "The kind of memory the images are in: 'host', or 'cuda' for memory of one CUDA device. An "
-            "application asks on_gpu, which holds for every kind of GPU memory")
+            "shutter", [](const StreamDescription& s) { return name_of(s.shutter); },
+            "How the sensor exposes an image: 'global', 'rolling', or 'unknown' when the camera does not say")
+        .def_property_readonly(
+            "capture_moment", [](const StreamDescription& s) { return name_of(s.capture_moment); },
+            "The moment of the exposure that a frame set's capture_ns marks: 'exposure_start', "
+            "'exposure_middle', 'exposure_end', 'readout_end', or 'unknown' when the camera does not say")
+        .def_property_readonly(
+            "color_range", [](const StreamDescription& s) { return name_of(s.color_range); },
+            "Which values of a luma and chroma image such as 'nv12' are black and white: 'limited' (16 to 235 "
+            "for luma), 'full' (0 to 255), or 'unknown' when the camera does not say")
+        .def_property_readonly(
+            "color_matrix", [](const StreamDescription& s) { return name_of(s.color_matrix); },
+            "The matrix that takes a luma and chroma image's values to RGB: 'bt601', 'bt709', 'bt2020', or "
+            "'unknown' when the camera does not say")
+        .def_property_readonly(
+            "memory",
+            [](const StreamDescription& s) {
+                return s.memory == MemoryKind::CUDA ? "cuda" : s.memory == MemoryKind::DMABUF ? "dmabuf" : "host";
+            },
+            "The kind of memory the images are in: 'host', 'cuda' for memory of one CUDA device, or 'dmabuf' "
+            "for hardware buffers, which a Jetson has. An application asks on_gpu, which holds for every kind of GPU memory")
+        .def_property_readonly(
+            "dmabuf_layout",
+            [](const StreamDescription& s) -> std::optional<std::string>
+            {
+                if (s.memory != MemoryKind::DMABUF)
+                {
+                    return std::nullopt;
+                }
+                return s.dmabuf_layout == DmabufLayout::BLOCKS ? "blocks" : "rows";
+            },
+            "How 'dmabuf' memory stores an image: 'rows', which cuda_plane(i) gives, or 'blocks', which only "
+            "the board's encoder and image hardware read; None for other memory")
         .def_property_readonly("on_gpu", &StreamDescription::on_gpu,
                                "Whether the images are on a GPU: cuda_array() and cuda_plane(i) then give them, "
-                               "and array(), plane(i) and data do not")
+                               "and array(), plane(i) and data do not. An image in 'dmabuf' memory laid out in "
+                               "'blocks' has no address at all, and cuda_plane(i) raises for it")
         .def_property_readonly(
             "cuda_device",
             [](const StreamDescription& s) -> std::optional<std::string>
@@ -517,6 +712,7 @@ PYBIND11_MODULE(_camera, m)
         .def_readonly("session_id", &GroupDescription::session_id,
                       "Names one run of the group; with a frame set's sequence it identifies a capture")
         .def_readonly("streams", &GroupDescription::streams)
+        .def_readonly("imu", &GroupDescription::imu, "The camera's inertial sensor; None for a camera without one")
         .def("__repr__", [](const GroupDescription& g)
              { return "<GroupDescription '" + g.id + "' with " + std::to_string(g.streams.size()) + " stream(s)>"; });
 
@@ -600,6 +796,18 @@ PYBIND11_MODULE(_camera, m)
         .def_readonly("skipped", &Frames::skipped,
                       "Frame sets published since the previous one this reader was given, and not given to it")
         .def_readonly("timeline", &Frames::timeline)
+        .def_property_readonly(
+            "imu", &Frames::imu,
+            "The samples of the camera's inertial sensor that go with this frame set, the oldest first, as a "
+            "NumPy array of records: time_ns (on the clock of time.monotonic_ns()), device_time_ns, acceleration "
+            "(m/s^2) and angular_velocity (rad/s), three values each. They are the ones that had come when the "
+            "frame set was published, after those of the frame set this reader got before; a reader's first "
+            "frame set has none. Fewer than imu_count when the reader was away for longer than the plugin keeps "
+            "samples. Ask before the frame set is given back")
+        .def_readonly("imu_count", &Frames::imu_count,
+                      "How many samples go with this frame set, whether or not all of them can still be had")
+        .def_readonly("imu_end", &Frames::imu_end,
+                      "The number of the first sample after this frame set's: what CameraReader.imu() reads on from")
         .def("__len__", [](const Frames& f) { return f.image_count; })
         .def("image", &Frames::image, py::arg("stream"), "The image of one stream, in the order of the group's streams")
         .def("release", &Frames::release, "Let go of the frame set; arrays of its images keep it until they are gone")
@@ -627,8 +835,10 @@ PYBIND11_MODULE(_camera, m)
             "of two lets a loop keep the array of one frame while it asks for the next. `order` is 'newest' (each "
             "call gets the latest) or 'in_order' (every frame set). The reader looks through this user's camera "
             "plugins for the one that publishes the group; `instance` or `endpoint` names one plugin instead, by "
-            "its instance name or its socket path. Raises CameraReaderError, which says why, when no plugin publishes "
-            "the group or two do, the plugin that was named does not answer, or the plugin refuses the reader.")
+            "its instance name or its socket path. Raises CameraGroupNotPublished when no plugin that answers "
+            "publishes the group, or the plugin that was named is not running or does not publish it; opening again "
+            "is how to wait for it. Raises CameraReaderError, which says why, when two plugins publish the group, the "
+            "plugin that was named does not answer, or the plugin refuses the reader.")
         .def_static(
             "list",
             [](const std::string& endpoint, const std::string& instance)
@@ -665,6 +875,10 @@ PYBIND11_MODULE(_camera, m)
              "Stop reading. Frame sets and arrays that still exist stay as they are, and the connection to the "
              "plugin ends when the last of them is gone. May be called from another thread than the one that "
              "reads: a next() that is waiting then raises CameraReaderError within a tenth of a second.")
+        .def("imu", &Reader::imu, py::arg("since"),
+             "The samples of the camera's inertial sensor from number `since` on, up to the newest there is, as "
+             "FrameSet.imu gives them: for reading them between frame sets, from FrameSet.imu_end on. Empty "
+             "for a camera without an inertial sensor.")
         .def("fileno", &Reader::fileno,
              "A descriptor that is readable when a frame set may be waiting, for select and asyncio. In newest "
              "order the plugin sends a frame set only when it is asked: call next(0) once to ask, and again each "
