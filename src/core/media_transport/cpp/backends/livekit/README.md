@@ -21,7 +21,7 @@ control.
 On the host, start the RTP helper using a separate subscriber identity:
 
 ```bash
-build/src/core/media_transport/cpp/livekit/rtp/media_bridge_livekit_rtp \
+build/src/core/media_transport/cpp/backends/livekit/rtp/media_bridge_livekit_rtp \
   --url "$LIVEKIT_URL" --token-file "$HOST_TOKEN_FILE" \
   --socket "$XDG_RUNTIME_DIR/media-bridge-rtp.sock" \
   --publisher client-camera --tracks head/left,head/right
