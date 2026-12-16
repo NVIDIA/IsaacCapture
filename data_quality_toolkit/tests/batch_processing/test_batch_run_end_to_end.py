@@ -739,4 +739,6 @@ def test_inputs_edited_while_a_job_runs_fail_it_and_publish_nothing(tmp_path):
     assert code == EXIT_PROBLEMS
     job = summary_of(tmp_path / "work", "r1")["episodes"]["e1"]["jobs"]["solo"]
     assert job["outcome"] == "failed" and "changed while it was running" in job["reason"]
+    assert "Resume the run" in job["reason"] and "external dependency" in job["reason"]
+    assert "start a new run" in job["reason"] and "episode's own files" in job["reason"]
     assert not list((tmp_path / "work" / "artifacts").glob("e1/solo/*"))

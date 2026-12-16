@@ -217,10 +217,11 @@ class Dataset:
         if not configuration.configures(gate_id):
             reason = f"gate {gate_id!r} is not configured by profile {configuration.profile_id!r}"
 
-            def unconfigured(*_: Any) -> dict[str, Any]:
+            def unconfigured() -> Any:
                 raise EvidenceUnavailable(reason)
 
-            return evaluate_criterion(descriptor, unconfigured, ref, configuration.base_profile)
+            # Preparing raises before the episode is opened, so an unconfigured gate never reads the source.
+            return evaluate_criterion(descriptor, compute, ref, configuration.base_profile, unconfigured)
         prepare = prepare or self._preparer(gate_id, ref)
         return evaluate_criterion(descriptor, compute, ref, configuration.profile_for(gate_id), prepare)
 

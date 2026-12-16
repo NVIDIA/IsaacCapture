@@ -214,7 +214,8 @@ class Runner:
             if current_job_source(definition, job.episode) != job.source:
                 raise RuntimeError(
                     f"the inputs of {job.process} for {job.episode.episode_id} changed while it was running; "
-                    "nothing was published, resume the run to plan it again"
+                    "nothing was published. Resume the run to plan it again if an external dependency changed; "
+                    "start a new run if the episode's own files changed"
                 )
             return self.store.publish(
                 staged,

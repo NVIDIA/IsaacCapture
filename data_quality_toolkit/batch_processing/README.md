@@ -22,7 +22,7 @@ episode-batch resume RUN_ID --work-dir /data/batch
 
 `run` accepts a recordings tree, a single episode, or a collection manifest (a JSON list of paths or of objects
 with `source` and optional `id`). `--profile` supplies a legacy profile file or a per-gate benchmark directory (see the SDK README); the
-owning gate's configuration digest is part of every revision, and `resume` takes the frozen configuration from the run manifest. `--option process.option=value`, `--workers`, `--retries` and `--run-id` adjust
+owning gate's configuration digest is part of every revision. A legacy profile is saved in the run manifest, which `resume` reads; a per-gate benchmark stores only the original path and digest, so `resume` needs the benchmark files and assets to remain available and unchanged. `--option process.option=value`, `--workers`, `--retries` and `--run-id` adjust
 a run.
 
 ## What runs

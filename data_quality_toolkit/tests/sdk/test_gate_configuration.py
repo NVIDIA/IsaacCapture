@@ -13,8 +13,11 @@ from pathlib import Path
 
 import pytest
 from data_quality_toolkit import sdk
+from data_quality_toolkit.sdk import dataset as dataset_module
 from data_quality_toolkit.sdk.config import Configuration, export_bundle, resolve_configuration
-from gate_config_support import GATE, install, write_bundle
+from data_quality_toolkit.sdk.errors import EvidenceUnavailable
+from data_quality_toolkit.sdk.readers import reader_for
+from gate_config_support import GATE, STREAMS, TOTAL, install, write_bundle
 from sdk_support import CAM, clean_times, make_episode, profile
 
 TIMING = {"streams": {CAM: {"expected_hz": 32.0}}, "camera_streams": [CAM], "minimum_rate_threshold": 0.9}
@@ -256,3 +259,32 @@ def test_a_gate_view_digest_tracks_the_profile_id(tmp_path, processor):
     a, b = Configuration.load(root), Configuration.load(renamed)
     assert a.gates["timing"].digest == b.gates["timing"].digest
     assert a.profile_for("timing").digest != b.profile_for("timing").digest
+
+
+class OpenRecorder:
+    """Stands in for the episode's reader, records opens and optionally fails them as the source would."""
+
+    def __init__(self, real, failure=None):
+        self.id, self.revision = real.id, real.revision
+        self.failure, self.opened = failure, []
+
+    def open(self, ref):
+        self.opened.append(ref.episode_id)
+        if self.failure is not None:
+            raise self.failure
+        raise AssertionError("an unconfigured gate must not open the episode")
+
+
+@pytest.mark.parametrize("failure", [None, EvidenceUnavailable("the source cannot be read")])
+@pytest.mark.parametrize("member", [TOTAL, STREAMS])
+def test_unconfigured_gate_never_opens_the_episode(tmp_path, processor, monkeypatch, failure, member):
+    root = write_bundle(tmp_path / "b", gate=False)
+    episode = make_episode(tmp_path / "ep", {CAM: clean_times(32.0)})
+    dataset = sdk.open_dataset(episode, root)
+    ref = dataset.episodes[0]
+    recorder = OpenRecorder(reader_for(ref), failure)
+    monkeypatch.setattr(dataset_module, "reader_for", lambda _ref: recorder)
+    result = run(dataset, "criterion", member, ref)
+    assert result["status"] == "unavailable"
+    assert "not configured by profile 'bench/v1'" in result["diagnostic"]["reason"]
+    assert recorder.opened == []
