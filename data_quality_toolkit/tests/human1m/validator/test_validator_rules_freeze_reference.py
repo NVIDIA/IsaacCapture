@@ -15,7 +15,6 @@ import pytest
 import support
 from data_quality_toolkit.human1m.types import ClockSegment
 from data_quality_toolkit.human1m.writer.validator import CapturePolicy
-from support import MAIN, WRIST_L, timestamps
 from vsupport import (
     CLEAN,
     LEVELS,
@@ -37,7 +36,7 @@ from vsupport import (
 
 WARN = {"severity": "warning", "effect": "continues"}
 POSITION, ROTATION = "observation.state.camera_position", "observation.state.camera_rotation"
-STAMPS = timestamps(CLEAN)
+STAMPS = support.timestamps(CLEAN)
 FREEZE = {"freeze_s": 0.3}
 LEGACY_FIELDS = (
     "min_free_gib first_output_deadline_s stall_s monitor_interval_s freeze_s freeze_tolerance stale_age_s "
@@ -212,13 +211,13 @@ def _offset(tmp_path, level, timing, policy=None, name="shard", **kw):
 @pytest.mark.parametrize("level", LEVELS)
 @covers("timing.reference_offset@episode_close/continues")
 def test_reference_offset_single_shifted_camera_warns_with_worst_row_and_fraction(tmp_path, level):
-    world = _offset(tmp_path, level, {MAIN: shifted(0.2)})
+    world = _offset(tmp_path, level, {support.MAIN: shifted(0.2)})
     f = expect(
         world,
         "timing.reference_offset",
         level,
         phase="episode_close",
-        video_id=MAIN,
+        video_id=support.MAIN,
         episode_index=0,
         observed=approx(0.2, abs=0.005),
         expected=approx(0.1),
@@ -240,7 +239,7 @@ def test_reference_offset_every_camera_shifted_equally_still_warns_though_they_a
 
 @pytest.mark.parametrize("level", LEVELS)
 def test_reference_offset_aligned_camera_is_quiet(tmp_path, level):
-    world = _offset(tmp_path, level, {MAIN: shifted(0.0)})
+    world = _offset(tmp_path, level, {support.MAIN: shifted(0.0)})
     assert only(world, "timing.reference_offset") == []
     assert only(world, "validation.skipped") == []
 
@@ -250,7 +249,7 @@ def test_reference_offset_aligned_camera_is_quiet(tmp_path, level):
 def test_reference_offset_nonzero_mp4_origin(tmp_path, level):
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "v.mp4"
-        frames = [support.pattern(MAIN, i % 15) for i in range(CLEAN)]
+        frames = [support.pattern(support.MAIN, i % 15) for i in range(CLEAN)]
         support.encode_mp4(path, frames, pts_offset=5.0)
         data = path.read_bytes()
     origin = pts_of(data)[0]
@@ -260,27 +259,32 @@ def test_reference_offset_nonzero_mp4_origin(tmp_path, level):
         world = open_world(tmp_path, level, name=name)
         episode = begin(world)
         write_rows(episode)
-        put_video(episode, MAIN, data=data, timing=capture([ClockSegment(0, CLEAN, anchor, 0.0, uncertainty=0.0)]))
-        put_videos(episode, skip=(MAIN,))
+        put_video(
+            episode,
+            support.MAIN,
+            data=data,
+            timing=capture([ClockSegment(0, CLEAN, anchor, 0.0, uncertainty=0.0)]),
+        )
+        put_videos(episode, skip=(support.MAIN,))
         assert finish(world, episode) is not None
         return world
 
     assert only(run(origin, "aligned"), "timing.reference_offset") == []
     wrong = run(0.0, "unanchored")  # the origin is read as a 5 s offset
-    expect(wrong, "timing.reference_offset", level, phase="episode_close", video_id=MAIN, **WARN)
+    expect(wrong, "timing.reference_offset", level, phase="episode_close", video_id=support.MAIN, **WARN)
 
 
 @pytest.mark.parametrize("level", LEVELS)
 @covers("timing.reference_offset@episode_close/continues")
 def test_reference_offset_drift_warns_at_the_end_and_small_drift_does_not(tmp_path, level):
     drifting = capture([ClockSegment(0, CLEAN, 0.0, 0.0, rate=1.5, uncertainty=0.0)])
-    world = _offset(tmp_path, level, {MAIN: drifting})
+    world = _offset(tmp_path, level, {support.MAIN: drifting})
     expect(
         world,
         "timing.reference_offset",
         level,
         phase="episode_close",
-        video_id=MAIN,
+        video_id=support.MAIN,
         frame_index=CLEAN - 1,
         **WARN,
     )
@@ -289,19 +293,19 @@ def test_reference_offset_drift_warns_at_the_end_and_small_drift_does_not(tmp_pa
 @pytest.mark.parametrize("level", LEVELS)
 def test_reference_offset_small_drift_is_quiet(tmp_path, level):
     slight = capture([ClockSegment(0, CLEAN, 0.0, 0.0, rate=1.01, uncertainty=0.0)])
-    assert only(_offset(tmp_path, level, {MAIN: slight}), "timing.reference_offset") == []
+    assert only(_offset(tmp_path, level, {support.MAIN: slight}), "timing.reference_offset") == []
 
 
 @pytest.mark.parametrize("level", LEVELS)
 @covers("timing.reference_offset@episode_close/continues")
 def test_reference_offset_middle_third_shift_warns_with_count_and_fraction(tmp_path, level):
-    world = _offset(tmp_path, level, {MAIN: shifted(0.2, 11, 22)})
+    world = _offset(tmp_path, level, {support.MAIN: shifted(0.2, 11, 22)})
     f = expect(
         world,
         "timing.reference_offset",
         level,
         phase="episode_close",
-        video_id=MAIN,
+        video_id=support.MAIN,
         observed=approx(0.2, abs=0.005),
         **WARN,
     )
@@ -312,28 +316,30 @@ def test_reference_offset_middle_third_shift_warns_with_count_and_fraction(tmp_p
 @pytest.mark.parametrize("level", LEVELS)
 @pytest.mark.parametrize(("rows", "warns"), [(3, False), (4, True)])
 def test_reference_offset_fraction_threshold_is_exclusive_above_ten_percent(tmp_path, level, rows, warns):
-    world = _offset(tmp_path, level, {MAIN: shifted(0.2, 10, 10 + rows)})  # 3 of 33 is 9%, 4 of 33 is 12%
+    world = _offset(tmp_path, level, {support.MAIN: shifted(0.2, 10, 10 + rows)})  # 3 of 33 is 9%, 4 of 33 is 12%
     assert len(only(world, "timing.reference_offset")) == (1 if warns and level != "integrity" else 0)
 
 
 @pytest.mark.parametrize("level", LEVELS)
 def test_reference_offset_policy_overrides(tmp_path, level):
-    quiet = _offset(tmp_path, level, {MAIN: shifted(0.2, 11, 22)}, policy={"reference_offset_fraction": 0.5})
+    quiet = _offset(
+        tmp_path, level, {support.MAIN: shifted(0.2, 11, 22)}, policy={"reference_offset_fraction": 0.5}
+    )
     assert only(quiet, "timing.reference_offset") == []
-    wide = _offset(tmp_path, level, {MAIN: shifted(0.2)}, policy={"reference_offset_s": 0.3}, name="wide")
+    wide = _offset(tmp_path, level, {support.MAIN: shifted(0.2)}, policy={"reference_offset_s": 0.3}, name="wide")
     assert only(wide, "timing.reference_offset") == []
 
 
 @pytest.mark.parametrize("level", LEVELS)
 def test_reference_offset_allowance_grows_with_the_stated_uncertainty(tmp_path, level):
-    world = _offset(tmp_path, level, {MAIN: shifted(0.2, uncertainty=0.15)})
+    world = _offset(tmp_path, level, {support.MAIN: shifted(0.2, uncertainty=0.15)})
     assert only(world, "timing.reference_offset") == []
 
 
 @pytest.mark.parametrize("level", LEVELS)
 @covers("validation.skipped@episode_close/continues")
 def test_reference_offset_unknown_uncertainty_is_reported_as_skipped(tmp_path, level):
-    world = _offset(tmp_path, level, {MAIN: shifted(0.2, uncertainty=None)})
+    world = _offset(tmp_path, level, {support.MAIN: shifted(0.2, uncertainty=None)})
     assert only(world, "timing.reference_offset") == []
     skipped = only(world, "validation.skipped", expected="timing.reference_offset")
     if level == "integrity":
@@ -345,7 +351,7 @@ def test_reference_offset_unknown_uncertainty_is_reported_as_skipped(tmp_path, l
         "info",
         "continues",
         "episode_close",
-        MAIN,
+        support.MAIN,
         0,
     )
     assert "uncertainty" in f.message
@@ -357,15 +363,15 @@ def test_reference_offset_image_count_unlike_row_count_is_reported_as_skipped(tm
     world = open_world(tmp_path, level)
     episode = begin(world)
     write_rows(episode)
-    put_video(episode, MAIN, CLEAN - 3, timing=capture(count=CLEAN - 3, uncertainty=0.0))
-    put_videos(episode, skip=(MAIN,))
+    put_video(episode, support.MAIN, CLEAN - 3, timing=capture(count=CLEAN - 3, uncertainty=0.0))
+    put_videos(episode, skip=(support.MAIN,))
     episode.end_episode()
     world.shard.end_shard()
     assert only(world, "timing.reference_offset") == []
     skipped = only(world, "validation.skipped", expected="timing.reference_offset")
     assert len(skipped) == (0 if level == "integrity" else 1)
     if skipped:
-        assert skipped[0].video_id == MAIN and "rows cannot be matched" in skipped[0].message
+        assert skipped[0].video_id == support.MAIN and "rows cannot be matched" in skipped[0].message
 
 
 @pytest.mark.parametrize("level", LEVELS)
@@ -377,9 +383,9 @@ def test_reference_offset_generated_playback_clock_is_not_judged(tmp_path, level
 
 @pytest.mark.parametrize("level", LEVELS)
 def test_reference_offset_only_the_shifted_camera_is_named(tmp_path, level):
-    world = _offset(tmp_path, level, {MAIN: shifted(0.0), WRIST_L: shifted(0.2)})
+    world = _offset(tmp_path, level, {support.MAIN: shifted(0.0), support.WRIST_L: shifted(0.2)})
     assert {f.video_id for f in only(world, "timing.reference_offset")} == (
-        set() if level == "integrity" else {WRIST_L}
+        set() if level == "integrity" else {support.WRIST_L}
     )
 
 

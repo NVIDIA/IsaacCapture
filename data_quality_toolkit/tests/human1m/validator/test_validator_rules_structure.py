@@ -86,6 +86,23 @@ def setting(column, changes):
     return edit
 
 
+def as_text(column, changes):
+    """Edit rewriting ``column`` as a string column holding ``{row: text}`` over its other values."""
+
+    def edit(table):
+        index = table.schema.get_field_index(column)
+        values = [str(v) for v in table.column(column).to_pylist()]
+        for row, value in changes.items():
+            values[row] = value
+        return table.set_column(index, column, pa.array(values, type=pa.string()))
+
+    return edit
+
+
+def _end_at_start(table):
+    return setting("timestamp_end", {0: table.column("timestamp_start")[0].as_py()})(table)
+
+
 def chain(*edits):
     def edit(table):
         for each in edits:
@@ -331,10 +348,10 @@ def test_audit_row_outside_every_occurrence_is_not_hidden_by_its_stored_index(tm
         pytest.param(setting("timestamp_start", {0: float("nan")}), id="nan_start"),
         pytest.param(setting("timestamp_end", {0: float("inf")}), id="infinite_end"),
         pytest.param(setting("timestamp_start", lambda v: {0: v[0] + 100.0}), id="start_after_end"),
-        pytest.param(
-            lambda t: setting("timestamp_end", {0: t.column("timestamp_start")[0].as_py()})(t),
-            id="start_equals_end",
-        ),
+        pytest.param(_end_at_start, id="start_equals_end"),
+        pytest.param(as_text("timestamp_start", {0: "0.0"}), id="text_start"),
+        pytest.param(as_text("timestamp_end", {0: "1.0"}), id="text_end"),
+        pytest.param(setting("episode_index", {0: 999}), id="unknown_episode"),
     ],
 )
 @covers("audit.reference_mismatch@shard_close/publication_blocked")
@@ -343,7 +360,7 @@ def test_audit_damaged_subtask_table_is_located(tmp_path, monkeypatch, damaged):
     world, ok = build(tmp_path)
     f = blocked(world, ok, "audit.reference_mismatch", field="subtasks", path=SUBTASKS)
     assert isinstance(f.observed, list) and len(f.observed) == 4
-    assert f.expected == "finite start < end, with an episode and a subtask index"
+    assert f.expected == "finite start < end, with an episode of the episode table and a subtask index"
 
 
 @covers("audit.read_failed@shard_close/publication_blocked")
