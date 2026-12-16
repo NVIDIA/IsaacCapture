@@ -6,6 +6,7 @@
 #include "types.hpp"
 #include "unique_fd.hpp"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -114,6 +115,48 @@ public:
      * @throws std::out_of_range for a slot the pool does not have.
      */
     CudaAddress slot(std::uint32_t index) const;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> m_impl;
+};
+
+/**
+ * @brief An EGL image as CUDA sees it: where its planes are on the device. For memory that
+ * reaches CUDA through an EGL image, which is how a Jetson's hardware buffers do
+ * (dmabuf_pool.hpp). The addresses hold until the object is destroyed, and the image has to
+ * outlive it.
+ */
+class CudaEglImage
+{
+public:
+    /**
+     * @param egl_image An EGLImageKHR.
+     * @param writable Whether the planes are written through CUDA, and not only read.
+     * @throws std::runtime_error when CUDA cannot be used, on a build without the board's
+     * headers, or when CUDA has no addresses for the image, as for one stored in blocks.
+     */
+    CudaEglImage(void* egl_image, bool writable);
+    ~CudaEglImage();
+
+    CudaEglImage(CudaEglImage&& other) noexcept;
+    CudaEglImage& operator=(CudaEglImage&& other) noexcept;
+    CudaEglImage(const CudaEglImage&) = delete;
+    CudaEglImage& operator=(const CudaEglImage&) = delete;
+
+    std::uint32_t plane_count() const;
+
+    // The bytes from one row of the first plane to the next, as CUDA has them.
+    std::uint32_t stride_bytes() const;
+
+    // The index, in this process, of the device the image is on.
+    std::uint32_t device_index() const;
+
+    /**
+     * @brief Where one plane starts on the device.
+     * @throws std::out_of_range for a plane the image does not have.
+     */
+    CudaAddress plane(std::uint32_t index) const;
 
 private:
     struct Impl;

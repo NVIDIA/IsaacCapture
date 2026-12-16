@@ -23,6 +23,10 @@ What is in it, included as `<camera/NAME.hpp>` from the target `camera::camera`:
 - `host_pool.hpp`: `HostPool` and `HostPoolView`, one stream's slots in shared host memory.
 - `cuda_pool.hpp`: `CudaPool` and `CudaPoolView`, one stream's slots in the memory of a CUDA
   device, shared the same way.
+- `dmabuf_pool.hpp`: `DmabufPool` and `DmabufPoolView`, one stream's slots as hardware
+  buffers, one DMA-BUF per slot, which a Jetson has.
+- `counter_clock.hpp`: `CounterClock`, which places a time on a board's counter, where a
+  Jetson's camera SDKs stamp an image's start of frame, on the host's clock.
 - `message_socket.hpp`: `MessageListener` and `MessageSocket`, the connection between the
   processes.
 - `endpoint_path.hpp`: where a camera plugin listens.
@@ -39,6 +43,8 @@ What is in it, included as `<camera/NAME.hpp>` from the target `camera::camera`:
 - `options.hpp`: `OptionReader`, how a backend reads a camera's options, so that one it does
   not know is an error.
 - `config.hpp`: `load_config_file`, the cameras a configuration file names for one backend.
+- `calibration.hpp`: `load_calibration_file`, the lens and the pose of a camera's streams
+  from a file, for a camera whose SDK gives none.
 - `camera_plugin.hpp`: `run_camera_plugin`, everything a camera plugin's `main` does.
 
 ## Terms
@@ -93,6 +99,8 @@ while (auto frames = reader.next(std::chrono::seconds(1)))
 - **`next` returns nothing on timeout** and throws `CameraDisconnected` when the plugin is
   gone. A camera that stops delivering while its plugin runs is a timeout as well: the
   reader decides how long without a frame set is too long, and the plugin's log says why.
+  The loop above ends at the first second without one. A camera that went away comes back
+  on the same reader, so a reader that is to go on with it calls `next` again.
   Called by a reader that already holds its window's worth, it throws
   `CameraWindowExhausted` at once, because no frame set could arrive.
 - **Opening checks the plugin's answer.** It fails with a `CameraReaderError` that says why:
@@ -100,9 +108,13 @@ while (auto frames = reader.next(std::chrono::seconds(1)))
   the group does not exist, the subscription does not fit the pool, the plugin speaks a
   protocol version this reader does not, the answer is not the group that was asked for, the
   group uses a kind of memory or a format this build does not know, or its description would
-  let a view run off the end of a pool.
+  let a view run off the end of a pool. A group that is not published, which may change, is a
+  `CameraGroupNotPublished`: no plugin that answers publishes it, or the plugin that was named
+  is not running or does not publish it. An application that waits for its camera opens again
+  on that error only.
 - **`list` reports every group**, also one this build cannot read, with the reason in
-  `unsupported`, and with the `endpoint` of the plugin that publishes it.
+  `unsupported`, and with the `endpoint` of the plugin that publishes it. A camera that its
+  plugin is adding is listed once a reader can subscribe to it.
 - **Which plugin.** The reader finds it; see "How a reader finds its camera". A
   `PluginLocation` names one plugin instead, by its instance or by its socket path.
 - **The reader does not start a plugin.** Like every Isaac Capture plugin, a camera plugin is
@@ -144,7 +156,8 @@ camera group, not which plugin publishes it.
   pick one; a `PluginLocation` says which.
 - **A `PluginLocation` with an instance or an endpoint is that one plugin.** Nothing else is
   asked. The plugin gets the full two seconds to answer, and one that is not there is an
-  error, for `list` too.
+  error, for `list` too. `open` asks it what it publishes before it subscribes, so that a
+  group it does not publish is told apart from a refusal.
 - **Nothing is remembered.** Every `open` and `list` looks again, so a plugin that was
   started or stopped a moment ago is seen as it is now.
 
@@ -178,9 +191,9 @@ if (left.stream->on_gpu())
 ```
 
 - **Ask `on_gpu()`, not for the kind of memory.** `stream->memory` says how the memory
-  crosses between the processes, which is the platform's business: memory of a CUDA device
-  is the one kind there is. What `cuda_plane()` gives is a CUDA address whichever kind it
-  is. Each plane has an address of its own; do not work one out from another's.
+  crosses between the processes, which is the platform's business: memory of a CUDA device,
+  or DMA-BUFs, which are a Jetson's hardware buffers. What `cuda_plane()` gives is a CUDA address whichever kind
+  it is. Each plane has an address of its own; do not work one out from another's.
 - **The address is good in the device's primary context**, the context CuPy, PyTorch and the
   CUDA runtime (`cudaMalloc`, `cudaMemcpy`) use. `cuda_device_index` is the device's index in
   this process.
@@ -193,9 +206,10 @@ if (left.stream->on_gpu())
 - **The buffers cannot be written to.** The device refuses a write through the reader's
   mapping. A kernel that tries fails, and CUDA is not usable in that process afterwards, so
   an in-place operation needs a copy first.
-- **A hardware encoder copies first.** NVENC does not register memory of this kind as an
-  input, from the plugin's process or a reader's. Copy the image on the device into memory
-  of your own and encode that; the frame set can go back as soon as the copy has finished.
+- **A hardware encoder copies first, except on a Jetson.** NVENC does not register memory
+  of a CUDA device as an input, from the plugin's process or a reader's. Copy the image on
+  the device into memory of your own and encode that; the frame set can go back as soon as
+  the copy has finished. A Jetson's buffers go to its encoder as they are (below).
 - `plane()` and `data` are for host memory and throw for an image on a GPU;
   `cuda_plane()` is the other way round. `copy_from_cuda` (`cuda_pool.hpp`) copies an image
   to the host for code that has no use for it on the device.
@@ -203,6 +217,100 @@ if (left.stream->on_gpu())
   CUDA memory is used, and nothing else: a process that reads cameras in host memory runs
   where no driver is installed. Built without the toolkit, it reports such a camera as one it
   cannot map.
+
+**On a Jetson** a camera's frames are in the board's hardware buffers, each a DMA-BUF
+(`MemoryKind::DMABUF`), which is the memory its camera SDKs capture into. An image is then
+on the GPU as above, and it is also a buffer the board's hardware takes as it is:
+
+```cpp
+const ImageView left = frames->image(0);
+// The image's buffer as a DMA-BUF: for the hardware encoder, or the image hardware.
+encoder.queue(left.dmabuf);
+```
+
+- **`dmabuf` is the image's buffer** as a descriptor of the reader's own, which the board's
+  libraries take (`NvBufSurfaceFromFd`) and the hardware encoder takes as its input, without
+  a copy. It stays open while the reader or one of its frame sets exists. What it holds
+  changes when the frame set is given back, as for an address.
+- **A buffer stores the image in rows or in blocks**, as the camera was configured
+  (`stream->dmabuf_layout`). Rows have CUDA addresses, and the encoder takes them too, at
+  the cost of converting each image to its own layout. Blocks are that layout and cost the
+  encoder nothing, and nothing else reads them: such an image has a `dmabuf` and no
+  address, and `cuda_plane()` throws for it. A camera that is only encoded is configured
+  for blocks; one that anything else reads, for rows.
+- **A buffer's planes are where the board puts them.** Rows are `stride_bytes` apart, which
+  is more than the width for most sizes, and the second plane starts where the description
+  says, not where the first one's pixels end.
+- **A reader is not kept from writing.** A DMA-BUF cannot be sealed as host memory is, so
+  `dmabuf` is a handle the board's hardware could write through. The reader's views give no
+  way to, and a reader that hands the buffer on gives it as an input only.
+- The library needs the Jetson Multimedia API's headers when it is built and the board's
+  libraries when dmabuf memory is used; it links none of them. Anywhere else it reports
+  such a camera as one it cannot map. The wheel is built without those headers, so a Python
+  reader installed from it cannot open a camera in dmabuf memory: on a Jetson, build the
+  library on the board.
+
+### Camera parameters and inertial samples
+
+A camera says what it knows about itself, and a reader has it with the group's description.
+
+```cpp
+const StreamDescription& left = reader.group().streams[0];
+if (left.intrinsics)
+{
+    // A pinhole in pixels, for the image as it is published, and what the lens does to it.
+    use(left.intrinsics->fx, left.intrinsics->fy, left.intrinsics->cx, left.intrinsics->cy);
+    use(left.intrinsics->distortion_model, left.intrinsics->distortion);
+}
+
+while (auto frames = reader.next(std::chrono::seconds(1)))
+{
+    for (const ImuSample& sample : frames->imu())   // since the frame set before
+    {
+        integrate(sample.time_ns, sample.acceleration, sample.angular_velocity);
+    }
+}
+```
+
+- **Intrinsics** are `fx`, `fy`, `cx`, `cy` in pixels, counted as OpenCV counts them, from
+  the centre of the upper-left pixel, and a distortion model with its coefficients: `NONE` for an ideal pinhole, which is what a rectified image has; `OPENCV`
+  for OpenCV's model, with as many of `k1 k2 p1 p2 k3 k4 k5 k6 s1 s2 s3 s4 tx ty` as the lens
+  has, which for OpenCV is the first four, five, eight, twelve or all fourteen; `FISHEYE` for
+  OpenCV's fisheye model, `k1 k2 k3 k4`. The coefficients are in OpenCV's
+  order, so they go to `cv::undistort` and `cv::fisheye` as they are.
+- **A pose** says where a sensor is in the camera's reference frame, which the plugin's
+  README names: a position in metres and a unit quaternion `x y z w` that turns the sensor's
+  frame into the reference frame. Frames are optical ones: x to the right, y down, z forward.
+  `stream.pose` is the sensor of a stream, and the pose of the inertial sensor is with it.
+- **A shutter and a capture moment** say how a stream's sensor exposes an image (`shutter`:
+  `GLOBAL`, every row over the same time, or `ROLLING`, row after row) and which moment of
+  that exposure a frame set's `capture_ns` marks (`capture_moment`: the start, the middle or
+  the end of the exposure, or the end of the readout). Of a rolling shutter it is the first
+  row's exposure that is meant.
+- **A colour range and matrix** say how the values of a luma and chroma image such as NV12
+  or YUYV are to be read (`color_range`: `LIMITED`, luma from 16 to 235, or `FULL`, 0 to 255;
+  `color_matrix`: `BT601`, `BT709` or `BT2020`). A reader that turns such an image into RGB,
+  or an encoder that signals what it carries, takes them from here. They mean nothing for an
+  RGB or a gray format.
+- **What a camera does not say is empty**, not zero. A camera whose SDK has no calibration
+  has no `intrinsics`, unless it was given a calibration file
+  ([A camera's calibration file](#a-cameras-calibration-file)), and a reader asks before it
+  uses them. A shutter, a capture moment, a
+  colour range and a colour matrix the camera does not say are `UNKNOWN`.
+- **Inertial samples** are what the camera's inertial sensor measured, if it has one
+  (`group().imu`): a time on the host's monotonic clock, the same clock as a frame set's
+  timeline, the sensor's own time, the acceleration in metres per second squared and the
+  angular velocity in radians per second, both in the sensor's frame.
+- **A frame set comes with the samples since the frame set before.** `frames->imu()` are the
+  samples that had come when the frame set was published, after those of the frame set this
+  reader was given before; compare their times with `timeline().capture_ns`. This holds in
+  either order: a reader that skips frame sets skips no sample. A reader's first frame set
+  has none.
+- **Samples are kept for a while, not for ever.** The plugin keeps about two seconds of them
+  (`group().imu->capacity`). A reader that was away for longer gets the newest, and
+  `imu_count()` says how many there were.
+- **Between frame sets** a reader reads on with `reader.imu(frames->imu_end())`: samples are
+  there as soon as the camera has them, and do not wait for a frame.
 
 ### Python
 
@@ -272,7 +380,25 @@ with CameraReader.open("head") as reader:
   The rules of "A camera on a GPU" apply: the buffer cannot be written to, and the
   array is kept until the device has finished what reads it.
 - `bgra8` and `rgba8` images are `(height, width, 4)`, `gray8` is `(height, width)`; `nv12`
-  has two planes, `plane(0)` and `plane(1)`. `data` is the flat bytes of the whole slot.
+  has two planes, `plane(0)` and `plane(1)`; `yuyv` is `(height, width, 2)`, a pixel's luma
+  and the chroma value it shares with its neighbour, U in an even column and V in an odd
+  one. An image of odd width ends in half a pair: the array stops at the last pixel, and
+  that pixel's V is the fourth byte of its pair, in `data`. `data` is the flat bytes of the
+  whole slot.
+- A stream's `intrinsics` and `pose`, and the group's `imu`, are `None` when the camera does
+  not say, and its `shutter`, `capture_moment`, `color_range` and `color_matrix` are then
+  the string `'unknown'`.
+  `intrinsics.matrix` is the 3 by 3 camera matrix and `intrinsics.distortion` the
+  coefficients, as OpenCV takes them. `frames.imu` is a NumPy array of records, one per
+  sample, with the fields `time_ns`, `device_time_ns`, `acceleration` and
+  `angular_velocity`; `reader.imu(frames.imu_end)` reads on between frame sets. Ask for
+  `frames.imu` before the frame set is given back.
+
+  ```python
+  lens = reader.group.streams[0].intrinsics
+  flat = cv2.undistort(pixels, lens.matrix, np.array(lens.distortion))
+  turned = frames.imu["angular_velocity"]          # shape (samples, 3), radians per second
+  ```
 - The synthetic camera plugin ships in the package under `plugins/camera_synthetic`. The
   plugin manager, given `BUNDLED_PLUGINS_DIR` (the package's `plugins` directory, from
   `isaaccapture.teleop_session_manager`) as its search path, starts it by its name,
@@ -300,6 +426,9 @@ the plugin that publishes a camera
 ([How a reader finds its camera](#how-a-reader-finds-its-camera)); none of them links a camera
 SDK. [`camera_synthetic`](../../plugins/camera_synthetic) is the plugin that needs no hardware
 and the one to copy; see [Writing a camera plugin](#writing-a-camera-plugin).
+[`camera_v4l2`](../../plugins/camera_v4l2) reads the cameras the Linux kernel has a driver for
+and needs no SDK either. [`camera_zed`](../../plugins/camera_zed) and
+[`camera_oak`](../../plugins/camera_oak) are plugins for a vendor's SDK.
 
 `run_camera_plugin` is everything a plugin's `main` does. It reads the arguments, chooses the
 cameras, takes the endpoint, opens the cameras through the plugin's backend, serves until
@@ -344,6 +473,85 @@ plugins. A file that names cameras, but none for this plugin's backend, stops th
 an error that names the file and lists its cameras with their backends. That is how a
 misspelt backend shows.
 
+**A camera's calibration file.** A camera whose SDK holds no calibration publishes no
+`intrinsics` and no `pose`. Its lens and its sensors' poses then come from a file, named in
+the camera's configuration as `calibration:`, or as `calibration=FILE` in `--camera`. It is
+a setting of the camera as `backend:` is, read by this library and never shown to the
+backend, so it is the same for every camera plugin. In the configuration file, a file named
+without its directory is beside that file; in `--camera` the path is as written, from the
+directory the plugin is started in.
+
+```yaml
+# ~/.config/isaaccapture/cameras.yaml
+cameras:
+  head:
+    backend: argus
+    left: 0
+    right: 1
+    calibration: head.yaml
+```
+
+```yaml
+# ~/.config/isaaccapture/head.yaml
+streams:
+  left:
+    width: 1920                # the image the intrinsics are for
+    height: 1080
+    intrinsics:
+      fx: 1052.4
+      fy: 1051.9
+      cx: 961.3
+      cy: 542.7
+      distortion_model: opencv   # none, opencv or fisheye; none when left out
+      distortion: [-0.041, 0.012, 0.0003, -0.0002, 0.0]
+    pose:
+      position: [0.0, 0.0, 0.0]           # metres
+      orientation: [0.0, 0.0, 0.0, 1.0]   # x y z w
+  right:
+    pose:
+      position: [0.12, 0.0, 0.0]
+      orientation: [0.0, 0.0, 0.0, 1.0]
+```
+
+The file lists streams by the name that follows the camera's id in the stream's id: `left`
+for `head/left`, `0` for the one stream of a single sensor. A stream has `intrinsics`, a
+`pose` or both, with the meanings of
+[Camera parameters and inertial samples](#camera-parameters-and-inertial-samples); `width`
+and `height` go with `intrinsics` and say which image they were measured on. What the file
+says of a stream takes the place of what the camera says, so a camera with a calibration of
+its own can be given a better one; what the file leaves out stays the camera's. The images
+are published as they are: the file describes them and changes none.
+
+The file is read once, when the plugin starts, and a file that cannot be used stops the
+plugin as any mistake in the configuration does: one that is not there, a name its form
+does not have, numbers that are not a lens or a rotation. An orientation written to a few
+decimals is scaled to length one. Whether the file is for the camera, its streams and their
+size, shows when the camera is opened: at the start that stops the plugin too, and for a
+camera that comes later the camera is left out and the log says why.
+
+**A camera that is not there, or goes away.** A plugin runs with whichever of its cameras
+are there, also with none. Every two seconds it looks again for each camera that is not
+running, and it serves a camera from when it is first opened; until then a reader that asks
+for it is told that no plugin publishes it, and asks again. Why a camera is not served is
+logged once, and again when the reason changes.
+
+A camera that goes away while the plugin runs, unplugged or no longer answering, is let go
+of and looked for like the others. Its readers stay connected. They get no frame set while it
+is away (`next` returns nothing), and neither does a reader that opens it meanwhile: what the
+camera saw before it left is not handed out. When it is back its frame sets go on, in the next
+generation, and the samples of its inertial sensor go on in their numbering. A camera that
+comes back with other streams than it had, another size or format, or without the inertial
+sensor it had, is not taken back, because its readers have the memory of the camera it was;
+the log says so, and the plugin has to be started again for it. The plugin takes a camera
+that comes back under an id for the one that left: the description stays as it was first
+given, the camera's parameters with it. So a camera whose options leave the device to its
+backend, the first one found, stays that device for as long as the plugin runs: while it is
+away the plugin waits for it and does not take another in its place.
+
+A plugin that serves what it finds plugged in also finds a camera that is plugged in later.
+What is wrong with the configuration as written still stops a plugin: an option a backend
+does not accept, a file without a camera for its backend.
+
 **Where it listens.** On `camera-<instance>.sock` in the user's endpoint directory
 ([Where a plugin listens](#where-a-plugin-listens)). A plugin's instance name is the name of
 its backend, so the synthetic plugin listens on `camera-synthetic.sock`. A second plugin of
@@ -368,7 +576,8 @@ accepted and not used. A plugin can also be run by hand or from a service. A rea
 starts it ([Reading cameras](#reading-cameras)).
 
 A misspelt argument, option or setting is an error, not something ignored. `SIGINT` and
-`SIGTERM` stop the plugin cleanly; readers see their connection close. `--help` prints the
+`SIGTERM` stop the plugin cleanly, also while it is still opening its cameras; readers see
+their connection close. `--help` prints the
 arguments under the name of the executable.
 
 Every ten seconds the plugin logs, per camera, how many frame sets it published. It warns
@@ -385,15 +594,26 @@ function that returns a `Backend` (`camera_source.hpp`):
 - a `name`: what a camera's configuration says in `backend:`, and the plugin's instance name;
 - a `description`: a short phrase without a full stop, which the plugin's `--help` shows
   after the backend's name;
-- `open`, which is called once with every camera the plugin is to serve and returns one
-  `CameraSource` per camera. What the SDK has open is the backend's, not a camera's: an SDK
-  that serves a whole rig from one object, or keeps state for the process, opens it once in
-  that call and lets the sources share it;
+- `open`, which is given cameras and returns one entry per camera: its `CameraSource`, or
+  for a camera that is not there (not plugged in, held by another process) the reason. What
+  the SDK has open is the backend's, not a camera's: an SDK that serves a whole rig from one
+  object, or keeps state for the process, opens it once in that call and lets the sources
+  share it. The plugin calls `open` with all its cameras first, and then every two seconds
+  with the ones that are not running, so the call returns promptly for a camera that is not
+  there and does not log. An option the backend does not accept is an error, which stops the
+  plugin;
 - optionally `discover`, which returns the cameras that are plugged in, for a plugin that is
   not told which to serve.
 
 Each source publishes one group. It reads its options through `OptionReader` and calls
 `finish()`, so a misspelt option is refused.
+
+A source says when its camera is gone (`lost()`): it ends its thread, and the plugin stops
+it, lets go of it and asks `open` for the camera again until it is back. The camera then goes
+on in its group, so the source that `open` returns for it is the same device, also when the
+backend chose it, and describes the streams it had.
+Sources that share what the SDK has open say so together, so that it is opened once for all
+of them. A backend has no reconnect loop of its own.
 
 A source gets the slot for an image through its `FrameOutput` in one of two ways:
 
@@ -401,11 +621,14 @@ A source gets the slot for an image through its `FrameOutput` in one of two ways
   image into it and calls `publish()`. When nothing is free the frame is dropped. This is the
   way to start with.
 - **The SDK picks the buffer.** For an SDK that is given its buffers up front and says which
-  one it filled: the source hands the SDK the memory of every slot (`slot_count()`,
-  `slot_memory()`), asks to be told when a slot is free again (`on_slot_free()`), calls
-  `claim()` for the buffer the SDK filled, then `publish()`. `backend_reserve()` says how
-  many buffers the SDK needs in hand to keep capturing; readers are never given so many that
-  it is left with fewer.
+  one it filled: the source asks to be told which slots are free (`on_slot_free()`) and
+  hands the SDK the memory of each slot it is told of (`slot_memory()`,
+  `slot_cuda_memory()` or `slot_dmabuf()`), calls `claim()` for the buffer the SDK filled,
+  then `publish()`. It is told of every slot that is free when it asks, and of each slot
+  again when nobody holds it any more, so a camera that comes back while a reader still
+  holds a frame set gets that buffer later and not twice. `backend_reserve()` says how many
+  buffers the SDK needs in hand to keep capturing; readers are never given so many that it
+  is left with fewer.
 
 In both, `publish()` says the images are complete. A slot is not handed out or given back to
 the SDK while a reader holds it, also across `restart()`, which is how a source says that
@@ -421,6 +644,23 @@ interface and the protocol carry no encoded video and no encoder control. A cons
 streams or records is a reader: it reads the frames and encodes them itself, with the
 settings its own purpose needs, and what it does about a lost or late frame is its own.
 
+**What a camera knows of itself goes into its description.** A stream's `intrinsics` are for
+the image as the source publishes it: a source that asks its SDK for a scaled, cropped or
+rectified image gives the parameters of that image. A source whose SDK has no calibration
+gives none, and does not read one from a file of its own: the library does that for every
+plugin ([A camera's calibration file](#a-cameras-calibration-file)). A `pose` is relative to the camera's
+reference frame, which the plugin's README names, and one frame serves every camera of a
+device. A `shutter` and a `capture_moment` are what the SDK or the sensor's data sheet says,
+and a `color_range` and a `color_matrix` what the SDK writes a luma and chroma image in.
+What the SDK does not give stays empty.
+
+**A camera with an inertial sensor** says so in its description (`GroupDescription::imu`, with
+the rate) and hands over the samples with `add_imu()`, as they come and the oldest first,
+from one thread, which need not be the capture thread. A sample is both instruments at one
+time, in SI units: a source whose SDK gives the acceleration and the angular velocity apart
+puts them together, at the time of the one it takes as the clock. Its `time_ns` is on the
+host's monotonic clock.
+
 **A camera whose frames are on a GPU** describes its streams with `MemoryKind::CUDA` and the
 device they are on (`cuda_device_uuid()` in `cuda_pool.hpp`). Its slots are then memory of
 that device: `acquire()` gives the slot's address in `WritableImage::cuda`, and
@@ -431,6 +671,23 @@ their reads behind this process's CUDA streams. A copy from host memory is not f
 when it returns either; `copy_to_cuda` waits. A camera that can do both takes the option
 `memory`, with `host` or `gpu`: the option says where the frames are, and the plugin takes
 the kind of GPU memory the platform has.
+
+**A camera whose SDK captures into a Jetson's hardware buffers** describes its streams with
+`describe_dmabuf_stream()` (`dmabuf_pool.hpp`), which fills in the planes and the slot size
+as the board's allocator lays a buffer out, for the layout the camera asks for: rows, or the
+encoder's blocks. Its slots are then buffers the library allocates, one per slot, and the
+SDK is handed them the second way: `slot_dmabuf()` is a slot's buffer as a DMA-BUF, and
+`acquire()` is not for such a stream. The SDK writes into the buffer a reader reads, so
+nothing is copied between the sensor and a reader, or a reader's encoder.
+
+**A camera whose SDK fills only buffers it allocated itself** brings them: it describes each
+stream from one of its buffers (`describe_dmabuf_stream()` with the buffer's descriptor), and
+when the camera is first published the library asks it for a copy of each slot's descriptor
+(`CameraSource::own_dmabufs()`), with the number of slots the stream has. The pool is then
+of the camera's buffers, and readers see no difference. Such a camera knows its buffers
+itself: the slot-free callback tells it which one nobody holds, and `claim()` says which one
+the SDK filled. It keeps the buffers for as long as its plugin runs, since a camera that is
+lost and comes back is not asked again and its readers still read the ones it left with.
 
 ### Writing a camera plugin
 
@@ -462,7 +719,9 @@ vendor or SDK called `<name>`:
 6. **Tests.** In `tests/cpp/plugins/camera_<name>`, wired under the same option, with a
    CTest label that starts with `camera_`. Tag what runs without the camera `unit` (the
    backend's options and what it describes) and what starts the plugin as a process
-   `integration`; the cases of `tests/cpp/plugins/camera_synthetic` show both.
+   `integration`; the cases of `tests/cpp/plugins/camera_synthetic` show both. A case that
+   needs the camera is tagged `device` instead, and skips where the camera is not there: a
+   run without hardware leaves that label out.
 7. **Documents.** A `README.md` with the backend's options and what the SDK needs, and an
    `AGENTS.md` that points to "Publishing cameras" in [`AGENTS.md`](AGENTS.md) here for the
    rules every camera plugin follows.
@@ -487,9 +746,10 @@ publisher.claim_slot(group, stream, slot_the_sdk_filled);
 publisher.publish(group, images, timeline);
 ```
 
-For the second way, `set_slot_free_callback` tells the backend the moment a slot is held by
-nobody, so the buffer can go back to the SDK. A group uses one way or the other: once it has
-that callback, its slots are handed out with `claim_slot` only.
+For the second way, `set_slot_free_callback` tells the backend which slots are held by
+nobody, so that their buffers are with the SDK: every slot that is free when the callback is
+set, and from then on each slot the moment its last holder lets go. A group uses one way or
+the other: once it has that callback, its slots are handed out with `claim_slot` only.
 
 A reader subscribes with a window and an order, receives `FrameEvent`s through an `EventSink`,
 and returns each one with `release`. Events carry slot indices, the frame set's timeline and the
@@ -645,6 +905,92 @@ What differs:
   does not link against it. `cuda_unavailable()` says why CUDA memory cannot be used in this
   process: built without the CUDA Toolkit, no driver, or no device.
 
+#### Dmabuf pool
+
+`DmabufPool` is a stream's slots as hardware buffers of a Jetson: one buffer per slot, each
+a DMA-BUF, allocated by the board's allocator in the layout the stream describes.
+
+```cpp
+StreamDescription stream = ...;          // pixel format, size, rows or blocks
+describe_dmabuf_stream(stream);          // the board says where the planes are
+DmabufPool pool(stream);
+camera_sdk.use(pool.descriptor(slot));   // the SDK captures into the buffer
+
+// in the reader, with the descriptors it was sent, one per slot
+DmabufPoolView view(std::move(descriptors), stream);
+view.cuda_plane(slot, 0);                // rows: where the plane is on the GPU
+view.descriptor(slot);                   // the buffer, for the encoder or the image hardware
+```
+
+What differs from the other pools:
+
+- **A buffer per slot, and so a descriptor per slot.** The camera SDKs of the board take
+  buffers one by one, and a DMA-BUF cannot be cut into slots. A reader is sent a stream's
+  descriptors in slot order, and a group may have no more of them than a message carries
+  (`MAX_DESCRIPTORS_PER_MESSAGE`); the plugin refuses a camera that has more when it is added.
+- **The board lays a buffer out.** Where the planes are and how long a row is are the
+  allocator's to decide, so a camera asks (`describe_dmabuf_stream()`), the pool refuses a
+  stream that is described in another way, and a reader imports each buffer from the
+  description it was sent: the planes, the buffer's size, and for blocks their heights.
+  A reader checks the buffer's size against what the kernel says the descriptor holds.
+- **A pool of buffers a camera brings.** `DmabufPool(stream, descriptors)` takes a copy of
+  each buffer's descriptor instead of allocating: for an SDK that fills only buffers it made
+  itself. The stream is described from one of the buffers, in the process that has it
+  (`describe_dmabuf_stream(stream, descriptor)`), and the buffer decides the layout. The
+  pool checks that each descriptor holds a slot, as a reader does, and gives CUDA nothing:
+  the SDK fills these buffers.
+- **Rows have CUDA addresses, blocks have none.** The reader gives each buffer in rows to
+  CUDA once, when it opens the camera, and for reading only. A buffer in blocks is not
+  given to CUDA at all, so a reader of such a camera starts no CUDA.
+- **A descriptor cannot be sealed.** What keeps a reader from writing is that the view
+  gives it no way to: CUDA has the planes for reading only. A process that means to write
+  is not stopped, as for a CUDA pool.
+- **A reader's view keeps the buffers.** They live until the pool and every view are gone,
+  so what a reader holds stays good when the plugin ends or is killed.
+- **One EGL display for the process.** A buffer reaches CUDA as an EGL image, which needs
+  the process's EGL display started: the board's default one, or the GPU's own where there
+  is no display server. `dmabuf_display()` gives it, for a camera SDK that takes its buffers
+  as EGL images and must be told the display, so that EGL is started in one place.
+- **The board's libraries are loaded when dmabuf memory is first used**
+  (`libnvbufsurface.so.1.0.0`, and `libEGL.so.1` for the way to CUDA), and the library does
+  not link against them. The buffer library is asked for by the name it gives itself, with
+  its version, as a program linked against it would. That name is the same on JetPack 6 and
+  on JetPack 7 while the structures behind it differ, so the camera library is built against
+  the headers of the JetPack it runs on. One built for another JetPack refuses every buffer:
+  what the board says of it and what CUDA sees do not agree. `dmabuf_unavailable()` says why
+  dmabuf memory cannot be used in this process: built without the board's headers, not on a
+  Jetson, or a buffer library under another name than this build knows.
+
+#### Sample ring
+
+`ImuRing` holds the newest samples of one inertial sensor, in shared host memory of the
+kind a host pool is made of: sealed, and mapped read-only by a reader with `ImuRingView`.
+
+```cpp
+ImuRing ring(capacity, "camera.head.imu");
+ring.write(samples);                                      // the owner, as samples come
+
+ImuRingView view(std::move(received_descriptor), capacity);
+std::vector<ImuSample> since = view.read(begin, end);     // a reader, whenever it likes
+```
+
+- **Samples are numbered** from the first one written, and a sample keeps its number. The
+  ring starts with the count of samples written, and sample n is at place n modulo the
+  capacity. A frame set carries the count at its publication, which is how a reader knows
+  which samples go with it.
+- **Nothing waits.** The owner writes a sample over the oldest and then raises the count; a
+  reader copies the range it wants and looks at the count again, and drops what the owner
+  reached meanwhile. There is no lock between processes and no message per sample. Both
+  sides go through the ring word by word as atomics, with a memory fence before the owner
+  writes over a sample and before the reader looks at the count again, so that what a reader
+  keeps is whole on any processor.
+- **Why a ring and not the frame event.** Samples come several hundred times a second on a
+  thread of their own. In the event, a reader that skips frame sets would lose the samples
+  of the ones it skipped, and every sample would wait for the next frame.
+- **The layout is part of the protocol**, like a pool's: the count is a `uint64` at offset 0,
+  the samples start at offset 64, and a sample is 40 bytes (two `int64` times, then six
+  `float32`). `camera_protocol.fbs` has it.
+
 #### Message socket
 
 `MessageListener` and `MessageSocket` are the connection: a Unix domain socket of the
@@ -730,7 +1076,8 @@ reader                                  plugin
   |  (version, group, window, order)       |
   |--------------------------------------->|
   |  handshake response (the group) with   |
-  |  one pool descriptor per stream        |
+  |  the descriptors of each stream's      |
+  |  memory, and the inertial sensor's ring|
   |<---------------------------------------|
   |  acquire (after which frame set)       |   newest order only: once per frame set
   |--------------------------------------->|
@@ -744,7 +1091,7 @@ reader                                  plugin
 - **One connection, one purpose.** A connection carries one subscription, so the reader says
   what it came for in its first message and the plugin's answer settles it. A reader that
   wants two groups opens two connections. A request that names no group asks only what the
-  plugin publishes, and the response lists every group.
+  plugin publishes, and the response lists every group a reader can subscribe to.
 - **The answer comes first.** The handshake response is the first message a plugin sends. The
   subscription is reserved, the response is sent, and only then does delivery start.
 - **A refusal ends the connection.** The response then carries the reason: a protocol version
@@ -803,6 +1150,13 @@ and an older peer would build them.
   unaffected, and a reader that asks for it is told why it cannot have it.
 - **A request for something added later**, such as a delivery order, is refused with the
   reason.
+- **Version 2** sends the descriptor of an inertial sensor's ring after the pools'. A reader
+  of version 1 is sent the pools alone, which is what it expects, and reads the camera
+  without its samples. Camera parameters and the count of samples in a frame set are fields
+  that only inform: an older reader passes them over, and for an older plugin they are empty.
+- **Version 3** sends a stream in dmabuf memory with a descriptor per slot, where every
+  stream before had one. A reader of an older version counts on one per stream, so it is
+  refused such a group with the reason, and still reads the plugin's other groups.
 
 #### Codec
 
@@ -903,10 +1257,21 @@ start with `camera_`, and in a build with the Python bindings the Python tests b
   the command line is the plugin's backend's; a plugin takes its own cameras from a file it
   shares with other plugins; a file with cameras and none for the plugin's backend is refused
   with what it names. The host with a camera that publishes on demand, with one whose SDK owns
-  the buffers, with one that cannot start, and across a camera restart. `run_camera_plugin` on
+  the buffers, with one that cannot start, across a camera restart, and with a camera that
+  is added while it serves, is lost and is taken back. `run_camera_plugin` on
   a thread, stopped with the signal a plugin process is stopped with: the instance name is the
-  backend's unless it is given; the backend is opened once with all its cameras; what is
-  served without arguments; what ends a plugin with an error; what is answered with the usage.
+  backend's unless it is given; the backend is opened once with all its cameras; a camera
+  that is not there is waited for and served when it comes; one that goes away and comes
+  back goes on for its readers; a camera found after the plugin started; what is served
+  without arguments; what ends a plugin with an error; a stop signal that another thread of
+  the process is handed; what is answered with the usage.
+
+  Camera parameters and inertial samples: a description with them is encoded and read back
+  as it was, and refused when a number in it cannot be; a lens model of a newer plugin
+  leaves the pinhole readable, and its shutter or capture moment reads as unknown; a sample
+  ring keeps the newest samples, numbers them, and is read while it is written; a frame set comes with the samples since the one before, for a
+  reader that takes every frame set and for one that skips; the ring's descriptor goes to a
+  reader that knows of it and not to an older one.
 - **Integration** (`ctest -L integration`): the cases that start a second process. One sends
   it a pool over the socket: it maps the pool, sees the owner's writes and cannot write itself.
   The others have the reader in the test process and `camera_test_peer`
@@ -922,6 +1287,17 @@ start with `camera_`, and in a build with the Python bindings the Python tests b
   through, and keeps the memory when the pool is gone. A camera in CUDA memory behind a host,
   read on the device by a reader, next to one in host memory.
 
+- **Dmabuf memory** (the `gpu` cases named `dmabuf_pool`): skipped anywhere but on a Jetson,
+  with a library built there. The board lays a stream out in rows and in blocks; a view sees what
+  the owner writes, keeps the buffers when the pool is gone, and gives its descriptors
+  back; a buffer in blocks has a descriptor and no address; a camera whose SDK is handed
+  the buffers is read by the buffer the SDK filled; a pool is made of buffers a camera
+  brings, a camera that brings them publishes in them and keeps them when it comes back, and
+  buffers that are not what their camera says are refused; and a reader gets the buffers of a
+  plugin in another process and reads them in place. What needs no board runs everywhere:
+  the description's rules, the codec, the endpoint sending a descriptor per slot only to
+  readers that know of it, and what the library says where there is no Jetson.
+
 `tests/python/core/camera` (`ctest -L camera_python`) reads from the synthetic camera plugin
 that is bundled into the package, started as a process and, in one case, through the plugin
 manager. Besides the reading, the cases cover the finding, each in a user's directories of
@@ -929,4 +1305,5 @@ its own: a reader that is told nothing finds the plugin; a listing names the end
 plugin; two plugins side by side are both found by group; a group on two plugins, and a
 group nobody publishes, are errors that name the endpoints and the directory. The cases
 that read a camera in CUDA memory as a CuPy array need a CUDA device and CuPy
-(`uv run --extra dev --extra cuda pytest`), and are skipped without.
+(`uv run --extra dev --extra cuda pytest`), and are skipped without. A camera's lens
+parameters and the samples of its inertial sensor are read as OpenCV and NumPy take them.

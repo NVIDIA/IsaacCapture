@@ -69,15 +69,10 @@ file):
 .. code-block:: bash
 
    # The pin keeps a newer release on the index from winning over the local build.
-   # --find-links exposes the sibling isaacteleop transition wheel built alongside isaaccapture.
    uv pip install "isaaccapture==X.Y+local" --find-links=./install/wheels/ --reinstall-package isaaccapture
 
    # or
    pip install "isaaccapture==X.Y+local" --find-links=./install/wheels/ --force-reinstall
-
-The wheel carries the ``isaacteleop`` compatibility alias, which will be removed
-in 1.9, so
-``import isaacteleop`` resolves without a second install; see :doc:`../development/migration`.
 
 Installing from source with pip (scikit-build-core)
 ---------------------------------------------------
