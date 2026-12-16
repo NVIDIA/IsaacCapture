@@ -114,7 +114,8 @@ struct NvencEncoder::State
             output.version = NV_ENC_CREATE_BITSTREAM_BUFFER_VER;
             check(api.nvEncCreateBitstreamBuffer(encoder, &output), "create bitstream");
             bitstream = output.bitstreamBuffer;
-            converter = std::make_unique<PixelConverter>(width, height, options.full_range, options.bt709);
+            converter = std::make_unique<PixelConverter>(width, height, (options.color_range == camera::ColorRange::FULL),
+                                                         (options.color_matrix == camera::ColorMatrix::BT709));
         }
         catch (...)
         {
@@ -215,11 +216,12 @@ struct NvencEncoder::State
                                                    config.encodeCodecConfig.h264Config.h264VUIParameters;
         vui.videoSignalTypePresentFlag = 1;
         vui.videoFormat = NV_ENC_VUI_VIDEO_FORMAT_UNSPECIFIED;
-        vui.videoFullRangeFlag = options.full_range;
+        vui.videoFullRangeFlag = (options.color_range == camera::ColorRange::FULL);
         vui.colourDescriptionPresentFlag = 1;
         vui.colourPrimaries = static_cast<NV_ENC_VUI_COLOR_PRIMARIES>(2);
         vui.transferCharacteristics = static_cast<NV_ENC_VUI_TRANSFER_CHARACTERISTIC>(2);
-        vui.colourMatrix = static_cast<NV_ENC_VUI_MATRIX_COEFFS>(options.bt709 ? 1 : 6);
+        vui.colourMatrix =
+            static_cast<NV_ENC_VUI_MATRIX_COEFFS>((options.color_matrix == camera::ColorMatrix::BT709) ? 1 : 6);
         init.version = NV_ENC_INITIALIZE_PARAMS_VER;
         init.encodeGUID = codec;
         init.presetGUID = preset;
@@ -256,7 +258,6 @@ void NvencEncoder::prepare_input(const core::camera::ImageView& image)
         throw std::invalid_argument("NVENC: use host pixels or CUDA rows on device 0; Jetson DMA-BUF requires V4L2");
     }
     auto required = s.options;
-    required.color_range_override = required.color_matrix_override = true;
     encoder_options_for_stream(*image.stream, required);
     unsigned format;
     switch (image.stream->pixel_format)

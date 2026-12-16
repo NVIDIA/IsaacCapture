@@ -28,22 +28,20 @@ EncoderOptions encoder_options_for_stream(const core::camera::StreamDescription&
 
     if (stream.color_range != ColorRange::UNKNOWN)
     {
-        const bool full = stream.color_range == ColorRange::FULL;
-        if (options.color_range_override && options.full_range != full)
+        if (options.color_range != ColorRange::UNKNOWN && options.color_range != stream.color_range)
         {
             throw std::invalid_argument("NV12 range override requires pixel conversion; use the camera range");
         }
-        options.full_range = full;
+        options.color_range = stream.color_range;
     }
 
     if (stream.color_matrix != ColorMatrix::UNKNOWN)
     {
-        const bool bt709 = stream.color_matrix == ColorMatrix::BT709;
-        if (options.color_matrix_override && options.bt709 != bt709)
+        if (options.color_matrix != ColorMatrix::UNKNOWN && options.color_matrix != stream.color_matrix)
         {
             throw std::invalid_argument("NV12 matrix override requires pixel conversion; use the camera matrix");
         }
-        options.bt709 = bt709;
+        options.color_matrix = stream.color_matrix;
     }
 
     return options;
@@ -63,6 +61,19 @@ std::unique_ptr<Encoder> make_encoder(std::uint32_t width,
     if (options.codec != Codec::H264 && options.codec != Codec::HEVC)
     {
         throw std::invalid_argument("Encoder supports H.264 and HEVC; AV1 hardware encoding is not implemented");
+    }
+
+    if (options.color_range == camera::ColorRange::UNKNOWN)
+    {
+        options.color_range = camera::ColorRange::LIMITED;
+    }
+    if (options.color_matrix == camera::ColorMatrix::UNKNOWN)
+    {
+        options.color_matrix = camera::ColorMatrix::BT601;
+    }
+    if (options.color_matrix == camera::ColorMatrix::BT2020)
+    {
+        throw std::invalid_argument("BT.2020 encoding is not supported");
     }
 
 #ifdef MEDIA_CODEC_ENCODER_V4L2

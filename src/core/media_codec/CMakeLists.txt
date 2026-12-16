@@ -1,7 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-add_subdirectory(types)
 if(BUILD_MEDIA_CODEC_ENCODER)
     string(TOUPPER "${MEDIA_CODEC_ENCODER_BACKEND}" _media_codec_encoder_backend)
     if(_media_codec_encoder_backend STREQUAL "AUTO")
@@ -40,15 +39,10 @@ if(BUILD_MEDIA_CODEC_DECODER)
 endif()
 if((BUILD_MEDIA_CODEC_ENCODER AND _media_codec_encoder_backend STREQUAL "V4L2") OR
    (BUILD_MEDIA_CODEC_DECODER AND _media_codec_decoder_backend STREQUAL "V4L2"))
-    add_subdirectory(v4l2_mmapi)
+    add_subdirectory(cpp/v4l2_mmapi)
 endif()
 if((BUILD_MEDIA_CODEC_DECODER AND _media_codec_decoder_backend STREQUAL "NVDEC") OR
    (BUILD_MEDIA_CODEC_ENCODER AND _media_codec_encoder_backend STREQUAL "NVENC"))
-    add_subdirectory(sdk)
+    add_subdirectory(cpp/sdk)
 endif()
-if(BUILD_MEDIA_CODEC_ENCODER)
-    add_subdirectory(encoder)
-endif()
-if(BUILD_MEDIA_CODEC_DECODER)
-    add_subdirectory(decoder)
-endif()
+add_subdirectory(cpp)

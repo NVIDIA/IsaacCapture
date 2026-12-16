@@ -82,7 +82,9 @@ V4L2Encoder::V4L2Encoder(
       height(h),
       direct_dmabuf(dmabuf),
       options(options),
-      metadata(options.codec, options.full_range, options.bt709)
+      metadata(options.codec,
+               (options.color_range == camera::ColorRange::FULL),
+               (options.color_matrix == camera::ColorMatrix::BT709))
 {
     if (!w || !h || w % 2 || h % 2 || w > 8192 || h > 8192)
     {
@@ -111,7 +113,8 @@ V4L2Encoder::V4L2Encoder(
     }
 #endif
     check(encoder->setOutputPlaneFormat(
-              V4L2_PIX_FMT_NV12M, w, h, options.bt709 ? V4L2_COLORSPACE_REC709 : V4L2_COLORSPACE_SMPTE170M),
+              V4L2_PIX_FMT_NV12M, w, h,
+              (options.color_matrix == camera::ColorMatrix::BT709) ? V4L2_COLORSPACE_REC709 : V4L2_COLORSPACE_SMPTE170M),
           "NV12 input");
     check(encoder->setProfile(hevc ? static_cast<std::uint32_t>(V4L2_MPEG_VIDEO_H265_PROFILE_MAIN) :
                                      static_cast<std::uint32_t>(V4L2_MPEG_VIDEO_H264_PROFILE_BASELINE)),
@@ -129,7 +132,7 @@ V4L2Encoder::V4L2Encoder(
     // JetPack 6.2 accepts the range control but can still emit limited-range VUI.
     // Normalize the compressed SPS with the bounded SPS metadata writer; verify emitted flags, not ioctl success.
     check(encoder->setInsertVuiEnabled(true), "insert colour VUI");
-    check(encoder->setExtendedColorFormat(options.full_range), "colour range");
+    check(encoder->setExtendedColorFormat((options.color_range == camera::ColorRange::FULL)), "colour range");
     check(encoder->output_plane.setupPlane(
               direct_dmabuf ? V4L2_MEMORY_DMABUF : V4L2_MEMORY_MMAP, 2, !direct_dmabuf, false),
           "input buffers");
@@ -193,8 +196,6 @@ void V4L2Encoder::prepare_input(const core::camera::ImageView& image)
     }
 
     auto required = options;
-    required.color_range_override = true;
-    required.color_matrix_override = true;
     encoder_options_for_stream(*image.stream, required);
     if (direct_dmabuf)
     {
@@ -240,7 +241,8 @@ void V4L2Encoder::prepare_input(const core::camera::ImageView& image)
         }
         if (!converter)
         {
-            converter = std::make_unique<PixelConverter>(width, height, options.full_range, options.bt709);
+            converter = std::make_unique<PixelConverter>(width, height, (options.color_range == camera::ColorRange::FULL),
+                                                         (options.color_matrix == camera::ColorMatrix::BT709));
         }
         const void* source[2]{};
         std::size_t pitches[2]{};
