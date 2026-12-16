@@ -358,7 +358,7 @@ The venv of [Install](#install) has no pytest, so add it first:
 
 ```bash
 uv pip install pytest
-cd tests/python/examples/teleop_viz && python -m pytest -q
+(cd tests/python/examples/teleop_viz && python -m pytest -q)
 ```
 
 Ran 2026-11-25 at `643865d7f`. It reported `278 passed` on a workstation with
