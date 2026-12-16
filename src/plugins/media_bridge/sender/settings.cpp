@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-#include "inc/media_bridge/settings.hpp"
+#include "settings.hpp"
 
 #include <fstream>
 #include <set>
@@ -39,13 +39,12 @@ std::string config_path(int argc, const char* const* argv)
     return path;
 }
 
-Settings load_settings(const std::string& path, bool receiver)
+Settings load_settings(const std::string& path)
 {
     const auto yaml = YAML::LoadFile(path);
     Settings settings;
     settings.backend = yaml["backend"].as<std::string>("tcp");
     settings.connection.url = yaml["url"].as<std::string>();
-    settings.endpoint = yaml["endpoint"].as<std::string>("");
     if (yaml["token_file"])
     {
         std::ifstream input(yaml["token_file"].as<std::string>());
@@ -67,7 +66,7 @@ Settings load_settings(const std::string& path, bool receiver)
     {
         throw std::invalid_argument("codec must be h264, hevc or av1");
     }
-    if (!receiver && settings.codec == core::media_transport::VideoCodec::AV1)
+    if (settings.codec == core::media_transport::VideoCodec::AV1)
     {
         throw std::invalid_argument("The NVENC sender currently implements H.264 and HEVC, not AV1");
     }
@@ -86,7 +85,6 @@ Settings load_settings(const std::string& path, bool receiver)
     {
         CameraSettings entry;
         entry.group = camera["group"].as<std::string>();
-        entry.publisher = camera["publisher"].as<std::string>("client-camera");
         if (entry.group.empty() || !groups.insert(entry.group).second)
         {
             throw std::invalid_argument("Camera groups must be nonempty and unique");
@@ -94,10 +92,6 @@ Settings load_settings(const std::string& path, bool receiver)
         if (camera["tracks"])
         {
             entry.tracks = camera["tracks"].as<std::vector<std::string>>();
-        }
-        if (receiver && entry.tracks.empty())
-        {
-            throw std::invalid_argument("Receiver cameras require tracks");
         }
         std::set<std::string> tracks;
         for (const auto& track : entry.tracks)

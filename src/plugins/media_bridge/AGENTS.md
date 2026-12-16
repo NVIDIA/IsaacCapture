@@ -9,5 +9,7 @@ SPDX-License-Identifier: Apache-2.0
 - Keep windows, performance experiments and extended runbooks in the testing layer.
 - Camera and network outages are isolated to their camera worker; do not terminate other cameras.
 - Remote capture timestamps remain source-clock values, never host capture timestamps.
-- Camera stream IDs are already qualified; preserve them rather than adding a group prefix.
+- Remote tracks are qualified; map their stream suffix to the configured local camera group.
 - Both entry points must accept launcher-supplied arguments, including `--plugin-root-id`, alongside their configuration.
+
+- Receiver lifecycle belongs to `run_camera_plugin`; decode directly into acquired camera slots, publishing or abandoning each slot before releasing the output.

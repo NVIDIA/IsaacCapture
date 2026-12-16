@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #pragma once
-#include <media_bridge/settings.hpp>
+#include "settings.hpp"
 
 #include <csignal>
 
