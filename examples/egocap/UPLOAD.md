@@ -338,7 +338,9 @@ a batch that is uploaded from now on (a new take, or one corrected at End of day
 the old ones. A take that was part-way then is sent whole under its task; the files of it that had arrived
 stay under the old name, with no record that calls them a take. A build from before this change does not know
 the new names: after a rollback it sends the files beside a batch's takes to the old place again, and the
-batch's record in the old form.
+batch's record in the old form. For a batch with takes filed by task that record then names places where
+those takes do not lie, so do not go back to such a build on a station that has uploaded since. Nothing is
+removed by it: the takes and each take's own record stay under their task, and those say what is there.
 
 **Two stations may share a folder.** No station is in a take's name. A session's name holds the second it was
 started and a random part, so two stations that upload into the same folder do not write to each other's names.
@@ -667,7 +669,9 @@ What holds everywhere:
   `BatchRow.sends`). The open one's plan holds only takes whose record says FINALIZED or QUARANTINED, which the
   recorder writes after the take is in its final place and never changes again (a discard refuses such a
   take), so nothing of a take being written, checked or left waiting is read. Its lock is never asked for:
-  it is told by its name. A batch another recorder has open, or one not yet seen to have ended, sends nothing.
+  it is told by its name. A batch another recorder has open, or one not yet seen to have ended, sends nothing;
+  the rule is asked again before each batch and, for the open one, before each take, so one the recorder
+  lets go of while it is sent finishes the take on its way and then waits for its end to be seen.
   A label correction is refused for the open session, and holds the lock of an ended one while it checks and
   writes, so a session being corrected is not ended to upload; afterwards the correction, of a task or of a studio, hands
   the takes it rewrote to `takes_changed`, and one that failed with a label it could not put back hands over
@@ -1090,12 +1094,15 @@ All are in [`pyproject.toml`](pyproject.toml), the two runtime ones as regular d
   publishes by renaming that into `<group>_aligned/<episode>`. Upload takes a file with more than one name
   for the take's own only when every other name is found at one of those places and is the same file, in
   directories that stand there themselves, not a link standing there (`upload_plan._aligner_names`); with
-  a name anywhere else, the take and its copy are held. So a take is sent while its copy is being made, and
-  a link the aligner makes during the send does not hold it. Staging that a stopped aligner left behind
+  a name anywhere else, the take and its copy are held. The names are counted and looked for up to three
+  times (`_NAME_LOOKS`) before a take is held, since the aligner's rename moves a name from the one place
+  to the other between two looks without changing the count. So a take is sent while its copy is being
+  made, and a link the aligner makes during the send does not hold it. Staging that a stopped aligner left behind
   holds nothing either: its link is still the aligner's, and the aligner removes such staging when it stops
   the run, or, once it is a day old, when it next looks for work. A link count of 0
   (a file system that does not count names) is the take's own file. A take none of whose files can be listed
-  is held as well ("no file to send"), never recorded as uploaded.
+  is held as well ("no file to send"), never recorded as uploaded; one whose directory could not be listed
+  at its send is not that, and is set aside and tried again.
 - **A held take is never left unsaid.** The status counts held takes apart from what waits (`takes_held`:
   batches and takes). While anything else waits or is sent the state is that one's, the header's line ends
   with "; n takes held" and the notice `takes_held` says it; when nothing else is left the state is
@@ -1107,8 +1114,8 @@ All are in [`pyproject.toml`](pyproject.toml), the two runtime ones as regular d
   never looked for or logged.
 - **One take's own failure sets it aside.** A failure raised while one take or copy is sent
   (`UploadService._send_tree`) is that take's own when it is a file of it that cannot be read or changes
-  under the read, or a folder of it that cannot be listed (`disk`; `take_files` raises for one, since a
-  listing without it would pass for the whole take), or a request that still arrives damaged after every try (`damaged`):
+  under the read, or a folder of it that cannot be listed or a file of it that is there and cannot be
+  looked at (`disk`; `take_files` raises for one, since a listing without it would pass for the whole take), or a request that still arrives damaged after every try (`damaged`):
   `_set_aside` notes it in memory, logs "a take is set aside and not uploaded (<reason>): <the take's
   directory>" and the batch's send goes on. Everything else ends the run as before: the ledger that cannot be
   written (`record`), every other kind the storage's client names (no network, busy, parts lost, a refusal),
@@ -1118,7 +1125,7 @@ All are in [`pyproject.toml`](pyproject.toml), the two runtime ones as regular d
   apart (`upload_status._held_words`), and offer Upload now for a take set aside. It stays among the batch's
   trees, which is what keeps `_still_open` from calling the batch complete. It is put among what waits again
   when its wait is over (`_aside_wait`: five minutes, doubled up to half an hour) or Upload now was pressed
-  since; a restart forgets the list, so each is simply tried. The row of takes failing
+  since its last try began; a restart forgets the list, so each is simply tried. The row of takes failing
   (`_ASIDE_IN_A_ROW`, three) counts takes set aside for the first time, by location, so a take and its copy
   are one, whichever of the two kinds each failed with; it drops those set aside longer ago than
   `_COME_BACK_CAP_SECONDS`, and is ended by anything that arrives; reaching it raises the last failure,

@@ -442,8 +442,8 @@ class UploadService:
         #: clock: a failure there must neither stop the batches behind it nor be tried in a tight loop.
         self._files_again: dict[str, float] = {}
         self._open_session: str | None = None
-        #: The session this recorder had open last, also once it let go of it.
-        self._last_open: str | None = None
+        #: The sessions this recorder had open in this run, also once it let go of them: one a batch.
+        self._opened_here: set[str] = set()
         self._settings: UploadSettings | None = None
         self._settings_problem: str | None = None
         self._batches: list[_Batch] = []
@@ -513,7 +513,8 @@ class UploadService:
                 changed = changed or checking < self._checking
                 self._checking = checking
             self._recording, self._open_session = recording, open_session
-            self._last_open = open_session or self._last_open
+            if open_session is not None:
+                self._opened_here.add(open_session)
             if mock_capture is not _AS_IT_WAS:
                 self._mock_capture = mock_capture
             if practice is not _AS_IT_WAS:
@@ -1258,7 +1259,7 @@ class UploadService:
         release landed meanwhile."""
         with self._guard:
             settings, open_session, hold_changes = self._settings, self._open_session, self._hold_changes
-            last_open = self._last_open
+            opened_here = set(self._opened_here)
             # Read before any take is judged: a press during the look counts as later than it.
             presses = self._presses
         root = self._root.resolve()
@@ -1288,11 +1289,12 @@ class UploadService:
             if len(planned) < len(plan.takes):
                 never[ODD] = never.get(ODD, 0) + len(plan.takes) - len(planned)
             # This recorder's own open batch sends its settled takes; another's, and one not yet seen to
-            # have ended, send nothing. Of those only the one this recorder had open last is looked into,
-            # so that its row keeps what went of it: any other may be a recorder's elsewhere.
+            # have ended, send nothing. Of those only one this recorder had open itself is looked into, so
+            # that its row keeps what went of it, after End of day and after New batch alike: any other may
+            # be a recorder's elsewhere.
             open_here = ended is False and session.name == open_session
             sends = sends_now(ended, session.name, open_session)
-            let_go = ended is None and session.name == last_open
+            let_go = ended is None and session.name in opened_here
             every = self._trees(plan, planned, with_copies, labels) if sends or let_go else []
             # What was set aside at its send is counted apart, like a held take, and is no part of what the
             # row says is going; it is tried again when its wait is over, or after a press.
@@ -1691,7 +1693,7 @@ class UploadService:
                 or (batch.files_owed and self._files_again.get(batch.plan.session_id, due) <= due)
                 or (batch.row.record_due and not batch.row.held)
             ]
-            settings, open_session = self._settings, self._open_session
+            settings = self._settings
         if not work:
             with self._guard:
                 # An Upload now stays wanted while a batch's end is not known yet: the next look may find it
@@ -1730,11 +1732,16 @@ class UploadService:
                 # have ended, is not sent. The recorder's own open one is told by its name, with no look
                 # at its lock.
                 path = current.plan.session_path
+                with self._guard:
+                    # Read for each batch: the recorder may have let go of its own since the run began.
+                    open_session = self._open_session
                 ended = path.name != open_session and self._ended.ended(path, open_session)[0]
                 if not sends_now(ended, path.name, open_session):
                     continue
                 try:
-                    self._send_batch(current, storage, settings, bool(test["may_list"]), epoch)
+                    self._send_batch(
+                        current, storage, settings, bool(test["may_list"]), epoch, open_here=ended is False
+                    )
                 except (client.StorageError, _LocalFailure) as failure:
                     if not self._put_off(current, failure.kind):
                         raise
@@ -1827,10 +1834,18 @@ class UploadService:
         )
 
     def _send_batch(
-        self, batch: _Batch, storage: client.Storage, settings: UploadSettings, may_list: bool, epoch: int
+        self,
+        batch: _Batch,
+        storage: client.Storage,
+        settings: UploadSettings,
+        may_list: bool,
+        epoch: int,
+        *,
+        open_here: bool = False,
     ) -> None:
         """Send what waits of one batch, then the files that describe its groups, and last the batch's own
-        record when that made it complete."""
+        record when that made it complete. ``open_here`` says it is sent as the batch this recorder has
+        open: let go of meanwhile, no further take of it goes until it is seen to have ended."""
         with self._guard:
             self._running = batch.plan.session_id
         sent_any = False
@@ -1841,6 +1856,12 @@ class UploadService:
                 # nothing more. The one that was being sent when the hold came was finished.
                 if self._holds.is_held(batch.plan.session_id):
                     break
+                with self._guard:
+                    let_go = open_here and self._open_session != batch.plan.session_id
+                    # Read before the try: a press made while it fails is not spent on it.
+                    presses = self._presses
+                if let_go:
+                    break
                 self._sending_folder = tree.folder
                 try:
                     sent = self._send_tree(tree, storage, settings, may_list, epoch)
@@ -1848,7 +1869,7 @@ class UploadService:
                     # One take's own files: it is set aside and the rest goes on. Anything else, and a row
                     # of takes set aside, ends the run as before. It is no take this run sent: a hold that
                     # landed meanwhile keeps the batch's changed files held.
-                    if not self._set_aside(tree, failure.kind):
+                    if not self._set_aside(tree, failure.kind, presses):
                         raise
                     continue
                 sent_any = True
@@ -1898,7 +1919,7 @@ class UploadService:
             pressed = self._presses != aside.press
         return pressed or self._clock() >= aside.again
 
-    def _set_aside(self, tree: _Tree, kind: str) -> bool:
+    def _set_aside(self, tree: _Tree, kind: str, presses: int) -> bool:
         """Set a take or copy aside whose send failed for a cause in its own files, and say whether the run
         goes on; False for any other failure, which is not this take's.
 
@@ -1906,6 +1927,9 @@ class UploadService:
         nothing new. A row of different takes failing so, with nothing sent between them, is taken for the
         disk or the storage: the last of them is set aside too, and the run ends with that failure. A take
         and its copy count once, and it does not matter which of the two causes each failed with.
+
+        ``presses`` is how often Upload now had been pressed when the try began: a press made while it
+        failed is later than it, and tries the take again at once.
         """
         if kind not in _ASIDE_REASONS:
             return False
@@ -1914,8 +1938,8 @@ class UploadService:
         tries = before.tries + 1 if before is not None else 1
         with self._guard:
             # Nothing is being tried again any more: the next take starts with a clean line on the page.
-            press, self._retry = self._presses, None
-        self._aside[key] = _Aside(kind, tries, self._clock() + _aside_wait(tries), press)
+            self._retry = None
+        self._aside[key] = _Aside(kind, tries, self._clock() + _aside_wait(tries), presses)
         self._odd_changes += 1
         # Its folder is a path, and paths belong in the log: the page says how many, never which.
         shown = str(tree.directory).encode("unicode_escape").decode("ascii")
@@ -1974,6 +1998,10 @@ class UploadService:
         task). It then stays part-way and is sent again.
         """
         rule = why_held(tree.directory)
+        if rule == UNLISTED:
+            # No file was found, which a directory that cannot be listed looks like too: that one raises
+            # here and is tried again, and only a take with truly nothing to send is held.
+            self._files_of(tree)
         if rule is not None or self._odd.get((TAKES, tree.location)):
             # A file with a second name, or a name with a control character, appeared since the batch was
             # looked at: the take is held whole, and its copy with it, from now on.

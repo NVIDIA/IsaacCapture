@@ -712,7 +712,7 @@ def _lines(snap: Snapshot, state: str) -> dict[str, Any]:
             else f"It was removed from this computer {text.when(gone.get('at'), today)}. "
         )
         if open_row is not None and open_row.open_here:
-            detail += f"{open_name[0].upper()}{open_name[1:]}'s takes wait on this station. "
+            detail += f"The takes of {open_name} wait on this station. "
         elif open_name:
             detail += f"{open_name[0].upper()}{open_name[1:]} will wait on this station when it ends. "
         detail += "Enter a key to carry on."

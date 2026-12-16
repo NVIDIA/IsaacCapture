@@ -527,7 +527,7 @@ const CHANGES: Record<Exclude<UploadAnswerName, "waiting">, RawAnswer> = {
   key_forgotten: {
     state: "key_forgotten",
     headline: "The access key is forgotten. Nothing more is uploaded.",
-    detail: "It was removed from this computer today at 12:31. Today's batch 2 will wait on this station when it ends. Enter a key to carry on.",
+    detail: "It was removed from this computer today at 12:31. The takes of today's batch 2 wait on this station. Enter a key to carry on.",
     actions: ["enter_key"],
     line: { text: "Upload waiting: no access key", shape: "waiting" },
     ready: false,

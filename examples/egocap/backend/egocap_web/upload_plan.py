@@ -266,8 +266,8 @@ def _is_that_file(found: os.stat_result, place: Path) -> bool:
     return stat.S_ISREG(other.st_mode) and (other.st_dev, other.st_ino) == (found.st_dev, found.st_ino)
 
 
-#: How often a file's names are counted again when the count changed under the look: the aligner links,
-#: renames and removes while a take is looked at.
+#: How often a file's names are counted and looked for before it is held for one: the aligner links, renames
+#: and removes while a take is looked at.
 _NAME_LOOKS = 3
 
 
@@ -282,14 +282,13 @@ def _only_names_are_its_own(found: os.stat_result, directory: Path | None, path:
         places = _aligner_names(directory, path) if directory is not None else []
         if found.st_nlink == 1 + sum(_is_that_file(found, place) for place in places):
             return True
+        # Not every name was found, or one was found twice: the aligner may have linked, removed or, with no
+        # change to the count, renamed its staging into the copy between the count and the looks at the
+        # places. Counted and looked for once more; a name that is somewhere else is still there afterwards.
         try:
-            again = os.lstat(path)
+            found = os.lstat(path)
         except OSError:
             return False
-        if again.st_nlink == found.st_nlink:
-            return False
-        # A name came or went between the count and the look at the places: counted once more.
-        found = again
     return False
 
 
@@ -438,8 +437,9 @@ def take_files(directory: Path) -> list[tuple[str, Path]]:
     video, nor anything whose name holds a control character; a take that holds one of those is not sent at
     all (:func:`holds_odd_file`), and this listing leaves them out whoever asks.
 
-    Raises ``OSError`` for a folder of the take that cannot be listed: a listing without that folder's files
-    would pass for the whole take. A take whose own directory is gone lists nothing.
+    Raises ``OSError`` for a folder of the take that cannot be listed, and for a file that is there and
+    cannot be looked at: a listing without them would pass for the whole take. A take whose own directory
+    is gone lists nothing, and neither does a file that went since its folder was listed.
     """
     found: list[tuple[str, Path]] = []
     if not os.path.lexists(directory):
@@ -454,7 +454,12 @@ def take_files(directory: Path) -> list[tuple[str, Path]]:
         )
         for name in sorted(files):
             path = Path(current) / name
-            if _own_file(path, directory) and not has_control_character(name):
+            try:
+                seen = os.lstat(path)
+            except FileNotFoundError:
+                continue
+            own = stat.S_ISREG(seen.st_mode) and _only_names_are_its_own(seen, directory, path)
+            if own and not has_control_character(name):
                 found.append((path.relative_to(directory).as_posix(), path))
     return found
 

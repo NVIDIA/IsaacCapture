@@ -446,7 +446,7 @@ def test_an_open_batch_without_a_key_says_its_takes_wait(monkeypatch):
     told = _told([_open_row()], monkeypatch, state=_state(key=None, key_gone=gone))
     row = told["batches"][0]
     assert row["word"] == "Will wait" and row["sentence"].endswith(text.OPEN_WAITS_FOR_KEY)
-    assert "Today's batch 2's takes wait on this station." in told["detail"]
+    assert "The takes of today's batch 2 wait on this station." in told["detail"]
 
 
 def test_the_switch_and_the_note_under_the_batches_say_takes_go_as_they_are_saved(monkeypatch):
@@ -644,3 +644,83 @@ def test_a_take_that_is_asked_for_holds_the_uploader_at_once(station: Station):
     station.service.observe(recording=False, open_session=None)
     assert station.service._recording is False
     assert UnavailableUpload().take_asked_for() is None
+
+
+def test_a_copy_published_between_the_look_at_the_staging_and_the_look_at_the_copy_holds_nothing(
+    station: Station, monkeypatch
+):
+    session = make_session(station.out)
+    add_take(session, 0, "kept")
+    staging = _stage(station, session, 0)
+    real, published = upload_plan._is_that_file, []
+
+    def publishes_after_the_staging_is_seen(found, place):
+        there = real(found, place)
+        if there and not published and place.is_relative_to(staging):
+            # The aligner's one rename, right now: the same name is then found at the copy as well.
+            published.append(place)
+            _publish(station, session, 0, staging)
+        return there
+
+    monkeypatch.setattr(upload_plan, "_is_that_file", publishes_after_the_staging_is_seen)
+    assert upload_plan.why_held(session / "episode_0") is None
+    assert published
+
+
+def test_a_second_name_elsewhere_is_looked_for_a_few_times_and_then_holds_the_take(
+    station: Station, tmp_path: Path, monkeypatch
+):
+    session = make_session(station.out)
+    add_take(session, 0, "kept")
+    _stage(station, session, 0)
+    os.link(session / "episode_0" / "head.mp4", tmp_path / "backup.mp4")
+    real, looks = upload_plan._aligner_names, []
+
+    def counted(directory, path):
+        looks.append(path.name)
+        return real(directory, path)
+
+    monkeypatch.setattr(upload_plan, "_aligner_names", counted)
+    assert upload_plan.why_held(session / "episode_0") == upload_plan.LINKED
+    assert looks.count("head.mp4") == upload_plan._NAME_LOOKS
+
+
+def test_the_batch_before_a_new_batch_keeps_what_went_of_it_until_it_is_seen_to_have_ended(
+    tmp_path: Path, stand_in: StandIn
+):
+    station = Station(tmp_path, stand_in, watch_seconds=30.0)
+    first = make_session(station.out)
+    add_take(first, 0, "kept")
+    _open(station, first)
+    _on(station)
+    station.service.round()
+    # New batch: the recorder goes straight from the one to the next.
+    second = make_session(station.out, first.name.replace("abc123", "def456"))
+    _open(station, second)
+    station.service.round()
+    rows = {row["id"]: row for row in station.service.describe(True)["batches"]}
+    assert rows[first.name]["open"] is False and rows[second.name]["open"] is True
+    assert rows[first.name]["takes_uploaded"] == 1 and rows[first.name]["bytes"] > 0
+
+
+def test_a_batch_let_go_of_while_it_is_sent_sends_no_further_take_until_it_is_seen_to_have_ended(
+    tmp_path: Path, stand_in: StandIn
+):
+    station = Station(tmp_path, stand_in, watch_seconds=30.0)
+    session = make_session(station.out)
+    add_take(session, 0, "kept")
+    add_take(session, 1, "kept")
+    _open(station, session)
+    _on(station)
+
+    def let_go(method: str, path: str) -> None:
+        if method == "PUT" and "/episode_0/" in path:
+            station.store.on_request = None
+            station.service.observe(recording=False, open_session=None)
+
+    station.store.on_request = let_go
+    station.service.round()
+    # The take on its way was finished; the next one waits for the batch's end to be seen.
+    states = station.service.take_states(session.name)
+    assert states[f"{session.name}/episode_0"]["state"] == "uploaded"
+    assert station.puts("episode_1/head.mp4") == 0
