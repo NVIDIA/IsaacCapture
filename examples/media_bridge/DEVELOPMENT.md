@@ -81,7 +81,7 @@ The stock LiveKit packet-trailer metadata carries the source capture timestamp
 and an `MVC2` descriptor: little-endian width, height, nominal frame rate and initial bitrate
 (each uint32), followed by the uint64 access-unit sequence and uint64 camera-generation
 nonce shared by that camera's tracks. Receivers reject mixed generations before pairing.
-TCP protocol version 4 carries the same generation; rebuild both endpoints together.
+TCP protocol version 1 carries the same generation; rebuild both endpoints together.
 This descriptor is backend-specific and does not change the camera interface.
 The helper's `MBR1` local framing is documented beside `writeAU` in `rtp/main.go`.
 Its arrival-time field is reserved as zero; no profiling protocol is required.
