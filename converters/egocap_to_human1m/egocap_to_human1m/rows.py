@@ -269,13 +269,13 @@ def plan_take(take: Take, delivery: Delivery, reference: str, cameras: list[str]
 
 
 def _match_nearest(wanted: np.ndarray, cam_t: np.ndarray, tolerance: float) -> np.ndarray:
-    """Per wanted time the nearest not-yet-used later camera sample within ``tolerance`` (ties to the earlier), else -1.
+    """Per wanted time the nearest unused camera sample after the last match, within ``tolerance`` (ties to the earlier), else -1.
 
     Matches are one-use and in order, so each sample is taken at most once and rows never cross."""
     inserts = np.searchsorted(cam_t, wanted).tolist()
     matched, last = [], -1
     for t, j in zip(wanted, inserts, strict=True):
-        options = [i for i in (j - 1, j) if 0 <= i < cam_t.size and i > last]
+        options = [i for i in (j - 1, max(j, last + 1)) if 0 <= i < cam_t.size and i > last]
         best = min(options, key=lambda i: (abs(cam_t[i] - t), i), default=None)
         if best is not None and abs(cam_t[best] - t) <= tolerance:
             matched.append(best)

@@ -48,17 +48,23 @@ def test_group_matches_the_resumming_reference(seed):
 
 
 def _match_reference(wanted, cam_t, tolerance):
+    """Brute force: the nearest sample after the last match, over every such sample (ties to the earlier)."""
     matched, last = [], -1
     for t in wanted:
-        j = int(np.searchsorted(cam_t, t))
-        options = [i for i in (j - 1, j) if 0 <= i < cam_t.size and i > last]
-        best = min(options, key=lambda i: (abs(cam_t[i] - t), i), default=None)
+        later = range(last + 1, cam_t.size)
+        best = min(later, key=lambda i: (abs(cam_t[i] - t), i), default=None)
         if best is not None and abs(cam_t[best] - t) <= tolerance:
             matched.append(best)
             last = best
         else:
             matched.append(-1)
     return np.asarray(matched)
+
+
+def test_match_nearest_takes_the_first_unused_sample_when_the_neighbour_is_used():
+    wanted = np.array([0.0, 0.01, 0.1, 0.2])
+    cam_t = np.array([0.02, 0.04, 0.1, 0.2])
+    assert rows._match_nearest(wanted, cam_t, 0.045).tolist() == [0, 1, 2, 3]
 
 
 @pytest.mark.parametrize("seed", range(20))
