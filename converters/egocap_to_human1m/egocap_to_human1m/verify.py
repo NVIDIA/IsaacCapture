@@ -87,6 +87,12 @@ class _Expected:
         return {k: np.concatenate([p[k] for p in pieces]) for k in pieces[0]}
 
 
+def _timestamps_match(want: np.ndarray, stored: np.ndarray) -> bool:
+    """Compare against the float32 the table stores, with an absolute bound only (no age-growing rtol)."""
+    expected = np.asarray(want).astype(np.float32).astype(np.float64)
+    return bool(np.allclose(expected, stored, rtol=0, atol=TOLERANCE))
+
+
 def _column(batch: Any, name: str) -> np.ndarray:
     return np.asarray(batch.column(name).to_pylist(), dtype=np.float64)
 
@@ -198,7 +204,7 @@ def _scan_data(
                 if want is None or not np.array_equal(want["episode_index"], index):
                     report.add("verify.rows", "delivered rows do not follow the source episodes", shard=shard.name)
                     return None
-                if not np.allclose(want["timestamp"], times, atol=TOLERANCE):
+                if not _timestamps_match(want["timestamp"], times):
                     bad.add("delivered timestamps differ from the aligned source exposure times")
                 for name in omitted:
                     if batch.column(name).null_count != index.size:

@@ -5,12 +5,14 @@ import json
 import shutil
 import subprocess
 
+import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 import synth
 
 import egocap_to_human1m as converter
+from egocap_to_human1m import verify
 
 
 @pytest.fixture
@@ -476,3 +478,12 @@ def test_validate_reports_malformed_video_bounds_without_raising(copy_of, bad):
     pq.write_table(table, path)
     report = converter.validate(copy_of)
     assert "verify.video_span" in synth.codes(report)
+
+
+def test_timestamp_check_flags_a_frame_error_late_in_an_episode():
+    want = np.array([0.0, 1.0 / 30.0, 3600.0], dtype=np.float64)
+    stored = want.astype(np.float32).astype(np.float64)
+    assert verify._timestamps_match(want, stored)
+    late = stored.copy()
+    late[2] += 1.0 / 30.0
+    assert not verify._timestamps_match(want, late)
