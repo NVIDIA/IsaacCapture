@@ -343,18 +343,44 @@ def test_a_lost_finding_makes_every_waiting_call_return_false(tmp_path, monkeypa
 
 
 def test_a_lost_backlog_never_counts_the_stop_marker_as_a_finding(dispatchers, tmp_path):
-    d, held = make(dispatchers, memory=1)
+    gates = [threading.Event(), threading.Event()]
+    entered = [threading.Event(), threading.Event()]
+
+    def handler(item):
+        slot = {0: 0, 9: 1}.get(item.n)  # only the first and the sixth finding park
+        if slot is not None:
+            entered[slot].set()
+            assert gates[slot].wait(TIMEOUT)
+
+    d, _ = make(dispatchers, handler, memory=1)
     d.spill_to(tmp_path / "spill")
     d.post(finding(0))
-    assert held.entered.wait(TIMEOUT)
+    assert entered[0].wait(TIMEOUT)  # parked inside the first finding
     for n in range(1, 5):
-        d.post(finding(n))
+        d.post(finding(n))  # one stays in memory; three spill
     d._backlog._spill.seek(0)
     d._backlog._spill.write(b"\x00garbage")
-    stopper, _ = in_thread(d.stop)  # the marker is queued behind the findings that cannot be read back
-    held.release()
+    marker_queued = threading.Event()
+    put = d._backlog.put
+
+    def watching(item, *args, **kwargs):
+        put(item, *args, **kwargs)
+        if isinstance(item, str):
+            marker_queued.set()
+
+    d._backlog.put = watching
+    stopper, _ = in_thread(d.idle_stop)
+    assert marker_queued.wait(TIMEOUT)  # the marker is queued behind the findings that cannot be read back
+    gates[0].set()
     assert stopper.wait(TIMEOUT)
-    assert d.lost == 3 and d._done <= d._posted
+    assert d.lost == 3 and d._done == d._posted == 5
+    d.post(finding(9))  # an idle-stopped dispatcher starts a new thread
+    assert entered[1].wait(TIMEOUT)
+    drained, _ = in_thread(d.drain)
+    assert not drained.wait(BRIEF)  # waits for the sixth finding's callback
+    gates[1].set()
+    assert drained.wait(TIMEOUT)
+    assert d.lost == 3 and d._done == d._posted == 6
 
 
 def test_stop_without_waiting_returns_while_the_handler_is_parked(dispatchers):
