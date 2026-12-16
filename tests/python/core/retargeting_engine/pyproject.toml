@@ -10,7 +10,7 @@ requires-python = ">=3.11,<3.14"
 [project.optional-dependencies]
 dev = [
     "pytest",
-    "mypy",
+    "mypy<2.5",
     "numpy",
     "scipy",
     "types-PyYAML",
