@@ -207,6 +207,13 @@ jobs:
           media_bridge_receiver media_bridge_receiver_test media_bridge_settings_test
         ctest --test-dir build-media-ci --output-on-failure -R "^(media_codec_wait|media_bridge_settings)$"
 
+    - name: Set up Go for the LiveKit receive helper
+      if: ${{ matrix.build_type == 'Release' && matrix.python_version == '3.11' && matrix.arch == 'x64' }}
+      uses: actions/setup-go@v6
+      with:
+        go-version-file: src/core/media_transport/cpp/backends/livekit/rtp/go.mod
+        cache-dependency-path: src/core/media_transport/cpp/backends/livekit/rtp/go.sum
+
     - name: Compile media codecs, plugins and LiveKit backend
       if: ${{ matrix.build_type == 'Release' && matrix.python_version == '3.11' && matrix.arch == 'x64' }}
       run: |
@@ -226,10 +233,11 @@ jobs:
           -DBUILD_PLUGINS=ON -DBUILD_PLUGIN_MEDIA_BRIDGE_SENDER=ON \
           -DBUILD_PLUGIN_MEDIA_BRIDGE_RECEIVER=ON \
           -DMEDIA_CODEC_ENCODER_BACKEND=NVENC -DMEDIA_CODEC_DECODER_BACKEND=NVDEC \
-          -DBUILD_MEDIA_TRANSPORT_LIVEKIT=ON -DLiveKit_DIR="$sdk/lib/cmake/LiveKit"
+          -DBUILD_MEDIA_LIVEKIT_RTP=ON -DBUILD_MEDIA_TRANSPORT_LIVEKIT=ON -DLiveKit_DIR="$sdk/lib/cmake/LiveKit"
         cmake --build build-media-ci --parallel "$(nproc)" \
-          --target media_codec media_bridge_sender media_bridge_receiver media_bridge_settings_test
-        ctest --test-dir build-media-ci --output-on-failure -R "^media_bridge_settings$"
+          --target media_codec media_bridge_sender media_bridge_receiver media_bridge_settings_test \
+          media_transport_livekit_test media_transport_livekit_process_test
+        ctest --test-dir build-media-ci --output-on-failure -R "^(media_bridge_settings|media_transport_livekit|media_transport_livekit_process)$"
 
     - name: ccache stats
       run: |
