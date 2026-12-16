@@ -9,6 +9,7 @@
 #    include "nvenc_encoder.hpp"
 #endif
 
+#include <cmath>
 #include <stdexcept>
 
 namespace core::media_codec
@@ -47,13 +48,17 @@ EncoderOptions encoder_options_for_stream(const core::camera::StreamDescription&
     return options;
 }
 
-std::unique_ptr<Encoder> make_encoder(std::uint32_t width,
-                                      std::uint32_t height,
-                                      std::uint32_t fps,
-                                      std::uint32_t bitrate,
-                                      [[maybe_unused]] bool dmabuf,
-                                      EncoderOptions options)
+std::unique_ptr<Encoder> make_encoder(const camera::StreamDescription& stream, std::uint32_t bitrate, EncoderOptions options)
 {
+    if (!std::isfinite(stream.frame_rate) || stream.frame_rate < 1 || stream.frame_rate > 240 ||
+        std::abs(stream.frame_rate - std::round(stream.frame_rate)) > 0.01)
+    {
+        throw std::invalid_argument("Encoder requires an integer camera frame rate in 1..240");
+    }
+    const auto width = stream.width, height = stream.height;
+    const auto fps = static_cast<std::uint32_t>(std::round(stream.frame_rate));
+    const bool dmabuf = stream.memory == camera::MemoryKind::DMABUF;
+    options = encoder_options_for_stream(stream, options);
     if (!width || !height || width % 2 || height % 2 || width > 8192 || height > 8192 || !fps || !bitrate)
     {
         throw std::invalid_argument("Encoder requires positive even dimensions up to 8192, fps and bitrate");
@@ -85,21 +90,6 @@ std::unique_ptr<Encoder> make_encoder(std::uint32_t width,
     }
     return std::make_unique<NvencEncoder>(width, height, fps, bitrate, options);
 #endif
-}
-
-bool Encoder::keyframe(const std::vector<std::uint8_t>& bytes) const
-{
-    for (std::size_t i = 0; i + 4 < bytes.size(); ++i)
-    {
-        if (bytes[i] == 0 && bytes[i + 1] == 0 &&
-            ((bytes[i + 2] == 1 && (bytes[i + 3] & 31) == 5) ||
-             (bytes[i + 2] == 0 && bytes[i + 3] == 1 && (bytes[i + 4] & 31) == 5)))
-        {
-            return true;
-        }
-    }
-
-    return false;
 }
 
 }

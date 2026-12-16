@@ -26,14 +26,14 @@ public:
                 bool dmabuf = false,
                 EncoderOptions options = {});
     ~V4L2Encoder() override;
-    void prepare_input(const core::camera::ImageView& image) override;
-    std::vector<std::uint8_t> encode(std::uint64_t timestamp_us,
-                                     bool force_keyframe,
-                                     std::vector<std::uint8_t> storage = {}) override;
-    bool keyframe(const std::vector<std::uint8_t>&) const override;
+    EncodedAccessUnit encode(const camera::ImageView& image,
+                             std::uint64_t timestamp_us,
+                             bool force_keyframe,
+                             std::vector<std::uint8_t> storage = {}) override;
     void set_bitrate(std::uint32_t bitrate) override;
 
 private:
+    void prepare_input(const camera::ImageView& image);
     void cancel() noexcept;
     std::unique_ptr<NvVideoEncoder> encoder;
     std::uint32_t width;

@@ -2,12 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <camera/camera_reader.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <media_codec/decoder.hpp>
 #include <media_codec/encoder.hpp>
 
 #include <cmath>
 #include <cuda_runtime_api.h>
-#include <iostream>
 #include <stdexcept>
 #include <vector>
 
@@ -18,10 +19,8 @@ namespace camera = core::camera;
 
 void require(bool condition, const char* message)
 {
-    if (!condition)
-    {
-        throw std::runtime_error(message);
-    }
+    INFO(message);
+    REQUIRE(condition);
 }
 
 void cuda_check(cudaError_t result)
@@ -54,6 +53,7 @@ void roundtrip(mc::Codec codec, camera::PixelFormat format, bool gpu, bool full_
     camera::StreamDescription stream;
     stream.width = width;
     stream.height = height;
+    stream.frame_rate = 30;
     stream.pixel_format = format;
     stream.memory = gpu ? camera::MemoryKind::CUDA : camera::MemoryKind::HOST;
     stream.plane_count = nv12 ? 2 : 1;
@@ -101,20 +101,8 @@ void roundtrip(mc::Codec codec, camera::PixelFormat format, bool gpu, bool full_
     options.color_range = stream.color_range;
     options.color_matrix = camera::ColorMatrix::BT709;
     options.idr_frames = 30;
-    auto encoder = mc::make_encoder(width, height, 30, 2000000, false, options);
+    auto encoder = mc::make_encoder(stream, 2000000, options);
     mc::Decoder decoder(codec);
-    bool rejected = false;
-    try
-    {
-        encoder->encode(0, false);
-    }
-    catch (const std::logic_error&)
-    {
-        rejected = true;
-    }
-    require(rejected, "Encoding without prepared input must fail");
-    // Backends may close the device after an encode failure to cancel borrowed input reads.
-    encoder = mc::make_encoder(width, height, 30, 2000000, false, options);
     std::vector<std::uint8_t> bytes;
     bytes.reserve(1024 * 1024);
     const auto* storage = bytes.data();
@@ -124,20 +112,11 @@ void roundtrip(mc::Codec codec, camera::PixelFormat format, bool gpu, bool full_
         {
             encoder->set_bitrate(1000000);
         }
-        encoder->prepare_input(view);
-        if (i == 0 && gpu)
-        {
-            // prepare_input owns a completed device copy; a released camera slot may be overwritten.
-            cuda_check(cudaMemset(device.data, 0, host.size()));
-        }
-        bytes = encoder->encode(i * 33333, i == 0 || i == 17, std::move(bytes));
+        auto encoded = encoder->encode(view, i * 33333, i == 0 || i == 17, std::move(bytes));
+        bytes = std::move(encoded.data);
         require(bytes.data() == storage, "Encoder discarded reusable output storage");
-        if (i == 0 && gpu)
-        {
-            cuda_check(cudaMemcpy(device.data, host.data(), host.size(), cudaMemcpyHostToDevice));
-        }
         require(!bytes.empty(), "Empty encoded frame");
-        const bool key = encoder->keyframe(bytes);
+        const bool key = encoded.keyframe;
         if (i == 0 || i == 17)
         {
             require(key, "Requested IDR was not produced");
@@ -169,29 +148,12 @@ void roundtrip(mc::Codec codec, camera::PixelFormat format, bool gpu, bool full_
             require(std::abs(luma - expected) < 8, "Decoded pixels differ from input/conversion");
         }
     }
-    encoder->prepare_input(view);
     auto invalid = view;
     invalid.stream = nullptr;
-    rejected = false;
-    try
-    {
-        encoder->prepare_input(invalid);
-    }
-    catch (const std::exception&)
-    {
-        rejected = true;
-    }
-    require(rejected, "Invalid camera view was accepted");
-    rejected = false;
-    try
-    {
-        encoder->encode(0, false);
-    }
-    catch (const std::logic_error&)
-    {
-        rejected = true;
-    }
-    require(rejected, "Failed preparation left a stale frame ready");
+    REQUIRE_THROWS(encoder->encode(invalid, 0, false));
+    // An invalid request must not encode the previous camera frame.
+    encoder = mc::make_encoder(stream, 2000000, options);
+    REQUIRE_FALSE(encoder->encode(view, 0, true).data.empty());
 }
 
 void resolution_change(mc::Codec codec)
@@ -204,6 +166,7 @@ void resolution_change(mc::Codec codec)
         camera::StreamDescription stream;
         stream.width = width;
         stream.height = height;
+        stream.frame_rate = 30;
         stream.pixel_format = camera::PixelFormat::NV12;
         stream.memory = camera::MemoryKind::HOST;
         stream.plane_count = 2;
@@ -216,10 +179,9 @@ void resolution_change(mc::Codec codec)
         view.data = pixels;
         mc::EncoderOptions options;
         options.codec = codec;
-        auto encoder = mc::make_encoder(width, height, 30, 2000000, false, options);
-        encoder->prepare_input(view);
-        auto bytes = encoder->encode(phase * 33333, true);
-        mc::Packet packet{ bytes, 4000 + phase, phase, true };
+        auto encoder = mc::make_encoder(stream, 2000000, options);
+        auto encoded = encoder->encode(view, phase * 33333, true);
+        mc::Packet packet{ encoded.data, 4000 + phase, phase, true };
         mc::Image image;
         std::shared_ptr<std::uint8_t> output;
         auto acquire = [&](const mc::Image& decoded) -> mc::Decoder::Destination
@@ -242,29 +204,30 @@ void resolution_change(mc::Codec codec)
 
 }
 
-int main()
+TEST_CASE("Hardware encode/decode preserves pixels and metadata", "[media_codec][gpu]")
 {
     int devices = 0;
     if (cudaGetDeviceCount(&devices) != cudaSuccess || !devices)
+        SKIP("CUDA device unavailable");
+    const auto codec = GENERATE(mc::Codec::H264, mc::Codec::HEVC);
+    SECTION("Resolution changes retain caller-owned output")
     {
-        return 77;
+        resolution_change(codec);
     }
-    try
+    SECTION("CUDA NV12")
     {
-        for (const auto codec : { mc::Codec::H264, mc::Codec::HEVC })
-        {
-            resolution_change(codec);
-            roundtrip(codec, camera::PixelFormat::NV12, true, false);
-            roundtrip(codec, camera::PixelFormat::NV12, false, true);
-            roundtrip(codec, camera::PixelFormat::GRAY8, true, false);
-            roundtrip(codec, camera::PixelFormat::RGBA8, false, true);
-        }
-        std::cout << "Hardware encoder/decoder: pixels, metadata, IDRs and bitrate changes passed\n";
-        return 0;
+        roundtrip(codec, camera::PixelFormat::NV12, true, false);
     }
-    catch (const std::exception& error)
+    SECTION("Host NV12")
     {
-        std::cerr << error.what() << '\n';
-        return 1;
+        roundtrip(codec, camera::PixelFormat::NV12, false, true);
+    }
+    SECTION("CUDA gray")
+    {
+        roundtrip(codec, camera::PixelFormat::GRAY8, true, false);
+    }
+    SECTION("Host RGBA")
+    {
+        roundtrip(codec, camera::PixelFormat::RGBA8, false, true);
     }
 }
