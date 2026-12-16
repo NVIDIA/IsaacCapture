@@ -65,8 +65,9 @@ required.
 python -m isaaccapture_examples.teleop.umi_gripper_printer_example --config calibration.yaml
 ```
 
-Use `--port PATH` or `--gripper-serial ID` to select a device, and
-`--collection-id ID` to override the `umi_gripper` joint collection. The display
+The serial in the calibration file selects the gripper. If you specify
+`--port PATH`, the device on that port must match the calibrated serial.
+Use `--collection-id ID` to override the `umi_gripper` joint collection. The display
 shows elapsed time, the physical `device_id`, and the measured gap at up to
 10 Hz. Valid readings with degraded encoder health show the gap with a warning.
 Missing, invalid, stale or disconnected readings show `gap=-- valid=false` with

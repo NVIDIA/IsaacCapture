@@ -29,3 +29,7 @@ umi_cli_test(radius_before_calibrate "/dev/null: cannot .*USB interface" --gear-
 umi_cli_test(radius_after_calibrate "/dev/null: cannot .*USB interface" calibrate --gear-radius-mm=24)
 umi_cli_test(rejects_invalid_radius_before_calibrate "Gear radius must be" --gear-radius-mm=nan calibrate)
 umi_cli_test(rejects_radius_in_streaming "--gear-radius-mm requires calibrate" --gear-radius-mm=26)
+
+umi_cli_test(serial_before_calibrate "/dev/null: cannot .*USB interface" --gripper-serial=0102030405060708 calibrate)
+umi_cli_test(serial_after_calibrate "/dev/null: cannot .*USB interface" calibrate --gripper-serial=0102030405060708)
+umi_cli_test(rejects_serial_in_streaming "--gripper-serial requires calibrate" --gripper-serial=0102030405060708)

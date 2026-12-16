@@ -45,9 +45,13 @@ def _format_reading(elapsed, sample, device):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", required=True, type=Path, help="Calibration YAML")
+    parser.add_argument(
+        "--config",
+        required=True,
+        type=Path,
+        help="Calibration YAML identifying the gripper",
+    )
     parser.add_argument("--port", help="Serial device path for the plugin")
-    parser.add_argument("--gripper-serial", help="Gripper serial number")
     parser.add_argument("--collection-id", default=PLUGIN_NAME, help="Joint collection")
     add_duration_argument(parser)
     CloudXRLauncher.add_launcher_arguments(parser)
@@ -59,8 +63,6 @@ def main():
     plugin_args = [f"--config={config}", f"--collection-id={args.collection_id}"]
     if args.port:
         plugin_args.append(f"--port={args.port}")
-    if args.gripper_serial:
-        plugin_args.append(f"--gripper-serial={args.gripper_serial}")
 
     plugin = PluginConfig(
         plugin_name=PLUGIN_NAME,

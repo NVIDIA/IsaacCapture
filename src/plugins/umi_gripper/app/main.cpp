@@ -79,6 +79,8 @@ Options parse(int argc, char** argv)
     }
     if (options.radius_mm && !options.calibration)
         throw std::invalid_argument("--gear-radius-mm requires calibrate");
+    if (options.serial && !options.calibration)
+        throw std::invalid_argument("--gripper-serial requires calibrate; streaming uses the serial from --config");
     if (options.config.empty())
         throw std::invalid_argument("Pass --config=PATH for this gripper's calibration");
     return options;
@@ -132,9 +134,9 @@ try
     {
         if (std::string_view(argv[i]) != "--help")
             continue;
-        std::cout << "umi_gripper_plugin [calibrate [--gear-radius-mm=" << kDefaultGearRadiusMm
-                  << "]] --config=PATH "
-                     "[--gripper-serial=ID] [--port=PATH] [--collection-id=ID] [--plugin-root-id=ID]\n";
+        std::cout << "umi_gripper_plugin --config=PATH [--port=PATH] [--collection-id=ID] [--plugin-root-id=ID]\n"
+                     "umi_gripper_plugin calibrate --config=PATH [--port=PATH] [--gripper-serial=ID] [--gear-radius-mm="
+                  << kDefaultGearRadiusMm << "]\n";
         return 0;
     }
     const auto options = parse(argc, argv);
@@ -147,8 +149,6 @@ try
         return 0;
     }
     const auto calibration = Calibration::load(options.config);
-    if (options.serial && *options.serial != calibration.serial())
-        throw std::invalid_argument("Requested serial differs from the calibration");
     std::signal(SIGINT, [](int) { stopping = 1; });
     std::signal(SIGTERM, [](int) { stopping = 1; });
     auto session = plugin_utils::make_openxr_plugin_session_factory("UmiGripperPlugin")({ .schema_push = true }, {});

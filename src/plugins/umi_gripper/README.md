@@ -25,9 +25,9 @@ plugins=$(python -c 'from isaaccapture.teleop_session_manager import BUNDLED_PLU
 ```
 
 Use a new filename. If more than one device is attached, pass
-`--gripper-serial=ID` or `--port=/dev/ttyACM…`. Hold fully closed, then
-fully open, pressing Enter at each prompt and keeping still while 60 healthy
-samples are collected. Calibration runs without OpenXR.
+`--gripper-serial=ID` (calibration only) or `--port=/dev/ttyACM…`.
+Hold fully closed, then fully open, pressing Enter at each prompt and keeping
+still while 60 healthy samples are collected. Calibration runs without OpenXR.
 
 The YAML stores `gripper_serial` (16 uppercase hex digits),
 `distance_zero_angle` (closed, degrees), `directions` (`+` or `-` toward

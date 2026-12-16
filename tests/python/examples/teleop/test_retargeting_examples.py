@@ -259,6 +259,16 @@ def umi_printer(module, monkeypatch, tmp_path):
     return _load_example("umi_gripper_printer_example", monkeypatch)
 
 
+def test_umi_printer_rejects_serial_override(umi_printer, monkeypatch, capsys):
+    monkeypatch.setattr(
+        sys, "argv", ["printer", "--config=calibration.yaml", "--gripper-serial=SN42"]
+    )
+    with pytest.raises(SystemExit) as error:
+        umi_printer.main()
+    assert error.value.code == 2
+    assert "unrecognized arguments: --gripper-serial=SN42" in capsys.readouterr().err
+
+
 def test_umi_printer_launch_and_refresh(umi_printer, monkeypatch, tmp_path, capsys):
     monkeypatch.chdir(tmp_path)
     calibration = tmp_path / "calibration.yaml"
@@ -272,7 +282,6 @@ def test_umi_printer_launch_and_refresh(umi_printer, monkeypatch, tmp_path, caps
             calibration.name,
             "--collection-id=left",
             "--port=/dev/ttyUSB1",
-            "--gripper-serial=SN42",
         ],
     )
     sample = SimpleNamespace(
@@ -297,7 +306,6 @@ def test_umi_printer_launch_and_refresh(umi_printer, monkeypatch, tmp_path, caps
         f"--config={calibration}",
         "--collection-id=left",
         "--port=/dev/ttyUSB1",
-        "--gripper-serial=SN42",
     }
     umi_printer.JointStateSource.assert_called_once_with(
         name="umi_gripper",
