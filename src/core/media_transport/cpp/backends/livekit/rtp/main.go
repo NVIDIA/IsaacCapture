@@ -294,12 +294,15 @@ func (q *packetQueue) prepare(a *assembler, timestamp uint32) {
 }
 
 type bridge struct {
-	mu        sync.Mutex
-	sinks     map[string]*sink
-	tracks    map[string]*webrtc.TrackRemote
-	plis      map[string]func()
-	publisher string
-	allowed   map[string]bool
+	managed        bool
+	subscriptionMu sync.Mutex
+	publications   map[string]*lksdk.RemoteTrackPublication
+	mu             sync.Mutex
+	sinks          map[string]*sink
+	tracks         map[string]*webrtc.TrackRemote
+	plis           map[string]func()
+	publisher      string
+	allowed        map[string]bool
 }
 
 // deliver queues a complete AU, discarding predictive frames until recovery at an IDR.
@@ -358,14 +361,18 @@ func (b *bridge) serve(ctx context.Context, c net.Conn) {
 	}
 	name = strings.TrimSuffix(name, "\n")
 	pub = strings.TrimSuffix(pub, "\n")
-	if pub != b.publisher {
+	if !b.managed && pub != b.publisher {
 		log.Warn("RTP selection rejected: publisher mismatch", "publisher", pub)
 		return
 	}
-	if !b.allowed[name] {
+	if !b.managed && !b.allowed[name] {
 		log.Warn("RTP selection rejected: track not configured", "track", name)
 		return
 	}
+	if pub == "" || name == "" || len(pub) > 256 || len(name) > 256 || strings.ContainsAny(pub+name, "\r\x00") {
+		return
+	}
+	name = b.selection(pub, name)
 	s := &sink{queue: make(chan accessUnit, 8), waitKey: true, close: func() { c.Close() }}
 	b.mu.Lock()
 	if b.sinks[name] != nil {
@@ -382,7 +389,9 @@ func (b *bridge) serve(ctx context.Context, c net.Conn) {
 			delete(b.sinks, name)
 		}
 		b.mu.Unlock()
+		b.refresh(name)
 	}()
+	b.refresh(name)
 	if pli != nil {
 		pli()
 	}
@@ -421,9 +430,13 @@ func (b *bridge) serve(ctx context.Context, c net.Conn) {
 }
 
 func (b *bridge) subscribeTrack(track *webrtc.TrackRemote, pub *lksdk.RemoteTrackPublication, rp *lksdk.RemoteParticipant) {
-	name := pub.Name()
-	if rp.Identity() != b.publisher || !b.allowed[name] {
-		pub.SetSubscribed(false)
+	name := b.selection(rp.Identity(), pub.Name())
+	if !b.wanted(rp.Identity(), pub.Name()) {
+		if b.managed {
+			b.refresh(name)
+		} else {
+			pub.SetSubscribed(false)
+		}
 		return
 	}
 	if !strings.EqualFold(track.Codec().MimeType, "video/h264") {
@@ -609,12 +622,13 @@ func run() error {
 	lksdk.SetLogger(logger.GetLogger())
 	log = slog.Default().With("logger", "isaaccapture.transport.livekit.rtp")
 	url := flag.String("url", "", "LiveKit URL")
+	controlFD := flag.Int("control-fd", -1, "Parent control socket (managed mode)")
 	tokenFile := flag.String("token-file", "", "Token file")
 	socket := flag.String("socket", "", "New private Unix socket path")
 	publisher := flag.String("publisher", "client-camera", "Publisher identity")
 	tracks := flag.String("tracks", "head/left,head/right", "Comma-separated track names")
 	flag.Parse()
-	if *url == "" || *tokenFile == "" || *socket == "" {
+	if *url == "" || (*tokenFile == "" && *controlFD < 0) || *socket == "" {
 		return errors.New("--url, --token-file and --socket are required")
 	}
 	if err := validateURL(*url); err != nil {
@@ -623,38 +637,49 @@ func run() error {
 	if err := validateSocket(*socket); err != nil {
 		return err
 	}
-	token, e := os.ReadFile(*tokenFile)
+	var token []byte
+	var control net.Conn
+	var e error
+	if *controlFD >= 0 {
+		if *tokenFile != "" {
+			return errors.New("choose token-file or managed control, not both")
+		}
+		control, token, e = managedControl(*controlFD)
+	} else {
+		token, e = os.ReadFile(*tokenFile)
+	}
 	if e != nil {
 		return e
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if control != nil {
+		done := make(chan struct{})
+		defer func() { close(done); control.Close() }()
+		go watchParent(control, done, stop, func() {
+			os.Remove(*socket)
+			os.Remove(filepath.Dir(*socket))
+			os.Exit(0)
+		})
+	}
 	syscall.Umask(0077)
 	listener, e := net.Listen("unix", *socket)
 	if e != nil {
 		return e
 	}
 	defer listener.Close()
-	b := &bridge{sinks: map[string]*sink{}, tracks: map[string]*webrtc.TrackRemote{}, plis: map[string]func(){}, publisher: *publisher, allowed: map[string]bool{}}
+	b := &bridge{managed: control != nil, publications: map[string]*lksdk.RemoteTrackPublication{}, sinks: map[string]*sink{}, tracks: map[string]*webrtc.TrackRemote{}, plis: map[string]func(){}, publisher: *publisher, allowed: map[string]bool{}}
 	for _, t := range strings.Split(*tracks, ",") {
 		b.allowed[t] = true
 	}
 	cb := lksdk.NewRoomCallback()
-	subscribe := func(p *lksdk.RemoteTrackPublication, r *lksdk.RemoteParticipant) {
-		if r.Identity() == b.publisher && b.allowed[p.Name()] {
-			if err := p.SetSubscribed(true); err != nil {
-				log.Error("Cannot subscribe", "track", p.Name(), "error", err)
-			}
-		}
-	}
-	cb.OnTrackPublished = subscribe
+	cb.OnTrackPublished = b.observe
+	cb.OnTrackUnpublished = b.forget
 	cb.OnTrackSubscribed = func(t *webrtc.TrackRemote, p *lksdk.RemoteTrackPublication, r *lksdk.RemoteParticipant) {
 		b.subscribeTrack(t, p, r)
 	}
 	cb.OnTrackUnsubscribed = func(t *webrtc.TrackRemote, p *lksdk.RemoteTrackPublication, r *lksdk.RemoteParticipant) {
-		if r.Identity() == b.publisher {
-			b.retireTrack(p.Name(), t)
-		}
+		b.retireTrack(b.selection(r.Identity(), p.Name()), t)
 	}
 	cb.OnDisconnected = func() { stop() }
 	room, e := lksdk.ConnectToRoomWithToken(*url, strings.TrimSpace(string(token)), cb, lksdk.WithAutoSubscribe(false), lksdk.WithCapabilities(livekit.ClientInfo_CAP_PACKET_TRAILER))
@@ -665,12 +690,19 @@ func run() error {
 	for _, participant := range room.GetRemoteParticipants() {
 		for _, publication := range participant.TrackPublications() {
 			if remote, ok := publication.(*lksdk.RemoteTrackPublication); ok {
-				subscribe(remote, participant)
+				b.observe(remote, participant)
 			}
 		}
 	}
 	go func() { <-ctx.Done(); listener.Close() }()
-	log.Info("RTP adapter ready", "socket", *socket, "publisher", *publisher)
+	if control != nil {
+		control.SetWriteDeadline(time.Now().Add(time.Second))
+		if _, e := control.Write([]byte{'R'}); e != nil {
+			return e
+		}
+		control.SetWriteDeadline(time.Time{})
+	}
+	log.Info("RTP adapter ready", "socket", *socket, "managed", b.managed)
 	for {
 		c, e := listener.Accept()
 		if e != nil {
