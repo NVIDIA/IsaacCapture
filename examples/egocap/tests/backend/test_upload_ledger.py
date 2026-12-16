@@ -35,18 +35,63 @@ def test_a_record_survives_a_restart_and_progress_is_written_when_asked(tmp_path
     assert Ledger(tmp_path).group("batch", "kept:batch", "here") == {"config.yaml": "digest"}
 
 
-def test_what_was_sent_part_way_counts_only_for_the_destination_it_was_sent_to():
+def test_what_was_sent_part_way_counts_only_for_the_destination_and_task_it_was_sent_under():
     done = {"head.mp4": [1, 2, "digest"]}
-    entry = part_way("batch/episode_0", done, "here")
-    assert entry == {"state": "partial", "episode_id": "batch/episode_0", "done": done, "sent_to": "here"}
-    assert sent_there(entry, "here") == done
+    entry = part_way("batch/episode_0", done, "here", "stack_blocks")
+    assert entry == {
+        "state": "partial",
+        "episode_id": "batch/episode_0",
+        "done": done,
+        "sent_to": "here",
+        "task": "stack_blocks",
+    }
+    assert sent_there(entry, "here", "stack_blocks") == done
     # Another destination, no record, and a destination that could not be named: nothing counts.
-    assert sent_there(entry, "elsewhere") == {} and sent_there(None, "here") == {}
-    assert sent_there({"state": "partial", "done": done, "sent_to": ""}, "") == {}
-    # A record written before destinations were noted says nothing of where its files lie.
-    assert sent_there({"state": "partial", "done": done}, "here") == {}
+    assert sent_there(entry, "elsewhere", "stack_blocks") == {} and sent_there(None, "here", "stack_blocks") == {}
+    assert (
+        sent_there({"state": "partial", "done": done, "sent_to": "", "task": "stack_blocks"}, "", "stack_blocks")
+        == {}
+    )
+    # Another task's folder: the files lie under that one.
+    assert sent_there(entry, "here", "sort_cups") == {}
+    # A record written before destinations were noted says nothing of where its files lie, and one written
+    # before takes were filed by task says they lie under no task.
+    assert sent_there({"state": "partial", "done": done, "task": "stack_blocks"}, "here", "stack_blocks") == {}
+    assert sent_there({"state": "partial", "done": done, "sent_to": "here"}, "here", "stack_blocks") == {}
     # A damaged list of files is no list.
-    assert sent_there({"state": "partial", "done": "damaged", "sent_to": "here"}, "here") == {}
+    damaged = {"state": "partial", "done": "damaged", "sent_to": "here", "task": "stack_blocks"}
+    assert sent_there(damaged, "here", "stack_blocks") == {}
+
+
+def test_where_a_forgotten_take_was_uploaded_is_kept_once_for_each_place(tmp_path: Path):
+    ledger = Ledger(tmp_path)
+    take = "batch/episode_0"
+    ledger.record("batch", TAKES, take, {"state": UPLOADED, "sent_to": "here"})
+    ledger.send_again("batch", {take})
+    for task in ("stack_blocks", "stack_blocks", "sort_cups"):
+        ledger.record("batch", TAKES, take, {"state": UPLOADED, "sent_to": "here", "task": task})
+        ledger.send_again("batch", {take})
+    # Part-way, it left no take's record anywhere; and what went elsewhere is not listed for here.
+    ledger.record("batch", TAKES, take, part_way(take, {}, "here", "fold_towel"))
+    ledger.send_again("batch", {take})
+    ledger.record("batch", TAKES, take, {"state": UPLOADED, "sent_to": "elsewhere", "task": "fold_towel"})
+    ledger.send_again("batch", {take})
+    again = Ledger(tmp_path)
+    assert again.earlier("batch", TAKES, take, "here") == [None, "stack_blocks", "sort_cups"]
+    assert again.earlier("batch", TAKES, take, "elsewhere") == ["fold_towel"]
+    assert again.earlier("batch", ALIGNED, take, "here") == [] and again.earlier("batch", TAKES, take, "") == []
+
+
+def test_a_damaged_note_of_earlier_places_is_none(tmp_path: Path):
+    (tmp_path / LEDGER_DIR).mkdir(parents=True)
+    stored = {"schema": 1, "session_id": "batch", "earlier": {"takes:batch/episode_0": "damaged", "x": ["y"]}}
+    (tmp_path / LEDGER_DIR / "batch.json").write_text(json.dumps(stored))
+    ledger = Ledger(tmp_path)
+    assert ledger.earlier("batch", TAKES, "batch/episode_0", "here") == []
+    assert ledger.earlier("batch", TAKES, "x", "here") == []
+    ledger.record("batch", TAKES, "batch/episode_0", {"state": UPLOADED, "sent_to": "here", "task": "a"})
+    ledger.send_again("batch", {"batch/episode_0"})
+    assert Ledger(tmp_path).earlier("batch", TAKES, "batch/episode_0", "here") == ["a"]
 
 
 def test_a_groups_files_count_only_for_the_destination_they_were_sent_to(tmp_path: Path):
@@ -158,3 +203,20 @@ def test_a_damaged_count_reads_as_none_and_an_unwritable_record_is_not_kept(tmp_
     finally:
         (tmp_path / LEDGER_DIR).chmod(0o700)
     assert ledger.entry("batch", TAKES, "x") is None
+
+
+def test_a_copy_left_at_the_storage_is_remembered_when_its_note_cannot_be_written(tmp_path: Path):
+    ledger = Ledger(tmp_path)
+    ledger.record("s", TAKES, "s/episode_0", part_way("s/episode_0", {}, "there", "stack_blocks"))
+    (tmp_path / LEDGER_DIR).chmod(0o500)
+    try:
+        with pytest.raises(OSError):
+            ledger.left_behind("s", TAKES, "s/episode_0", "there", "stack_blocks")
+        # The copy is at the storage whatever the disk says: this run still names it.
+        assert ledger.earlier("s", TAKES, "s/episode_0", "there") == ["stack_blocks"]
+        assert ledger.write_unsaved() == 1
+    finally:
+        (tmp_path / LEDGER_DIR).chmod(0o700)
+    # Written as soon as it can be, so a later run names it too.
+    assert ledger.write_unsaved() == 0
+    assert Ledger(tmp_path).earlier("s", TAKES, "s/episode_0", "there") == ["stack_blocks"]

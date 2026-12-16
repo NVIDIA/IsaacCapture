@@ -150,8 +150,18 @@ before any file is written. An existing derived episode is refused, never replac
   from a take's record, in two ways that must stay two: `upload_hold.BatchHolds.is_held` is what a send goes by
   (a mark that cannot be looked at counts as there), `is_marked` what a hold is acknowledged by (only a mark that
   was seen). Anything that sends a batch starts from the worker's list of what waits, which leaves a held batch
-  out; of a held batch only files beside takes already at the storage, never sent there, still go. The status
+  out; of a held batch only files beside takes already at the storage, never sent there, still go. For
+  every batch, a session's files go only to a task folder where a take of it is recorded as uploaded
+  (`UploadService._groups`). The status
   is put together on the event loop and reads no disk: it goes by the rows.
+- A failure in one take's own files (unreadable, changing under the read, arriving damaged after every try)
+  never stops uploading: `UploadService._set_aside` is the one place that decides it, says it where a held
+  take is said, and tries it again after a growing wait. Only a cause that is the station's or the storage's
+  stops the worker, a row of three different takes set aside among them (a take and its copy are one). A new per-take failure joins `_ASIDE_REASONS`.
+- An uploaded take is filed by its task, then its directory: `upload_plan.task_segment` is the one rule for a
+  task's folder and `upload_plan.place_under` the one maker of a take's name there. The ledger knows a take by
+  its directory and keeps the folder beside it: read where a take lies from the ledger, never from the task the
+  take has on disk, and do not change the rule, which would file an uploaded task under a second folder.
 - The time aligner links a take's videos into its aligned copy. Upload holds a take for a file with a second
   name, and knows that one (`upload_plan._aligned_twin`). Anything else that gives a recorded file a second
   name gets its takes held: copy, or teach upload the place in that one function, with its tests.

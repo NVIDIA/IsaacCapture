@@ -23,14 +23,15 @@ import pytest
 
 from egocap_web import upload_service as service_module
 from tests.backend.conftest import STAND_IN_BUCKET
-from tests.backend.upload_fakes import FOLDERS, Station, add_take, make_session
+from tests.backend.upload_fakes import FILED, FOLDERS, Station, add_take, make_session
 from tests.support.s3_stand_in import StandIn
 
 
-def _correct_task(take: Path, task: str) -> None:
-    """Rewrite a take's task as the correction does: a new file put in the old one's place."""
+def _correct_studio(take: Path, studio: str) -> None:
+    """Rewrite a take's studio as the correction does: a new file put in the old one's place. A label that
+    leaves the take's name at the storage as it is, so the old request and the new one are for one object."""
     stamped = json.loads((take / "zarr.json").read_text())
-    stamped["attributes"]["task_description"] = task
+    stamped["attributes"]["studio"] = studio
     staged = take / "zarr.json.tmp"
     staged.write_text(json.dumps(stamped))
     os.replace(staged, take / "zarr.json")
@@ -43,7 +44,7 @@ def test_a_slow_request_of_a_stopped_run_lands_before_anything_new_is_sent(tmp_p
     take = session / "episode_0"
     station.set_up()
     arrived, let_through = threading.Event(), threading.Event()
-    name = f"{FOLDERS['kept_folder']}/{session.name}/episode_0/zarr.json"
+    name = f"{FOLDERS['kept_folder']}/{FILED}/{session.name}/episode_0/zarr.json"
 
     def slow_first(method: str, path: str) -> None:
         # The first PUT of the take's metadata crawls, as over a slow link; later ones do not.
@@ -56,8 +57,8 @@ def test_a_slow_request_of_a_stopped_run_lands_before_anything_new_is_sent(tmp_p
     try:
         station.service.upload_now()
         assert arrived.wait(5.0)
-        # The operator corrects the task and presses Upload now, while the old request is still on its way.
-        _correct_task(take, "Pour juice (corrected).")
+        # The operator corrects the studio and presses Upload now, while the old request is still on its way.
+        _correct_studio(take, "Kitchen (corrected)")
         station.service.takes_changed(session, ["episode_0"])
         station.service.upload_now()
         # The new run sends nothing while the old request may still land: the take is not said to be uploaded,
@@ -79,9 +80,9 @@ def test_a_slow_request_of_a_stopped_run_lands_before_anything_new_is_sent(tmp_p
         station.service.close()
     at_storage = stand_in.objects[(STAND_IN_BUCKET, name)]
     # What the storage ends with is what is on this computer, and the record at the storage vouches for it.
-    assert json.loads(at_storage)["attributes"]["task_description"] == "Pour juice (corrected)."
+    assert json.loads(at_storage)["attributes"]["studio"] == "Kitchen (corrected)"
     assert at_storage == (take / "zarr.json").read_bytes() and station.puts("/episode_0/zarr.json") == 2
-    record_name = f"{FOLDERS['kept_folder']}/.upload-records/{session.name}/episode_0.json"
+    record_name = f"{FOLDERS['kept_folder']}/.upload-records/{FILED}/{session.name}/episode_0.json"
     listed = json.loads(stand_in.objects[(STAND_IN_BUCKET, record_name)])["files"]
     assert next(file for file in listed if file["name"] == "zarr.json")["sha256"] == (
         hashlib.sha256(at_storage).hexdigest()

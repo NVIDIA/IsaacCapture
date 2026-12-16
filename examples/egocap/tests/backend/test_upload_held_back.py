@@ -33,7 +33,7 @@ from egocap_web.upload_unavailable import (
     UnavailableUpload,
 )
 from tests.backend.test_upload_status import _row, _snap, _state, _told
-from tests.backend.upload_fakes import Station, add_take, make_session, session_name
+from tests.backend.upload_fakes import FILED, Station, add_take, make_session, session_name
 from tests.support.s3_stand_in import StandIn
 
 BUCKET = "example-bucket"
@@ -127,7 +127,7 @@ def test_a_batch_held_back_is_sent_by_no_path_until_it_is_released(station: Stat
     }
     station.service.round()
     assert station.state() == "up_to_date" and station.puts(held.name, "head.mp4") == 3
-    assert (BUCKET, f"incoming/bench/{held.name}/config.yaml") in station.store.objects
+    assert (BUCKET, f"incoming/bench/{FILED}/{held.name}/config.yaml") in station.store.objects
     assert station.service.take_states(held.name)[f"{held.name}/episode_0"]["state"] == "uploaded"
 
 
@@ -173,7 +173,7 @@ def test_a_hold_that_comes_while_a_take_is_being_sent_lets_that_take_finish_and_
     assert (
         station.puts("episode_0/head.mp4") == 1 and station.puts("episode_1/") == station.puts("episode_2/") == 0
     )
-    assert (BUCKET, f"incoming/bench/{session.name}/config.yaml") in station.store.objects
+    assert (BUCKET, f"incoming/bench/{FILED}/{session.name}/config.yaml") in station.store.objects
     assert station.service.describe(True)["held_back"] == {"batches": 1, "takes": 2}
     states = station.service.take_states(session.name)
     assert [states[f"{session.name}/episode_{index}"]["state"] for index in range(3)] == [
@@ -194,7 +194,7 @@ def test_takes_sent_before_a_pause_get_the_files_beside_them_when_the_batch_is_t
     for index in range(3):
         add_take(session, index, "kept")
     station.set_up()
-    beside = (BUCKET, f"incoming/bench/{session.name}/config.yaml")
+    beside = (BUCKET, f"incoming/bench/{FILED}/{session.name}/config.yaml")
 
     def pause_once(method: str, path: str) -> None:
         if method == "PUT" and "/episode_1/" in path:

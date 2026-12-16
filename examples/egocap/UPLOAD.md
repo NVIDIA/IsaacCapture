@@ -48,6 +48,7 @@ repository.
   | Upload needs attention | Something has to be done. Open the tab: it says what, in order. |
   | Upload needs attention: 3 takes held | Everything else is uploaded, and three takes are held because a file in them cannot be sent as it is. Open the tab: it says what to do. |
   | Uploading: 22 of 38 takes; 2 takes held | The line of whatever is going on, ending with the takes that are held meanwhile. |
+  | Upload needs attention: 1 take set aside | Everything else is uploaded, and one take is set aside because a file in it could not be read or kept arriving damaged. It is tried again by itself. Open the tab: it says what to do. |
   | Upload: 1 batch held back | Nothing else waits, and someone holds a batch back. It is not uploaded until it is released on the Upload tab. |
   | Upload off: 2 batches waiting; 1 batch held back | The line of whatever is going on, ending with the batches that are held back meanwhile. |
   | Upload up to date | Every finished batch is uploaded, and none is held back. Takes of a practice batch are never uploaded and do not count as waiting. |
@@ -293,13 +294,54 @@ it: it is never uploaded. The time-aligned copies are the only copies that are. 
 copy are uploaded separately, each whole, so the videos of a kept and aligned take leave the station twice: once
 in the folder for kept takes and once in the folder for the copies.
 
-**Two stations may share a folder.** An uploaded take is named `<folder>/<session>/<take>`, with no station in
-the name. A session's name holds the second it was started and a random part, so two stations that upload into
-the same folder do not write to each other's names.
+**Takes are filed by task, then by session.** An uploaded take is named `<folder>/<task>/<session>/<take>`, in
+each of the three folders (kept, time-aligned copies, flagged). `<session>/<take>` is where the take lies under
+the recording output, so for a take filed into a studio's group it is `<studio>/<group>/<take>`, and for a
+quarantined one `_quarantine/<session>/<take>`. The task is the take's own, as the day's report shows it. A
+session whose takes have several tasks appears under each of those tasks, holding only that task's takes there,
+with the session's own files (its configuration, the calibration files) beside them under every one. Those
+files go under a task only once a take of the session is uploaded there: a task whose takes are still held
+back, held or set aside has nothing of the session until one of them arrives.
+
+`<task>` is one folder name made from the task as it was typed:
+
+- Letters, digits, `.`, `_` and `-` (ASCII) stay. Every run of anything else (a space, a slash, an accent, a
+  control character) becomes one `_`. Dots, underscores and hyphens at either end are dropped, so the name never
+  begins with a dot and cannot be `.upload-records` or `.upload-check`. What is left is cut to 80 characters.
+- A task that is already exactly such a name is its own folder: `stack_blocks` is filed under `stack_blocks`.
+- Any other task gets `-` and the first 8 digits of the SHA-256 of the task as typed: `Stack the blocks.` is
+  filed under `Stack_the_blocks-` and 8 digits. So does a task that already ends in `-` and 8 such digits. Two
+  tasks that differ at all (a capital, a space, a full stop) are therefore two folders. Two tasks would share
+  one only if they clean to the same words and their digits agree as well; their takes would then lie side by
+  side in that folder, each still under its own session and take name, and nothing would be written over.
+- A task of which nothing is left after that (one written in another script, such as Chinese or Cyrillic, or
+  of marks only) is filed under `task-` and the 8 digits of its own SHA-256, so each such task still has a
+  folder of its own. The folder's name does not show the words: the take's own record does.
+- Only a take with no task at all, or one of nothing but spaces, is filed under `_no_task`. No task can be
+  filed there: a task's own folder never begins with an underscore.
+
+**Takes uploaded before takes were filed by task stay where they are.** They lie at `<folder>/<session>/<take>`,
+with no task in the name. They are not moved and not sent again, and the station's records of them read as
+before: a batch uploaded then is still complete, and its record at the storage is not sent again. A take of such
+a batch that is uploaded from now on (a new take, or one corrected at End of day) goes under its task, beside
+the old ones. A take that was part-way then is sent whole under its task; the files of it that had arrived
+stay under the old name, with no record that calls them a take. A build from before this change does not know
+the new names: after a rollback it sends the files beside a batch's takes to the old place again, and the
+batch's record in the old form.
+
+**Two stations may share a folder.** No station is in a take's name. A session's name holds the second it was
+started and a random part, so two stations that upload into the same folder do not write to each other's names.
 
 **A corrected label is sent again.** When a take's task or a session's studio is corrected at End of day, the
 takes it changed are uploaded again with their time-aligned copies, whether they had been uploaded or were
 being sent at that moment. A session is not uploaded while a correction is being written into it.
+
+**A corrected task moves nothing at the storage.** The take is sent again under the folder of the task it was
+corrected to, with the session's files beside it there. The copy that was uploaded before stays under the
+earlier task, with its record: an upload-only key cannot remove it, and the station does not try. It is not
+left unsaid: the batch's record lists the take under its new name and names the earlier copy under
+`superseded` (see [The batch's record](#the-batchs-record)), and the station's own record keeps where it was
+sent. Whoever reads the data goes by the batch's record, or removes the copies it names.
 
 **A take that is held.** A take is held when one of its files cannot be sent as it is: a file that also has a
 name somewhere else (a hard link), or a file or folder with a control character in its name. The recorder never
@@ -322,6 +364,39 @@ folder and which of the two reasons it is); put it right, by having the backup t
 keep its copies outside the recordings folder, or by renaming the file or folder with the odd name; then
 restart the station's services. The takes are then uploaded. Tell your team, and see the station checklist.
 
+**A take that is set aside.** One take never stops the others. When a file of a take cannot be read from this
+computer's disk, a folder inside it cannot be opened (the take is never sent without that folder's files),
+a file changes while it is read (a file being cut short), or keeps arriving damaged at the storage
+after every try, that take is set aside and uploading carries on with the next take and the next batch. The
+same holds for a time-aligned copy, whose take still goes, and for a quarantined take. Nothing pauses and
+nothing stops for it, and it is never left unsaid:
+
+- It is said where a held take is: the header's line ends with "; 1 take set aside", or reads "Upload needs
+  attention: 1 take set aside" when nothing else is left; the tab and End of day's Upload card say "1 take is
+  set aside: a file in it could not be read or kept arriving damaged."; the batch's row says so; and the day's
+  report lists the take as "Set aside: a file in it could not be read or sent whole; it is tried again". The
+  station never says "up to date" while a take is set aside.
+- This station's log names it: "a take is set aside and not uploaded", with the reason and the take's folder.
+- **It is tried again by itself**: after five minutes, then after waits twice as long each time, up to half an
+  hour, while "Upload automatically" is on. **Upload now** tries every take that is set aside at once. After
+  the station's services were restarted each is tried again with the rest. Once its files can be read and
+  arrive whole it is uploaded like any other take. Files of it that had arrived are not sent again, except
+  when the storage's own listing of the take differed from what was sent: the whole take then goes again.
+- **Its batch is not called complete** until it has arrived: the batch's record is not sent. Other batches are
+  not affected, and get theirs. When it is the only take of its task in the session, the session's own files
+  go under that task when the take does, not before.
+- **Several in a row are a stop.** A broken disk or connection would fail every take the same way, and the
+  station must not quietly set a whole day aside. So when three different takes, one after the other, are set
+  aside with nothing sent between them, for either reason, uploading stops as described under
+  [When it stops](#when-it-stops), and the tab says that several takes in a row failed. Those three stay set
+  aside. A take and its time-aligned copy count as one take, and a take set aside more than half an hour
+  before the next one is not part of the row. **Retry now** tries them again without counting them a second
+  time and carries on with the takes behind them: if those go, it was the three takes; if the next three
+  fail as well, it stops again.
+
+What to do: look in the log for the take and the reason, check its files and the recordings disk, and press
+Upload now. A take whose file is lost for good stays on the station, set aside: tell your team.
+
 **"Waiting for the storage to answer an earlier request."** After a pause, a new key or a test, a request that
 was already on its way may still be unanswered. Nothing new is sent until the storage has answered it or the
 station has given it up, so that an earlier request cannot arrive after a newer one. Uploading then carries on
@@ -342,10 +417,12 @@ by itself; there is nothing to press. With a storage that has stopped answering 
 - **"Uploading stopped: ..."** with "Upload automatically" off. The same causes, on a station that sends only
   when someone presses: nothing is tried again until you press **Retry now**.
 - **"Uploading stopped until this is fixed: ..."** Something on this computer or at the storage has to be put
-  right first: a recording that cannot be read from the disk, the list of what was uploaded that cannot be
-  written (a full disk does this), files that keep arriving damaged, a proxy that refuses, or an answer the
-  station cannot tell to be passing. It is never tried again by itself. Follow the steps the tab lists, then
-  press **Retry now**.
+  right first: the list of what was uploaded that cannot be written (a full disk does this), a proxy that
+  refuses, an answer the station cannot tell to be passing, one of a session's own files beside its takes
+  that cannot be read, or several takes in a row that could not be read from the disk or kept arriving
+  damaged. It is never tried again by itself. Follow the steps the tab lists, then press **Retry now**.
+- **One take's own files are not a stop.** A single take with a file that cannot be read, or that keeps
+  arriving damaged, is set aside and the rest goes on: see "A take that is set aside" above.
 - **A refusal** (the key, the signature, a folder that may not be written to, a bucket that is not there, the
   storage's certificate, this computer's clock, the keychain) is not a stop: the tab names it and what to do,
   nothing is tried again by itself, and Upload now is held until the connection test passes again.
@@ -526,7 +603,8 @@ can hold recording.
 **The first upload**
 
 16. Record a short batch, end it (New batch), and press **Upload now** with "Upload automatically" still off.
-17. Have whoever reads the uploaded data confirm that the takes arrived in the right folders and that their
+17. Have whoever reads the uploaded data confirm that the takes arrived in the right folders, each under its
+    task's name (`<folder>/<task>/<session>/<take>`), and that their
     tools accept what upload adds beside them: a `.upload-records/` area in each folder with one small record
     for each take and one for each batch that arrived whole (`<session>.batch.json`), and a `.upload-check/`
     area with the connection test's files.
@@ -565,7 +643,12 @@ large files. There is no second process, so the key exists in one memory only.
 What holds everywhere:
 
 - **Which takes, and where.** A take's outcome is the day report's own, so upload and the report cannot
-  disagree. A batch has ended when it is not the recorder's open session, its lock is free, and two looks a
+  disagree, and so is its task (`day_report.take_task`). What a task's folder is called has one rule,
+  `upload_plan.task_segment`, and a take's name under its folder one maker, `upload_plan.place_under`. The
+  station's records know a take by its directory, never by that name, and keep the task's folder beside it:
+  what lies where is always read from the record, not worked out again from the take on disk. The task is
+  part of a batch's plan, so `takes_changed` makes the plan be read again, and a take is not sent under a
+  task read before a correction was reported. A batch has ended when it is not the recorder's open session, its lock is free, and two looks a
   watch time apart found its beat unchanged. A label correction holds that lock while it checks and writes, so
   a session being corrected is not ended to upload; afterwards the correction, of a task or of a studio, hands
   the takes it rewrote to `takes_changed`, and one that failed with a label it could not put back hands over
@@ -613,9 +696,9 @@ What holds everywhere:
 | Upload's state | `state.json` beside it | The switch, the pause, when and by whom the key was saved, the last test, and digests that tie the key and the test to the settings they were made for. While a large file is being sent in parts it also names that file |
 | The digests' random value | `digest-salt` beside it | A random value of this station's own, private to the login, mixed into every digest, so that the state file alone confirms no guessed address or bucket. It is never in the state file. When it is lost, damaged or not private, a new one is made at the next start: every digest made before is then another's, so the key is forgotten (the state is `key_dropped`, with sentences of its own that say a file beside the settings was lost and that no storage setting was changed) and the last test no longer counts. That is the safe side: the operator enters the key and tests again |
 | The access key | The operating system's keychain, one item | Through `keyring`, and only the operating systems' own keychains, by name: `keyring`'s configuration cannot point it at a file store. With no usable keychain, this process's memory. Beside the key the item holds a digest of the server the key was entered for and the id of the station's record, so the item says whose it is. The item's name is the configuration directory's own (`access-key-` and sixteen digits derived from the directory's random value, which they do not give away), and the key's record names its item: two configuration directories of one login neither share an item nor remove each other's |
-| What was uploaded | `.egocap/uploads/<session>.json` under the recording output | Private. It names no address, bucket or folder: an uploaded take names the random revision of the settings that were in force, and it, files sent part-way and the batch's own record name their destination by its digest, which without the random value above confirms no guess |
+| What was uploaded | `.egocap/uploads/<session>.json` under the recording output | Private. It names no address, bucket or folder: an uploaded take names the random revision of the settings that were in force, and it, files sent part-way and the batch's own record name their destination by its digest, which without the random value above confirms no guess. A take is known there by its directory under the recording output; the folder its task filed it under is kept with it (`task`), and a record with none is of a take uploaded before takes were filed by task. Where a take that was forgotten to be sent again had been uploaded is kept under `earlier` |
 | Which batches are held back | `.egocap/held-batches/<session>` under the recording output | One small private file for each held batch, there for as long as the batch is held. Written whole (beside its place, synced, renamed) and removed at a release; it names nothing but the session |
-| On the storage, beside the takes | `.upload-records/` in each folder | One small record for each take, `<take>.json`: its files' names relative to the take, their sizes and SHA-256. It is what says a take arrived whole. And one for each batch that arrived whole, `<session>.batch.json`: see [The batch's record](#the-batchs-record) |
+| On the storage, beside the takes | `.upload-records/` in each folder | One small record for each take, `<task>/<session>/<take>.json`, named as the take is: its name under the folder (`take`), its files' names relative to the take, their sizes and SHA-256. It is what says a take arrived whole. And one for each batch that arrived whole, `<session>.batch.json`: see [The batch's record](#the-batchs-record) |
 | On the storage, the test's files | `.upload-check/` in each folder | An upload-only key cannot remove them, so they stay: about 6 MB for each test, in a new area each time |
 
 There is no second place for any of these: no environment variable, command-line flag, station-file field or
@@ -650,9 +733,10 @@ meanwhile cannot be read back by it (listed, recovered, checked) until the newer
 
 A take's record says that one take arrived whole. Nothing in it says whether more takes of its batch are still
 to come. The batch's own record does: `<folder>/.upload-records/<session>.batch.json`, written to every folder
-something of the batch lies in, with the same content in each. A take's record is named after the take's
-directory, which always lies inside a session or a group, so no take's record lies directly in
-`.upload-records/` and none can have this name.
+something of the batch lies in, with the same content in each. It is one record for the batch, whatever
+tasks its takes are filed under. A take's record is named after the take, which always lies inside a task's
+folder and a session or a group, so no take's record lies directly in `.upload-records/` and none can have
+this name.
 
 ```json
 {
@@ -660,7 +744,8 @@ directory, which always lies inside a session or a group, so no take's record li
   "batch": "session_20260102-081500_abc123",
   "uploaded": [
     {
-      "take": "session_20260102-081500_abc123/episode_0",
+      "take": "stack_blocks/session_20260102-081500_abc123/episode_0",
+      "task": "stack_blocks",
       "episode": "session_20260102-081500_abc123/episode_0",
       "outcome": "kept",
       "files": 3,
@@ -674,7 +759,9 @@ directory, which always lies inside a session or a group, so no take's record li
 ```
 
 - **What it holds.** Under `uploaded`, each take of the batch that was sent: its name under the folder
-  (`take`), what became of it (`outcome`: `kept`, `flagged` or `quarantined`, which says which folder it is
+  (`take`: the task's folder, then the session and the take), that task's folder by itself (`task`; absent
+  for a take uploaded before takes were filed by task, whose `take` has no task in it), the take as the
+  recorder knows it (`episode`), what became of it (`outcome`: `kept`, `flagged` or `quarantined`, which says which folder it is
   in), its files and bytes, and the SHA-256 of its own record in `.upload-records/`; with `aligned_copy` when
   its time-aligned copy was sent too. Under `counts`, how many takes the batch has, how many were uploaded by
   outcome, how many copies, and how many stay on the station by why (`rejected`, `discarded`, `calibration`,
@@ -683,7 +770,7 @@ directory, which always lies inside a session or a group, so no take's record li
 - **When it appears.** Once the batch has ended and every take and copy of it that is to be sent is recorded as
   uploaded to the destination in force. It is sent last, after every take's record and the files beside the
   takes. A batch is not called complete while a take of it waits, is part-way, is pending (it may still be
-  recovered), is held, or is missing (its data is not where the recorder's record says) without having been
+  recovered), is held, is set aside (a copy too), or is missing (its data is not where the recorder's record says) without having been
   uploaded; nor while a time-aligned copy is held or one of its records cannot be read. A batch with a take
   that is missing for good never gets a record. A batch nothing of which is sent has none either: a practice
   batch, one recorded with mock capture, one whose takes were all rejected.
@@ -720,6 +807,12 @@ directory, which always lies inside a session or a group, so no take's record li
   earlier record, so between the first corrected take and the new record the storage holds the earlier one:
   its `record_sha256` of a corrected take then differs from that take's record. A correction of a take that
   was never sent changes nothing at the storage and sends no record.
+- **A take sent again under another task names the copy it left.** Such a take is listed once, under its new
+  name, with `superseded`: the names under the same folder at which an earlier sending of it still lies (its
+  `aligned_copy` has a `superseded` of its own for the folder of the copies). Those copies and their take
+  records are not removed by the station; a reader leaves them out. A take sent again under the same name
+  wrote over itself and supersedes nothing. A take that was only part-way under the earlier task left files
+  there and no take record, and is not named.
 - **A changed destination.** A batch is called complete at one destination, and the destination is everything
   that decides where data goes: the storage, the bucket and each folder, also a folder for time-aligned copies
   that is added or taken away. Takes that were uploaded whole are not sent again after such a change, so a
@@ -982,6 +1075,24 @@ All are in [`pyproject.toml`](pyproject.toml), the two runtime ones as regular d
   line a take: "a take is held and not uploaded (<rule>): <the take's directory>", the rule being "a file with
   a link count above one", "a name with a control character" or "no file to send". The file's other name is
   never looked for or logged.
+- **One take's own failure sets it aside.** A failure raised while one take or copy is sent
+  (`UploadService._send_tree`) is that take's own when it is a file of it that cannot be read or changes
+  under the read, or a folder of it that cannot be listed (`disk`; `take_files` raises for one, since a
+  listing without it would pass for the whole take), or a request that still arrives damaged after every try (`damaged`):
+  `_set_aside` notes it in memory, logs "a take is set aside and not uploaded (<reason>): <the take's
+  directory>" and the batch's send goes on. Everything else ends the run as before: the ledger that cannot be
+  written (`record`), every other kind the storage's client names (no network, busy, parts lost, a refusal),
+  and a failure outside a take's own send, which is a session's file beside the takes or the batch's record.
+  What is set aside is counted under `aside` in the row's `never`, is no part of the row's takes, and is in
+  the status's `takes_held` with the held takes: the state, the notice and the header's line word the two
+  apart (`upload_status._held_words`), and offer Upload now for a take set aside. It stays among the batch's
+  trees, which is what keeps `_still_open` from calling the batch complete. It is put among what waits again
+  when its wait is over (`_aside_wait`: five minutes, doubled up to half an hour) or Upload now was pressed
+  since; a restart forgets the list, so each is simply tried. The row of takes failing
+  (`_ASIDE_IN_A_ROW`, three) counts takes set aside for the first time, by location, so a take and its copy
+  are one, whichever of the two kinds each failed with; it drops those set aside longer ago than
+  `_COME_BACK_CAP_SECONDS`, and is ended by anything that arrives; reaching it raises the last failure,
+  which stops uploading with `several` in the stop. A batch held back sends nothing, so nothing of it is tried or set aside.
 - **The canary's limit.** `test_upload_canary.py` does not catch a thread that is renamed to a secret inside a
   request and ends before the search; a thread started under such a name is caught. Left as it is.
 - **Requests already on their way when Forget key answers still go out**, signed with that key: the rest of a
@@ -1002,7 +1113,8 @@ All are in [`pyproject.toml`](pyproject.toml), the two runtime ones as regular d
   status in words (`_RESTATES_STATUS`). An answer with any other code is false whatever its status, since a
   storage can report a key, a quota or an account with a 503 and a code of its own. Everything else is false,
   also every failure made without saying so: a proxy that refused, any other failure of the client library, any other status of 500 or above, files that
-  arrive damaged, parts the storage lost, a recording that cannot be read, a ledger that cannot be written.
+  arrive damaged, parts the storage lost, a recording that cannot be read, a ledger that cannot be written
+  (the first and the third only when they are not one take's own, which sets that take aside instead).
   When in doubt it is false. A refusal that needs someone to act never becomes a stop at all: it is a hold in
   the saved state.
   The worker lifts such a stop at the top of a round (`UploadService._come_back`) once its wait is over, and
@@ -1032,6 +1144,10 @@ and from a keychain held in memory by the tests.
   a password, blocks, or is absent when the station's services are started by the launcher is unknown.
 - **Whether tools that read the uploaded data tolerate `.upload-records/` and `.upload-check/`** beside the
   takes in each folder.
+- **A take set aside.** That a file which cannot be read, or one that keeps arriving damaged, sets only its take
+  aside is known from files made unreadable by their permissions and from the stand-in's refusals; no failing
+  disk and no real storage's damage was tried. Whether three takes in a row is the right count to tell a take
+  from a disk is a guess.
 - **The batch's record.** That it is sent last, once, and again after a correction is known from the stand-in.
   No reader of a real storage has used it, and how long a real storage shows an earlier record after a newer
   one was written under the same name was not tried.

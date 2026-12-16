@@ -18,6 +18,7 @@ in or beside a session.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -26,7 +27,14 @@ import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from egocap.analytics.day_report import FLAGGED, KEPT, QUARANTINED, episode_disposition, is_practice
+from egocap.analytics.day_report import (
+    FLAGGED,
+    KEPT,
+    QUARANTINED,
+    episode_disposition,
+    is_practice,
+    take_task,
+)
 from egocap.recording.aligned_writer import ALIGNED_SESSION_SIDECARS
 from egocap.recording.episode_layout import (
     BEAT_WATCH_SECONDS,
@@ -56,8 +64,10 @@ __all__ = [
     "why_held",
     "is_plain_name",
     "plan_batch",
+    "place_under",
     "stays_on_station",
     "take_files",
+    "task_segment",
 ]
 
 #: The folder each uploaded outcome goes to. A flagged and a quarantined take share one, apart from kept takes.
@@ -78,6 +88,48 @@ PENDING, REJECTED, DISCARDED, CALIBRATION, MOCK, PRACTICE, ODD, MISSING = NEVER 
 _CONTROL_CATEGORIES = frozenset({"Cc", "Zl", "Zp"})
 _SESSION_STARTED = re.compile(r"^session_(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})_")
 
+#: The folder, under each destination folder, of the takes that have no task. It begins with an underscore,
+#: which no task's own segment does, so no task can be filed into it.
+NO_TASK = "_no_task"
+#: The longest a task's own part of its segment is, before the digest that tells shortened names apart.
+_TASK_SEGMENT_CHARS = 80
+#: How many digits of the task's digest a segment ends with when the segment is not the task as it was typed.
+_TASK_DIGEST_DIGITS = 8
+#: What stands for a task's own words in its segment when none of them can be part of a name.
+_UNNAMED_TASK = "task"
+_NOT_IN_A_SEGMENT = re.compile(r"[^A-Za-z0-9._-]+")
+_ENDS_LIKE_A_DIGEST = re.compile(rf"-[0-9a-f]{{{_TASK_DIGEST_DIGITS}}}$")
+
+
+def task_segment(task: object) -> str:
+    """The folder a take is filed under at the storage for its task: the one rule that turns a task, as an
+    operator typed it, into a single path segment.
+
+    Letters, digits, ``.``, ``_`` and ``-`` of ASCII stay; every run of anything else becomes one ``_``; dots,
+    underscores and hyphens at either end are dropped, so a segment never begins with a dot; the rest is cut
+    to a fixed length. A task that is exactly its segment keeps it. Any other gets ``-`` and the first digits
+    of its own SHA-256 appended, and so does one that already ends like that, so two tasks share a segment
+    only if those digits agree too. A task with nothing left of it (one in another script, or of marks
+    only) is ``task`` and those digits, so each such task has a folder of its own. Only no task at all, or
+    one of nothing but space, is :data:`NO_TASK`.
+    """
+    typed = task.strip() if isinstance(task, str) else ""
+    if not typed:
+        return NO_TASK
+    kept = _NOT_IN_A_SEGMENT.sub("_", typed).strip("._-")[:_TASK_SEGMENT_CHARS].rstrip("._-")
+    if kept == typed and _ENDS_LIKE_A_DIGEST.search(kept) is None:
+        return kept
+    digest = hashlib.sha256(typed.encode("utf-8", "surrogatepass")).hexdigest()
+    return f"{kept or _UNNAMED_TASK}-{digest[:_TASK_DIGEST_DIGITS]}"
+
+
+def place_under(task: object, location: str) -> str:
+    """What a take, or its time-aligned copy, is called under its destination folder: its task's segment and
+    then its directory relative to the recording output. ``task`` is a segment as the ledger keeps it; one
+    that is not a plain name, as in a record of a take sent before takes were filed by task, gives the
+    directory alone, which is where such a take lies."""
+    return f"{task}/{location}" if is_plain_name(task) else location
+
 
 @dataclass(frozen=True)
 class PlannedTake:
@@ -87,12 +139,14 @@ class PlannedTake:
     index: int
     #: ``kept``, ``flagged`` or ``quarantined``.
     outcome: str
-    #: The take's directory, relative to the recording output: its name under the destination folder too.
+    #: The take's directory, relative to the recording output: what upload's own records know it by.
     location: str
     directory: Path
     #: True when the take's record does not say whether its capture was synthetic: it was recorded before
     #: takes were marked, or by a recorder that was not told. Such a take is sent as a real one.
     unmarked: bool = False
+    #: The segment its task files it under at the storage (see :func:`task_segment`).
+    task: str = NO_TASK
 
     @property
     def folder(self) -> str:
@@ -271,7 +325,9 @@ def _uploadable(
     if rule is not None:
         return None, ODD, (directory, rule)
     unmarked = manifest.synthetic_capture is None
-    take = PlannedTake(manifest.episode_id, manifest.episode_index, outcome, location, directory, unmarked)
+    # The task as the day's report reads it, so a corrected take is filed under what it was corrected to.
+    task = task_segment(take_task(session_path, manifest))
+    take = PlannedTake(manifest.episode_id, manifest.episode_index, outcome, location, directory, unmarked, task)
     return take, MISSING, None
 
 
@@ -339,9 +395,18 @@ def take_files(directory: Path) -> list[tuple[str, Path]]:
     not this take's data. Neither is a file with a second name other than the one the time aligner gives a
     video, nor anything whose name holds a control character; a take that holds one of those is not sent at
     all (:func:`holds_odd_file`), and this listing leaves them out whoever asks.
+
+    Raises ``OSError`` for a folder of the take that cannot be listed: a listing without that folder's files
+    would pass for the whole take. A take whose own directory is gone lists nothing.
     """
     found: list[tuple[str, Path]] = []
-    for current, names, files in os.walk(directory, followlinks=False):
+    if not os.path.lexists(directory):
+        return found
+
+    def refuse(error: OSError) -> None:
+        raise error
+
+    for current, names, files in os.walk(directory, followlinks=False, onerror=refuse):
         names[:] = sorted(
             name for name in names if not (Path(current) / name).is_symlink() and not has_control_character(name)
         )

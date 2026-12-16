@@ -23,7 +23,7 @@ from egocap_web.upload_ledger import ALIGNED as COPIES
 from egocap_web.upload_ledger import LEDGER_DIR, TAKES, UPLOADED, Ledger
 from egocap_web.upload_plan import GROUP_METADATA
 from tests.backend.conftest import STAND_IN_BUCKET, STAND_IN_KEY_ID
-from tests.backend.upload_fakes import FOLDERS, TODAY, Station, add_take, make_session, session_name
+from tests.backend.upload_fakes import FILED, FOLDERS, TODAY, Station, add_take, make_session, session_name
 from tests.support.s3_stand_in import StandIn
 
 KEPT, ALIGNED, ASIDE = FOLDERS["kept_folder"], FOLDERS["aligned_folder"], FOLDERS["flagged_folder"]
@@ -93,19 +93,22 @@ def test_a_complete_batch_gets_one_record_in_each_folder_after_everything_else(s
     contents = {station.store.objects[(STAND_IN_BUCKET, name)] for name in names}
     assert len(contents) == 1
     content = contents.pop()
-    take_record = station.store.objects[(STAND_IN_BUCKET, f"{KEPT}/.upload-records/{session.name}/episode_0.json")]
+    take_record = station.store.objects[
+        (STAND_IN_BUCKET, f"{KEPT}/.upload-records/{FILED}/{session.name}/episode_0.json")
+    ]
     copy_record = station.store.objects[
-        (STAND_IN_BUCKET, f"{ALIGNED}/.upload-records/{session.name}/episode_0.json")
+        (STAND_IN_BUCKET, f"{ALIGNED}/.upload-records/{FILED}/{session.name}/episode_0.json")
     ]
     flagged_record = station.store.objects[
-        (STAND_IN_BUCKET, f"{ASIDE}/.upload-records/{session.name}/episode_1.json")
+        (STAND_IN_BUCKET, f"{ASIDE}/.upload-records/{FILED}/{session.name}/episode_1.json")
     ]
     assert json.loads(content) == {
         "egocap_batch_complete": 1,
         "batch": session.name,
         "uploaded": [
             {
-                "take": f"{session.name}/episode_0",
+                "take": f"{FILED}/{session.name}/episode_0",
+                "task": FILED,
                 "episode": f"{session.name}/episode_0",
                 "outcome": "kept",
                 "files": 3,
@@ -118,7 +121,8 @@ def test_a_complete_batch_gets_one_record_in_each_folder_after_everything_else(s
                 },
             },
             {
-                "take": f"{session.name}/episode_1",
+                "take": f"{FILED}/{session.name}/episode_1",
+                "task": FILED,
                 "episode": f"{session.name}/episode_1",
                 "outcome": "flagged",
                 "files": 3,
@@ -171,7 +175,7 @@ def test_a_batch_with_a_take_whose_data_is_missing_and_was_not_uploaded_is_never
     station.set_up()
     _upload(station)
     # It may be found again, and "no other take will come" must stay true.
-    assert station.state() == "up_to_date" and station.sent(f"{KEPT}/{session.name}/episode_0/")
+    assert station.state() == "up_to_date" and station.sent(f"{KEPT}/{FILED}/{session.name}/episode_0/")
     assert _batch_records(station) == []
 
 
@@ -215,7 +219,7 @@ def test_a_batch_with_a_record_that_cannot_be_read_is_not_called_complete(statio
     station.set_up()
     _upload(station)
     assert station.service._batches[0].plan.unreadable == 1
-    assert station.sent(f"{KEPT}/{session.name}/episode_0/") and _batch_records(station) == []
+    assert station.sent(f"{KEPT}/{FILED}/{session.name}/episode_0/") and _batch_records(station) == []
 
 
 def test_a_batch_with_a_held_take_is_not_called_complete(station: Station, tmp_path: Path):
@@ -226,7 +230,7 @@ def test_a_batch_with_a_held_take_is_not_called_complete(station: Station, tmp_p
     station.set_up()
     _upload(station)
     assert station.state() == "takes_held"
-    assert station.sent(f"{KEPT}/{session.name}/episode_0/") and _batch_records(station) == []
+    assert station.sent(f"{KEPT}/{FILED}/{session.name}/episode_0/") and _batch_records(station) == []
 
 
 def test_a_take_found_held_at_its_send_keeps_the_batch_from_being_complete(station: Station, tmp_path: Path):
@@ -252,7 +256,7 @@ def test_a_batch_with_a_held_copy_is_not_called_complete(station: Station, tmp_p
     os.link(station.out / f"{session.name}_aligned" / "episode_0" / "pico" / "c" / "0", tmp_path / "a-second-name")
     station.set_up()
     _upload(station)
-    assert station.sent(f"{KEPT}/{session.name}/episode_0/") and not station.sent(ALIGNED)
+    assert station.sent(f"{KEPT}/{FILED}/{session.name}/episode_0/") and not station.sent(ALIGNED)
     assert _batch_records(station) == []
 
 
@@ -264,7 +268,9 @@ def test_a_batch_with_a_take_that_stays_waiting_is_not_called_complete_until_it_
     # The storage is busy for one take's file until the tries run out: the other take is uploaded.
     station.store.fail(5, matches=lambda method, path: method == "PUT" and path.endswith("/episode_1/head.mp4"))
     _upload(station)
-    assert station.state() == "stopped" and station.sent(f"{KEPT}/.upload-records/{session.name}/episode_0.json")
+    assert station.state() == "stopped" and station.sent(
+        f"{KEPT}/.upload-records/{FILED}/{session.name}/episode_0.json"
+    )
     assert _batch_records(station) == []
     _upload(station)
     assert station.state() == "up_to_date" and _batch_records(station) == [_name(KEPT, session)]
@@ -319,7 +325,7 @@ def test_a_station_stopped_between_the_last_take_and_the_record_sends_it_once_at
     assert station.state() == "up_to_date"
     assert _batch_records(station) == [_name(KEPT, session), _name(ASIDE, session)]
     assert station.puts("head.mp4") == 2
-    assert station.puts(f"{KEPT}/.upload-records/{session.name}/episode_0.json") == 1
+    assert station.puts(f"{KEPT}/.upload-records/{FILED}/{session.name}/episode_0.json") == 1
     # While the record was on its way the header did not say that everything is uploaded.
     assert said == ["Uploading: 2 of 2 takes"] * 2
     before = len(station.store.requests)
@@ -379,8 +385,7 @@ def test_a_take_sent_again_after_a_correction_has_the_batchs_record_sent_again(s
     _upload(station)
     name = _name(KEPT, session)
     first = station.store.objects[(STAND_IN_BUCKET, name)]
-    (session / "episode_0" / "zarr.json").write_text(json.dumps({"attributes": {"task_description": "Stack."}}))
-    station.service.takes_changed(session, ["episode_0"])
+    station.correct_task(session, ["episode_0"], "Stack.")
     assert station.service._ledger.completed(session.name) is None
     station.service.round()
     # Not sent while the corrected take waits.
@@ -390,7 +395,13 @@ def test_a_take_sent_again_after_a_correction_has_the_batchs_record_sent_again(s
     puts = _puts(station)
     assert puts.count(name) == 2 and puts[-1] == name
     second = json.loads(station.store.objects[(STAND_IN_BUCKET, name)])
-    corrected = station.store.objects[(STAND_IN_BUCKET, f"{KEPT}/.upload-records/{session.name}/episode_0.json")]
+    # The corrected take lies under its new task's folder, and so does its record.
+    filed = "Stack-3b217e26"
+    corrected = station.store.objects[
+        (STAND_IN_BUCKET, f"{KEPT}/.upload-records/{filed}/{session.name}/episode_0.json")
+    ]
+    assert second["uploaded"][0]["take"] == f"{filed}/{session.name}/episode_0"
+    assert second["uploaded"][0]["superseded"] == [f"{FILED}/{session.name}/episode_0"]
     assert second["uploaded"][0]["record_sha256"] == hashlib.sha256(corrected).hexdigest()
     assert second["uploaded"][0] != json.loads(first)["uploaded"][0]
     assert second["uploaded"][1] == json.loads(first)["uploaded"][1]
@@ -664,7 +675,7 @@ def test_the_files_beside_the_takes_go_before_the_record_also_when_their_take_le
     session = make_session(station.out)
     add_take(session, 0, "kept")
     station.set_up()
-    config = f"{KEPT}/{session.name}/config.yaml"
+    config = f"{KEPT}/{FILED}/{session.name}/config.yaml"
     station.store.fail(5, matches=lambda method, path: method == "PUT" and path.endswith(f"/{config}"))
     _upload(station)
     assert station.state() == "stopped"
@@ -726,7 +737,7 @@ def test_a_copy_still_on_the_station_holds_the_record_back_though_its_take_was_r
     session = make_session(station.out)
     add_take(session, 0, "kept", aligned=True)
     station.set_up()
-    video = f"/{ALIGNED}/{session.name}/episode_0/head.mp4"
+    video = f"/{ALIGNED}/{FILED}/{session.name}/episode_0/head.mp4"
     station.store.fail(5, matches=lambda method, path: method == "PUT" and path.endswith(video))
     _upload(station)
     assert station.state() == "stopped" and not station.sent(f"{ALIGNED}/.upload-records/")
@@ -743,7 +754,7 @@ def test_a_copy_still_on_the_station_holds_the_record_back_though_its_take_was_r
     shutil.rmtree(station.out / f"{session.name}_aligned")
     station.service.round()
     assert _batch_records(station) == [_name(KEPT, session)]
-    assert station.puts(f"{KEPT}/{session.name}/episode_0/head.mp4") == 1
+    assert station.puts(f"{KEPT}/{FILED}/{session.name}/episode_0/head.mp4") == 1
     record = json.loads(station.store.objects[(STAND_IN_BUCKET, _name(KEPT, session))])
     assert record["counts"]["aligned_copies"] == 0
 
@@ -756,7 +767,7 @@ def test_a_copy_made_since_the_batch_was_looked_at_holds_the_record_back_for_tha
     station.service._look()
     shutil.copytree(session / "episode_0", station.out / f"{session.name}_aligned" / "episode_0")
     station.service._send(station.service._epoch)
-    assert station.sent(f"{KEPT}/{session.name}/episode_0/") and _batch_records(station) == []
+    assert station.sent(f"{KEPT}/{FILED}/{session.name}/episode_0/") and _batch_records(station) == []
     _upload(station)
     assert station.state() == "up_to_date"
     assert _batch_records(station) == [_name(ALIGNED, session), _name(KEPT, session)]
@@ -870,7 +881,7 @@ def test_a_kept_take_whose_copy_is_still_to_be_made_holds_the_record_back_until_
 ):
     station, session = _aligning(tmp_path, stand_in)
     # The take is there, and nothing of the batch waits: only the aligner still owes it something.
-    assert station.sent(f"{KEPT}/{session.name}/episode_0/") and _batch_records(station) == []
+    assert station.sent(f"{KEPT}/{FILED}/{session.name}/episode_0/") and _batch_records(station) == []
     assert station.state() == "up_to_date"
     station.service.round()
     assert _batch_records(station) == []
@@ -952,7 +963,7 @@ def test_alignment_switched_on_after_the_look_holds_the_record_back_at_the_send(
     station.service._look()
     on[0] = True
     station.service._send(station.service._epoch)
-    assert station.sent(f"{KEPT}/{session.name}/episode_0/") and _batch_records(station) == []
+    assert station.sent(f"{KEPT}/{FILED}/{session.name}/episode_0/") and _batch_records(station) == []
 
 
 def test_a_hold_that_comes_while_a_batch_is_sent_sends_no_record_until_the_release(station: Station):
@@ -1007,7 +1018,7 @@ def test_carry_on_after_a_pause_and_a_hold_sends_the_files_beside_the_takes_and_
     session = make_session(station.out)
     add_take(session, 0, "kept")
     station.set_up()
-    beside = f"{KEPT}/{session.name}/config.yaml"
+    beside = f"{KEPT}/{FILED}/{session.name}/config.yaml"
     left = threading.Event()
 
     def pause_once(method: str, path: str) -> None:
@@ -1138,7 +1149,7 @@ def test_a_batch_of_an_earlier_day_that_owes_the_files_beside_its_takes_stays_li
     # A take that may still be recovered: the batch is not complete, so no record is due for it.
     add_take(session, 1, "pending")
     station.set_up()
-    beside = f"{KEPT}/{session.name}/config.yaml"
+    beside = f"{KEPT}/{FILED}/{session.name}/config.yaml"
     station.store.fail(5, matches=lambda method, path: method == "PUT" and path.split("?", 1)[0].endswith(beside))
     _upload(station)
     assert station.state() == "stopped" and beside not in station.sent()
@@ -1175,7 +1186,7 @@ def test_a_held_batch_gets_a_file_that_was_never_sent_and_not_one_that_changed(s
     add_take(session, 0, "kept")
     station.set_up()
     _upload(station)
-    config, metadata = (f"{KEPT}/{session.name}/{name}" for name in ("config.yaml", GROUP_METADATA))
+    config, metadata = (f"{KEPT}/{FILED}/{session.name}/{name}" for name in ("config.yaml", GROUP_METADATA))
     assert station.puts(config) == 1 and station.puts(metadata) == 0
     station.service.hold_batch(session.name)
     (session / "config.yaml").write_text("meta: {corrected: true}\n")

@@ -67,6 +67,10 @@ from egocap.recording.episode_layout import (  # noqa: E402
 )
 
 STATION = "Bench A"
+#: The task every take here has unless a test gives it another, and the folder upload files such a take under:
+#: written out, so that the rule under test is not what the tests expect by.
+TASK = "Pour water."
+FILED = "Pour_water-5ee97523"
 TODAY = datetime.date.today()
 
 
@@ -81,9 +85,9 @@ def _stamp(directory: Path, attributes: dict) -> None:
     )
 
 
-def _episode_files(directory: Path, episode_id: str, size: int) -> None:
+def _episode_files(directory: Path, episode_id: str, size: int, task: str = TASK) -> None:
     """A take's data: its stamp, a video of ``size`` bytes and a nested chunk, each with content of its own."""
-    _stamp(directory, {IDENTITY_ATTR: episode_id, "task_description": "Pour water."})
+    _stamp(directory, {IDENTITY_ATTR: episode_id, "task_description": task})
     seed = episode_id.encode()
     (directory / "head.mp4").write_bytes((seed * (size // len(seed) + 1))[:size])
     (directory / "pico" / "c").mkdir(parents=True)
@@ -111,13 +115,15 @@ def add_take(
     aligned: bool = False,
     mock: bool | None = None,
     practice: bool = False,
+    task: str = TASK,
 ) -> EpisodeManifest:
     """One take of ``outcome`` with its record and, when it has any, its data where the recorder puts it.
 
     ``outcome`` is kept, flagged, quarantined, rejected, discarded or pending. ``studio`` routes a finalized
     take into ``<studio>/<group>/episode_<index>``; ``aligned`` adds a time-aligned copy beside its group;
     ``mock`` is what the take's record says about its capture (True for the mock, None for nothing);
-    ``practice`` whether it says the take was recorded in a practice batch.
+    ``practice`` whether it says the take was recorded in a practice batch; ``task`` the task it was started
+    with, which its data carries too.
     """
     root, session_id = session.parent, session.name
     episode_id = f"{session_id}/episode_{index}"
@@ -127,7 +133,7 @@ def add_take(
         episode_id=episode_id,
         episode_index=index,
         config_digest="digest",
-        task="Pour water.",
+        task=task,
         operator="alex",
         sources=[],
         pending_path=f"episode_{index}.pending",
@@ -156,12 +162,12 @@ def add_take(
     elif outcome in ("kept", "flagged"):
         directory = session / f"episode_{index}"
     elif outcome == "pending":
-        _episode_files(session / f"episode_{index}.pending", episode_id, size)
+        _episode_files(session / f"episode_{index}.pending", episode_id, size, task)
     if directory is not None:
-        _episode_files(directory, episode_id, size)
+        _episode_files(directory, episode_id, size, task)
         if aligned:
             copy = directory.parent.with_name(f"{directory.parent.name}_aligned") / directory.name
-            _episode_files(copy, episode_id, size // 2)
+            _episode_files(copy, episode_id, size // 2, task)
             (copy.parent / "config.yaml").write_text("meta: {aligned: true}\n")
     write_manifest(session, manifest)
     return manifest
@@ -233,6 +239,20 @@ class Station:
         """How many times something whose address holds every one of ``markers`` was sent."""
         sent = [path for method, path, _headers in self.store.requests if method == "PUT"]
         return sum(1 for path in sent if all(marker in path for marker in markers))
+
+    def correct_task(self, group: Path, names: list[str], task: str, *, tell: bool = True) -> None:
+        """Write another task into takes of a group and their time-aligned copies, and tell the uploader, as
+        a correction at End of day does. ``tell=False`` only writes: the correction's route tells the
+        uploader after it has written everything, so a send can fall between the two."""
+        for holder in (group, group.with_name(f"{group.name}_aligned")):
+            for name in names:
+                stamp = holder / name / "zarr.json"
+                if stamp.is_file():
+                    held = json.loads(stamp.read_text())
+                    held["attributes"]["task_description"] = task
+                    stamp.write_text(json.dumps(held))
+        if tell:
+            self.service.takes_changed(group, names)
 
     def wait_for(self, condition, seconds: float = 10.0) -> None:
         deadline = time.monotonic() + seconds

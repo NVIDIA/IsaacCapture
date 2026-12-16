@@ -40,6 +40,7 @@ UPLOAD_WORDS = {
     "mock": "Mock capture: never uploaded",
     "practice": "Practice: never uploaded",
     "odd": "Held: a file in it cannot be sent as it is",
+    "aside": "Set aside: a file in it could not be read or sent whole; it is tried again",
     "held_back": "Held back: not uploaded until its batch is released",
 }
 #: While the uploader waits for the storage to answer a request of an earlier run, before it sends anything new.
@@ -576,6 +577,15 @@ def odd_takes(number: int) -> str:
     )
 
 
+def set_aside_takes(number: int) -> str:
+    """What is said of the takes of a batch that are set aside because a file of theirs could not be sent."""
+    return (
+        f"{count(number, 'take')} {'are' if number > 1 else 'is'} set aside (a file that could not be read "
+        "from this computer's disk, or that kept arriving damaged): tried again later, and at once by Upload "
+        "now."
+    )
+
+
 def practice_takes(number: int) -> str:
     """How many practice takes are held back, for the notice and the answer's own line."""
     held = "practice take is" if number == 1 else "practice takes are"
@@ -636,6 +646,43 @@ def takes_held(number: int) -> str:
     )
 
 
+def takes_set_aside(number: int) -> str:
+    """The state line, and the notice, while takes are set aside for a file of theirs that could not be sent."""
+    plural = number > 1
+    return (
+        f"{count(number, 'take')} {'are' if plural else 'is'} set aside: a file in {'them' if plural else 'it'} "
+        "could not be read or kept arriving damaged."
+    )
+
+
+def held_words(held: int, aside: int) -> str:
+    """How the header counts the takes that are not sent: "2 takes held", "1 take set aside", or both."""
+    words = [f"{count(held, 'take')} held"] if held else []
+    return ", ".join([*words, f"{count(aside, 'take')} set aside"] if aside else words)
+
+
+#: What is said under it: what a take set aside is, and that nothing waits for it.
+TAKES_SET_ASIDE_DETAIL = (
+    "The other takes and batches are uploaded as usual. A take is set aside when one of its files cannot be "
+    "read from this computer's disk, changes while it is read, or keeps arriving damaged at the storage. The "
+    "station tries it again by itself, after longer and longer waits, and its batch is not called complete "
+    "until it has arrived. This station's log names each take set aside and why."
+)
+#: What to do about it, in order.
+TAKES_SET_ASIDE_STEPS = (
+    "Look in this station's log for \"a take is set aside\": each line names a take's folder and the reason.",
+    "Check that take's files and this computer's recordings disk. A take whose file is lost stays on the "
+    "station: tell your team.",
+    "Press Upload now to try the takes again at once.",
+)
+#: The same in one line, for the notice beside a state that is about something else.
+TAKES_SET_ASIDE_WHAT_TO_DO = "They are tried again by themselves; Upload now tries them at once."
+#: Said of a stop that came from several takes being set aside one after the other, for whatever cause.
+SEVERAL_IN_A_ROW = (
+    "Several takes in a row could not be sent, with nothing sent between them, so the "
+    "cause may be this computer's disk or the storage and not the takes. They are set aside: Retry now tries "
+    "them again and carries on with the takes behind them."
+)
 #: What is said under it: what a held take is, what commonly causes it, and where each one is named.
 TAKES_HELD_DETAIL = (
     "The other takes are uploaded as usual. A held take has a file that also has a name somewhere else (a hard "

@@ -280,8 +280,9 @@ async def test_a_take_the_station_time_aligned_is_uploaded_with_its_copy_althoug
     assert station.state() == "up_to_date"
     sent = station.sent()
     for name in videos:
-        assert f"{FOLDERS['kept_folder']}/s1/episode_0/{name}" in sent
-        assert f"{FOLDERS['aligned_folder']}/s1/episode_0/{name}" in sent
+        # Filed under the folder of the task the recorder was given ("episode task").
+        assert f"{FOLDERS['kept_folder']}/episode_task-ac0edb19/s1/episode_0/{name}" in sent
+        assert f"{FOLDERS['aligned_folder']}/episode_task-ac0edb19/s1/episode_0/{name}" in sent
     assert station.service.take_states("s1")["e0"]["state"] == "uploaded"
 
 

@@ -470,8 +470,6 @@ def test_a_refusal_someone_must_act_on_is_held_and_never_tried_again(station, cl
         ({"status": 507, "code": "InsufficientStorage"}, "the storage stayed busy"),
         ({"status": 503, "code": "KeyExpired"}, "the storage stayed busy"),
         ({"status": 403, "code": "SlowDown"}, "the storage stayed busy"),
-        ({"status": 503, "code": "BadDigest"}, "files kept arriving damaged"),
-        ({"status": 400, "code": "BadDigest"}, "files kept arriving damaged"),
     ],
 )
 def test_a_failure_that_cannot_be_told_to_pass_stays_stopped_until_retry_now(station, clock, fault, cause):
@@ -481,6 +479,16 @@ def test_a_failure_that_cannot_be_told_to_pass_stays_stopped_until_retry_now(sta
     assert described["batches"][0]["word"] == "Stopped" and station.puts("episode_0/head.mp4") == 5
     _never_again(station, clock, "stopped")
     # Retry now works as ever.
+    station.service.upload_now()
+    station.service.round()
+    assert station.state() == "up_to_date" and station.puts("episode_0/head.mp4") == 6
+
+
+@pytest.mark.parametrize("status", [503, 400])
+def test_files_that_keep_arriving_damaged_for_one_take_set_it_aside_and_do_not_stop(station, status):
+    described = _stop(station, status=status, code="BadDigest")
+    assert described["state"] == "takes_held" and described["headline"] == text.takes_set_aside(1)
+    assert station.puts("episode_0/head.mp4") == 5
     station.service.upload_now()
     station.service.round()
     assert station.state() == "up_to_date" and station.puts("episode_0/head.mp4") == 6
@@ -516,7 +524,7 @@ def test_a_proxy_that_refuses_stays_stopped(station: Station, clock: Clock, monk
     _never_again(station, clock, "stopped")
 
 
-def test_a_recording_that_cannot_be_read_stays_stopped(station: Station, clock: Clock):
+def test_a_take_with_a_file_that_cannot_be_read_is_set_aside_until_it_can(station: Station):
     session = make_session(station.out)
     add_take(session, 0, "kept")
     station.set_up()
@@ -524,11 +532,8 @@ def test_a_recording_that_cannot_be_read_stays_stopped(station: Station, clock: 
     station.service.set_auto(True)
     station.service.round()
     described = station.service.describe(True)
-    assert described["headline"] == (
-        "Uploading stopped until this is fixed: a recording could not be read from this computer's disk."
-    )
-    assert described["detail"].endswith(text.STAYS_STOPPED)
-    _never_again(station, clock, "stopped")
+    assert described["state"] == "takes_held" and described["headline"] == text.takes_set_aside(1)
+    assert described["detail"] == text.TAKES_SET_ASIDE_DETAIL
     (session / "episode_0" / "head.mp4").chmod(0o644)
     station.service.upload_now()
     station.service.round()
