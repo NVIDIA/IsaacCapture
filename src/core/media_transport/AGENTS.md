@@ -11,3 +11,6 @@ SPDX-License-Identifier: Apache-2.0
 - Bound fragmented payloads before depacketizer buffering; track loss timers only for retained packets.
 - Receive access units into caller-owned reusable storage; avoid intermediate payload copies in wire framing.
 - When changing a shared socket syscall, update fault-injection tests to intercept that syscall and cover partial header/payload progress.
+
+- Managed helper lifetime belongs to the backend: share room identities, serialize replacement with final shutdown, and never put tokens in process arguments.
+- Run Go checks from the helper module directory; run repository-relative edits/build commands from the repository root.

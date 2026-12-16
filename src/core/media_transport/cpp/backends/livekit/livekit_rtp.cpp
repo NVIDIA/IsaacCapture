@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+#include "helper_process.hpp"
 #include "rtp.hpp"
 
 #include <media_transport/transport.hpp>
@@ -95,11 +96,14 @@ class RtpSubscriber final : public Subscriber
 public:
     RtpSubscriber(const Connection& connection, const std::string& publisher, const std::string& track)
     {
-        if (!connection.url.starts_with("unix:/"))
+        std::string path;
+        if (connection.url.starts_with("unix:/"))
+            path = connection.url.substr(5);
+        else
         {
-            throw std::invalid_argument("LiveKit receive requires unix:/path/to/rtp.sock");
+            helper_ = acquire_rtp_helper(connection);
+            path = helper_->socket_path();
         }
-        const auto path = connection.url.substr(5);
         sockaddr_un address{};
         if (path.size() >= sizeof(address.sun_path) || publisher.empty() || publisher.size() > 256 || track.empty() ||
             track.size() > 256 || publisher.find_first_of("\r\n") != std::string::npos ||
@@ -225,6 +229,7 @@ private:
         return true;
     }
 
+    std::shared_ptr<RtpHelper> helper_;
     Socket socket_;
     VideoConfig config_;
     std::optional<EncodedFrame> pending_;
