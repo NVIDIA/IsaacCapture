@@ -60,7 +60,7 @@
     <link rel="index" title="Index" href="../genindex.html" />
     <link rel="search" title="Search" href="../search.html" />
     <link rel="next" title="Pose Provider" href="pose_provider.html" />
-    <link rel="prev" title="Writing a Human-1M dataset in Python" href="human1m_user_guide.html" />
+    <link rel="prev" title="Human-1M writer validation" href="human1m_validation.html" />
 
 
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
@@ -393,6 +393,7 @@
 <li class="toctree-l1"><a class="reference internal" href="televiz.html">Televiz</a></li>
 <li class="toctree-l1"><a class="reference internal" href="camera_streaming.html">Camera Streaming</a></li>
 <li class="toctree-l1"><a class="reference internal" href="human1m_user_guide.html">Writing a Human-1M dataset in Python</a></li>
+<li class="toctree-l1"><a class="reference internal" href="human1m_validation.html">Human-1M writer validation</a></li>
 <li class="toctree-l1 current active"><a class="current reference internal" href="#">Human-1M shard writer</a></li>
 <li class="toctree-l1"><a class="reference internal" href="pose_provider.html">Pose Provider</a></li>
 <li class="toctree-l1"><a class="reference internal" href="mcap_record_replay.html">MCAP Recording &amp; Replay</a></li>
@@ -472,12 +473,19 @@ encode and close the MP4 at the returned path, then
 <a class="reference internal" href="#data_quality_toolkit.human1m.writer.ShardWriter.end_shard" title="data_quality_toolkit.human1m.writer.ShardWriter.end_shard"><code class="xref py py-meth docutils literal notranslate"><span class="pre">end_shard()</span></code></a>. Use
 <a class="reference internal" href="#data_quality_toolkit.human1m.writer.ShardWriter.discard" title="data_quality_toolkit.human1m.writer.ShardWriter.discard"><code class="xref py py-meth docutils literal notranslate"><span class="pre">discard()</span></code></a> to abandon an unpublished shard.</p></li>
 </ol>
-<p>Every call returns immediately except <code class="docutils literal notranslate"><span class="pre">end_shard</span></code> and <code class="docutils literal notranslate"><span class="pre">discard</span></code>, which wait for queued work and for
-pending validation callbacks. A full observation buffer raises <code class="docutils literal notranslate"><span class="pre">BlockingIOError</span></code> from
-<code class="docutils literal notranslate"><span class="pre">begin_frame</span></code> and consumes nothing. All other outcomes are reported as
-<a class="reference internal" href="#data_quality_toolkit.human1m.types.ValidationFinding" title="data_quality_toolkit.human1m.types.ValidationFinding"><code class="xref py py-class docutils literal notranslate"><span class="pre">ValidationFinding</span></code></a> values: <code class="docutils literal notranslate"><span class="pre">input_rejected</span></code> findings also raise
-<a class="reference internal" href="#data_quality_toolkit.human1m.writer.WriterError" title="data_quality_toolkit.human1m.writer.WriterError"><code class="xref py py-class docutils literal notranslate"><span class="pre">WriterError</span></code></a>, <code class="docutils literal notranslate"><span class="pre">publication_blocked</span></code> findings stop the shard from
-being published, and <code class="docutils literal notranslate"><span class="pre">continues</span></code> findings are advisories.</p>
+<p>Every call returns immediately, except that <code class="docutils literal notranslate"><span class="pre">discard</span></code> waits and <code class="docutils literal notranslate"><span class="pre">end_shard</span></code> waits unless <code class="docutils literal notranslate"><span class="pre">on_complete</span></code> is
+given. <a class="reference internal" href="#data_quality_toolkit.human1m.writer.FrameWriter.end" title="data_quality_toolkit.human1m.writer.FrameWriter.end"><code class="xref py py-meth docutils literal notranslate"><span class="pre">end()</span></code></a>, <code class="docutils literal notranslate"><span class="pre">end_episode</span></code> and <code class="docutils literal notranslate"><span class="pre">end_shard</span></code> accept
+<code class="docutils literal notranslate"><span class="pre">wait_for_validation=True</span></code> to wait until their checks have run and every finding raised so far was
+delivered. <code class="docutils literal notranslate"><span class="pre">end_shard(on_complete=callback)</span></code> does not wait: it closes admission, returns at
+once and calls <code class="docutils literal notranslate"><span class="pre">callback</span></code> once on a background thread after the shard is published or failed and every
+finding has been delivered. Validation callbacks run on a writer-owned thread, never on the capture thread. A full observation buffer raises <code class="docutils literal notranslate"><span class="pre">BlockingIOError</span></code> from
+<code class="docutils literal notranslate"><span class="pre">begin_frame</span></code> and consumes nothing.</p>
+<p>Invalid API configuration, arguments or call order raise
+<a class="reference internal" href="#data_quality_toolkit.human1m.writer.UsageError" title="data_quality_toolkit.human1m.writer.UsageError"><code class="xref py py-class docutils literal notranslate"><span class="pre">UsageError</span></code></a>; recording-data and health validation reports
+<a class="reference internal" href="#data_quality_toolkit.human1m.types.ValidationFinding" title="data_quality_toolkit.human1m.types.ValidationFinding"><code class="xref py py-class docutils literal notranslate"><span class="pre">ValidationFinding</span></code></a> values to the callback, and the return value of
+each call reports the immediate checks. A call that refuses its data consumes nothing and returns <code class="docutils literal notranslate"><span class="pre">False</span></code>
+(<code class="docutils literal notranslate"><span class="pre">None</span></code> where it returns a handle), <code class="docutils literal notranslate"><span class="pre">publication_blocked</span></code> findings stop the shard from being published, and
+<code class="docutils literal notranslate"><span class="pre">continues</span></code> findings are advisories. See <a class="reference internal" href="human1m_validation.html"><span class="doc">Human-1M writer validation</span></a> for which cases raise and which report.</p>
 </section>
 <section id="reference">
 <h2>Reference<a class="headerlink" href="#reference" title="Link to this heading">#</a></h2>
@@ -489,31 +497,42 @@ being published, and <code class="docutils literal notranslate"><span class="pre
 <dd><em class="sig-param"><span class="n"><span class="pre">destination</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">Path</span></span></em>,</dd>
 <dd><em class="sig-param"><span class="n"><span class="pre">config</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="#data_quality_toolkit.human1m.types.ShardConfig" title="data_quality_toolkit.human1m.types.ShardConfig"><span class="pre">ShardConfig</span></a><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">Mapping</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">Any</span><span class="p"><span class="pre">]</span></span></span></em>,</dd>
 <dd><em class="sig-param"><span class="o"><span class="pre">*</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">validation_level</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">'integrity'</span></span></em>,</dd>
 <dd><em class="sig-param"><span class="n"><span class="pre">on_validation</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Callable</span><span class="p"><span class="pre">[</span></span><span class="p"><span class="pre">[</span></span><a class="reference internal" href="#data_quality_toolkit.human1m.types.ValidationFinding" title="data_quality_toolkit.human1m.types.ValidationFinding"><span class="pre">ValidationFinding</span></a><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">None</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
 </dl>
 
-<span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><a class="reference internal" href="#data_quality_toolkit.human1m.writer.ShardWriter" title="data_quality_toolkit.human1m.writer.core.ShardWriter"><span class="pre">ShardWriter</span></a></span></span><a class="headerlink" href="#data_quality_toolkit.human1m.writer.begin_shard" title="Link to this definition">#</a></dt>
-<dd><p>Reserve a new shard at <code class="docutils literal notranslate"><span class="pre">destination</span></code> and return its handle.</p>
+<span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><a class="reference internal" href="#data_quality_toolkit.human1m.writer.ShardWriter" title="data_quality_toolkit.human1m.writer.core.ShardWriter"><span class="pre">ShardWriter</span></a><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span></span><a class="headerlink" href="#data_quality_toolkit.human1m.writer.begin_shard" title="Link to this definition">#</a></dt>
+<dd><p>Reserve a new shard at <code class="docutils literal notranslate"><span class="pre">destination</span></code> and return its handle, or <code class="docutils literal notranslate"><span class="pre">None</span></code> if it was refused.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
 <li><p><strong>destination</strong> (<em>str</em><em> or </em><em>path</em>) – Final shard directory. It must not exist and its parent must be a writable directory. Staging lives in
 <code class="docutils literal notranslate"><span class="pre">&lt;destination&gt;.partial</span></code> until the shard is published by an atomic rename.</p></li>
-<li><p><strong>config</strong> (<a class="reference internal" href="#data_quality_toolkit.human1m.types.ShardConfig" title="data_quality_toolkit.human1m.types.ShardConfig"><em>ShardConfig</em></a><em> or </em><em>mapping</em>) – Layout (<code class="docutils literal notranslate"><span class="pre">collection</span></code> or <code class="docutils literal notranslate"><span class="pre">packaging</span></code>), nominal <code class="docutils literal notranslate"><span class="pre">fps</span></code>, the delivered <code class="docutils literal notranslate"><span class="pre">views</span></code> and optional
-<code class="docutils literal notranslate"><span class="pre">vendor_id</span></code>, <code class="docutils literal notranslate"><span class="pre">subtask_columns</span></code> and <code class="docutils literal notranslate"><span class="pre">calibration_features</span></code>. A mapping uses the same keys, with
-each view given as <code class="docutils literal notranslate"><span class="pre">{&quot;width&quot;:</span> <span class="pre">w,</span> <span class="pre">&quot;height&quot;:</span> <span class="pre">h}</span></code>.</p></li>
+<li><p><strong>config</strong> (<a class="reference internal" href="#data_quality_toolkit.human1m.types.ShardConfig" title="data_quality_toolkit.human1m.types.ShardConfig"><em>ShardConfig</em></a><em> or </em><em>mapping</em>) – Layout (<code class="docutils literal notranslate"><span class="pre">collection</span></code> or <code class="docutils literal notranslate"><span class="pre">packaging</span></code>), nominal <code class="docutils literal notranslate"><span class="pre">fps</span></code>, the delivered <code class="docutils literal notranslate"><span class="pre">views</span></code> (camera names; each
+camera’s size and codec come from its first usable file) and optional <code class="docutils literal notranslate"><span class="pre">vendor_id</span></code>,
+<code class="docutils literal notranslate"><span class="pre">subtask_columns</span></code> and <code class="docutils literal notranslate"><span class="pre">calibration_features</span></code>. A mapping uses the same keys.</p></li>
+<li><p><strong>validation_level</strong> (<em>{&quot;integrity&quot;</em><em>, </em><em>&quot;capture&quot;</em><em>, </em><em>&quot;audit&quot;}</em><em>, </em><em>optional</em>) – Fixed for the shard’s life and cumulative. <code class="docutils literal notranslate"><span class="pre">integrity</span></code> (default) keeps the input, media and
+publication checks; <code class="docutils literal notranslate"><span class="pre">capture</span></code> adds recording-health rules; <code class="docutils literal notranslate"><span class="pre">audit</span></code> adds readback of the stored
+tables. See <code class="docutils literal notranslate"><span class="pre">validator/README.md</span></code>.</p></li>
 <li><p><strong>on_validation</strong> (<em>callable</em><em>, </em><em>optional</em>) – Called with one immutable <a class="reference internal" href="#data_quality_toolkit.human1m.types.ValidationFinding" title="data_quality_toolkit.human1m.types.ValidationFinding"><code class="xref py py-class docutils literal notranslate"><span class="pre">ValidationFinding</span></code></a> per finding,
-from any thread, until <a class="reference internal" href="#data_quality_toolkit.human1m.writer.ShardWriter.end_shard" title="data_quality_toolkit.human1m.writer.ShardWriter.end_shard"><code class="xref py py-meth docutils literal notranslate"><span class="pre">ShardWriter.end_shard()</span></code></a> or <a class="reference internal" href="#data_quality_toolkit.human1m.writer.ShardWriter.discard" title="data_quality_toolkit.human1m.writer.ShardWriter.discard"><code class="xref py py-meth docutils literal notranslate"><span class="pre">ShardWriter.discard()</span></code></a> returns. Keep it
-brief; do not call <code class="docutils literal notranslate"><span class="pre">end_shard</span></code> or <code class="docutils literal notranslate"><span class="pre">discard</span></code> from it. An exception it raises is logged and otherwise
-ignored.</p></li>
+on a delivery thread of the writer, in raise order, until <a class="reference internal" href="#data_quality_toolkit.human1m.writer.ShardWriter.end_shard" title="data_quality_toolkit.human1m.writer.ShardWriter.end_shard"><code class="xref py py-meth docutils literal notranslate"><span class="pre">ShardWriter.end_shard()</span></code></a> or
+<a class="reference internal" href="#data_quality_toolkit.human1m.writer.ShardWriter.discard" title="data_quality_toolkit.human1m.writer.ShardWriter.discard"><code class="xref py py-meth docutils literal notranslate"><span class="pre">ShardWriter.discard()</span></code></a> returns. Keep it brief; do not call <code class="docutils literal notranslate"><span class="pre">end_shard</span></code> or <code class="docutils literal notranslate"><span class="pre">discard</span></code> from it.
+An exception it raises is logged and otherwise ignored.</p></li>
 </ul>
 </dd>
-<dt class="field-even">Return type<span class="colon">:</span></dt>
-<dd class="field-even"><p><a class="reference internal" href="#data_quality_toolkit.human1m.writer.ShardWriter" title="data_quality_toolkit.human1m.writer.ShardWriter">ShardWriter</a></p>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><code class="docutils literal notranslate"><span class="pre">None</span></code> when the destination’s free space is below the <code class="docutils literal notranslate"><span class="pre">capture</span></code> floor: the <code class="docutils literal notranslate"><span class="pre">storage.free_space</span></code>
+finding is delivered to <code class="docutils literal notranslate"><span class="pre">on_validation</span></code> and nothing was created.</p>
 </dd>
-<dt class="field-odd">Raises<span class="colon">:</span></dt>
-<dd class="field-odd"><p><a class="reference internal" href="#data_quality_toolkit.human1m.writer.WriterError" title="data_quality_toolkit.human1m.writer.WriterError"><strong>WriterError</strong></a> – The declaration or destination was refused; the matching finding was delivered first and nothing was
-    created.</p>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference internal" href="#data_quality_toolkit.human1m.writer.ShardWriter" title="data_quality_toolkit.human1m.writer.ShardWriter">ShardWriter</a> or None</p>
+</dd>
+<dt class="field-even">Raises<span class="colon">:</span></dt>
+<dd class="field-even"><ul class="simple">
+<li><p><a class="reference internal" href="#data_quality_toolkit.human1m.writer.UsageError" title="data_quality_toolkit.human1m.writer.UsageError"><strong>UsageError</strong></a> – The configuration, <code class="docutils literal notranslate"><span class="pre">validation_level</span></code> or <code class="docutils literal notranslate"><span class="pre">on_validation</span></code> is invalid, or the destination or its
+    <code class="docutils literal notranslate"><span class="pre">.partial</span></code> staging directory already exists, or the parent is not a directory; nothing was created.</p></li>
+<li><p><strong>OSError</strong> – The staging directory could not be created.</p></li>
+</ul>
 </dd>
 </dl>
 </dd></dl>
@@ -526,10 +545,13 @@ ignored.</p></li>
 <dd><em class="sig-param"><span class="n"><span class="pre">destination</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Path</span></span></em>,</dd>
 <dd><em class="sig-param"><span class="n"><span class="pre">config</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="#data_quality_toolkit.human1m.types.ShardConfig" title="data_quality_toolkit.human1m.types.ShardConfig"><span class="pre">ShardConfig</span></a><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">Mapping</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">Any</span><span class="p"><span class="pre">]</span></span></span></em>,</dd>
 <dd><em class="sig-param"><span class="n"><span class="pre">on_validation</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Callable</span><span class="p"><span class="pre">[</span></span><span class="p"><span class="pre">[</span></span><a class="reference internal" href="#data_quality_toolkit.human1m.types.ValidationFinding" title="data_quality_toolkit.human1m.types.ValidationFinding"><span class="pre">ValidationFinding</span></a><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">None</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">validation_level</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">'integrity'</span></span></em>,</dd>
 </dl>
 
 <span class="sig-paren">)</span><a class="headerlink" href="#data_quality_toolkit.human1m.writer.ShardWriter" title="Link to this definition">#</a></dt>
 <dd><p>Owns episode ordering, the shared tables and publication of one shard directory.</p>
+<p><code class="docutils literal notranslate"><span class="pre">published</span></code> is <code class="docutils literal notranslate"><span class="pre">True</span></code> once the shard directory was published as verified, so a completion callback can
+read the outcome from it.</p>
 <dl class="py method">
 <dt class="sig sig-object py" id="data_quality_toolkit.human1m.writer.ShardWriter.begin_episode">
 <span class="sig-name descname"><span class="pre">begin_episode</span></span><span class="sig-paren">(</span>
@@ -539,8 +561,8 @@ ignored.</p></li>
 <dd><em class="sig-param"><span class="n"><span class="pre">calibration</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Mapping</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">Any</span><span class="p"><span class="pre">]</span></span></span></em>,</dd>
 </dl>
 
-<span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><a class="reference internal" href="#data_quality_toolkit.human1m.writer.EpisodeWriter" title="data_quality_toolkit.human1m.writer.core.EpisodeWriter"><span class="pre">EpisodeWriter</span></a></span></span><a class="headerlink" href="#data_quality_toolkit.human1m.writer.ShardWriter.begin_episode" title="Link to this definition">#</a></dt>
-<dd><p>Open the next episode and return its handle.</p>
+<span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><a class="reference internal" href="#data_quality_toolkit.human1m.writer.EpisodeWriter" title="data_quality_toolkit.human1m.writer.core.EpisodeWriter"><span class="pre">EpisodeWriter</span></a><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span></span><a class="headerlink" href="#data_quality_toolkit.human1m.writer.ShardWriter.begin_episode" title="Link to this definition">#</a></dt>
+<dd><p>Open the next episode and return its handle, or <code class="docutils literal notranslate"><span class="pre">None</span></code> if the values were refused.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
@@ -554,35 +576,59 @@ warning.</p></li>
 <code class="docutils literal notranslate"><span class="pre">extrinsics</span></code>: <code class="docutils literal notranslate"><span class="pre">{&quot;T_&lt;i&gt;_&lt;j&gt;&quot;:</span> <span class="pre">4x4</span> <span class="pre">rigid</span> <span class="pre">row-major</span> <span class="pre">matrix</span> <span class="pre">or</span> <span class="pre">None}</span></code>.</p></li>
 </ul>
 </dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><code class="docutils literal notranslate"><span class="pre">None</span></code> when the values were refused (finding <code class="docutils literal notranslate"><span class="pre">episode.metadata</span></code> or <code class="docutils literal notranslate"><span class="pre">episode.duplicate</span></code>);
+nothing was opened.</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference internal" href="#data_quality_toolkit.human1m.writer.EpisodeWriter" title="data_quality_toolkit.human1m.writer.EpisodeWriter">EpisodeWriter</a> or None</p>
+</dd>
 <dt class="field-even">Raises<span class="colon">:</span></dt>
-<dd class="field-even"><ul class="simple">
-<li><p><a class="reference internal" href="#data_quality_toolkit.human1m.writer.WriterError" title="data_quality_toolkit.human1m.writer.WriterError"><strong>WriterError</strong></a> – The values were refused (finding <code class="docutils literal notranslate"><span class="pre">episode.metadata</span></code> or <code class="docutils literal notranslate"><span class="pre">episode.duplicate</span></code>); nothing was
-    opened.</p></li>
-<li><p><a class="reference internal" href="#data_quality_toolkit.human1m.writer.UsageError" title="data_quality_toolkit.human1m.writer.UsageError"><strong>UsageError</strong></a> – The shard is closed or discarded.</p></li>
-</ul>
+<dd class="field-even"><p><a class="reference internal" href="#data_quality_toolkit.human1m.writer.UsageError" title="data_quality_toolkit.human1m.writer.UsageError"><strong>UsageError</strong></a> – The shard is closed or discarded, or another episode is still open.</p>
 </dd>
 </dl>
 </dd></dl>
 
 <dl class="py method">
 <dt class="sig sig-object py" id="data_quality_toolkit.human1m.writer.ShardWriter.end_shard">
-<span class="sig-name descname"><span class="pre">end_shard</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="headerlink" href="#data_quality_toolkit.human1m.writer.ShardWriter.end_shard" title="Link to this definition">#</a></dt>
-<dd><p>Verify, publish and wait for every pending finding to be delivered.</p>
-<p>All episodes must be ended first. Returns <code class="docutils literal notranslate"><span class="pre">None</span></code>: the outcome is carried by findings (<code class="docutils literal notranslate"><span class="pre">effect</span></code> is
+<span class="sig-name descname"><span class="pre">end_shard</span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><span class="n"><span class="pre">on_complete</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Callable</span><span class="p"><span class="pre">[</span></span><span class="p"><span class="pre">[</span></span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">None</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="o"><span class="pre">*</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">wait_for_validation</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bool</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
+</dl>
+
+<span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">bool</span></span></span><a class="headerlink" href="#data_quality_toolkit.human1m.writer.ShardWriter.end_shard" title="Link to this definition">#</a></dt>
+<dd><p>Verify and publish the shard.</p>
+<p>All episodes must be ended first. The outcome is carried by findings (<code class="docutils literal notranslate"><span class="pre">effect</span></code> is
 <code class="docutils literal notranslate"><span class="pre">publication_blocked</span></code> when the shard could not be published) and by the destination, which exists
 only when the shard was published. A blocked shard leaves <code class="docutils literal notranslate"><span class="pre">&lt;destination&gt;.partial</span></code> for
-<a class="reference internal" href="#data_quality_toolkit.human1m.writer.ShardWriter.discard" title="data_quality_toolkit.human1m.writer.ShardWriter.discard"><code class="xref py py-meth docutils literal notranslate"><span class="pre">discard()</span></code></a>. Do not call from a validation handler or an <code class="docutils literal notranslate"><span class="pre">on_complete</span></code> callback.</p>
+<a class="reference internal" href="#data_quality_toolkit.human1m.writer.ShardWriter.discard" title="data_quality_toolkit.human1m.writer.ShardWriter.discard"><code class="xref py py-meth docutils literal notranslate"><span class="pre">discard()</span></code></a>.</p>
+<p><code class="docutils literal notranslate"><span class="pre">wait_for_validation</span></code> chooses whether the call waits until the shard is published or failed, every
+rule has run and every finding has been delivered. Left at <code class="docutils literal notranslate"><span class="pre">None</span></code> it waits unless <code class="docutils literal notranslate"><span class="pre">on_complete</span></code> is
+given; <code class="docutils literal notranslate"><span class="pre">False</span></code> only closes admission and returns at once. <code class="docutils literal notranslate"><span class="pre">on_complete()</span></code> is called exactly once on
+a background thread after every accepted write, rule, finding handler and the publication or failure
+handling has finished; every finding, including a failure, is delivered before it, and none follows.
+Completion reports a terminal outcome, including failure; an exception from the callback is logged.
+Do not call <code class="docutils literal notranslate"><span class="pre">end_shard</span></code> or <code class="docutils literal notranslate"><span class="pre">discard</span></code> from a handler or <code class="docutils literal notranslate"><span class="pre">on_complete</span></code>.</p>
+<p>Returns <code class="docutils literal notranslate"><span class="pre">False</span></code> only when it waited and the shard was not published as verified (a finding with
+effect <code class="docutils literal notranslate"><span class="pre">publication_blocked</span></code>); otherwise <code class="docutils literal notranslate"><span class="pre">True</span></code>. Without waiting, <code class="docutils literal notranslate"><span class="pre">True</span></code> does not mean publication
+succeeded. Raises
+<code class="docutils literal notranslate"><span class="pre">UsageError</span></code> if the shard is already closing or discarded, or an episode is still open; nothing was
+closed in the second case, so end the episode and call again.</p>
 </dd></dl>
 
 <dl class="py method">
 <dt class="sig sig-object py" id="data_quality_toolkit.human1m.writer.ShardWriter.discard">
-<span class="sig-name descname"><span class="pre">discard</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="headerlink" href="#data_quality_toolkit.human1m.writer.ShardWriter.discard" title="Link to this definition">#</a></dt>
+<span class="sig-name descname"><span class="pre">discard</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">bool</span></span></span><a class="headerlink" href="#data_quality_toolkit.human1m.writer.ShardWriter.discard" title="Link to this definition">#</a></dt>
 <dd><p>Abandon this open, unpublished shard and delete its staging directory.</p>
 <p>Stop producers and close encoders first. Admission closes, queued work is cancelled without being
 written, running callbacks finish, and only this handle’s <code class="docutils literal notranslate"><span class="pre">&lt;destination&gt;.partial</span></code> is removed, so the
 destination can be reopened immediately. Repeating a successful discard does nothing; discarding a
 published shard raises <code class="docutils literal notranslate"><span class="pre">UsageError</span></code> and never touches it. A cleanup failure is delivered as a
-<code class="docutils literal notranslate"><span class="pre">shard.discard</span></code> finding and raised as <code class="docutils literal notranslate"><span class="pre">WriterError</span></code>. Not callable from an <code class="docutils literal notranslate"><span class="pre">on_complete</span></code> callback.</p>
+<code class="docutils literal notranslate"><span class="pre">shard.discard</span></code> finding and returns <code class="docutils literal notranslate"><span class="pre">False</span></code>; otherwise returns <code class="docutils literal notranslate"><span class="pre">True</span></code>. Not callable from an
+<code class="docutils literal notranslate"><span class="pre">on_complete</span></code> callback.</p>
 </dd></dl>
 
 </dd></dl>
@@ -602,20 +648,13 @@ published shard raises <code class="docutils literal notranslate"><span class="p
 <dd><p>One take: its observation rows, camera MP4 reservations and subtask annotations.</p>
 <dl class="py method">
 <dt class="sig sig-object py" id="data_quality_toolkit.human1m.writer.EpisodeWriter.reserve_video_path">
-<span class="sig-name descname"><span class="pre">reserve_video_path</span></span><span class="sig-paren">(</span>
-
-<dl>
-<dd><em class="sig-param"><span class="n"><span class="pre">video_id</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em>,</dd>
-<dd><em class="sig-param"><span class="n"><span class="pre">resolution</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">tuple</span><span class="p"><span class="pre">[</span></span><span class="pre">int</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">int</span><span class="p"><span class="pre">]</span></span></span></em>,</dd>
-<dd><em class="sig-param"><span class="n"><span class="pre">codec</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em>,</dd>
-</dl>
-
-<span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">Path</span></span></span><a class="headerlink" href="#data_quality_toolkit.human1m.writer.EpisodeWriter.reserve_video_path" title="Link to this definition">#</a></dt>
+<span class="sig-name descname"><span class="pre">reserve_video_path</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">video_id</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">Path</span></span></span><a class="headerlink" href="#data_quality_toolkit.human1m.writer.EpisodeWriter.reserve_video_path" title="Link to this definition">#</a></dt>
 <dd><p>Return the absolute path where the caller must write this episode’s MP4 for <code class="docutils literal notranslate"><span class="pre">video_id</span></code>.</p>
 <p>Open the encoder there once, feed it the camera images, flush and close it, then call
-<a class="reference internal" href="#data_quality_toolkit.human1m.writer.EpisodeWriter.submit_video_file" title="data_quality_toolkit.human1m.writer.EpisodeWriter.submit_video_file"><code class="xref py py-meth docutils literal notranslate"><span class="pre">submit_video_file()</span></code></a>. <code class="docutils literal notranslate"><span class="pre">video_id</span></code> must be a declared view, <code class="docutils literal notranslate"><span class="pre">resolution</span></code> is <code class="docutils literal notranslate"><span class="pre">(width,</span> <span class="pre">height)</span></code>
-in pixels and must match the declaration, and <code class="docutils literal notranslate"><span class="pre">codec</span></code> is <code class="docutils literal notranslate"><span class="pre">&quot;h264&quot;</span></code> or <code class="docutils literal notranslate"><span class="pre">&quot;h265&quot;</span></code>. A refusal
-(<code class="docutils literal notranslate"><span class="pre">video.unknown</span></code>, <code class="docutils literal notranslate"><span class="pre">video.reserved</span></code>, <code class="docutils literal notranslate"><span class="pre">video.resolution</span></code>, <code class="docutils literal notranslate"><span class="pre">video.codec</span></code>) raises <code class="docutils literal notranslate"><span class="pre">WriterError</span></code>.</p>
+<a class="reference internal" href="#data_quality_toolkit.human1m.writer.EpisodeWriter.submit_video_file" title="data_quality_toolkit.human1m.writer.EpisodeWriter.submit_video_file"><code class="xref py py-meth docutils literal notranslate"><span class="pre">submit_video_file()</span></code></a>. <code class="docutils literal notranslate"><span class="pre">video_id</span></code> must be a declared view. Encode H.264 or H.265 at any size: the
+first usable file of a camera sets its size and codec for the shard, and later files must match. An
+undeclared <code class="docutils literal notranslate"><span class="pre">video_id</span></code> or reserving one twice raises <code class="docutils literal notranslate"><span class="pre">UsageError</span></code>; the file itself is checked when
+the episode closes. Filesystem failures raise <code class="docutils literal notranslate"><span class="pre">OSError</span></code>.</p>
 </dd></dl>
 
 <dl class="py method">
@@ -627,14 +666,21 @@ in pixels and must match the declaration, and <code class="docutils literal notr
 <dd><em class="sig-param"><span class="n"><span class="pre">frame_count</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
 <dd><em class="sig-param"><span class="o"><span class="pre">*</span></span></em>,</dd>
 <dd><em class="sig-param"><span class="n"><span class="pre">failure_reason</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">timing</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="#data_quality_toolkit.human1m.types.VideoTiming" title="data_quality_toolkit.human1m.types.VideoTiming"><span class="pre">VideoTiming</span></a><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
 </dl>
 
-<span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="headerlink" href="#data_quality_toolkit.human1m.writer.EpisodeWriter.submit_video_file" title="Link to this definition">#</a></dt>
+<span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">bool</span></span></span><a class="headerlink" href="#data_quality_toolkit.human1m.writer.EpisodeWriter.submit_video_file" title="Link to this definition">#</a></dt>
 <dd><p>Report a closed MP4, or report that recording this view failed.</p>
 <p>Supply exactly one of <code class="docutils literal notranslate"><span class="pre">frame_count</span></code> (images written to the closed file; verified against the decoded
 count when the episode closes) or a nonblank <code class="docutils literal notranslate"><span class="pre">failure_reason</span></code>. A failure releases the reservation,
-delivers <code class="docutils literal notranslate"><span class="pre">video.capture_failed</span></code> with the reason as its message, and blocks publication. Anything else
-is refused with <code class="docutils literal notranslate"><span class="pre">WriterError</span></code>.</p>
+delivers <code class="docutils literal notranslate"><span class="pre">video.capture_failed</span></code> with the reason as its message, and blocks publication. Returns
+<code class="docutils literal notranslate"><span class="pre">False</span></code> when the file is missing (<code class="docutils literal notranslate"><span class="pre">video.missing</span></code>) or <code class="docutils literal notranslate"><span class="pre">timing</span></code> is malformed (<code class="docutils literal notranslate"><span class="pre">timing.invalid</span></code>);
+otherwise <code class="docutils literal notranslate"><span class="pre">True</span></code>. A <code class="docutils literal notranslate"><span class="pre">video_id</span></code> with no reserved path or one already submitted, neither or both of
+<code class="docutils literal notranslate"><span class="pre">frame_count</span></code> and <code class="docutils literal notranslate"><span class="pre">failure_reason</span></code>, a blank reason, an invalid count, or <code class="docutils literal notranslate"><span class="pre">timing</span></code> on a failure,
+raises <code class="docutils literal notranslate"><span class="pre">UsageError</span></code>. <code class="docutils literal notranslate"><span class="pre">timing</span></code> (a
+<a class="reference internal" href="#data_quality_toolkit.human1m.types.VideoTiming" title="data_quality_toolkit.human1m.types.VideoTiming"><code class="xref py py-class docutils literal notranslate"><span class="pre">VideoTiming</span></code></a>) says what the MP4’s presentation times mean;
+it is validated at every level and evaluated at <code class="docutils literal notranslate"><span class="pre">capture</span></code> and above, and omitting it leaves
+capture-timing assessments unknown.</p>
 </dd></dl>
 
 <dl class="py method">
@@ -650,12 +696,14 @@ is refused with <code class="docutils literal notranslate"><span class="pre">Wri
 <dd><em class="sig-param"><span class="n"><span class="pre">attributes</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Mapping</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">Any</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
 </dl>
 
-<span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="headerlink" href="#data_quality_toolkit.human1m.writer.EpisodeWriter.write_subtask" title="Link to this definition">#</a></dt>
+<span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">bool</span></span></span><a class="headerlink" href="#data_quality_toolkit.human1m.writer.EpisodeWriter.write_subtask" title="Link to this definition">#</a></dt>
 <dd><p>Record one completed annotation occurrence on the episode clock.</p>
 <p><code class="docutils literal notranslate"><span class="pre">start</span></code> and <code class="docutils literal notranslate"><span class="pre">end</span></code> are finite seconds with <code class="docutils literal notranslate"><span class="pre">0</span> <span class="pre">&lt;=</span> <span class="pre">start</span> <span class="pre">&lt;</span> <span class="pre">end</span></code>; the interval includes <code class="docutils literal notranslate"><span class="pre">start</span></code> and
-excludes <code class="docutils literal notranslate"><span class="pre">end</span></code>. <code class="docutils literal notranslate"><span class="pre">attributes</span></code> may only name columns declared in <code class="docutils literal notranslate"><span class="pre">config.subtask_columns</span></code>. With no
+excludes <code class="docutils literal notranslate"><span class="pre">end</span></code>. <code class="docutils literal notranslate"><span class="pre">attributes</span></code> may only name columns declared in <code class="docutils literal notranslate"><span class="pre">config.subtask_columns</span></code>; a wrong
+argument type or an undeclared column raises <code class="docutils literal notranslate"><span class="pre">UsageError</span></code>. With no
 subtasks the episode is tier <code class="docutils literal notranslate"><span class="pre">T1</span></code>; with any it is <code class="docutils literal notranslate"><span class="pre">T1_T2</span></code> and the occurrences must cover every
-observation without gaps or overlaps, which is checked when the episode closes.</p>
+observation without gaps or overlaps, which is checked when the episode closes. Returns <code class="docutils literal notranslate"><span class="pre">False</span></code> when the
+values were refused (finding <code class="docutils literal notranslate"><span class="pre">subtask.invalid</span></code>), otherwise <code class="docutils literal notranslate"><span class="pre">True</span></code>.</p>
 </dd></dl>
 
 <dl class="py method">
@@ -665,22 +713,41 @@ observation without gaps or overlaps, which is checked when the episode closes.<
 <dl>
 <dd><em class="sig-param"><span class="n"><span class="pre">frame_index</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span></em>,</dd>
 <dd><em class="sig-param"><span class="n"><span class="pre">timestamp</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="o"><span class="pre">*</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">source_timing</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Mapping</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">Any</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
 </dl>
 
-<span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><a class="reference internal" href="#data_quality_toolkit.human1m.writer.FrameWriter" title="data_quality_toolkit.human1m.writer.core.FrameWriter"><span class="pre">FrameWriter</span></a></span></span><a class="headerlink" href="#data_quality_toolkit.human1m.writer.EpisodeWriter.begin_frame" title="Link to this definition">#</a></dt>
-<dd><p>Reserve the next observation row and return its handle.</p>
-<p><code class="docutils literal notranslate"><span class="pre">frame_index</span></code> must be the next consecutive integer (starting at 0) and <code class="docutils literal notranslate"><span class="pre">timestamp</span></code> a finite,
-nonnegative, strictly increasing number of seconds on the episode’s data clock. Raises
+<span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><a class="reference internal" href="#data_quality_toolkit.human1m.writer.FrameWriter" title="data_quality_toolkit.human1m.writer.core.FrameWriter"><span class="pre">FrameWriter</span></a><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span></span><a class="headerlink" href="#data_quality_toolkit.human1m.writer.EpisodeWriter.begin_frame" title="Link to this definition">#</a></dt>
+<dd><p>Reserve the next observation row and return its handle, or <code class="docutils literal notranslate"><span class="pre">None</span></code> if the call was refused.</p>
+<p><code class="docutils literal notranslate"><span class="pre">frame_index</span></code> must be the next consecutive integer (starting at 0), or <code class="docutils literal notranslate"><span class="pre">UsageError</span></code> is raised: it
+numbers the writer’s output rows, it is not a device sequence. <code class="docutils literal notranslate"><span class="pre">timestamp</span></code> must be a finite,
+nonnegative, strictly increasing number of seconds on the episode’s data clock, or the call is refused
+(finding <code class="docutils literal notranslate"><span class="pre">frame.timestamp</span></code>) and returns <code class="docutils literal notranslate"><span class="pre">None</span></code>; a refusal consumes nothing. Raises
 <code class="docutils literal notranslate"><span class="pre">BlockingIOError</span></code> when the bounded buffer is full; nothing is consumed, so retry the same call. Only
-one frame is open at a time.</p>
+one frame is open at a time: beginning another raises <code class="docutils literal notranslate"><span class="pre">UsageError</span></code>. <code class="docutils literal notranslate"><span class="pre">source_timing</span></code> maps each
+independently timed source to <code class="docutils literal notranslate"><span class="pre">Measured(at)</span></code>, <code class="docutils literal notranslate"><span class="pre">Interpolated(before,</span> <span class="pre">after)</span></code> or <code class="docutils literal notranslate"><span class="pre">None</span></code> (observed
+unavailable); an omitted source is unknown. It is validated at every level and evaluated at <code class="docutils literal notranslate"><span class="pre">capture</span></code>
+and above.</p>
 </dd></dl>
 
 <dl class="py method">
 <dt class="sig sig-object py" id="data_quality_toolkit.human1m.writer.EpisodeWriter.end_episode">
-<span class="sig-name descname"><span class="pre">end_episode</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="headerlink" href="#data_quality_toolkit.human1m.writer.EpisodeWriter.end_episode" title="Link to this definition">#</a></dt>
-<dd><p>Close episode input and queue its verification; returns immediately.</p>
-<p>An open frame is discarded and reported as <code class="docutils literal notranslate"><span class="pre">frame.abandoned</span></code>, which blocks publication. Episode
-findings may arrive after this returns.</p>
+<span class="sig-name descname"><span class="pre">end_episode</span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><span class="o"><span class="pre">*</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">wait_for_validation</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bool</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">False</span></span></em>,</dd>
+</dl>
+
+<span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">bool</span></span></span><a class="headerlink" href="#data_quality_toolkit.human1m.writer.EpisodeWriter.end_episode" title="Link to this definition">#</a></dt>
+<dd><p>Close episode input and queue its verification; returns immediately unless <code class="docutils literal notranslate"><span class="pre">wait_for_validation</span></code>.</p>
+<p>An open frame is discarded and reported as <code class="docutils literal notranslate"><span class="pre">frame.abandoned</span></code>, which blocks publication. With
+<code class="docutils literal notranslate"><span class="pre">wait_for_validation=True</span></code> the call also waits until every row is stored, the video and stored-data
+checks of this episode have run and every finding raised so far has been delivered; otherwise episode
+findings may arrive after this returns. Do not wait from a handler or <code class="docutils literal notranslate"><span class="pre">on_complete</span></code>.</p>
+<p>Returns <code class="docutils literal notranslate"><span class="pre">False</span></code> when the immediate check failed (an open frame was abandoned) or, if it waited, a
+check of this episode blocked publication or the shard was discarded; otherwise <code class="docutils literal notranslate"><span class="pre">True</span></code>. Without
+waiting, <code class="docutils literal notranslate"><span class="pre">True</span></code> does not mean the later checks passed.</p>
 </dd></dl>
 
 </dd></dl>
@@ -693,18 +760,20 @@ findings may arrive after this returns.</p>
 <dd><em class="sig-param"><span class="n"><span class="pre">episode</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="#data_quality_toolkit.human1m.writer.EpisodeWriter" title="data_quality_toolkit.human1m.writer.core.EpisodeWriter"><span class="pre">EpisodeWriter</span></a></span></em>,</dd>
 <dd><em class="sig-param"><span class="n"><span class="pre">frame_index</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span></em>,</dd>
 <dd><em class="sig-param"><span class="n"><span class="pre">timestamp</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">source_timing</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">dict</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
 </dl>
 
 <span class="sig-paren">)</span><a class="headerlink" href="#data_quality_toolkit.human1m.writer.FrameWriter" title="Link to this definition">#</a></dt>
 <dd><p>One observation row under construction: write every field, then <code class="docutils literal notranslate"><span class="pre">end</span></code>.</p>
 <dl class="py method">
 <dt class="sig sig-object py" id="data_quality_toolkit.human1m.writer.FrameWriter.write">
-<span class="sig-name descname"><span class="pre">write</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">field</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">value</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Any</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="headerlink" href="#data_quality_toolkit.human1m.writer.FrameWriter.write" title="Link to this definition">#</a></dt>
+<span class="sig-name descname"><span class="pre">write</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">field</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">value</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Any</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">bool</span></span></span><a class="headerlink" href="#data_quality_toolkit.human1m.writer.FrameWriter.write" title="Link to this definition">#</a></dt>
 <dd><p>Copy one numeric field into the open row.</p>
 <p><code class="docutils literal notranslate"><span class="pre">field</span></code> is one of the ten schema names (camera position and rotation; per hand: joint positions,
 joint rotations, visibility mask, confidence) or a declared per-frame <code class="docutils literal notranslate"><span class="pre">camera_extrinsics/T_&lt;i&gt;_&lt;j&gt;</span></code>
-feature. The value is copied, so the caller may reuse its buffer at once. A refused value raises
-<code class="docutils literal notranslate"><span class="pre">WriterError</span></code> and is not admitted, so the caller can write a corrected one.</p>
+feature. The value is copied, so the caller may reuse its buffer at once. Returns <code class="docutils literal notranslate"><span class="pre">False</span></code> for a
+refused value, which is not admitted, so the caller can write a corrected one; otherwise <code class="docutils literal notranslate"><span class="pre">True</span></code>.
+An unknown field name or writing a field twice raises <code class="docutils literal notranslate"><span class="pre">UsageError</span></code>.</p>
 </dd></dl>
 
 <dl class="py method">
@@ -713,14 +782,23 @@ feature. The value is copied, so the caller may reuse its buffer at once. A refu
 
 <dl>
 <dd><em class="sig-param"><span class="n"><span class="pre">on_complete</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Callable</span><span class="p"><span class="pre">[</span></span><span class="p"><span class="pre">[</span></span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">None</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="o"><span class="pre">*</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">wait_for_validation</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bool</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">False</span></span></em>,</dd>
 </dl>
 
-<span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="headerlink" href="#data_quality_toolkit.human1m.writer.FrameWriter.end" title="Link to this definition">#</a></dt>
-<dd><p>Check the row is complete and enqueue it; returns immediately.</p>
+<span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">bool</span></span></span><a class="headerlink" href="#data_quality_toolkit.human1m.writer.FrameWriter.end" title="Link to this definition">#</a></dt>
+<dd><p>Check the row is complete and enqueue it; returns immediately unless <code class="docutils literal notranslate"><span class="pre">wait_for_validation</span></code>.</p>
+<p>With <code class="docutils literal notranslate"><span class="pre">wait_for_validation=True</span></code> the call also waits until this row is stored, every rule that reads
+it has run and every finding raised so far has been delivered to the handler. Do not wait from a
+handler or <code class="docutils literal notranslate"><span class="pre">on_complete</span></code>. A refused row returns <code class="docutils literal notranslate"><span class="pre">False</span></code> before any wait and the frame stays open for
+correction. An accepted end closes the frame; it returns <code class="docutils literal notranslate"><span class="pre">False</span></code> only if it waited and a check of this
+row blocked publication (such as a failed write) or the shard was discarded, otherwise <code class="docutils literal notranslate"><span class="pre">True</span></code>.
+Without waiting, <code class="docutils literal notranslate"><span class="pre">True</span></code> does not mean the row was stored or passed the later rules. In a <code class="docutils literal notranslate"><span class="pre">with</span></code>
+block a refused end discards the frame on exit.</p>
 <p><code class="docutils literal notranslate"><span class="pre">on_complete()</span></code> runs once on the writer thread after the row group holding this frame is flushed to
 the episode’s staging file (handed to the operating system, not synced). It is not called when the
-write fails; that is reported as a finding. A missing, duplicate or inconsistent field raises
-<code class="docutils literal notranslate"><span class="pre">WriterError</span></code> and leaves the frame open.</p>
+write fails; that is reported as a finding. A missing or inconsistent field is refused and leaves the
+frame open.</p>
 </dd></dl>
 
 <dl class="py method">
@@ -733,19 +811,101 @@ write fails; that is reported as a finding. A missing, duplicate or inconsistent
 
 <dl class="py class">
 <dt class="sig sig-object py" id="data_quality_toolkit.human1m.types.ShardConfig">
-<em class="property"><span class="pre">class</span><span class="w"> </span></em><span class="sig-prename descclassname"><span class="pre">data_quality_toolkit.human1m.types.</span></span><span class="sig-name descname"><span class="pre">ShardConfig</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">layout:</span> <span class="pre">str,</span> <span class="pre">fps:</span> <span class="pre">int,</span> <span class="pre">views:</span> <span class="pre">~collections.abc.Mapping[str,</span> <span class="pre">~data_quality_toolkit.human1m.types.ViewGeometry],</span> <span class="pre">vendor_id:</span> <span class="pre">str</span> <span class="pre">|</span> <span class="pre">None</span> <span class="pre">=</span> <span class="pre">None,</span> <span class="pre">subtask_columns:</span> <span class="pre">~collections.abc.Mapping[str,</span> <span class="pre">~collections.abc.Mapping[str,</span> <span class="pre">~typing.Any]]</span> <span class="pre">=</span> <span class="pre">&lt;factory&gt;,</span> <span class="pre">calibration_features:</span> <span class="pre">~collections.abc.Mapping[str,</span> <span class="pre">~collections.abc.Mapping[str,</span> <span class="pre">~typing.Any]]</span> <span class="pre">=</span> <span class="pre">&lt;factory&gt;</span></em><span class="sig-paren">)</span><a class="headerlink" href="#data_quality_toolkit.human1m.types.ShardConfig" title="Link to this definition">#</a></dt>
+<em class="property"><span class="pre">class</span><span class="w"> </span></em><span class="sig-prename descclassname"><span class="pre">data_quality_toolkit.human1m.types.</span></span><span class="sig-name descname"><span class="pre">ShardConfig</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">layout:</span> <span class="pre">str,</span> <span class="pre">fps:</span> <span class="pre">int,</span> <span class="pre">views:</span> <span class="pre">~collections.abc.Sequence[str],</span> <span class="pre">vendor_id:</span> <span class="pre">str</span> <span class="pre">|</span> <span class="pre">None</span> <span class="pre">=</span> <span class="pre">None,</span> <span class="pre">subtask_columns:</span> <span class="pre">~collections.abc.Mapping[str,</span> <span class="pre">~collections.abc.Mapping[str,</span> <span class="pre">~typing.Any]]</span> <span class="pre">=</span> <span class="pre">&lt;factory&gt;,</span> <span class="pre">calibration_features:</span> <span class="pre">~collections.abc.Mapping[str,</span> <span class="pre">~collections.abc.Mapping[str,</span> <span class="pre">~typing.Any]]</span> <span class="pre">=</span> <span class="pre">&lt;factory&gt;,</span> <span class="pre">capture_policy:</span> <span class="pre">~collections.abc.Mapping[str,</span> <span class="pre">float]</span> <span class="pre">|</span> <span class="pre">None</span> <span class="pre">=</span> <span class="pre">None</span></em><span class="sig-paren">)</span><a class="headerlink" href="#data_quality_toolkit.human1m.types.ShardConfig" title="Link to this definition">#</a></dt>
 <dd><p>Shard-level declarations.</p>
 <p><code class="docutils literal notranslate"><span class="pre">layout</span></code> is <code class="docutils literal notranslate"><span class="pre">collection</span></code> or <code class="docutils literal notranslate"><span class="pre">packaging</span></code> (the latter needs <code class="docutils literal notranslate"><span class="pre">vendor_id</span></code>). <code class="docutils literal notranslate"><span class="pre">fps</span></code> is the nominal
-frame rate of every delivered video. <code class="docutils literal notranslate"><span class="pre">views</span></code> maps each full video ID (<code class="docutils literal notranslate"><span class="pre">observation.images.&lt;name&gt;</span></code>,
-letters, digits and underscores) to its delivered pixel size. <code class="docutils literal notranslate"><span class="pre">subtask_columns</span></code> maps extra subtask
+frame rate of every delivered video. <code class="docutils literal notranslate"><span class="pre">views</span></code> lists the full video IDs of the shard’s cameras
+(<code class="docutils literal notranslate"><span class="pre">observation.images.&lt;name&gt;</span></code>, letters, digits and underscores, each once); every camera’s size and codec
+come from its first usable video file. <code class="docutils literal notranslate"><span class="pre">subtask_columns</span></code> maps extra subtask
 column names to <code class="docutils literal notranslate"><span class="pre">{&quot;type&quot;:</span> <span class="pre">...,</span> <span class="pre">&quot;description&quot;:</span> <span class="pre">...}</span></code>. <code class="docutils literal notranslate"><span class="pre">calibration_features</span></code> declares
-<code class="docutils literal notranslate"><span class="pre">camera_intrinsics/&lt;cam&gt;</span></code> and per-frame <code class="docutils literal notranslate"><span class="pre">camera_extrinsics/T_&lt;i&gt;_&lt;j&gt;</span></code> observation columns.</p>
+<code class="docutils literal notranslate"><span class="pre">camera_intrinsics/&lt;cam&gt;</span></code> and per-frame <code class="docutils literal notranslate"><span class="pre">camera_extrinsics/T_&lt;i&gt;_&lt;j&gt;</span></code> observation columns.
+<code class="docutils literal notranslate"><span class="pre">capture_policy</span></code> overrides recording-health thresholds (a mapping of
+<code class="xref py py-class docutils literal notranslate"><span class="pre">CapturePolicy</span></code> field names); it only matters at
+validation level <code class="docutils literal notranslate"><span class="pre">capture</span></code> and above.</p>
 </dd></dl>
 
 <dl class="py class">
-<dt class="sig sig-object py" id="data_quality_toolkit.human1m.types.ViewGeometry">
-<em class="property"><span class="pre">class</span><span class="w"> </span></em><span class="sig-prename descclassname"><span class="pre">data_quality_toolkit.human1m.types.</span></span><span class="sig-name descname"><span class="pre">ViewGeometry</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">width</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">height</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#data_quality_toolkit.human1m.types.ViewGeometry" title="Link to this definition">#</a></dt>
-<dd><p>Delivered pixel size of one camera view, after any crop, resize or rectification.</p>
+<dt class="sig sig-object py" id="data_quality_toolkit.human1m.types.Measured">
+<em class="property"><span class="pre">class</span><span class="w"> </span></em><span class="sig-prename descclassname"><span class="pre">data_quality_toolkit.human1m.types.</span></span><span class="sig-name descname"><span class="pre">Measured</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">at</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#data_quality_toolkit.human1m.types.Measured" title="Link to this definition">#</a></dt>
+<dd><p>A source value that one real measurement supplied, taken at <code class="docutils literal notranslate"><span class="pre">at</span></code> seconds on the episode clock.</p>
+</dd></dl>
+
+<dl class="py class">
+<dt class="sig sig-object py" id="data_quality_toolkit.human1m.types.Interpolated">
+<em class="property"><span class="pre">class</span><span class="w"> </span></em><span class="sig-prename descclassname"><span class="pre">data_quality_toolkit.human1m.types.</span></span><span class="sig-name descname"><span class="pre">Interpolated</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">before</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">after</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#data_quality_toolkit.human1m.types.Interpolated" title="Link to this definition">#</a></dt>
+<dd><p>A source value interpolated between real samples taken at <code class="docutils literal notranslate"><span class="pre">before</span></code> and <code class="docutils literal notranslate"><span class="pre">after</span></code> (episode seconds).</p>
+</dd></dl>
+
+<dl class="py class">
+<dt class="sig sig-object py" id="data_quality_toolkit.human1m.types.ClockSegment">
+<em class="property"><span class="pre">class</span><span class="w"> </span></em><span class="sig-prename descclassname"><span class="pre">data_quality_toolkit.human1m.types.</span></span><span class="sig-name descname"><span class="pre">ClockSegment</span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><span class="n"><span class="pre">start_index</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">end_index</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">pts_anchor</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">episode_anchor</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">rate</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">1.0</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">synced_at</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">uncertainty</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
+</dl>
+
+<span class="sig-paren">)</span><a class="headerlink" href="#data_quality_toolkit.human1m.types.ClockSegment" title="Link to this definition">#</a></dt>
+<dd><p>Maps presented images <code class="docutils literal notranslate"><span class="pre">start_index</span> <span class="pre">&lt;=</span> <span class="pre">i</span> <span class="pre">&lt;</span> <span class="pre">end_index</span></code> of a video to the episode clock.</p>
+<p>The mapped time of an image with presentation time <code class="docutils literal notranslate"><span class="pre">pts</span></code> seconds is
+<code class="docutils literal notranslate"><span class="pre">episode_anchor</span> <span class="pre">+</span> <span class="pre">(pts</span> <span class="pre">-</span> <span class="pre">pts_anchor)</span> <span class="pre">*</span> <span class="pre">rate</span></code>. <code class="docutils literal notranslate"><span class="pre">synced_at</span></code> is when the clock offset was measured, and
+<code class="docutils literal notranslate"><span class="pre">uncertainty</span></code> its bound, both in episode seconds; None leaves the assessment unknown.</p>
+</dd></dl>
+
+<dl class="py class">
+<dt class="sig sig-object py" id="data_quality_toolkit.human1m.types.VideoTiming">
+<em class="property"><span class="pre">class</span><span class="w"> </span></em><span class="sig-prename descclassname"><span class="pre">data_quality_toolkit.human1m.types.</span></span><span class="sig-name descname"><span class="pre">VideoTiming</span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><span class="n"><span class="pre">basis</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">segments</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Sequence</span><span class="p"><span class="pre">[</span></span><a class="reference internal" href="#data_quality_toolkit.human1m.types.ClockSegment" title="data_quality_toolkit.human1m.types.ClockSegment"><span class="pre">ClockSegment</span></a><span class="p"><span class="pre">]</span></span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">()</span></span></em>,</dd>
+</dl>
+
+<span class="sig-paren">)</span><a class="headerlink" href="#data_quality_toolkit.human1m.types.VideoTiming" title="Link to this definition">#</a></dt>
+<dd><p>What the submitted MP4’s presentation times mean.</p>
+<p><code class="docutils literal notranslate"><span class="pre">basis</span></code> is <code class="docutils literal notranslate"><span class="pre">&quot;capture&quot;</span></code> when they preserve measured capture spacing, including gaps, and
+<code class="docutils literal notranslate"><span class="pre">&quot;playback&quot;</span></code> for a generated timeline. <code class="docutils literal notranslate"><span class="pre">segments</span></code> map image indices to the episode clock.</p>
+</dd></dl>
+
+<dl class="py class">
+<dt class="sig sig-object py">
+<em class="property"><span class="pre">class</span><span class="w"> </span></em><span class="sig-prename descclassname"><span class="pre">data_quality_toolkit.human1m.writer.validator.</span></span><span class="sig-name descname"><span class="pre">CapturePolicy</span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><span class="n"><span class="pre">min_free_gib</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">10.0</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">first_output_deadline_s</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">3.0</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">stall_s</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">3.0</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">monitor_interval_s</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">0.25</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">freeze_s</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">1.0</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">freeze_tolerance</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">1e-06</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">stale_age_s</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">0.05</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">interpolation_gap_s</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">0.05</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">hand_liveness_s</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">2.0</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">hand_motion_tolerance</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">1e-06</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">flat_s</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">2.0</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">flat_tolerance</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">0.001</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">mapping_age_s</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">5.0</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">mapping_uncertainty_s</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">0.005</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">alignment_tolerance_s</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">0.01</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">tracking_alignment_tolerance_s</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">0.05</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">rate_span_s</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">1.0</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">rate_ratio</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">0.86</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">coverage_ratio</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">0.86</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">gap_window_s</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">2.0</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">gap_drops</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">6.0</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">rate_deviation</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">0.1</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">min_duration_s</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">1.0</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">max_duration_s</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">600.0</span></span></em>,</dd>
+</dl>
+
+<span class="sig-paren">)</span></dt>
+<dd><p>Every threshold the <code class="docutils literal notranslate"><span class="pre">capture</span></code> level uses; units are in each name. Override through
+<code class="docutils literal notranslate"><span class="pre">ShardConfig.</span><wbr><span class="pre">capture_</span><wbr><span class="pre">policy</span></code>.</p>
 </dd></dl>
 
 <dl class="py class">
@@ -782,13 +942,13 @@ the shard as verified.</p>
 <dl class="py exception">
 <dt class="sig sig-object py" id="data_quality_toolkit.human1m.writer.WriterError">
 <em class="property"><span class="pre">exception</span><span class="w"> </span></em><span class="sig-prename descclassname"><span class="pre">data_quality_toolkit.human1m.writer.</span></span><span class="sig-name descname"><span class="pre">WriterError</span></span><a class="headerlink" href="#data_quality_toolkit.human1m.writer.WriterError" title="Link to this definition">#</a></dt>
-<dd><p>A value or call the writer refuses. A matching finding is reported first, except for <code class="docutils literal notranslate"><span class="pre">UsageError</span></code>.</p>
+<dd><p>Base of the errors the writer raises. Validation outcomes are never raised: they are findings.</p>
 </dd></dl>
 
 <dl class="py exception">
 <dt class="sig sig-object py" id="data_quality_toolkit.human1m.writer.UsageError">
 <em class="property"><span class="pre">exception</span><span class="w"> </span></em><span class="sig-prename descclassname"><span class="pre">data_quality_toolkit.human1m.writer.</span></span><span class="sig-name descname"><span class="pre">UsageError</span></span><a class="headerlink" href="#data_quality_toolkit.human1m.writer.UsageError" title="Link to this definition">#</a></dt>
-<dd><p>A call on a handle that is closed or finished.</p>
+<dd><p>A call on a handle that is closed or finished, or from a thread that may not make it.</p>
 </dd></dl>
 
 </section>
@@ -805,12 +965,12 @@ the shard as verified.</p>
                   
 <div class="prev-next-area">
     <a class="left-prev"
-       href="human1m_user_guide.html"
+       href="human1m_validation.html"
        title="previous page">
       <i class="fa-solid fa-angle-left"></i>
       <div class="prev-next-info">
         <p class="prev-next-subtitle">previous</p>
-        <p class="prev-next-title">Writing a Human-1M dataset in Python</p>
+        <p class="prev-next-title">Human-1M writer validation</p>
       </div>
     </a>
     <a class="right-next"
@@ -867,7 +1027,10 @@ the shard as verified.</p>
 </ul>
 </li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#data_quality_toolkit.human1m.types.ShardConfig"><code class="docutils literal notranslate"><span class="pre">ShardConfig</span></code></a></li>
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#data_quality_toolkit.human1m.types.ViewGeometry"><code class="docutils literal notranslate"><span class="pre">ViewGeometry</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#data_quality_toolkit.human1m.types.Measured"><code class="docutils literal notranslate"><span class="pre">Measured</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#data_quality_toolkit.human1m.types.Interpolated"><code class="docutils literal notranslate"><span class="pre">Interpolated</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#data_quality_toolkit.human1m.types.ClockSegment"><code class="docutils literal notranslate"><span class="pre">ClockSegment</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#data_quality_toolkit.human1m.types.VideoTiming"><code class="docutils literal notranslate"><span class="pre">VideoTiming</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#data_quality_toolkit.human1m.types.ValidationFinding"><code class="docutils literal notranslate"><span class="pre">ValidationFinding</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#data_quality_toolkit.human1m.writer.WriterError"><code class="docutils literal notranslate"><span class="pre">WriterError</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#data_quality_toolkit.human1m.writer.UsageError"><code class="docutils literal notranslate"><span class="pre">UsageError</span></code></a></li>
@@ -955,7 +1118,7 @@ the shard as verified.</p>
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 15, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 16, 2026.
       <br/>
     
   </p>

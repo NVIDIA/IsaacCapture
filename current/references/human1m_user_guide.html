@@ -59,7 +59,7 @@
 
     <link rel="index" title="Index" href="../genindex.html" />
     <link rel="search" title="Search" href="../search.html" />
-    <link rel="next" title="Human-1M shard writer" href="human1m_writer.html" />
+    <link rel="next" title="Human-1M writer validation" href="human1m_validation.html" />
     <link rel="prev" title="Camera Streaming" href="camera_streaming.html" />
 
 
@@ -393,6 +393,7 @@
 <li class="toctree-l1"><a class="reference internal" href="televiz.html">Televiz</a></li>
 <li class="toctree-l1"><a class="reference internal" href="camera_streaming.html">Camera Streaming</a></li>
 <li class="toctree-l1 current active"><a class="current reference internal" href="#">Writing a Human-1M dataset in Python</a></li>
+<li class="toctree-l1"><a class="reference internal" href="human1m_validation.html">Human-1M writer validation</a></li>
 <li class="toctree-l1"><a class="reference internal" href="human1m_writer.html">Human-1M shard writer</a></li>
 <li class="toctree-l1"><a class="reference internal" href="pose_provider.html">Pose Provider</a></li>
 <li class="toctree-l1"><a class="reference internal" href="mcap_record_replay.html">MCAP Recording &amp; Replay</a></li>
@@ -473,11 +474,14 @@ SPDX-License-Identifier: Apache-2.0
 <span class="n">findings</span> <span class="o">=</span> <span class="n">SimpleQueue</span><span class="p">()</span>
 <span class="n">shard</span> <span class="o">=</span> <span class="n">begin_shard</span><span class="p">(</span>
     <span class="n">destination</span><span class="p">,</span>
-    <span class="p">{</span><span class="s2">"layout"</span><span class="p">:</span> <span class="s2">"collection"</span><span class="p">,</span> <span class="s2">"fps"</span><span class="p">:</span> <span class="mi">30</span><span class="p">,</span> <span class="s2">"views"</span><span class="p">:</span> <span class="p">{</span><span class="n">camera</span><span class="p">:</span> <span class="p">{</span><span class="s2">"width"</span><span class="p">:</span> <span class="mi">1280</span><span class="p">,</span> <span class="s2">"height"</span><span class="p">:</span> <span class="mi">720</span><span class="p">}}},</span>
+    <span class="p">{</span><span class="s2">"layout"</span><span class="p">:</span> <span class="s2">"collection"</span><span class="p">,</span> <span class="s2">"fps"</span><span class="p">:</span> <span class="mi">30</span><span class="p">,</span> <span class="s2">"views"</span><span class="p">:</span> <span class="p">[</span><span class="n">camera</span><span class="p">]},</span>
     <span class="n">on_validation</span><span class="o">=</span><span class="n">findings</span><span class="o">.</span><span class="n">put</span><span class="p">,</span>
 <span class="p">)</span>
+<span class="k">if</span> <span class="n">shard</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+    <span class="k">raise</span> <span class="ne">RuntimeError</span><span class="p">(</span><span class="s2">"the shard was not opened; read the finding in `findings`"</span><span class="p">)</span>
 </pre></div>
 </div>
+<p><code class="docutils literal notranslate"><span class="pre">begin_shard</span></code> raises <code class="docutils literal notranslate"><span class="pre">UsageError</span></code> for a configuration or destination that is not valid, and returns <code class="docutils literal notranslate"><span class="pre">None</span></code> only when a validation finding, such as low free space at the <code class="docutils literal notranslate"><span class="pre">capture</span></code> level, refused the open. The rest of this guide checks each result the same way. The complete caller at the end shows the whole flow with cleanup.</p>
 </section>
 <section id="describe-one-episode">
 <h2>Describe one episode<a class="headerlink" href="#describe-one-episode" title="Link to this heading">#</a></h2>
@@ -505,39 +509,73 @@ SPDX-License-Identifier: Apache-2.0
     <span class="s2">"extrinsics"</span><span class="p">:</span> <span class="p">{},</span>
 <span class="p">}</span>
 <span class="n">episode</span> <span class="o">=</span> <span class="n">shard</span><span class="o">.</span><span class="n">begin_episode</span><span class="p">(</span><span class="n">metadata</span><span class="p">,</span> <span class="n">calibration</span><span class="p">)</span>
-<span class="n">path</span> <span class="o">=</span> <span class="n">episode</span><span class="o">.</span><span class="n">reserve_video_path</span><span class="p">(</span><span class="n">camera</span><span class="p">,</span> <span class="p">(</span><span class="mi">1280</span><span class="p">,</span> <span class="mi">720</span><span class="p">),</span> <span class="s2">"h264"</span><span class="p">)</span>
+<span class="k">if</span> <span class="n">episode</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+    <span class="n">shard</span><span class="o">.</span><span class="n">discard</span><span class="p">()</span>
+    <span class="k">raise</span> <span class="ne">RuntimeError</span><span class="p">(</span><span class="s2">"the episode was refused; read the finding in `findings`"</span><span class="p">)</span>
+<span class="n">path</span> <span class="o">=</span> <span class="n">episode</span><span class="o">.</span><span class="n">reserve_video_path</span><span class="p">(</span><span class="n">camera</span><span class="p">)</span>
 </pre></div>
 </div>
-<p>Open your MP4 encoder at <code class="docutils literal notranslate"><span class="pre">path</span></code>. Feed it the images for this episode in presentation order. Keep its count of written images. You can submit observations while the encoder is open.</p>
+<p>Open your H.264 or H.265 MP4 encoder at <code class="docutils literal notranslate"><span class="pre">path</span></code>, at your camera’s own resolution. Each camera may have a different size; the first usable file of a camera sets its size and codec for the shard, and later episodes must match. Feed it the images for this episode in presentation order. Keep its count of written images. You can submit observations while the encoder is open.</p>
 </section>
 <section id="write-an-observation">
 <h2>Write an observation<a class="headerlink" href="#write-an-observation" title="Link to this heading">#</a></h2>
 <p>For each presented image, open a frame at its zero-based index and measured episode-relative time in seconds. The example uses application variables for the ten measured fields. Supply camera position in meters and rotation as an XYZW unit quaternion. Each hand has 21 joint positions and 21 joint rotations. The visibility mask is 0 or 1 and confidence ranges from 0 to 1.</p>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">frame</span> <span class="o">=</span> <span class="n">episode</span><span class="o">.</span><span class="n">begin_frame</span><span class="p">(</span><span class="n">frame_index</span><span class="p">,</span> <span class="n">timestamp_s</span><span class="p">)</span>
-<span class="n">frame</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="s2">"observation.state.camera_position"</span><span class="p">,</span> <span class="n">camera_position</span><span class="p">)</span>
-<span class="n">frame</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="s2">"observation.state.camera_rotation"</span><span class="p">,</span> <span class="n">camera_rotation</span><span class="p">)</span>
-<span class="n">frame</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="s2">"observation.state.hand_left_cam"</span><span class="p">,</span> <span class="n">left_positions</span><span class="p">)</span>
-<span class="n">frame</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="s2">"observation.state.hand_left_cam_rotation"</span><span class="p">,</span> <span class="n">left_rotations</span><span class="p">)</span>
-<span class="n">frame</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="s2">"left_hand_mask"</span><span class="p">,</span> <span class="n">left_visible</span><span class="p">)</span>
-<span class="n">frame</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="s2">"left_hand_confidence"</span><span class="p">,</span> <span class="n">left_confidence</span><span class="p">)</span>
-<span class="n">frame</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="s2">"observation.state.hand_right_cam"</span><span class="p">,</span> <span class="n">right_positions</span><span class="p">)</span>
-<span class="n">frame</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="s2">"observation.state.hand_right_cam_rotation"</span><span class="p">,</span> <span class="n">right_rotations</span><span class="p">)</span>
-<span class="n">frame</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="s2">"right_hand_mask"</span><span class="p">,</span> <span class="n">right_visible</span><span class="p">)</span>
-<span class="n">frame</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="s2">"right_hand_confidence"</span><span class="p">,</span> <span class="n">right_confidence</span><span class="p">)</span>
-<span class="n">frame</span><span class="o">.</span><span class="n">end</span><span class="p">()</span>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="k">def</span><span class="w"> </span><span class="nf">write_frame</span><span class="p">(</span><span class="n">episode</span><span class="p">,</span> <span class="n">frame_index</span><span class="p">,</span> <span class="n">timestamp_s</span><span class="p">,</span> <span class="n">fields</span><span class="p">,</span> <span class="n">timeout_s</span><span class="o">=</span><span class="mf">5.0</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Write one observation row; False means it was refused and nothing was kept."""</span>
+    <span class="n">deadline</span> <span class="o">=</span> <span class="n">time</span><span class="o">.</span><span class="n">monotonic</span><span class="p">()</span> <span class="o">+</span> <span class="n">timeout_s</span>
+    <span class="k">while</span> <span class="kc">True</span><span class="p">:</span>
+        <span class="k">try</span><span class="p">:</span>
+            <span class="n">frame</span> <span class="o">=</span> <span class="n">episode</span><span class="o">.</span><span class="n">begin_frame</span><span class="p">(</span><span class="n">frame_index</span><span class="p">,</span> <span class="n">timestamp_s</span><span class="p">)</span>
+            <span class="k">break</span>
+        <span class="k">except</span> <span class="ne">BlockingIOError</span><span class="p">:</span>  <span class="c1"># the writer's buffer is full and nothing was consumed: retry the same index</span>
+            <span class="k">if</span> <span class="n">time</span><span class="o">.</span><span class="n">monotonic</span><span class="p">()</span> <span class="o">&gt;</span> <span class="n">deadline</span><span class="p">:</span>
+                <span class="k">raise</span>
+            <span class="n">time</span><span class="o">.</span><span class="n">sleep</span><span class="p">(</span><span class="mf">0.005</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">frame</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">return</span> <span class="kc">False</span>
+    <span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">value</span> <span class="ow">in</span> <span class="n">fields</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">frame</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="n">name</span><span class="p">,</span> <span class="n">value</span><span class="p">):</span>
+            <span class="n">frame</span><span class="o">.</span><span class="n">discard</span><span class="p">()</span>
+            <span class="k">return</span> <span class="kc">False</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">frame</span><span class="o">.</span><span class="n">end</span><span class="p">():</span>
+        <span class="n">frame</span><span class="o">.</span><span class="n">discard</span><span class="p">()</span>
+        <span class="k">return</span> <span class="kc">False</span>
+    <span class="k">return</span> <span class="kc">True</span>
+
+
+<span class="n">fields</span> <span class="o">=</span> <span class="p">{</span>
+    <span class="s2">"observation.state.camera_position"</span><span class="p">:</span> <span class="n">camera_position</span><span class="p">,</span>
+    <span class="s2">"observation.state.camera_rotation"</span><span class="p">:</span> <span class="n">camera_rotation</span><span class="p">,</span>
+    <span class="s2">"observation.state.hand_left_cam"</span><span class="p">:</span> <span class="n">left_positions</span><span class="p">,</span>
+    <span class="s2">"observation.state.hand_left_cam_rotation"</span><span class="p">:</span> <span class="n">left_rotations</span><span class="p">,</span>
+    <span class="s2">"left_hand_mask"</span><span class="p">:</span> <span class="n">left_visible</span><span class="p">,</span>
+    <span class="s2">"left_hand_confidence"</span><span class="p">:</span> <span class="n">left_confidence</span><span class="p">,</span>
+    <span class="s2">"observation.state.hand_right_cam"</span><span class="p">:</span> <span class="n">right_positions</span><span class="p">,</span>
+    <span class="s2">"observation.state.hand_right_cam_rotation"</span><span class="p">:</span> <span class="n">right_rotations</span><span class="p">,</span>
+    <span class="s2">"right_hand_mask"</span><span class="p">:</span> <span class="n">right_visible</span><span class="p">,</span>
+    <span class="s2">"right_hand_confidence"</span><span class="p">:</span> <span class="n">right_confidence</span><span class="p">,</span>
+<span class="p">}</span>
+<span class="k">if</span> <span class="ow">not</span> <span class="n">write_frame</span><span class="p">(</span><span class="n">episode</span><span class="p">,</span> <span class="n">frame_index</span><span class="p">,</span> <span class="n">timestamp_s</span><span class="p">,</span> <span class="n">fields</span><span class="p">):</span>
+    <span class="o">...</span>  <span class="c1"># fix the data and call write_frame again with the same index, or abort the take</span>
 </pre></div>
 </div>
-<p>A successful field write copies the value, so your application can reuse its buffer. If <code class="docutils literal notranslate"><span class="pre">begin_frame</span></code> raises <code class="docutils literal notranslate"><span class="pre">BlockingIOError</span></code>, retain the measurements and retry the same index once the writer has capacity. To abandon an open frame and start that index again, call <code class="docutils literal notranslate"><span class="pre">frame.discard()</span></code>. To receive a staging notification for a completed frame, pass a zero-argument callable to <code class="docutils literal notranslate"><span class="pre">frame.end(on_complete=...)</span></code>. It runs after that frame’s row group flushes successfully.</p>
+<p>A successful field write copies the value, so your application can reuse its buffer. A call that refuses your data consumes nothing, sends a finding to your callback (asynchronously, so it may arrive just after the call returns) and returns <code class="docutils literal notranslate"><span class="pre">None</span></code> for a handle or <code class="docutils literal notranslate"><span class="pre">False</span></code> for <code class="docutils literal notranslate"><span class="pre">write</span></code> and <code class="docutils literal notranslate"><span class="pre">frame.end</span></code>. Calls with invalid arguments or in the wrong order, such as a repeated field or a frame index that is not the next one, raise <code class="docutils literal notranslate"><span class="pre">UsageError</span></code>.</p>
+<p>Each row must stay paired with its image in every view. If you encoded an image already, retry the same index or abort; omit an image only when you omit its row and the images of all other views together, before encoding any of them.</p>
+<p>A refused <code class="docutils literal notranslate"><span class="pre">frame.end()</span></code> leaves the frame open. If a field was only missing, write it and call <code class="docutils literal notranslate"><span class="pre">end()</span></code> again. If a field you already wrote is inconsistent with another (for example zero hand confidence with nonzero joint positions), you cannot overwrite it: call <code class="docutils literal notranslate"><span class="pre">frame.discard()</span></code> and rebuild the frame at the same index, as <code class="docutils literal notranslate"><span class="pre">write_frame</span></code> does. An accepted <code class="docutils literal notranslate"><span class="pre">end()</span></code> closes the frame, even if <code class="docutils literal notranslate"><span class="pre">frame.end(wait_for_validation=True)</span></code> later returns <code class="docutils literal notranslate"><span class="pre">False</span></code> because a check blocked publication, so do not rebuild that index. Use an explicit <code class="docutils literal notranslate"><span class="pre">end()</span></code> rather than a <code class="docutils literal notranslate"><span class="pre">with</span></code> block: leaving a <code class="docutils literal notranslate"><span class="pre">with</span></code> block discards a frame whose end was refused without telling you.</p>
+<p><code class="docutils literal notranslate"><span class="pre">write_frame</span></code> retries <code class="docutils literal notranslate"><span class="pre">begin_frame</span></code> on <code class="docutils literal notranslate"><span class="pre">BlockingIOError</span></code> for the same index, with a bounded wait, because the writer has no capacity at that moment. To receive a staging notification for a completed frame, pass a zero-argument callable to <code class="docutils literal notranslate"><span class="pre">frame.end(on_complete=...)</span></code>. It runs after that frame’s row group flushes successfully.</p>
 </section>
 <section id="close-the-video-and-publish">
 <h2>Close the video and publish<a class="headerlink" href="#close-the-video-and-publish" title="Link to this heading">#</a></h2>
 <p>Flush and close your encoder first. Pass its count of <strong>presented images</strong> to the writer. The writer checks the closed MP4 against the episode observations.</p>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">episode</span><span class="o">.</span><span class="n">submit_video_file</span><span class="p">(</span><span class="n">camera</span><span class="p">,</span> <span class="n">frame_count</span><span class="p">)</span>
-<span class="n">episode</span><span class="o">.</span><span class="n">end_episode</span><span class="p">()</span>
-<span class="n">shard</span><span class="o">.</span><span class="n">end_shard</span><span class="p">()</span>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="k">if</span> <span class="ow">not</span> <span class="n">episode</span><span class="o">.</span><span class="n">submit_video_file</span><span class="p">(</span><span class="n">camera</span><span class="p">,</span> <span class="n">frame_count</span><span class="p">):</span>
+    <span class="o">...</span>  <span class="c1"># refused (a missing file or malformed timing): see the finding, fix and submit again</span>
+<span class="k">if</span> <span class="ow">not</span> <span class="n">episode</span><span class="o">.</span><span class="n">end_episode</span><span class="p">(</span><span class="n">wait_for_validation</span><span class="o">=</span><span class="kc">True</span><span class="p">):</span>
+    <span class="o">...</span>  <span class="c1"># an open frame was abandoned or a check of this episode blocked publication</span>
+<span class="k">if</span> <span class="ow">not</span> <span class="n">shard</span><span class="o">.</span><span class="n">end_shard</span><span class="p">():</span>
+    <span class="o">...</span>  <span class="c1"># not published as verified: inspect the findings, then shard.discard()</span>
 </pre></div>
 </div>
-<p>Episode close queues verification. You can then open the next episode or finish the shard. Shard close waits for verification, publication and outstanding validation callbacks. After successful publication, inspect the delivered observation table independently:</p>
+<p>Episode close queues verification, and <code class="docutils literal notranslate"><span class="pre">wait_for_validation=True</span></code> also waits for it. You can then open the next episode or finish the shard. <code class="docutils literal notranslate"><span class="pre">end_shard()</span></code> waits for verification, publication and outstanding validation callbacks, and returns <code class="docutils literal notranslate"><span class="pre">True</span></code> only if the shard was published as verified, so gate any hand-off of the destination on it. A recording path that must not wait calls <code class="docutils literal notranslate"><span class="pre">shard.end_shard(on_complete=callback)</span></code>, which returns at once and calls <code class="docutils literal notranslate"><span class="pre">callback</span></code> once, on a background thread, after the shard is published or failed. The callback receives no arguments: read <code class="docutils literal notranslate"><span class="pre">shard.published</span></code> inside it, which is <code class="docutils literal notranslate"><span class="pre">True</span></code> only when the shard was published as verified, and use the findings to explain a failure. After successful publication, inspect the delivered observation table independently:</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">pyarrow.parquet</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pq</span>
 
 <span class="n">table_path</span> <span class="o">=</span> <span class="n">destination</span> <span class="o">/</span> <span class="s2">"data"</span> <span class="o">/</span> <span class="s2">"chunk-000"</span> <span class="o">/</span> <span class="s2">"file-000.parquet"</span>
@@ -551,8 +589,43 @@ SPDX-License-Identifier: Apache-2.0
 <p>A validation callback can run on any thread while the shard is open or closing. The queue in this example lets the application handle findings on its workflow thread. Route each finding by its <code class="docutils literal notranslate"><span class="pre">code</span></code> and <code class="docutils literal notranslate"><span class="pre">effect</span></code>. Use <code class="docutils literal notranslate"><span class="pre">episode_index</span></code>, <code class="docutils literal notranslate"><span class="pre">frame_index</span></code>, <code class="docutils literal notranslate"><span class="pre">field</span></code> and <code class="docutils literal notranslate"><span class="pre">video_id</span></code> to locate the problem. An advisory permits recording to continue. A rejected input can be corrected. A publication-blocking finding tells the workflow to hold the shard.</p>
 <p>If an encoder fails, close it and report the reason on the reserved video. For example, <code class="docutils literal notranslate"><span class="pre">episode.submit_video_file(camera,</span> <span class="pre">failure_reason=&quot;Encoder</span> <span class="pre">stopped:</span> <span class="pre">disk</span> <span class="pre">full&quot;)</span></code> sends that exact reason in the validation finding’s message. To abandon the entire open shard, stop producers, close their encoders and call <code class="docutils literal notranslate"><span class="pre">shard.discard()</span></code>. After successful cleanup you can open the same destination again.</p>
 </section>
+<section id="choose-how-much-to-validate">
+<h2>Choose how much to validate<a class="headerlink" href="#choose-how-much-to-validate" title="Link to this heading">#</a></h2>
+<p>By default the writer checks what you hand it and what it publishes. To add recording-health warnings while you record, or readback of the stored tables for delivery, open the shard with <code class="docutils literal notranslate"><span class="pre">validation_level=&quot;capture&quot;</span></code> or <code class="docutils literal notranslate"><span class="pre">&quot;audit&quot;</span></code>. The levels, the finding fields, the thread guarantees and the optional timing arguments are in the validation API guide (<code class="docutils literal notranslate"><span class="pre">writer/validator/README.md</span></code>), published on the Human-1M validation page. Every rule, with its level, thresholds and example evidence, is in the rule reference (<code class="docutils literal notranslate"><span class="pre">writer/validator/checks.md</span></code>), published on the same page.</p>
 </section>
-<p>For method signatures, accepted values and exceptions, see <a class="reference internal" href="human1m_writer.html"><span class="doc">Human-1M shard writer</span></a>.</p>
+<section id="a-complete-caller">
+<h2>A complete caller<a class="headerlink" href="#a-complete-caller" title="Link to this heading">#</a></h2>
+<p>This function records one shard with one camera and shows the control flow around each result: it gates publication on a successful waiting close and discards the shard on any failure, including an exception, and reports a failed cleanup.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="k">def</span><span class="w"> </span><span class="nf">record_shard</span><span class="p">(</span><span class="n">destination</span><span class="p">,</span> <span class="n">camera</span><span class="p">,</span> <span class="n">episodes</span><span class="p">,</span> <span class="n">findings</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+    <span class="n">shard</span> <span class="o">=</span> <span class="n">begin_shard</span><span class="p">(</span>
+        <span class="n">destination</span><span class="p">,</span> <span class="p">{</span><span class="s2">"layout"</span><span class="p">:</span> <span class="s2">"collection"</span><span class="p">,</span> <span class="s2">"fps"</span><span class="p">:</span> <span class="mi">30</span><span class="p">,</span> <span class="s2">"views"</span><span class="p">:</span> <span class="p">[</span><span class="n">camera</span><span class="p">]},</span> <span class="n">on_validation</span><span class="o">=</span><span class="n">findings</span><span class="o">.</span><span class="n">put</span>
+    <span class="p">)</span>
+    <span class="k">if</span> <span class="n">shard</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">return</span> <span class="kc">False</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="k">for</span> <span class="n">metadata</span><span class="p">,</span> <span class="n">calibration</span><span class="p">,</span> <span class="n">frames</span><span class="p">,</span> <span class="n">encode</span> <span class="ow">in</span> <span class="n">episodes</span><span class="p">:</span>
+            <span class="n">episode</span> <span class="o">=</span> <span class="n">shard</span><span class="o">.</span><span class="n">begin_episode</span><span class="p">(</span><span class="n">metadata</span><span class="p">,</span> <span class="n">calibration</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">episode</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+                <span class="k">return</span> <span class="kc">False</span>
+            <span class="n">path</span> <span class="o">=</span> <span class="n">episode</span><span class="o">.</span><span class="n">reserve_video_path</span><span class="p">(</span><span class="n">camera</span><span class="p">)</span>
+            <span class="k">for</span> <span class="n">index</span><span class="p">,</span> <span class="p">(</span><span class="n">timestamp_s</span><span class="p">,</span> <span class="n">fields</span><span class="p">)</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">frames</span><span class="p">):</span>
+                <span class="k">if</span> <span class="ow">not</span> <span class="n">write_frame</span><span class="p">(</span><span class="n">episode</span><span class="p">,</span> <span class="n">index</span><span class="p">,</span> <span class="n">timestamp_s</span><span class="p">,</span> <span class="n">fields</span><span class="p">):</span>
+                    <span class="k">return</span> <span class="kc">False</span>
+            <span class="n">frame_count</span> <span class="o">=</span> <span class="n">encode</span><span class="p">(</span><span class="n">path</span><span class="p">)</span>  <span class="c1"># your encoder writes and closes the MP4 at `path`</span>
+            <span class="k">if</span> <span class="ow">not</span> <span class="n">episode</span><span class="o">.</span><span class="n">submit_video_file</span><span class="p">(</span><span class="n">camera</span><span class="p">,</span> <span class="n">frame_count</span><span class="p">):</span>
+                <span class="k">return</span> <span class="kc">False</span>
+            <span class="k">if</span> <span class="ow">not</span> <span class="n">episode</span><span class="o">.</span><span class="n">end_episode</span><span class="p">(</span><span class="n">wait_for_validation</span><span class="o">=</span><span class="kc">True</span><span class="p">):</span>
+                <span class="k">return</span> <span class="kc">False</span>
+        <span class="k">return</span> <span class="n">shard</span><span class="o">.</span><span class="n">end_shard</span><span class="p">()</span>
+    <span class="k">finally</span><span class="p">:</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">shard</span><span class="o">.</span><span class="n">published</span> <span class="ow">and</span> <span class="ow">not</span> <span class="nb">any</span><span class="p">(</span><span class="n">shard</span><span class="o">.</span><span class="n">discard</span><span class="p">()</span> <span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">3</span><span class="p">)):</span>
+            <span class="k">raise</span> <span class="ne">OSError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"could not remove </span><span class="si">{</span><span class="n">destination</span><span class="si">}</span><span class="s2">.partial"</span><span class="p">)</span>
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">record_shard</span></code> returns <code class="docutils literal notranslate"><span class="pre">True</span></code> only when the shard was published as verified. The <code class="docutils literal notranslate"><span class="pre">finally</span></code> block tests <code class="docutils literal notranslate"><span class="pre">shard.published</span></code>, not whether the destination exists, because the destination can pre-exist. It removes an unpublished shard, so a failed or interrupted run normally leaves no <code class="docutils literal notranslate"><span class="pre">.partial</span></code> directory behind. <code class="docutils literal notranslate"><span class="pre">discard()</span></code> returns <code class="docutils literal notranslate"><span class="pre">False</span></code> if the cleanup failed; the staging directory is then still there, so the function retries it and raises if it still fails, because the caller cannot retry once it has lost the handle. A shard whose findings could not all be delivered is never published, and <code class="docutils literal notranslate"><span class="pre">end_shard()</span></code> returns <code class="docutils literal notranslate"><span class="pre">False</span></code>.</p>
+</section>
+</section>
+<p>For method signatures, accepted values and exceptions, see <a class="reference internal" href="human1m_writer.html"><span class="doc">Human-1M shard writer</span></a>. For validation levels and findings, see <a class="reference internal" href="human1m_validation.html"><span class="doc">Human-1M writer validation</span></a>, which also lists every rule.</p>
 
 
                 </article>
@@ -574,11 +647,11 @@ SPDX-License-Identifier: Apache-2.0
       </div>
     </a>
     <a class="right-next"
-       href="human1m_writer.html"
+       href="human1m_validation.html"
        title="next page">
       <div class="prev-next-info">
         <p class="prev-next-subtitle">next</p>
-        <p class="prev-next-title">Human-1M shard writer</p>
+        <p class="prev-next-title">Human-1M writer validation</p>
       </div>
       <i class="fa-solid fa-angle-right"></i>
     </a>
@@ -608,6 +681,8 @@ SPDX-License-Identifier: Apache-2.0
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#write-an-observation">Write an observation</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#close-the-video-and-publish">Close the video and publish</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#handle-a-recording-problem">Handle a recording problem</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#choose-how-much-to-validate">Choose how much to validate</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#a-complete-caller">A complete caller</a></li>
 </ul>
   </nav></div>
 
@@ -690,7 +765,7 @@ SPDX-License-Identifier: Apache-2.0
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 15, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 16, 2026.
       <br/>
     
   </p>

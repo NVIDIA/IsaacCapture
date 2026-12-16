@@ -46,7 +46,7 @@
 
 
 
-    <script src="../../_static/documentation_options.js?v=5165c444"></script>
+    <script src="../../_static/documentation_options.js?v=20b08e1d"></script>
     <script src="../../_static/doctools.js?v=9bcbadda"></script>
     <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../_static/clipboard.min.js?v=a7894cd8"></script>
@@ -59,13 +59,13 @@
 
     <link rel="index" title="Index" href="../../genindex.html" />
     <link rel="search" title="Search" href="../../search.html" />
-    <link rel="next" title="Jetson cameras" href="jetson.html" />
+    <link rel="next" title="V4L2 cameras" href="v4l2.html" />
     <link rel="prev" title="SOMA Pose Transport" href="../body_tracking/soma.html" />
 
 
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="1.8.x" />
+  <meta name="docsearch:version" content="1.9.x" />
   
     
     <script src="../../_static/searchtools.js"></script>
@@ -374,9 +374,11 @@
 <li class="toctree-l1"><a class="reference internal" href="../hand_tracking/index.html">Hand tracking</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../body_tracking/index.html">Body tracking</a></li>
 <li class="toctree-l1 current active has-children"><a class="current reference internal" href="#">Cameras</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="v4l2.html">V4L2 cameras</a></li>
 <li class="toctree-l2"><a class="reference internal" href="jetson.html">Jetson cameras</a></li>
 <li class="toctree-l2"><a class="reference internal" href="zed.html">ZED cameras</a></li>
 <li class="toctree-l2"><a class="reference internal" href="oak.html">OAK cameras</a></li>
+<li class="toctree-l2"><a class="reference internal" href="calibration.html">Add a Camera’s Calibration</a></li>
 <li class="toctree-l2"><a class="reference internal" href="add_camera.html">Add a New Camera</a></li>
 </ul>
 </details></li>
@@ -398,6 +400,9 @@
 <li class="toctree-l1"><a class="reference internal" href="../../references/device_provider_monitoring.html">Device provider monitoring</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/televiz.html">Televiz</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/camera_streaming.html">Camera Streaming</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/human1m_user_guide.html">Writing a Human-1M dataset in Python</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/human1m_validation.html">Human-1M writer validation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/human1m_writer.html">Human-1M shard writer</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/pose_provider.html">Pose Provider</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/mcap_record_replay.html">MCAP Recording &amp; Replay</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/cloudxr.html">CloudXR Service</a></li>
@@ -485,7 +490,20 @@ application reads frames and how a camera plugin is run.</p>
 <section id="supported-cameras">
 <h2>Supported cameras<a class="headerlink" href="#supported-cameras" title="Link to this heading">#</a></h2>
 <div class="sd-container-fluid sd-sphinx-override sd-mb-4 docutils">
-<div class="sd-row sd-row-cols-1 sd-row-cols-xs-1 sd-row-cols-sm-1 sd-row-cols-md-3 sd-row-cols-lg-3 sd-g-3 sd-g-xs-3 sd-g-sm-3 sd-g-md-3 sd-g-lg-3 docutils">
+<div class="sd-row sd-row-cols-1 sd-row-cols-xs-1 sd-row-cols-sm-2 sd-row-cols-md-2 sd-row-cols-lg-2 sd-g-3 sd-g-xs-3 sd-g-sm-3 sd-g-md-3 sd-g-lg-3 docutils">
+<div class="sd-col sd-d-flex-row docutils">
+<div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm sd-card-hover docutils">
+<div class="sd-card-body docutils">
+<div class="sd-card-title sd-font-weight-bold docutils">
+V4L2 cameras</div>
+<p class="sd-card-text">USB and other cameras with a Linux driver. Colour, grey, or a stereo pair from one
+device. No SDK.</p>
+</div>
+<div class="sd-card-footer docutils">
+<p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">camera_v4l2</span></code></p>
+</div>
+<a class="sd-stretched-link sd-hide-link-text reference internal" href="v4l2.html"><span class="doc">V4L2 cameras</span></a></div>
+</div>
 <div class="sd-col sd-d-flex-row docutils">
 <div class="sd-card sd-sphinx-override sd-w-100 sd-shadow-sm sd-card-hover docutils">
 <div class="sd-card-body docutils">
@@ -634,7 +652,7 @@ camera_bench<span class="w"> </span>--group<span class="o">=</span>head<span cla
 </tr>
 <tr class="row-odd"><td><p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">format</span></code></p></td>
 <td><p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">bgra8</span></code></p></td>
-<td><p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">bgra8</span></code>, <code class="docutils literal notranslate"><span class="pre">rgba8</span></code>, <code class="docutils literal notranslate"><span class="pre">gray8</span></code>, <code class="docutils literal notranslate"><span class="pre">nv12</span></code></p></td>
+<td><p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">bgra8</span></code>, <code class="docutils literal notranslate"><span class="pre">rgba8</span></code>, <code class="docutils literal notranslate"><span class="pre">gray8</span></code>, <code class="docutils literal notranslate"><span class="pre">nv12</span></code>, <code class="docutils literal notranslate"><span class="pre">yuyv</span></code></p></td>
 </tr>
 <tr class="row-even"><td><p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">memory</span></code></p></td>
 <td><p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">host</span></code></p></td>
@@ -907,6 +925,7 @@ empty, not zero.</p>
 <ul class="simple">
 <li><p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">intrinsics</span></code>: a pinhole in pixels and the lens’s distortion, in OpenCV’s order.</p></li>
 <li><p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">pose</span></code>: where the sensor is in the camera’s reference frame, in metres.</p></li>
+<li><p class="sd-card-text">A camera that has neither gets them from a calibration file: see <a class="reference internal" href="calibration.html"><span class="doc">Add a Camera’s Calibration</span></a>.</p></li>
 <li><p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">shutter</span></code>, <code class="docutils literal notranslate"><span class="pre">capture_moment</span></code>, <code class="docutils literal notranslate"><span class="pre">color_range</span></code>, <code class="docutils literal notranslate"><span class="pre">color_matrix</span></code>: how the sensor
 exposes, and how a luma and chroma image is to be read.</p></li>
 <li><p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">frames.imu</span></code>: the inertial samples since the frame set before, in SI units, on the
@@ -931,9 +950,12 @@ is the camera library. What differs is a camera’s options, which each plugin�
 <span class="w">  </span><span class="nt">wrist</span><span class="p">:</span>
 <span class="w">    </span><span class="nt">backend</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">oak</span><span class="w">          </span><span class="c1"># served by camera_oak_plugin</span>
 <span class="w">    </span><span class="nt">sensor</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">color</span>
+<span class="w">    </span><span class="nt">calibration</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">wrist.yaml</span><span class="w">   </span><span class="c1"># optional: the camera's lens and pose</span>
 <span class="nt">slots</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">8</span><span class="w">                  </span><span class="c1"># frames kept per stream</span>
 </pre></div>
 </div>
+<p>A camera’s <code class="docutils literal notranslate"><span class="pre">calibration</span></code> names a file with the lens and the pose of its streams, for a
+camera that has none of its own; see <a class="reference internal" href="calibration.html"><span class="doc">Add a Camera’s Calibration</span></a>.</p>
 <p>A plugin takes its cameras from the first of these that is given:</p>
 <ol class="arabic simple">
 <li><p><code class="docutils literal notranslate"><span class="pre">--camera=ID[:KEY=VALUE,...]</span></code> on the command line, once per camera.</p></li>
@@ -1074,11 +1096,11 @@ My camera's id, its plugin, and what reads the frames: &lt;fill in&gt;
       </div>
     </a>
     <a class="right-next"
-       href="jetson.html"
+       href="v4l2.html"
        title="next page">
       <div class="prev-next-info">
         <p class="prev-next-subtitle">next</p>
-        <p class="prev-next-title">Jetson cameras</p>
+        <p class="prev-next-title">V4L2 cameras</p>
       </div>
       <i class="fa-solid fa-angle-right"></i>
     </a>
@@ -1203,7 +1225,7 @@ My camera's id, its plugin, and what reads the frames: &lt;fill in&gt;
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 15, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 16, 2026.
       <br/>
     
   </p>

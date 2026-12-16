@@ -315,9 +315,38 @@ actively tracked wrist pose; otherwise it falls back to the controller pose.
 Controller offsets
 ~~~~~~~~~~~~~~~~~~
 
-When the wrist comes from a controller, the plugin applies a fixed per-hand
-offset from the controller's aim pose to the wrist. To use a different
-controller or mount, pass your own offsets to the plugin:
+When the wrist pose comes from a controller, the plugin places the hand at the
+controller pose combined with a fixed per-hand offset. The offset depends on
+the controller model and on how the controller is mounted on the glove, so it
+has to match your hardware.
+
+The built-in offsets are tuned for Meta Quest 3 controllers in the official
+MANUS Meta Quest 3 mount. For any other controller or mount, supply your own.
+
+What the values represent
+^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Each offset is the pose of the wrist relative to the controller: a rigid
+transform from the controller's aim pose to the wrist joint. The plugin
+computes the wrist as:
+
+.. code-block:: text
+
+   T_world_wrist = T_world_aim * T_aim_to_wrist
+
+The translation is therefore measured along the axes of the aim frame, and the
+rotation turns the aim frame into the wrist frame.
+
+- **Aim frame** — the controller's OpenXR aim pose. By OpenXR convention
+  its −Z axis points forward along the pointing ray.
+- **Wrist frame** — the OpenXR wrist joint (``XR_HAND_JOINT_WRIST_EXT``), at
+  the pivot point of the wrist. Its +Z axis points away from the fingertips and
+  its +Y axis out of the back of the hand.
+
+Setting the offsets
+^^^^^^^^^^^^^^^^^^^
+
+Pass a value for one or both hands to replace the built-in offsets:
 
 .. code-block:: bash
 
@@ -325,10 +354,13 @@ controller or mount, pass your own offsets to the plugin:
        --left-aim-to-wrist=px,py,pz,qx,qy,qz,qw \
        --right-aim-to-wrist=px,py,pz,qx,qy,qz,qw
 
-Each value is the wrist pose in the controller's aim frame: position in
-meters, then an ``(x, y, z, w)`` quaternion. For mirror-image mounts, the left
-value is the right one with ``px``, ``qy`` and ``qz`` negated. When
-``TeleopSession`` starts the plugin, add the same flags to
+- ``px,py,pz`` is the translation in meters. ``qx,qy,qz,qw`` is the rotation
+  as a quaternion in ``(x, y, z, w)`` order.
+- Either flag can be given alone; the other hand keeps its built-in offset.
+- For mirror-image mounts, the left value is the right one with ``px``, ``qy``
+  and ``qz`` negated.
+
+When ``TeleopSession`` starts the plugin, add the same flags to
 ``PluginConfig.plugin_args``. The plugin logs each offset it applies and exits
 with an error on a value it cannot use.
 

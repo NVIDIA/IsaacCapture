@@ -46,7 +46,7 @@
 
 
 
-    <script src="../../_static/documentation_options.js?v=5165c444"></script>
+    <script src="../../_static/documentation_options.js?v=20b08e1d"></script>
     <script src="../../_static/doctools.js?v=9bcbadda"></script>
     <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../_static/clipboard.min.js?v=a7894cd8"></script>
@@ -60,12 +60,12 @@
     <link rel="index" title="Index" href="../../genindex.html" />
     <link rel="search" title="Search" href="../../search.html" />
     <link rel="next" title="ZED cameras" href="zed.html" />
-    <link rel="prev" title="Cameras" href="index.html" />
+    <link rel="prev" title="V4L2 cameras" href="v4l2.html" />
 
 
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="1.8.x" />
+  <meta name="docsearch:version" content="1.9.x" />
   
     
     <script src="../../_static/searchtools.js"></script>
@@ -374,9 +374,11 @@
 <li class="toctree-l1"><a class="reference internal" href="../hand_tracking/index.html">Hand tracking</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../body_tracking/index.html">Body tracking</a></li>
 <li class="toctree-l1 current active has-children"><a class="reference internal" href="index.html">Cameras</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="v4l2.html">V4L2 cameras</a></li>
 <li class="toctree-l2 current active"><a class="current reference internal" href="#">Jetson cameras</a></li>
 <li class="toctree-l2"><a class="reference internal" href="zed.html">ZED cameras</a></li>
 <li class="toctree-l2"><a class="reference internal" href="oak.html">OAK cameras</a></li>
+<li class="toctree-l2"><a class="reference internal" href="calibration.html">Add a Camera’s Calibration</a></li>
 <li class="toctree-l2"><a class="reference internal" href="add_camera.html">Add a New Camera</a></li>
 </ul>
 </details></li>
@@ -398,6 +400,9 @@
 <li class="toctree-l1"><a class="reference internal" href="../../references/device_provider_monitoring.html">Device provider monitoring</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/televiz.html">Televiz</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/camera_streaming.html">Camera Streaming</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/human1m_user_guide.html">Writing a Human-1M dataset in Python</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/human1m_validation.html">Human-1M writer validation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/human1m_writer.html">Human-1M shard writer</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/pose_provider.html">Pose Provider</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/mcap_record_replay.html">MCAP Recording &amp; Replay</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/cloudxr.html">CloudXR Service</a></li>
@@ -542,8 +547,8 @@ not the sensors share a trigger. Each image carries its own start of frame in
 <li><p><strong>Times.</strong> <code class="docutils literal notranslate"><span class="pre">capture_ns</span></code> is the sensor’s start of frame, read on the board’s counter and
 placed on the host’s monotonic clock. A gap in a sensor’s <code class="docutils literal notranslate"><span class="pre">device_frame_id</span></code> is a frame
 that was lost before publication.</p></li>
-<li><p><strong>No lens and no pose.</strong> Neither framework gives them, and neither plugin publishes an
-inertial sensor.</p></li>
+<li><p><strong>No lens and no pose.</strong> Neither framework gives them. A calibration file gives a camera
+both: see <a class="reference internal" href="calibration.html"><span class="doc">Add a Camera’s Calibration</span></a>. Neither plugin publishes an inertial sensor.</p></li>
 </ul>
 <div class="pst-scrollable-table-container"><table class="table">
 <colgroup>
@@ -869,12 +874,12 @@ beside it.</p>
                   
 <div class="prev-next-area">
     <a class="left-prev"
-       href="index.html"
+       href="v4l2.html"
        title="previous page">
       <i class="fa-solid fa-angle-left"></i>
       <div class="prev-next-info">
         <p class="prev-next-subtitle">previous</p>
-        <p class="prev-next-title">Cameras</p>
+        <p class="prev-next-title">V4L2 cameras</p>
       </div>
     </a>
     <a class="right-next"
@@ -995,7 +1000,7 @@ beside it.</p>
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 15, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 16, 2026.
       <br/>
     
   </p>

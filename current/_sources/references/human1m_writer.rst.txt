@@ -24,12 +24,20 @@ Call sequence
    :meth:`~data_quality_toolkit.human1m.writer.ShardWriter.end_shard`. Use
    :meth:`~data_quality_toolkit.human1m.writer.ShardWriter.discard` to abandon an unpublished shard.
 
-Every call returns immediately except ``end_shard`` and ``discard``, which wait for queued work and for
-pending validation callbacks. A full observation buffer raises ``BlockingIOError`` from
-``begin_frame`` and consumes nothing. All other outcomes are reported as
-:class:`~data_quality_toolkit.human1m.types.ValidationFinding` values: ``input_rejected`` findings also raise
-:class:`~data_quality_toolkit.human1m.writer.WriterError`, ``publication_blocked`` findings stop the shard from
-being published, and ``continues`` findings are advisories.
+Every call returns immediately, except that ``discard`` waits and ``end_shard`` waits unless ``on_complete`` is
+given. :meth:`~data_quality_toolkit.human1m.writer.FrameWriter.end`, ``end_episode`` and ``end_shard`` accept
+``wait_for_validation=True`` to wait until their checks have run and every finding raised so far was
+delivered. ``end_shard(on_complete=callback)`` does not wait: it closes admission, returns at
+once and calls ``callback`` once on a background thread after the shard is published or failed and every
+finding has been delivered. Validation callbacks run on a writer-owned thread, never on the capture thread. A full observation buffer raises ``BlockingIOError`` from
+``begin_frame`` and consumes nothing.
+
+Invalid API configuration, arguments or call order raise
+:class:`~data_quality_toolkit.human1m.writer.UsageError`; recording-data and health validation reports
+:class:`~data_quality_toolkit.human1m.types.ValidationFinding` values to the callback, and the return value of
+each call reports the immediate checks. A call that refuses its data consumes nothing and returns ``False``
+(``None`` where it returns a handle), ``publication_blocked`` findings stop the shard from being published, and
+``continues`` findings are advisories. See :doc:`human1m_validation` for which cases raise and which report.
 
 Reference
 ---------
@@ -47,7 +55,16 @@ Reference
 
 .. autoclass:: data_quality_toolkit.human1m.types.ShardConfig
 
-.. autoclass:: data_quality_toolkit.human1m.types.ViewGeometry
+.. autoclass:: data_quality_toolkit.human1m.types.Measured
+
+.. autoclass:: data_quality_toolkit.human1m.types.Interpolated
+
+.. autoclass:: data_quality_toolkit.human1m.types.ClockSegment
+
+.. autoclass:: data_quality_toolkit.human1m.types.VideoTiming
+
+.. autoclass:: data_quality_toolkit.human1m.writer.validator.CapturePolicy
+   :no-index:
 
 .. autoclass:: data_quality_toolkit.human1m.types.ValidationFinding
 

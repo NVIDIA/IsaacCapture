@@ -345,9 +345,8 @@ The CI uses ``ctest`` (see :code-file:`build-ubuntu.yml <.github/workflows/build
 4. Install the ``isaaccapture`` pip package
 -------------------------------------------
 
-The build writes two wheels to ``./install/wheels/``: ``isaaccapture`` and the ``isaacteleop``
-transition wheel it depends on. The ``isaaccapture`` wheel only installs on the Python version it
-was built for (``ISAAC_TELEOP_PYTHON_VERSION``, 3.11 by default), so install it into a virtual
+The build writes the ``isaaccapture`` wheel to ``./install/wheels/``. It only installs on the
+Python version it was built for (``ISAAC_TELEOP_PYTHON_VERSION``, 3.11 by default), so install it into a virtual
 environment with that version. Without one, ``pip install`` fails on Ubuntu 24.04 with
 ``externally-managed-environment`` and ``uv pip install`` with ``No virtual environment found``.
 From the repository root:
@@ -364,8 +363,8 @@ to another Python, rerun ``uv venv`` with ``--clear``, which deletes everything 
 Install it by version. A local build is always ``X.Y+local``, where ``X.Y`` is the first two
 numbers of the repository's ``VERSION`` file; they also appear in the wheel's file name. The pin
 selects your build for the venv's Python, so a newer published ``isaaccapture`` cannot replace it.
-``--find-links`` supplies the ``isaacteleop`` transition wheel and the other dependencies come
-from the package index, so do not add ``--no-index``. Run it with ``uv`` from the repository
+``--find-links`` supplies that wheel and its dependencies come from the package index, so do not
+add ``--no-index``. Run it with ``uv`` from the repository
 root. Viser, which ``ui`` installs, caps ``websockets`` below the 17.3 that ``cloudxr`` requires,
 and only uv reading the root :code-file:`pyproject.toml` ignores that cap, so ``pip`` (and ``uv``
 run from another directory) fails with ``ResolutionImpossible`` / ``No solution found``.
@@ -402,11 +401,6 @@ an example that starts CloudXR stops with ``The CloudXR service exited during st
 service log reads ``CloudXR SDK missing native/libcloudxr.so``. After a rebuild, run
 ``cmake --install build`` so ``./install/wheels/`` holds the new wheel, then rerun the wheel install
 above; the example does not need reinstalling.
-
-The wheel carries the ``isaacteleop`` compatibility alias, which will be removed
-in 1.9, so
-``import isaacteleop`` resolves without installing anything else. See
-:doc:`/development/migration`.
 
 Alternative: install directly from source with pip
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -468,12 +462,6 @@ What this path does and how it differs from the classic flow:
   tagged ``+local``; the git-aware release versioning (tags, ``a1`` / ``rc1`` /
   ``.devN`` labels) stays with the classic flow via
   :code-file:`cmake/IsaacTeleopVersion.cmake`.
-
-.. admonition:: ``import isaacteleop`` under this path
-
-   Both ``pip install .`` and ``pip install -e .`` serve the alias: the shim's
-   source (:code-file:`src/compat/isaacteleop.py`) is mapped beside ``isaaccapture``'s
-   and ships in the same wheel (:doc:`/development/migration`).
 
 .. admonition:: Editable installs and iterating on pure-Python subpackages
 
