@@ -27,7 +27,8 @@ dependencies = [
     # Not >=1.1: viser 1.x caps websockets below the 17.3 that CloudXR needs, so
     # a resolve with no override (the installed copy's `uv run`) settles on viser
     # 0.2. The repository's venv overrides the cap and has viser 1.1.
-    "viser>=0.2.0",
+    # 0.2.12 is the first release with add_line_segments, which draws the bones.
+    "viser>=0.2.12",
 ]
 
 # `only-include` + `sources`, not `packages`, and no __init__.py above
