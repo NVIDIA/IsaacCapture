@@ -47,9 +47,11 @@ Joint samples start with the first usable reading. Subsequent invalid samples
 retain the last valid opening with `valid=false`; replay prints `invalid`
 instead of displaying the held value. A change of device ID is an error.
 
-The MCU clock is in nanoseconds. Local sample time estimates host
-receipt; it is **not synchronized** to the MCU or another gripper. No fixed
-offset is applied. MCAP log time is the runtime's availability time.
+The MCU clock is in nanoseconds. Local sample time estimates host receipt;
+it is **not synchronized** to the MCU or another gripper. On timeout or
+disconnect, the invalidation repeats the last observed MCU timestamp and
+records the local time of detection. No fixed offset is applied. MCAP log
+time is the runtime's availability time.
 
 Use a fresh output path for each take. An interrupted run may leave a partial
 MCAP. Check the recorder's exit status and reported raw and tracked counts.

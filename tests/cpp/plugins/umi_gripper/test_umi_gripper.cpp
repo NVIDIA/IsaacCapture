@@ -672,6 +672,7 @@ TEST_CASE("UMI invalidates once per stale episode and recovers on the same port"
     CHECK_FALSE(invalid.front().valid);
     CHECK(invalid.front().opening_m == opening);
     CHECK(invalid.front().local_ns == device.now_ns);
+    CHECK(invalid.front().device_ns == 4'321'000'000);
     CHECK(connection.status().state == core::PluginDeviceState_DEGRADED);
     CHECK(connection.status().reason == core::PluginDeviceReason_NO_CURRENT_DATA);
     CHECK(connection.retry_delay() == 0ns);
@@ -695,6 +696,36 @@ TEST_CASE("UMI invalidates once per stale episode and recovers on the same port"
     REQUIRE(stale_again.size() == 1);
     CHECK_FALSE(stale_again.front().valid);
     CHECK(stale_again.front().opening_m == 0.0);
+    CHECK(stale_again.front().device_ns == 4'329'000'000);
+}
+
+TEST_CASE("UMI invalidation preserves device time at boot and across rollover", "[umi][unit]")
+{
+    TestGripper device;
+    device.plug_in();
+    auto connection = device.connection();
+    REQUIRE(connection.poll().empty());
+    int64_t expected_ns = 0;
+    SECTION("zero is a real device timestamp")
+    {
+        device.send(make_packet({ .ticks = 0 }));
+    }
+    SECTION("a later frame with invalid health still advances the unwrapped clock")
+    {
+        device.send(make_packet({ .ticks = (1ULL << 32) - 4 }));
+        REQUIRE(connection.poll().size() == 1);
+        device.send(make_packet({ .ticks = 4, .health_codes = { 2 } }));
+        expected_ns = ((1LL << 32) + 4) * 1'000'000;
+    }
+    const auto latest = connection.poll();
+    REQUIRE(latest.size() == 1);
+    REQUIRE(latest.front().device_ns == expected_ns);
+    device.now_ns += 250'000'000;
+    const auto stale = connection.poll();
+    REQUIRE(stale.size() == 1);
+    CHECK_FALSE(stale.front().valid);
+    CHECK(stale.front().device_ns == expected_ns);
+    CHECK(stale.front().local_ns == device.now_ns);
 }
 
 TEST_CASE("UMI reconnects after unplug without invalidating a stale reading twice", "[umi][unit]")
@@ -708,11 +739,14 @@ TEST_CASE("UMI reconnects after unplug without invalidating a stale reading twic
 
     SECTION("unplug with a fresh reading")
     {
+        device.now_ns += 10'000'000;
         device.unplug();
         const auto invalid = connection.poll();
         REQUIRE(invalid.size() == 1);
         CHECK_FALSE(invalid.front().valid);
         CHECK(invalid.front().opening_m == Approx(0.0408407045));
+        CHECK(invalid.front().device_ns == 4'321'000'000);
+        CHECK(invalid.front().local_ns == device.now_ns);
     }
     SECTION("unplug after timeout")
     {

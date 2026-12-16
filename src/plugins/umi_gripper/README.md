@@ -67,4 +67,6 @@ disconnect or I/O error closes the port and triggers a retry after 250 ms.
 
 MCU timestamps are in nanoseconds (millisecond counters are unwrapped;
 a reboot starts a new epoch). Local sample time estimates host receipt,
-not a synchronized exposure time. No fixed delay correction is applied.
+not a synchronized exposure time. On timeout or disconnect, the invalidation
+retains the last observed MCU timestamp and uses the local time when the host
+detected the loss. No fixed delay correction is applied.

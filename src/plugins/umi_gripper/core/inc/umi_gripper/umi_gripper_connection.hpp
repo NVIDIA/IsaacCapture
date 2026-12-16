@@ -70,7 +70,7 @@ private:
     int64_t next_open_ns_ = 0;
     std::optional<int64_t> sample_deadline_ns_;
     std::optional<double> last_valid_opening_m_;
-    bool has_fresh_frame_ = false;
+    std::optional<int64_t> last_frame_device_ns_;
     size_t sample_count_ = 0;
     size_t rejected_ = 0;
     std::vector<GripperSample> samples_;

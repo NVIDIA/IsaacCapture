@@ -86,9 +86,9 @@ void UmiGripperConnection::invalidate_sample(int64_t now_ns)
 {
     sample_deadline_ns_.reset();
     // The live tracker caches its final sample when the collection goes quiet.
-    if (has_fresh_frame_ && last_valid_opening_m_)
-        samples_.push_back({ *last_valid_opening_m_, false, now_ns, 0 });
-    has_fresh_frame_ = false;
+    if (last_frame_device_ns_ && last_valid_opening_m_)
+        samples_.push_back({ *last_valid_opening_m_, false, now_ns, *last_frame_device_ns_ });
+    last_frame_device_ns_.reset();
 }
 
 void UmiGripperConnection::process_frame(const Frame& frame)
@@ -100,7 +100,7 @@ void UmiGripperConnection::process_frame(const Frame& frame)
     const auto opening = frame.can_stream_angle() ? calibration_.opening_m(frame.angle_deg) : std::nullopt;
     const auto received_ns = now_ns_();
     sample_deadline_ns_ = received_ns + kSampleTimeoutNs;
-    has_fresh_frame_ = true;
+    last_frame_device_ns_ = *device_ns;
     if (opening)
         last_valid_opening_m_ = opening;
     if (last_valid_opening_m_)
