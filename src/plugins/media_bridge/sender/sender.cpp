@@ -10,7 +10,9 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <limits>
+#include <mutex>
 #include <random>
 #include <thread>
 
@@ -21,13 +23,101 @@ namespace
 namespace mt = core::media_transport;
 namespace mc = core::media_codec;
 
-struct Stream
+class Stream
 {
-    std::size_t index;
-    std::unique_ptr<mc::Encoder> encoder;
-    std::unique_ptr<mt::Publisher> publisher;
-    bool keyframe = true;
-    mt::EncodedFrame output;
+public:
+    Stream(std::size_t index,
+           std::unique_ptr<mc::Encoder> encoder,
+           std::unique_ptr<mt::Publisher> publisher,
+           std::uint32_t bitrate)
+        : index_(index),
+          encoder_(std::move(encoder)),
+          publisher_(std::move(publisher)),
+          bitrate_(bitrate),
+          worker_([this](std::stop_token stop) { run(stop); })
+    {
+    }
+
+    ~Stream()
+    {
+        worker_.request_stop();
+        changed_.notify_all();
+    }
+
+    void submit(const core::camera::FrameSet& frame, std::uint64_t sequence, std::uint64_t generation)
+    {
+        std::lock_guard lock(mutex_);
+        frame_ = &frame;
+        output_.sequence = sequence;
+        output_.generation = generation;
+        failure_ = {};
+        pending_ = true;
+        changed_.notify_all();
+    }
+
+    std::exception_ptr wait()
+    {
+        std::unique_lock lock(mutex_);
+        changed_.wait(lock, [this] { return !pending_; });
+        return failure_;
+    }
+
+private:
+    void encode()
+    {
+        const auto feedback = publisher_->feedback();
+        if (!feedback.ready)
+        {
+            keyframe_ = true;
+            return;
+        }
+        if (feedback.target_bitrate_bps)
+        {
+            encoder_->set_bitrate(
+                static_cast<std::uint32_t>(std::clamp<std::uint64_t>(*feedback.target_bitrate_bps, 100000, bitrate_)));
+        }
+        encoder_->prepare_input(frame_->image(index_));
+        output_.capture_ns = frame_->timeline().capture_ns > 0 ? frame_->timeline().capture_ns : 0;
+        output_.data = encoder_->encode(
+            output_.capture_ns / 1000, keyframe_ || feedback.keyframe_requested, std::move(output_.data));
+        output_.keyframe = encoder_->keyframe(output_.data);
+        keyframe_ = !publisher_->publish(std::move(output_));
+    }
+
+    void run(std::stop_token stop)
+    {
+        std::unique_lock lock(mutex_);
+        while (changed_.wait(lock, stop, [this] { return pending_; }))
+        {
+            lock.unlock();
+            std::exception_ptr failure;
+            try
+            {
+                encode();
+            }
+            catch (...)
+            {
+                failure = std::current_exception();
+            }
+            lock.lock();
+            failure_ = failure;
+            pending_ = false;
+            changed_.notify_all();
+        }
+    }
+
+    std::size_t index_;
+    std::unique_ptr<mc::Encoder> encoder_;
+    std::unique_ptr<mt::Publisher> publisher_;
+    std::uint32_t bitrate_;
+    bool keyframe_ = true;
+    mt::EncodedFrame output_;
+    const core::camera::FrameSet* frame_ = nullptr;
+    std::mutex mutex_;
+    std::condition_variable_any changed_;
+    bool pending_ = false;
+    std::exception_ptr failure_;
+    std::jthread worker_;
 };
 
 mc::Codec codec_for(mt::VideoCodec codec)
@@ -52,7 +142,7 @@ void send_camera(const Settings& settings, const CameraSettings& camera, mt::Tra
         try
         {
             auto reader = core::camera::CameraReader::open(camera.group);
-            std::vector<Stream> streams;
+            std::vector<std::unique_ptr<Stream>> streams;
             const auto& description = reader.group();
             for (std::size_t i = 0; i < description.streams.size(); ++i)
             {
@@ -82,7 +172,8 @@ void send_camera(const Settings& settings, const CameraSettings& camera, mt::Tra
                 options = mc::encoder_options_for_stream(input, options);
                 auto encoder = mc::make_encoder(config.width, config.height, config.fps, config.bitrate_bps,
                                                 input.memory == core::camera::MemoryKind::DMABUF, options);
-                streams.push_back({ i, std::move(encoder), transport.publisher(settings.connection, config), true, {} });
+                streams.push_back(std::make_unique<Stream>(
+                    i, std::move(encoder), transport.publisher(settings.connection, config), settings.bitrate));
             }
             if (streams.empty() || (!camera.tracks.empty() && streams.size() != camera.tracks.size()))
             {
@@ -103,28 +194,20 @@ void send_camera(const Settings& settings, const CameraSettings& camera, mt::Tra
                 ++sequence;
                 for (auto& stream : streams)
                 {
-                    const auto feedback = stream.publisher->feedback();
-                    if (!feedback.ready)
+                    stream->submit(*frame, sequence, generation);
+                }
+                // Every worker must release the shared capture before the frame or camera can go away.
+                std::exception_ptr failure;
+                for (auto& stream : streams)
+                {
+                    if (auto error = stream->wait())
                     {
-                        stream.keyframe = true;
-                        continue;
+                        failure = error;
                     }
-                    if (feedback.target_bitrate_bps)
-                    {
-                        stream.encoder->set_bitrate(static_cast<std::uint32_t>(
-                            std::clamp<std::uint64_t>(*feedback.target_bitrate_bps, 100000, settings.bitrate)));
-                    }
-                    stream.encoder->prepare_input(frame->image(stream.index));
-                    auto& encoded = stream.output;
-                    // Skips before encoding do not break codec references.
-                    encoded.sequence = sequence;
-                    encoded.generation = generation;
-                    encoded.capture_ns = frame->timeline().capture_ns > 0 ? frame->timeline().capture_ns : 0;
-                    encoded.data =
-                        stream.encoder->encode(encoded.capture_ns / 1000,
-                                               stream.keyframe || feedback.keyframe_requested, std::move(encoded.data));
-                    encoded.keyframe = stream.encoder->keyframe(encoded.data);
-                    stream.keyframe = !stream.publisher->publish(std::move(encoded));
+                }
+                if (failure)
+                {
+                    std::rethrow_exception(failure);
                 }
                 if (std::chrono::steady_clock::now() - last > std::chrono::seconds(5))
                 {
