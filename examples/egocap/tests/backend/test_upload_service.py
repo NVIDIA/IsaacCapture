@@ -208,7 +208,9 @@ def test_a_routed_take_keeps_its_studio_and_group_under_the_folder(station: Stat
     assert f"{kept}/{FILED}/Studio/20261127_081500/zarr.json" in station.sent()
 
 
-def test_an_open_batch_is_never_uploaded(station: Station):
+def test_a_batch_is_complete_only_once_it_has_ended_and_another_recorders_open_one_sends_nothing(
+    station: Station,
+):
     session = make_session(station.out)
     add_take(session, 0, "kept")
     station.set_up()
@@ -220,16 +222,17 @@ def test_an_open_batch_is_never_uploaded(station: Station):
         assert station.service.describe(True)["batches"][0]["sentence"].endswith("It is uploaded when it ends.")
     finally:
         lock.release()
-    # The recorder's own open session is not uploaded either, whatever its lock says.
+    # The recorder's own open session sends its settled takes, and is not called complete.
     station.service.observe(recording=False, open_session=session.name)
     station.service.round()
-    assert station.sent() == []
+    sent_open = station.sent()
+    assert sent_open != [] and not any(name.endswith(".batch.json") for name in sent_open)
     station.service.observe(recording=False, open_session=None)
     # Its beat changed while it was held, so the first look after that still counts it as open.
     station.service.round()
-    assert station.sent() == []
+    assert station.sent() == sent_open
     station.service.round()
-    assert station.sent() != [] and station.state() == "up_to_date"
+    assert any(name.endswith(".batch.json") for name in station.sent()) and station.state() == "up_to_date"
 
 
 def test_a_batch_whose_end_is_not_known_yet_is_looked_at_again_soon(tmp_path: Path, stand_in: StandIn):

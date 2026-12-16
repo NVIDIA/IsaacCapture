@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from capture_server import protocol as p
-from egocap.recording.episode_layout import manifest_path, read_manifest
+from egocap.recording.episode_layout import SessionLock, manifest_path, read_manifest
 from egocap_web import app as app_module
 from egocap_web import upload_plan as plan
 from egocap_web import upload_text as text
@@ -259,10 +259,10 @@ def test_takes_whose_record_does_not_say_are_counted_and_said_before_anything_is
         3,
         "3 takes were recorded before this version marked mock-capture takes; they are sent as real takes.",
     )
-    # An open batch is sent once it has ended, so its takes are counted too.
+    # A batch another recorder has open is sent once it has ended, so its takes are counted too.
     open_batch = make_session(station.out, session_name(clock="090000", tail="open00"))
     add_take(open_batch, 0, "kept")
-    station.service.observe(recording=False, open_session=open_batch.name)
+    elsewhere = SessionLock(open_batch)
     station.set_up()
     assert told()[0] == 4 and station.sent() == []
     # Which takes are sent is as it was: all three of the old batch, and the marked one.
@@ -274,7 +274,9 @@ def test_takes_whose_record_does_not_say_are_counted_and_said_before_anything_is
         1,
         "1 take was recorded before this version marked mock-capture takes; it is sent as a real take.",
     )
-    station.service.observe(recording=False, open_session=None)
+    elsewhere.release()
+    # Its beat changed while it was held, so the first look after that still counts it as open.
+    station.service.round()
     station.service.upload_now()
     station.service.round()
     assert station.state() == "up_to_date" and told() == (0, None)

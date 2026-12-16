@@ -76,6 +76,7 @@ __all__ = [
     "align_kept_episode",
     "check_kept_episode",
     "publish_aligned_episode",
+    "staging_prefix",
     "validate_aligned_episode",
     "write_aligned_episode",
 ]
@@ -448,6 +449,13 @@ def write_aligned_episode(
     return aligned
 
 
+def staging_prefix(aligned_session_name: str) -> str:
+    """How the name of every staging directory of an aligned session begins; the process that made it and a
+    random tail follow. It lies beside the aligned session. The one statement of the name: whoever clears a
+    stopped run's staging, or meets a video linked there, goes by it."""
+    return f".{aligned_session_name}.staging-"
+
+
 def publish_aligned_episode(
     raw_session: Path,
     aligned_session: Path,
@@ -476,7 +484,9 @@ def publish_aligned_episode(
     # Named after this process, so that whoever started it and has to stop it can tell its staging from
     # another run's.
     staging = Path(
-        tempfile.mkdtemp(prefix=f".{aligned_session.name}.staging-{os.getpid()}-", dir=aligned_session.parent)
+        tempfile.mkdtemp(
+            prefix=f"{staging_prefix(aligned_session.name)}{os.getpid()}-", dir=aligned_session.parent
+        )
     )
     try:
         _check_separate(raw_session, staging)
