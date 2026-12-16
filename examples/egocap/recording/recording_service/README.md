@@ -52,7 +52,8 @@ checks do not decide whether the take is kept.
 Two separate checks run on the sealed episode, and their results are never mixed.
 
 **Storage integrity (always).** The staged Zarr/MP4 output must be readable and match the declared schema
-(arrays, dtypes, shapes), every required source must have rows, accepted counts must equal written counts,
+(arrays, dtypes, shapes), every required source must have rows (rows with a pose, for a source named in
+`QcConfig.posed_rows`; see below), accepted counts must equal written counts,
 capture timestamps must be finite and non-decreasing, numeric values must be finite, and each MP4 must decode to
 exactly as many frames as it has timestamps. A failed check rejects the take and keeps its data. A staged dataset
 that cannot be opened at all is an `ERROR`, which retains the take for recovery or discard instead.
@@ -93,9 +94,9 @@ defaults file (`egocap/config/data_check/data_check_config.yaml`) and a station'
 | `sustained_freeze:<source>/<field>`: no change above `freeze_eps` for `freeze_seconds` | `FLAGGED_BAD`: the episode is kept, with `bad_episode = True` and the native `freeze_check_passed = False` (with `freeze_check_issues`) in its metadata; with `ServiceConfig.quarantine` it is finalized in the quarantine folder (below) |
 | `avatar_hand_liveness:<source>/<side>` (opt-in `avatar_hand_sources`): a hand with fewer than `avatar_min_states` rows, no recorded stream, or only streams frozen for the whole episode (a dead or disconnected glove) | `FLAGGED_BAD` |
 | `pico_body_joints:<source>` (opt-in `pico_body`): wrong shape, no frames, non-finite values, or more invalid / all-identity frames than allowed | `FLAGGED_BAD` |
-| `tracking_gap:<source>` (`tracking_gap_sources`, with `tracking_gap_marks_bad`): no row for `tracking_gap_seconds`, or fewer than two rows. A source that omits rows while its device is untracked shows a dropout only here: the freeze check compares consecutive rows and cannot see a hole | `FLAGGED_BAD`. Without `tracking_gap_marks_bad` the same measurement is the advisory `tracking_gap_warning:<source>` |
+| `tracking_gap:<source>` (`tracking_gap_sources`, with `tracking_gap_marks_bad`): no row for `tracking_gap_seconds`, or fewer than two rows. A source that omits rows while its device is untracked shows a dropout only here: the freeze check compares consecutive rows and cannot see a hole. A row a source keeps with a judged joint stack all zero (a glove that still reports its sensors while a wrist is untracked) is read as an omitted one by this check, and passed over by `sustained_freeze`, `flat_motion` and `dead_stream` for that one stream: no pose that held still, and a gap for as long as it lasts. The source's other streams are still judged on that row, and a single transform that is zero is a pose, not such a row. Where a source has such rows the finding reads `no row with a pose for ...` or `only N of M rows hold a pose`, and the measurements also store `rows_recorded`. A take in which a required source has no row with a pose at all never gets here: `QcConfig.posed_rows` names, per required source, the joint-stack fields a row must hold a pose in to count as data, and the integrity check rejects a take without such a row whatever the capture policy is. The declaration is in neither digest | `FLAGGED_BAD`. Without `tracking_gap_marks_bad` the same measurement is the advisory `tracking_gap_warning:<source>` |
 | `duration` (`duration_limits_s`, with `duration_marks_bad`): the longest single-source time span outside the limits | `FLAGGED_BAD`. Without `duration_marks_bad` it is the advisory `duration_warning` |
-| `flat_motion`, `dead_stream` (a pose stream frozen the whole episode, noted as sensor dropout when pinned at identity), `zero_pose:<source>/<field>` (rows holding a 4x4 block below `zero_pose_eps`, with the row count stored), `frame_drops:<camera>` (more than `max_dropped_frames` in any `drop_window_s`), `camera_rate_measurable:<camera>` (the take was too short for a camera rate, so `camera_min_fps` and `camera_fps_deviation` said nothing), `camera_fps_deviation:<camera>` (average rate more than `fps_deviation_pct` above or below the expected rate, which is what catches a rate declared too low), `resolution:<camera>` (`camera_expected_size`: the encoded file's frame size differs from the declared one) | advisory: warnings only; `frame_drops` is also saved as the native `frame_drops` metadata |
+| `flat_motion`, `dead_stream` (a pose stream frozen the whole episode, noted as sensor dropout when pinned at identity), `zero_pose:<source>/<field>` (rows holding a 4x4 block below `zero_pose_eps`, with the row count stored; a row of a joint stack with every joint zero is an untracked device and is left to `tracking_gap`), `frame_drops:<camera>` (more than `max_dropped_frames` in any `drop_window_s`), `camera_rate_measurable:<camera>` (the take was too short for a camera rate, so `camera_min_fps` and `camera_fps_deviation` said nothing), `camera_fps_deviation:<camera>` (average rate more than `fps_deviation_pct` above or below the expected rate, which is what catches a rate declared too low), `resolution:<camera>` (`camera_expected_size`: the encoded file's frame size differs from the declared one) | advisory: warnings only; `frame_drops` is also saved as the native `frame_drops` metadata |
 
 The station policy (`capture_qc_policy`) has no key for `avatar_hand_sources` or `pico_body`: `capture_config_for`
 leaves both unset, so those two gates run only for an application that builds its `CaptureQcConfig` itself.
@@ -358,6 +359,14 @@ ServiceConfig(
   declared with `in_configuration=False`, which only describes a session and changes nothing about how its data is
   laid out or read. Its name is left out of both digests, so adding it strands no pending take; a session written
   before it existed is reopened as it is and nothing is written into it.
+- The digests cover every numeric source's fields, so a source that gains a field makes a new layout. The layouts
+  a source had in takes still on disk are named, by source, in `ServiceConfig.earlier_layouts`. A pending take
+  whose record matches the configuration with one of them in that source's place is recoverable:
+  its integrity check runs against that one, so the later field is not asked of it, and its record keeps the
+  digests of its own layout (a SEALED one judged later gets that layout's digests under the policy in force). They
+  are part of no digest and nothing is recorded by them; a layout that is not named is refused as before. A reopened
+  session keeps its `config.yaml`, which names sources and frame types and no fields, and its next take is recorded
+  with the fields in force.
 - `config.yaml` (the station identity, `{"meta": {"egocap_station_name": ...}}`, and `produced_by`, the software
   that opened the session; NOT a full source description) and the session's preserved calibration-asset files are copied into each routed group's root the
   first time that group exists (from the session's own preserved copies, never re-read from live settings); see

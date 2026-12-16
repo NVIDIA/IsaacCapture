@@ -109,14 +109,14 @@ that file is the authority, and this table follows it.
 | --- | --- | --- |
 | Camera minimum rate, for each recorded camera | An average below 0.86 of the camera's expected rate (25.8 fps of 30), or fewer than 0.86 of the frames a take of that length holds | Rejects it and removes its media |
 | Frozen stream: the headset and each controller, and each glove where `gloves_expected` is set | No change for 1 s | Marks it bad: flagged or quarantined |
-| Tracking gap: a tracking source that sent no data | 1 s | Warning; marks it bad with `tracking_gap_marks_bad` |
+| Tracking gap: a tracking source that sent no data, or the gloves without a pose for both hands | 1 s | Warning; marks it bad with `tracking_gap_marks_bad` |
 | Take length | Outside 1 s to 600 s | Warning; marks it bad with `duration.marks_bad` |
 | Dropped camera frames | More than 6 within any 2 s | Warning |
 | Camera rate far from the expected one | 10 % above or below | Warning |
 | A stream that barely moved | 2 s | Warning |
 | A stream unchanged for the whole take, a zeroed pose, a video encoded at another size than declared | | Warning |
 | Camera frame counts that differ across cameras | Off | Rejects it and removes its media, when switched on |
-| Storage integrity: readable files of the declared shape, every required source present, as many video frames as timestamps | Always on | Rejects it and keeps its data |
+| Storage integrity: readable files of the declared shape, every required source present (for the gloves, a moment with both wrists tracked), as many video frames as timestamps | Always on | Rejects it and keeps its data |
 
 A camera's expected rate is the one the capture session declares for it, unless the station file states another
 (`guardrails.camera_expected_fps`). A warning never decides: it is listed with the take and counted on the page.

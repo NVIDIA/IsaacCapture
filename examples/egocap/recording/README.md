@@ -376,10 +376,20 @@ Recorded numeric sources, exactly as written by `backend/egocap_web/recording_ad
 | `pico_controller` | `head_pose`, `left_pose`, `right_pose` | `(4, 4)` | `float64` | Homogeneous transforms. |
 | `pico_controller` | `left_trigger`, `right_trigger` | scalar | `float64` | Analog trigger values. |
 | `pico_controller` | `a_button`, `b_button`, `x_button`, `y_button` | scalar | `bool` | Controller buttons. |
-| `manus_glove` | `left_hand_pose`, `right_hand_pose` | `(25, 4, 4)` | `float64` | Root-relative transform stacks, one per hand joint. |
+| `manus_glove` | `left_hand_pose`, `right_hand_pose` | `(25, 4, 4)` | `float64` | Root-relative transform stacks, one per hand joint. All zero on a row kept while that wrist was untracked (a glove that still reports its raw sensors); alignment never blends such a row with a tracked one and takes the nearer of the two instead. |
 | `manus_glove` | `left_hand_joint_valid`, `right_hand_joint_valid` | `(25,)` | `bool` | The native validity of each joint slot. An invalid slot is zeroed in the pose; only this mask tells it from a valid joint whose transform is zero. |
-| `manus_glove` | `left_sensor_pose`, `right_sensor_pose` | `(5, 4, 4)` | `float64` | Only when the session requested the raw sensors (`EGOCAP_MANUS_DATASETS=human,sensors`). Raw fingertip-sensor transforms in the Manus SDK frame, thumb to little finger; all zero when none were reported. Time alignment never blends a reported stack with an unreported one: it takes the nearer sample. |
-| `manus_glove` | `left_sensor_count`, `right_sensor_count` | scalar | `int64` | With the sensor transforms: how many sensors that glove reported on the row, 5 or 0. |
+| `manus_glove` | `left_sensor_pose`, `right_sensor_pose` | `(5, 4, 4)` | `float64` | Whenever the session runs the `manus` plugin. Raw fingertip-sensor transforms in the Manus SDK frame, thumb to little finger; all zero when none were reported. Time alignment never blends a reported stack with an unreported one: it takes the nearer sample. |
+| `manus_glove` | `left_sensor_count`, `right_sensor_count` | scalar | `int64` | With the sensor transforms: how many sensors that glove reported on the row, 5 or 0. A reported sensor whose value could not be used (a non-finite number, or a quaternion that is no rotation) is all zero in its slot of the three fields beside this one and does not lower the count: the zero slot is what says it has no value. Time alignment takes the nearest row's count. |
+| `manus_glove` | `left_sensor_position`, `right_sensor_position` | `(15,)` | `float64` | With the sensor transforms: the same five sensors' `x, y, z` as the glove sent them, thumb to little finger, in metres in the Manus SDK frame (not relative to the wrist, no axis change); all zero when none were reported. Aligned like the transforms. |
+| `manus_glove` | `left_sensor_orientation`, `right_sensor_orientation` | `(20,)` | `float64` | With the sensor transforms: the same five sensors' quaternions as sent, each `[w, x, y, z]`, same order and frame; all zero when none were reported, so a zero quaternion means "not reported". Time alignment turns each along the shorter arc at unit length, and takes the nearer row where one of the two was not reported. |
+
+The raw sensors are not an option: a session that runs the `manus` plugin always asks CaptureServer for them and
+records every sensor field above. `EGOCAP_MANUS_DATASETS` selects nothing; a set value is logged once as ignored
+and can be removed. Takes on disk can have two other glove layouts: the hands alone, and the hands with the
+sensor transforms and counts but no position and orientation fields. Such a take is not rewritten, and one left
+waiting is finished with the fields it was written with (`ServiceConfig.earlier_layouts`). A time-aligned copy
+holds each sensor field on the kept frames as `<field>_interp`, e.g. `manus_glove/left_sensor_position_interp`,
+in place of the raw array.
 
 Both groups carry `capture_time`/`receive_time` as seconds (converted from CaptureServer's
 nanosecond timestamps) and `source_sequence` (int64), the producer's own count for that row, or
@@ -414,10 +424,12 @@ or `CHECKED` and recovered from its manifest writes the evidence flagged `restor
 save or changes a take's disposition: when they are unavailable the block is missing or partial. Episodes
 recorded before these fields existed have no `source_sequence` array, no joint validity and no `pipeline`
 block; readers treat each as unknown (`EpisodeReader.has_joint_validity`, `tracking_skips()` returns `None`),
-never as "nothing was omitted", and the integrity check still accepts them. A `manus_glove` row is omitted
-entirely for a tick where either hand's wrist is untracked, never backfilled with a stale or fabricated zero
-pose. With raw sensors requested, a tick where a glove reports them is kept; a hand without its wrist frame
-has zero pose and no valid joint slots. The
+never as "nothing was omitted", and the integrity check still accepts them. A `manus_glove` row is written
+for a tick where both hands' wrists are tracked and, in a session that runs the `manus` plugin, for any tick
+where a glove reports its raw sensors; on such a row a hand without its wrist frame has zero pose and no valid
+joint slots, never a stale pose. Any other tick has no `manus_glove` row. Where the gloves are required, a
+take needs a row with a pose for both hands: one whose rows all lack a hand is rejected by the integrity check
+like one with no glove row. The
 OpenXR-to-this-skeleton hand-joint mapping is implemented but not yet validated against real
 hardware (see `capture_server/README.md`'s "implemented but not exercised on hardware" note).
 

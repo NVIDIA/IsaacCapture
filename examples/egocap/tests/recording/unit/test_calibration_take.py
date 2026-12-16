@@ -388,8 +388,44 @@ def test_a_time_inside_a_long_tracking_gap_is_invalid_only_when_a_gap_limit_is_g
     assert take.controller_poses_at(times, max_gap_s=0.25)[1].tolist() == valid.tolist()
 
 
+def test_a_glove_row_without_a_pose_for_a_hand_is_a_hole_in_that_hand_alone(tmp_path):
+    times = np.arange(8) * 0.1
+    hands = np.tile(np.eye(4), (8, 25, 1, 1))
+    hands[:, :, 0, 3] = times[:, None]
+    # Rows 2 to 5 were kept while the right wrist was untracked: no pose for that hand, one for the left.
+    right = hands.copy()
+    right[2:6] = 0.0
+    gloves = {"capture_time": times, "left_hand_pose": hands, "right_hand_pose": right}
+    take = CalibrationTake(write_bare_episode(tmp_path / "ep", sources={"manus_glove": gloves}))
+    asked = [0.05, 0.1, 0.25, 0.4, 0.62, 0.65]
+    poses, known = take.each_hand_poses_at(asked, max_gap_s=0.25)
+    assert known["left"].tolist() == [True] * 6 and np.allclose(poses["left"][:, 0, 0, 3], asked)
+    # Between the last row before the hole and the first after it the hand is not known, and reads as identity.
+    assert known["right"].tolist() == [True, True, False, False, True, True]
+    assert np.allclose(poses["right"][[0, 1, 4, 5], 0, 0, 3], [0.05, 0.1, 0.62, 0.65])
+    assert np.array_equal(poses["right"][2], np.stack([np.eye(4)] * 25))
+    # With no bound on the hole, the tracked rows either side are joined; the empty rows are never blended in.
+    poses, known = take.each_hand_poses_at(asked)
+    assert known["right"].all() and np.allclose(poses["right"][:, 0, 0, 3], asked)
+    # The one mask of both hands holds where both are known.
+    both, valid = take.hand_poses_at(asked, max_gap_s=0.25)
+    assert valid.tolist() == [True, True, False, False, True, True]
+    assert np.array_equal(both["left"], take.each_hand_poses_at(asked, max_gap_s=0.25)[0]["left"])
+
+
+def test_a_hand_with_no_pose_in_any_row_is_never_known_and_the_other_still_is(tmp_path):
+    hands = np.tile(np.eye(4), (3, 25, 1, 1))
+    gloves = {"capture_time": [0.0, 1.0, 2.0], "left_hand_pose": np.zeros_like(hands), "right_hand_pose": hands}
+    take = CalibrationTake(write_bare_episode(tmp_path / "ep", sources={"manus_glove": gloves}))
+    poses, known = take.each_hand_poses_at([0.5, 1.5])
+    assert not known["left"].any() and known["right"].all()
+    assert poses["left"].shape == (2, 25, 4, 4) and np.array_equal(poses["left"][0, 3], np.eye(4))
+    assert not take.hand_poses_at([0.5, 1.5])[1].any()
+
+
 def test_glove_rows_with_another_joint_count_keep_their_stored_shape(tmp_path):
-    hands = np.zeros((3, 21, 4, 4))
+    # Whole transforms: a row of zeros alone would be a row without a pose.
+    hands = np.tile(np.eye(4), (3, 21, 1, 1))
     hands[:, :, 0, 3] = np.arange(3)[:, None]
     gloves = {"capture_time": [0.0, 1.0, 2.0], "left_hand_pose": hands, "right_hand_pose": hands}
     take = CalibrationTake(write_bare_episode(tmp_path / "ep", sources={"manus_glove": gloves}))

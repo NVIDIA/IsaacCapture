@@ -370,11 +370,11 @@ class RecordingSessionCoordinator:
         capture_is_synthetic: Callable[[], bool | None] | None = None,
         practice_marker: Path | None = None,
         network_gate: Callable[[], str | None] | None = None,
-        manus_sensors: bool = False,
+        manus_plugin: bool = False,
     ) -> None:
         self._config_factory = config_factory
         # Sensor fields must match the declaration frozen for this recording session.
-        self._manus_sensors = manus_sensors
+        self._manus_plugin = manus_plugin
         # The file that says, across a restart of the backend, that the batch being recorded is a practice
         # batch. Without it (a test, a tool) a coordinator starts with a real batch and notes nothing.
         self._practice_marker = practice_marker
@@ -862,7 +862,7 @@ class RecordingSessionCoordinator:
                 convert_raw_item,
                 latency=self._tracking_latency,
                 skips=self._skip_log,
-                manus_sensors=self._manus_sensors,
+                manus_plugin=self._manus_plugin,
             ),
         )
         # Whom a failure of the video feed is told to: the episode once there is one. Before that the take is

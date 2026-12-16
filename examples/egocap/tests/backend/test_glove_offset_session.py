@@ -153,6 +153,7 @@ def write_take(
     tracking: bool = True,
     untracked: range = range(0),
     ungloved: range = range(0),
+    wrist_lost: dict[str, range] | None = None,
     camera_lag_s: float = 0.0,
     tracking_latency_s: float = 0.0,
     timing: dict | None = None,
@@ -161,7 +162,9 @@ def write_take(
     tracking of the synthetic motion is recorded at the time every frame was exposed.
 
     ``untracked`` and ``ungloved`` are the frames at whose times the recorder wrote no tracking row and no
-    glove row, as it does while a device is lost. ``camera_lag_s`` is how long after its exposure the camera
+    glove row, as it does while a device is lost. ``wrist_lost`` names, by hand, the frames at whose times
+    that hand's wrist was not tracked: the glove row is written, as for a glove that still reports its raw
+    sensors, and holds no pose for that hand. ``camera_lag_s`` is how long after its exposure the camera
     stamps each frame. ``tracking_latency_s`` is what the recorder takes off the times of both tracking
     sources, and ``timing`` the timing evidence it writes into the take, which a take from elsewhere lacks.
     """
@@ -182,6 +185,9 @@ def write_take(
             store.append_numeric("pico_controller", time - tracking_latency_s, time + 0.01, poses)
         if gloves and frame not in ungloved:
             joints = {f"{side}_hand_pose": motion.hands[side][frame] for side in SIDES}
+            for side, lost in (wrist_lost or {}).items():
+                if frame in lost:
+                    joints[f"{side}_hand_pose"] = np.zeros_like(joints[f"{side}_hand_pose"])
             store.append_numeric("manus_glove", time - tracking_latency_s, time + 0.01, joints)
     if timing is not None:
         store.write_attributes({"timing": timing})
@@ -733,6 +739,46 @@ def test_frames_inside_a_long_hole_in_the_tracking_or_the_glove_rows_are_not_off
     bridged = build_session(tmp_path / "blink", take="blink", camera=CAMERA, calibration_dir=station, n_samples=80)
     assert [bridged.sample(index)["frame_index"] for index in range(60)] == list(range(60))
     assert bridged.sample(22)["overlay"]["left"]["valid"] is True
+
+
+def test_a_hand_whose_wrist_was_not_tracked_is_not_known_in_those_frames_and_none_of_it_is_fitted(
+    station, tmp_path
+):
+    lost = range(20, 40)
+    write_take(tmp_path / "one_wrist", wrist_lost={"right": lost})
+    session = build_session(
+        tmp_path / "one_wrist", take="one_wrist", camera=CAMERA, calibration_dir=station, n_samples=80
+    )
+    # The left hand is in view throughout, so every frame is still offered.
+    frames = [session.sample(index)["frame_index"] for index in range(session.summary()["samples"])]
+    assert frames == list(range(60))
+    for index, frame in enumerate(frames):
+        shown = session.sample(index)["overlay"]
+        assert shown["left"]["valid"] is True and shown["right"]["valid"] is (frame not in lost)
+    # A click on the right hand in a frame without its pose is not one the fit can use; the left hand's is.
+    clicks = parse_clicks(true_clicks(frames), len(frames), VIDEO_WH)
+    used = {
+        side: {click[0] for click in wrist_offset._usable_clicks(session._samples, clicks, side, None)}
+        for side in SIDES
+    }
+    assert used["right"] == set(frames) - set(lost) and used["left"] == set(frames)
+    # No pose of the tracked rows either side is blended with the rows that hold none.
+    for index in (19, 40):
+        assert np.allclose(session._samples[index].hand_local["right"], MOTION.hands["right"][index])
+
+
+def test_frames_where_neither_wrist_was_tracked_are_not_offered(station, tmp_path):
+    lost = range(20, 40)
+    write_take(tmp_path / "no_wrist", wrist_lost={"left": lost, "right": lost})
+    session = build_session(tmp_path / "no_wrist", take="no_wrist", camera=CAMERA, calibration_dir=station)
+    offered = [session.sample(index)["frame_index"] for index in range(session.summary()["samples"])]
+    assert offered == [*range(20), *range(40, 60)]
+    # A take whose glove rows hold no pose at all is the take without glove joints.
+    write_take(tmp_path / "never", wrist_lost={"left": range(60), "right": range(60)})
+    refused = refusal_of(
+        lambda: build_session(tmp_path / "never", take="never", camera=CAMERA, calibration_dir=station)
+    )
+    assert refused == (409, NO_GLOVES)
 
 
 def _bare_take(path: Path, joints: int = 25, **options) -> Path:
