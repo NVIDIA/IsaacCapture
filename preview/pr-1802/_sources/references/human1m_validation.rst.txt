@@ -58,7 +58,7 @@ configuration (see :ref:`human1m-validation-policy`):
 
 .. code-block:: python
 
-   config = {"layout": "collection", "fps": 30, "views": ["main"], "capture_policy": {"stall_s": 5.0}}
+   config = {"layout": "collection", "fps": 30, "views": ["observation.images.main"], "capture_policy": {"stall_s": 5.0}}
 
 Errors and refused data
 -----------------------
