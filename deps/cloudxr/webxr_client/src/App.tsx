@@ -34,10 +34,9 @@ import * as CloudXR from '@nvidia/cloudxr';
 import { getResolutionValidationError } from '@nvidia/cloudxr';
 import { computed, signal } from '@preact/signals-react';
 import { Canvas, useFrame } from '@react-three/fiber';
-import { setPreferredColorScheme } from '@react-three/uikit';
 import { createXRStore, noEvents, PointerEvents, useXR, XR, XROrigin } from '@react-three/xr';
 import type { XRDevice } from 'iwer';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { v5 } from 'uuid';
 
 import { checkCapabilities } from '@helpers/BrowserCapabilities';
@@ -79,11 +78,15 @@ import {
   isSystemNoticeMessage,
   SystemNotice,
 } from './types/serverMessages';
-import { useSessionError } from './useSessionError';
+import {
+  readPanelSetupError,
+  readSessionError,
+  savePanelSetupError,
+  useSessionError,
+} from './useSessionError';
 
 // Performance metrics signals - raw numeric data backing the in-XR HUD.
 // Signals update their value without triggering React re-renders.
-// See: https://pmndrs.github.io/uikit/docs/advanced/performance
 //
 // Only the metrics the HUD draws live here. The full set the SDK reports goes to the
 // OOB teleop hub via metricsAccumulator, which is a superset of these.
@@ -99,20 +102,10 @@ const sessionQuality = signal<number>(0);
 // to match the metric signals above; persists last known value across sessions.
 const streamTest = signal<{ text: string; color: string } | null>(null);
 
-// Computed signals derive formatted text from raw data.
-// When a source signal changes, computed() automatically recalculates the text.
-// The @react-three/uikit Text component subscribes to these computed signals
-// and updates the displayed text directly in Three.js - bypassing React entirely.
-const renderFpsText = computed(() => (renderFps.value !== null ? renderFps.value.toFixed(1) : '-'));
-const poseSendFpsText = computed(() =>
-  poseSendFps.value !== null ? poseSendFps.value.toFixed(1) : '-'
-);
-const streamingFpsText = computed(() =>
-  streamingMetrics.value ? streamingMetrics.value.fps.toFixed(1) : '-'
-);
-const poseToRenderText = computed(() =>
-  streamingMetrics.value ? `${streamingMetrics.value.latencyMs.toFixed(1)}ms` : '-'
-);
+// Computed signals derive the displayed numbers from raw data. The panel reads them each frame
+// and writes changed values straight into its fixed-size slots - bypassing React entirely.
+const streamingFps = computed(() => streamingMetrics.value?.fps ?? null);
+const poseToRenderMs = computed(() => streamingMetrics.value?.latencyMs ?? null);
 const streamTestText = computed(() => streamTest.value?.text ?? '');
 const streamTestColor = computed(() => streamTest.value?.color ?? 'white');
 
@@ -176,8 +169,6 @@ const DEFAULT_CONTROL_PANEL_LAYOUT = {
 // Override PressureObserver early to catch errors from buggy browser implementations
 overridePressureObserver();
 
-setPreferredColorScheme('dark');
-
 const TELEOP_CHANNEL_UUID: Uint8Array = v5('teleop_command', v5.DNS, new Uint8Array(16));
 
 type AvailableChannel = CloudXR.Session['availableMessageChannels'][number];
@@ -231,7 +222,16 @@ function AppContent() {
   // Session status management
   const [sessionStatus, setSessionStatus] = useState('Disconnected');
   // Error message management
-  const setErrorMessage = useSessionError(cloudXR2DUI);
+  const setSessionErrorMessage = useSessionError(cloudXR2DUI);
+  // The message last set, so a recovered panel clears only its own failure, never a later stream error.
+  const lastErrorMessageRef = useRef(readSessionError());
+  const setErrorMessage = useCallback(
+    (message: string) => {
+      lastErrorMessageRef.current = message;
+      setSessionErrorMessage(message);
+    },
+    [setSessionErrorMessage]
+  );
   // CloudXR session reference
   const [cloudXRSession, setCloudXRSession] = useState<CloudXR.Session | null>(null);
   // The space CloudXR resolved for the current session, so the recorder can express
@@ -572,13 +572,40 @@ function AppContent() {
   // hideStatusIfShowing once the status moves on - without erasing a different message (e.g. the
   // real error onError shows right after a give-up) that may have already replaced it.
   const lastReconnectingStatusRef = useRef<string | null>(null);
+  // The panel's own setup failure, restored after a reload so a recovered panel can retract it.
+  const panelErrorRef = useRef<string | null>(readPanelSetupError());
+  const handlePanelError = (message: string) => {
+    const shown = lastErrorMessageRef.current;
+    const replacesStreamError = shown !== '' && shown !== panelErrorRef.current;
+    panelErrorRef.current = message;
+    savePanelSetupError(message);
+    // A stream error already on the banner (including one restored after a reload) keeps priority until a
+    // stream connects; the panel failure is then shown instead.
+    if (!replacesStreamError) setErrorMessage(message);
+  };
+  const handlePanelReady = () => {
+    const failure = panelErrorRef.current;
+    panelErrorRef.current = null;
+    savePanelSetupError(null);
+    if (failure !== null && lastErrorMessageRef.current === failure) setErrorMessage('');
+  };
 
   // Only ``(true, 'Connected')`` corresponds to onStreamStarted; everything
   // else is "not streaming" — pre-stream errors as well as stop/disconnect.
   const handleStatusChange = (connected: boolean, status: string) => {
     setIsConnected(connected);
     setSessionStatus(status);
-    if (connected && status === 'Connected') setErrorMessage('');
+    // A panel setup failure is not a stream error: the stream connecting does not fix it, and takes over the
+    // banner from the stream error it was waiting behind.
+    if (connected && status === 'Connected') {
+      // Headless operation has no panel, so a panel failure from before the switch no longer applies.
+      const headless = cloudXR2DUI?.getConfiguration().headless ?? false;
+      if (headless) {
+        panelErrorRef.current = null;
+        savePanelSetupError(null);
+      }
+      setErrorMessage(panelErrorRef.current ?? '');
+    }
     const streaming = connected && status === 'Connected';
     const streamPhase = streamPhaseForStatus(connected, status);
     controlChannelRef.current?.sendStreamStatus(streaming, streamPhase, status);
@@ -1317,11 +1344,10 @@ function AppContent() {
                   controlPanelPosition={config?.controlPanelPosition ?? 'right'}
                   controlPanelLayout={controlPanelLayout}
                   trackHeadset={config?.controlPanelTrackHeadset ?? false}
-                  rotation={[0, 0, 0]}
-                  renderFpsText={renderFpsText}
-                  poseSendFpsText={poseSendFpsText}
-                  streamingFpsText={streamingFpsText}
-                  poseToRenderText={poseToRenderText}
+                  renderFps={renderFps}
+                  poseSendFps={poseSendFps}
+                  streamingFps={streamingFps}
+                  poseToRenderMs={poseToRenderMs}
                   sessionQuality={sessionQuality}
                   streamTestText={streamTestText}
                   streamTestColor={streamTestColor}
@@ -1331,6 +1357,8 @@ function AppContent() {
                   systemNoticeVisible={systemNoticeVisible}
                   systemNoticeLevel={systemNoticeLevel}
                   onDismissSystemNotice={dismissSystemNotice}
+                  onError={handlePanelError}
+                  onPanelReady={handlePanelReady}
                 />
               )}
             </>

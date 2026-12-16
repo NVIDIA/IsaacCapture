@@ -35,11 +35,10 @@ def _stopped(reason=p.CalibrationStopReason.CANCELLED, result=None, error_messag
 def _begin_json(plugins) -> dict:
     return {
         "type": 1,
-        "version": 1,
+        "version": 2,
         "session_id": "session-1",
         "tracking": {"sources": [1, 3], "rate_hz": 60, "headset": {"device_index": 0}},
         "plugins": plugins,
-        "cameras": [],
     }
 
 
@@ -52,7 +51,7 @@ def test_existing_capture_message_values_are_unchanged():
     assert [int(t) for t in (p.MessageType.BEGIN, p.MessageType.STOP, p.MessageType.SESSION_INIT)] == [1, 2, 9]
     assert int(p.MessageType.REQUEST_REJECTED) == 10
     assert int(p.MessageType.CAPTURE_FRAME) == 7
-    assert int(p.MessageType.CAPTURE_IMAGE) == 8
+    assert 8 not in {int(t) for t in p.MessageType}
 
 
 def test_calibration_message_types_take_the_next_numeric_values():
@@ -83,7 +82,7 @@ def test_calibration_enums_have_their_documented_values():
 
 def test_start_calibration_round_trips():
     request = p.StartCalibrationRequest(session_id="cal-1", sides=(LEFT, RIGHT))
-    assert request.to_json() == {"type": 13, "version": 1, "session_id": "cal-1", "sides": [1, 2]}
+    assert request.to_json() == {"type": 13, "version": 2, "session_id": "cal-1", "sides": [1, 2]}
     assert p.parse_start_calibration(request.to_json()) == request
 
 
@@ -127,7 +126,7 @@ def test_parse_start_calibration_rejects_a_missing_sides_key_and_the_wrong_envel
 
 def test_confirm_calibration_step_round_trips_and_rejects_bad_tokens():
     request = p.ConfirmCalibrationStepRequest(session_id="cal-1", step_token="left-0")
-    assert request.to_json() == {"type": 14, "version": 1, "session_id": "cal-1", "step_token": "left-0"}
+    assert request.to_json() == {"type": 14, "version": 2, "session_id": "cal-1", "step_token": "left-0"}
     assert p.parse_confirm_calibration_step(request.to_json()) == request
     for bad in ("", None, 5, "x" * 129):
         with pytest.raises(p.ProtocolError):
@@ -138,7 +137,7 @@ def test_confirm_calibration_step_round_trips_and_rejects_bad_tokens():
 
 def test_stop_calibration_round_trips_and_rejects_extra_keys():
     request = p.StopCalibrationRequest(session_id="cal-1")
-    assert request.to_json() == {"type": 15, "version": 1, "session_id": "cal-1"}
+    assert request.to_json() == {"type": 15, "version": 2, "session_id": "cal-1"}
     assert p.parse_stop_calibration(request.to_json()) == request
     with pytest.raises(p.ProtocolError):
         p.parse_stop_calibration({**request.to_json(), "sides": [1]})
@@ -237,7 +236,7 @@ def test_step_has_no_hardcoded_count_and_carries_the_sdk_text_unchanged():
 
 def test_started_round_trips_and_rejects_bad_sides():
     event = p.CalibrationStarted("cal-1", (LEFT, RIGHT))
-    assert event.to_json() == {"type": 16, "version": 1, "session_id": "cal-1", "sides": [1, 2]}
+    assert event.to_json() == {"type": 16, "version": 2, "session_id": "cal-1", "sides": [1, 2]}
     assert p.CalibrationStarted.from_json(event.to_json()) == event
     for bad in ([], [1, 1], [9], None):
         with pytest.raises(p.ProtocolError):
@@ -279,7 +278,7 @@ def test_status_rejects_bad_fields():
 
 def test_step_accepted_round_trips_and_requires_a_token():
     event = p.CalibrationStepAccepted("cal-1", "left-0")
-    assert event.to_json() == {"type": 18, "version": 1, "session_id": "cal-1", "step_token": "left-0"}
+    assert event.to_json() == {"type": 18, "version": 2, "session_id": "cal-1", "step_token": "left-0"}
     assert p.CalibrationStepAccepted.from_json(event.to_json()) == event
     with pytest.raises(p.ProtocolError):
         p.CalibrationStepAccepted.from_json({**event.to_json(), "step_token": ""})
@@ -409,7 +408,7 @@ def test_begin_and_stop_rejections_keep_their_exact_earlier_wire_form():
     golden = p.RequestRejected("s", p.MessageType.BEGIN, p.RejectionReason.BUSY, "busy").to_json()
     assert golden == {
         "type": 10,
-        "version": 1,
+        "version": 2,
         "session_id": "s",
         "request_type": 1,
         "reason": 2,

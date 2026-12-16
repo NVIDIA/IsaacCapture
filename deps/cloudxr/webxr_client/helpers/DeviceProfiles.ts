@@ -20,7 +20,13 @@ import type { AutoRefreshMode } from './react/utils';
 
 // Device profiles provide per-device defaults used by the example UIs.
 // These are not hard requirements; they are applied as suggested values and remain user-editable.
-export type DeviceProfileId = 'custom' | 'quest2' | 'quest3' | 'quest3s' | 'pico4ultra';
+export type DeviceProfileId =
+  | 'custom'
+  | 'quest2'
+  | 'quest3'
+  | 'quest3s'
+  | 'pico4ultra'
+  | 'picospacepro';
 
 export interface DeviceProfile {
   id: DeviceProfileId;
@@ -152,7 +158,7 @@ const PICO4ULTRA_PROFILE: DeviceProfile = {
     perEyeHeight: 1792,
     reprojectionGridCols: 64,
     reprojectionGridRows: 64,
-    deviceFrameRate: 90,
+    deviceFrameRate: 72,
     maxStreamingBitrateKbps: 100000,
     codec: 'av1',
     enablePoseSmoothing: true,
@@ -162,12 +168,26 @@ const PICO4ULTRA_PROFILE: DeviceProfile = {
   },
 };
 
+const PICO_SPACE_PRO_PROFILE: DeviceProfile = {
+  ...PICO4ULTRA_PROFILE,
+  id: 'picospacepro',
+  label: 'PICO Space Pro',
+  // Space Pro reconnects without reloading the page.
+  autoRefreshMode: 'never',
+  description: 'PICO Space Pro defaults with 90 FPS streaming.',
+  cloudxr: {
+    ...PICO4ULTRA_PROFILE.cloudxr!,
+    deviceFrameRate: 90,
+  },
+};
+
 export const DEVICE_PROFILES: Record<DeviceProfileId, DeviceProfile> = {
   custom: CUSTOM_PROFILE,
   quest2: QUEST2_PROFILE,
   quest3: QUEST3_PROFILE,
   quest3s: QUEST3S_PROFILE,
   pico4ultra: PICO4ULTRA_PROFILE,
+  picospacepro: PICO_SPACE_PRO_PROFILE,
 };
 
 export function resolveDeviceProfileId(value: string | null | undefined): DeviceProfileId {
@@ -176,7 +196,8 @@ export function resolveDeviceProfileId(value: string | null | undefined): Device
     value === 'quest2' ||
     value === 'quest3' ||
     value === 'quest3s' ||
-    value === 'pico4ultra'
+    value === 'pico4ultra' ||
+    value === 'picospacepro'
   ) {
     return value;
   }

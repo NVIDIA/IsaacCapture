@@ -8,8 +8,10 @@ Import-isolation checks run in a fresh interpreter, because what a process has a
 is the thing under test.
 """
 
+import importlib
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -18,7 +20,7 @@ from capture_server.acquisition import SourceError
 from capture_server.launch import build_mock_source_factory, build_real_source_factory, build_source_factory
 from capture_server.server import CaptureServer, ServerConfig
 
-SDK_MODULES = ("isaaccapture", "isaacteleop", "depthai")
+SDK_MODULES = ("isaaccapture", "isaacteleop")
 
 
 def _run_isolated(code: str, env_extra: dict[str, str] | None = None) -> subprocess.CompletedProcess:
@@ -70,18 +72,6 @@ def test_mock_setup_selects_the_mock_factory_and_real_setup_fails_clearly():
     assert build_source_factory(ServerConfig(mock=True)).mock is True
     real = build_source_factory(ServerConfig(mock=False))
     assert real.mock is False and callable(build_real_source_factory(ServerConfig(mock=False)))
-    camera = p.CameraStreamConfig(
-        stream_id=1,
-        name="cam",
-        type=p.CameraType.OAK_D_COLOR,
-        required=True,
-        width=1280,
-        height=720,
-        fps=30.0,
-        jpeg_quality=80,
-    )
-    with pytest.raises(ValueError, match="no station device"):  # real cameras come only from station config
-        real(p.BeginRequest(tracking=p.TrackingConfig(sources=())), (camera,))
 
 
 async def test_unknown_mock_scenario_is_rejected_and_mock_options_reach_only_the_mock():
@@ -92,7 +82,7 @@ async def test_unknown_mock_scenario_is_rejected_and_mock_options_reach_only_the
     faulted = build_source_factory(
         ServerConfig(mock=True), scenario="demo", seed=4, faults=frozenset({"startup_error"})
     )
-    acq = faulted(begin, ())
+    acq = faulted(begin)
     try:
         with pytest.raises(SourceError):  # the forwarded fault actually reached the mock IsaacCapture
             await acq.enter()
@@ -112,6 +102,54 @@ def test_mock_setup_needs_no_isaac_root_and_loads_no_hardware_sdk():
         "print('OK')\n"
     )
     assert result.returncode == 0 and "OK" in result.stdout, result.stderr
+
+
+def test_load_isaac_capture_reports_an_unimportable_installed_package_as_unavailable(monkeypatch):
+    from capture_server.acquisition import isaac_sdk
+
+    monkeypatch.setattr(isaac_sdk, "_loaded", None)
+    monkeypatch.delenv("ISAAC_ROOT", raising=False)
+    monkeypatch.setitem(sys.modules, "isaaccapture", None)
+
+    with pytest.raises(isaac_sdk.IsaacCaptureUnavailable, match="install the built IsaacCapture wheel"):
+        isaac_sdk.load_isaac_capture()
+
+
+def test_source_checkout_root_is_this_checkout_when_run_from_the_source_tree():
+    from capture_server.acquisition import isaac_sdk
+
+    root = isaac_sdk.source_checkout_root()
+    assert root is not None and (root / "examples" / "egocap").is_dir()
+    assert root == Path(__file__).resolve().parents[4]
+
+
+def _plugin_config_search_paths(monkeypatch, checkout):
+    pytest.importorskip("isaaccapture")
+    from capture_server.acquisition import isaac_sdk
+
+    teleop = importlib.import_module("isaaccapture.teleop_session_manager")
+    seen: dict = {}
+    monkeypatch.setattr(isaac_sdk, "_loaded", None)
+    monkeypatch.setattr(teleop, "PluginConfig", lambda **kwargs: seen.update(kwargs))
+    if checkout is not False:
+        monkeypatch.setattr(isaac_sdk, "source_checkout_root", lambda: checkout)
+    isaac_sdk.load_isaac_capture().PluginConfig(plugin_name="manus")
+    return seen["search_paths"], teleop
+
+
+def test_plugin_config_default_search_paths_add_the_checkout_install_plugins(monkeypatch, tmp_path):
+    paths, teleop = _plugin_config_search_paths(monkeypatch, tmp_path)
+    assert paths == [teleop.BUNDLED_PLUGINS_DIR, tmp_path / "install" / "plugins"]
+
+
+def test_plugin_config_default_search_paths_are_the_bundled_plugins_outside_a_checkout(monkeypatch):
+    paths, teleop = _plugin_config_search_paths(monkeypatch, None)
+    assert paths == [teleop.BUNDLED_PLUGINS_DIR]
+
+
+def test_plugin_config_default_search_paths_use_this_checkouts_install_plugins(monkeypatch):
+    paths, teleop = _plugin_config_search_paths(monkeypatch, False)
+    assert paths == [teleop.BUNDLED_PLUGINS_DIR, Path(__file__).resolve().parents[4] / "install" / "plugins"]
 
 
 def test_real_setup_never_loads_the_mock_sdk_files():
@@ -141,7 +179,7 @@ async def test_configured_delays_reach_the_mock_session(monkeypatch):
     monkeypatch.setattr(mock_isaac_capture, "TeleopSession", RecordingSession)
     delays = {"controller_delay_s": 0.12, "glove_delay_s": 0.05, "delay_jitter_s": 0.01}
     begin = p.BeginRequest(tracking=p.TrackingConfig(sources=(p.SourceType.HEAD,)))
-    acq = build_source_factory(ServerConfig(mock=True), delays=delays)(begin, ())
+    acq = build_source_factory(ServerConfig(mock=True), delays=delays)(begin)
     try:
         await acq.enter()
     finally:

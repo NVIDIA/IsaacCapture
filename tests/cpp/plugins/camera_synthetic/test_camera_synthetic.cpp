@@ -1,12 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-#include "test_executable.hpp"
-
 #include <camera/camera_host.hpp>
 #include <camera/camera_reader.hpp>
 #include <camera/cuda_pool.hpp>
 #include <camera/options.hpp>
+#include <camera_plugin_test_support/test_executable.hpp>
 #include <camera_synthetic/synthetic_backend.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -155,7 +154,7 @@ std::unique_ptr<CameraSource> open_synthetic(const std::string& argument)
 {
     const Backend backend = synthetic_backend();
     const CameraConfig config = parse_camera_argument(argument, backend.name);
-    return std::move(backend.open({ &config, 1 }).front());
+    return std::move(backend.open({ &config, 1 }).front().source);
 }
 
 // An output of one slot that is not free for the captures a test names, which is what a camera
@@ -192,6 +191,11 @@ public:
         return 0; // host memory
     }
 
+    int slot_dmabuf(std::size_t, std::uint32_t) override
+    {
+        return -1; // host memory
+    }
+
     void claim(std::size_t, std::uint32_t) override
     {
     }
@@ -201,6 +205,10 @@ public:
     }
 
     void abandon(std::size_t, std::uint32_t) override
+    {
+    }
+
+    void add_imu(std::span<const ImuSample>) override
     {
     }
 
@@ -249,6 +257,9 @@ void require_synthetic(const ImageView& image, std::size_t stream)
     }
     const std::uint64_t frame = synthetic_frame_number(pixels);
     REQUIRE(image.info.device_frame_id == frame);
+    // The sensor's own clock counts the frame periods since its first capture.
+    const std::int64_t period_ns = 1'000'000'000 / static_cast<std::int64_t>(image.stream->frame_rate);
+    REQUIRE(image.info.device_time_ns == static_cast<std::int64_t>(frame) * period_ns);
     const std::byte fill = synthetic_fill(frame, stream);
     const auto rest = pixels.subspan(sizeof(frame));
     REQUIRE(std::all_of(rest.begin(), rest.end(), [fill](std::byte value) { return value == fill; }));
@@ -260,7 +271,7 @@ class PluginProcess
 public:
     explicit PluginProcess(const std::vector<std::string>& arguments)
     {
-        std::vector<std::string> owned = { test_executable(CAMERA_SYNTHETIC_EXECUTABLE) };
+        std::vector<std::string> owned = { camera_plugin_test_support::test_executable(CAMERA_SYNTHETIC_EXECUTABLE) };
         owned.insert(owned.end(), arguments.begin(), arguments.end());
         std::vector<char*> argv;
         for (std::string& argument : owned)
@@ -354,7 +365,7 @@ TEST_CASE("the synthetic backend refuses options it does not know", "[unit][came
     REQUIRE_THROWS_WITH(open_synthetic("head:width=wide"), ContainsSubstring("whole number from 16 to 8192"));
     REQUIRE_THROWS_WITH(open_synthetic("head:fps=0"), ContainsSubstring("camera 'head' (synthetic backend)"));
     REQUIRE_THROWS_WITH(open_synthetic("head:streams=9"), ContainsSubstring("option 'streams'"));
-    REQUIRE_THROWS_WITH(open_synthetic("head:format=jpeg"), ContainsSubstring("bgra8, rgba8, gray8 or nv12"));
+    REQUIRE_THROWS_WITH(open_synthetic("head:format=jpeg"), ContainsSubstring("bgra8, rgba8, gray8, nv12 or yuyv"));
     REQUIRE_THROWS_WITH(open_synthetic("head:memory=disk"), ContainsSubstring("host or gpu"));
     REQUIRE_THROWS_WITH(open_synthetic("head:gpu=0"), ContainsSubstring("names the device of memory=gpu"));
     REQUIRE(open_synthetic("head:memory=host")->describe().streams[0].memory == MemoryKind::HOST);
@@ -378,6 +389,12 @@ TEST_CASE("the synthetic backend refuses options it does not know", "[unit][came
     REQUIRE(nv12.streams[2].plane_count == 2);
     REQUIRE(nv12.streams[2].planes[1].offset_bytes == 64u * 48u);
     REQUIRE(nv12.streams[2].slot_bytes == 64u * 48u * 3u / 2u);
+
+    const GroupDescription yuyv = open_synthetic("usb:streams=1,format=yuyv,width=64,height=48")->describe();
+    REQUIRE(yuyv.streams[0].pixel_format == PixelFormat::YUYV);
+    REQUIRE(yuyv.streams[0].plane_count == 1);
+    REQUIRE(yuyv.streams[0].planes[0].stride_bytes == 64u * 2u);
+    REQUIRE(yuyv.streams[0].slot_bytes == 64u * 48u * 2u);
 }
 
 TEST_CASE("synthetic cameras reach readers whole and in step", "[unit][camera_synthetic]")
@@ -389,7 +406,6 @@ TEST_CASE("synthetic cameras reach readers whole and in step", "[unit][camera_sy
     REQUIRE_THROWS_AS(host.add_camera(open_synthetic("head")), std::invalid_argument); // id taken
     REQUIRE(host.camera_count() == 2);
     host.start();
-    REQUIRE_THROWS_AS(host.add_camera(open_synthetic("late")), std::logic_error);
 
     const auto groups = CameraReader::list({ .endpoint = directory.socket_path() });
     REQUIRE(groups.size() == 2);
@@ -528,6 +544,83 @@ TEST_CASE("a synthetic camera in CUDA memory reaches a reader in another process
     REQUIRE(held->image(0).info.device_frame_id == frame);
     REQUIRE_THROWS_AS(read_until_closed(*reader), CameraDisconnected);
     require_synthetic(held->image(1), 1);
+}
+
+TEST_CASE("a synthetic camera says where its sensors are and what its lenses do", "[unit][camera_synthetic]")
+{
+    const GroupDescription group = open_synthetic("head:width=640,height=480")->describe();
+    REQUIRE_FALSE(group.imu.has_value());
+    for (std::size_t i = 0; i < group.streams.size(); ++i)
+    {
+        const StreamDescription& stream = group.streams[i];
+        // An ideal lens over the middle of the image, and the sensors side by side.
+        REQUIRE(stream.intrinsics->distortion_model == DistortionModel::NONE);
+        REQUIRE(stream.intrinsics->distortion.empty());
+        REQUIRE(stream.intrinsics->fx == 640.0);
+        REQUIRE(stream.intrinsics->fy == 640.0);
+        REQUIRE(stream.intrinsics->cx == 319.5);
+        REQUIRE(stream.intrinsics->cy == 239.5);
+        REQUIRE(stream.pose->position == std::array<double, 3>{ 0.06 * static_cast<double>(i), 0.0, 0.0 });
+        REQUIRE(stream.pose->orientation == std::array<double, 4>{ 0.0, 0.0, 0.0, 1.0 });
+        // An image is drawn whole, for the instant of its capture time.
+        REQUIRE(stream.shutter == Shutter::GLOBAL);
+        REQUIRE(stream.capture_moment == CaptureMoment::EXPOSURE_END);
+    }
+    const GroupDescription with_imu = open_synthetic("head:imu=400")->describe();
+    REQUIRE(with_imu.imu->rate == 400.0);
+    REQUIRE(with_imu.imu->pose.has_value());
+    REQUIRE_THROWS_WITH(open_synthetic("head:imu=5000"), ContainsSubstring("imu"));
+}
+
+TEST_CASE("a reader in another process gets every sample of the synthetic camera's inertial sensor",
+          "[integration][camera_synthetic]")
+{
+    TemporaryDirectory directory;
+    const std::string endpoint = directory.socket_path();
+    PluginProcess plugin({ "--endpoint=" + endpoint, "--camera=head:width=64,height=48,fps=200,imu=1000" });
+    std::optional<CameraReader> reader = open_when_ready({ .endpoint = endpoint }, "head", { .window = 2 });
+    REQUIRE(reader.has_value());
+    REQUIRE(reader->group().imu->rate == 1000.0);
+    REQUIRE(reader->group().imu->capacity == 2000); // two seconds of samples
+
+    // The samples of the frame sets follow one another without a gap, each the one the
+    // synthetic sensor makes at that place, a millisecond after the one before.
+    std::vector<ImuSample> every;
+    for (int i = 0; i < 60; ++i)
+    {
+        const std::optional<FrameSet> frames = reader->next(2s);
+        REQUIRE(frames.has_value());
+        const std::vector<ImuSample> samples = frames->imu();
+        REQUIRE(samples.size() == frames->imu_count());
+        every.insert(every.end(), samples.begin(), samples.end());
+    }
+    REQUIRE(every.size() > 100);
+    const auto first = static_cast<std::uint64_t>(every.front().device_time_ns / 1'000'000);
+    for (std::size_t i = 0; i < every.size(); ++i)
+    {
+        const ImuSample expected = synthetic_imu_sample(first + i, 1000);
+        if (every[i].device_time_ns != expected.device_time_ns || every[i].acceleration != expected.acceleration ||
+            every[i].angular_velocity != expected.angular_velocity ||
+            (i > 0 && every[i].time_ns - every[i - 1].time_ns != 1'000'000))
+        {
+            FAIL("sample " << i << " is not the one after sample " << i - 1);
+        }
+    }
+
+    // Between frame sets a reader reads on from the end of its last one.
+    const std::optional<FrameSet> last = reader->next(2s);
+    REQUIRE(last.has_value());
+    // The plugin is another process and writes them when it gets to run: waited for, not
+    // assumed.
+    std::vector<ImuSample> since;
+    const auto deadline = std::chrono::steady_clock::now() + 2s;
+    while (since.empty() && std::chrono::steady_clock::now() < deadline)
+    {
+        std::this_thread::sleep_for(5ms);
+        since = reader->imu(last->imu_end());
+    }
+    REQUIRE_FALSE(since.empty());
+    REQUIRE(since.front().device_time_ns == static_cast<std::int64_t>(last->imu_end()) * 1'000'000);
 }
 
 TEST_CASE("a reader in another process gets frames from the plugin", "[integration][camera_synthetic]")

@@ -7,6 +7,8 @@
 #include "endpoint_directory.hpp"
 
 #include <camera/camera_reader.hpp>
+#include <camera/cuda_pool.hpp>
+#include <camera/dmabuf_pool.hpp>
 #include <camera/endpoint_path.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -60,13 +62,24 @@ private:
     std::filesystem::path m_path;
 };
 
+// The peer beside the test binary when there is one, which is how the tests run on a machine
+// they were copied to, and otherwise the build's.
+std::string peer_executable()
+{
+    const std::filesystem::path built = CAMERA_TEST_PEER_EXECUTABLE;
+    std::error_code ignored;
+    const std::filesystem::path beside =
+        std::filesystem::read_symlink("/proc/self/exe", ignored).parent_path() / built.filename();
+    return std::filesystem::is_regular_file(beside, ignored) ? beside.string() : built.string();
+}
+
 // camera_test_peer as a process of its own; killed when the test is done with it.
 class Peer
 {
 public:
     explicit Peer(const std::vector<std::string>& arguments)
     {
-        std::vector<std::string> owned = { CAMERA_TEST_PEER_EXECUTABLE };
+        std::vector<std::string> owned = { peer_executable() };
         owned.insert(owned.end(), arguments.begin(), arguments.end());
         std::vector<char*> argv;
         for (std::string& argument : owned)
@@ -183,6 +196,66 @@ TEST_CASE("a reader gets whole frame sets from a plugin in another process", "[i
     const std::optional<FrameSet> held = reader->next(2s);
     REQUIRE(held.has_value());
     std::this_thread::sleep_for(200ms);
+    require_whole(*held);
+}
+
+TEST_CASE("a reader gets dmabufs from a plugin in another process, and reads them in place", "[gpu][camera][dmabuf_pool]")
+{
+    if (!dmabuf_unavailable().empty())
+    {
+        SKIP(dmabuf_unavailable());
+    }
+    TemporaryDirectory directory;
+    const std::string endpoint = directory.file("cameras.sock");
+    Peer plugin({ "serve_dmabuf", endpoint });
+
+    std::optional<CameraReader> reader = open_when_ready("head", {}, { .endpoint = endpoint });
+    REQUIRE(reader.has_value());
+    REQUIRE(reader->group().streams.size() == 2);
+    const CudaDeviceUuid device = cuda_device_uuid(0);
+
+    // Both planes of both images of frame set n are n modulo 256, read through CUDA where
+    // the plugin's buffers are: nothing of the image is copied to get here.
+    const auto require_whole = [&](const FrameSet& frames)
+    {
+        const auto expected = static_cast<std::byte>(frames.sequence() & 0xff);
+        for (std::size_t stream = 0; stream < frames.image_count(); ++stream)
+        {
+            const ImageView image = frames.image(stream);
+            REQUIRE(image.stream->memory == MemoryKind::DMABUF);
+            REQUIRE(image.dmabuf >= 0);
+            for (std::uint32_t plane = 0; plane < image.stream->plane_count; ++plane)
+            {
+                const PlaneSize size =
+                    plane_size_of(image.stream->pixel_format, image.stream->width, image.stream->height, plane);
+                std::vector<std::byte> pixels(image.stream->planes[plane].stride_bytes * (size.rows - 1) + size.row_bytes);
+                copy_from_cuda(device, pixels, image.cuda_plane(plane));
+                REQUIRE(std::all_of(
+                    pixels.begin(), pixels.end(), [expected](std::byte value) { return value == expected; }));
+            }
+        }
+    };
+    std::uint64_t previous = 0;
+    for (int i = 0; i < 50; ++i)
+    {
+        const std::optional<FrameSet> frames = reader->next(2s);
+        REQUIRE(frames.has_value());
+        REQUIRE(frames->image_count() == 2);
+        require_whole(*frames);
+        if (previous != 0)
+        {
+            REQUIRE(frames->sequence() == previous + 1 + frames->skipped());
+        }
+        previous = frames->sequence();
+    }
+
+    // A frame set that is held stays whole while the plugin goes through its buffers many
+    // times, and the buffers stay the reader's when the plugin is gone.
+    const std::optional<FrameSet> held = reader->next(2s);
+    REQUIRE(held.has_value());
+    std::this_thread::sleep_for(200ms);
+    require_whole(*held);
+    plugin.kill();
     require_whole(*held);
 }
 

@@ -23,6 +23,10 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_subdirectory(camera)
 endif()
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_subdirectory(transport/tcp)
+endif()
+
 if(BUILD_OVXR_CAMERA_QUADS)
     add_subdirectory(ovxr_pip_layer)
 endif()
