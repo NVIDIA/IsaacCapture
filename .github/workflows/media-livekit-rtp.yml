@@ -7,12 +7,12 @@ on:
   pull_request:
     paths:
       - '.github/workflows/media-livekit-rtp.yml'
-      - 'src/core/media_transport/cpp/livekit/**'
+      - 'src/core/media_transport/cpp/backends/livekit/**'
   push:
     branches: [main, 'release/*.*.x']
     paths:
       - '.github/workflows/media-livekit-rtp.yml'
-      - 'src/core/media_transport/cpp/livekit/**'
+      - 'src/core/media_transport/cpp/backends/livekit/**'
   workflow_dispatch:
 
 permissions:
@@ -38,15 +38,15 @@ jobs:
     defaults:
       run:
         shell: bash
-        working-directory: src/core/media_transport/cpp/livekit/rtp
+        working-directory: src/core/media_transport/cpp/backends/livekit/rtp
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - uses: actions/setup-go@v6
         with:
-          go-version-file: src/core/media_transport/cpp/livekit/rtp/go.mod
-          cache-dependency-path: src/core/media_transport/cpp/livekit/rtp/go.sum
+          go-version-file: src/core/media_transport/cpp/backends/livekit/rtp/go.mod
+          cache-dependency-path: src/core/media_transport/cpp/backends/livekit/rtp/go.sum
       - name: Check formatting
         run: |
           unformatted=$(gofmt -l .)
@@ -70,7 +70,7 @@ jobs:
           cat > "$fixture/CMakeLists.txt" <<'CMAKE'
           cmake_minimum_required(VERSION 3.24)
           project(LiveKitRtpCI NONE)
-          add_subdirectory("$ENV{GITHUB_WORKSPACE}/src/core/media_transport/cpp/livekit/rtp" rtp)
+          add_subdirectory("$ENV{GITHUB_WORKSPACE}/src/core/media_transport/cpp/backends/livekit/rtp" rtp)
           CMAKE
           cmake -S "$fixture" -B "$fixture/build"
           cmake --build "$fixture/build" --target media_bridge_livekit_rtp
