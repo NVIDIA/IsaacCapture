@@ -4,11 +4,14 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"github.com/livekit/server-sdk-go/v2/pkg/samplebuilder"
 	"github.com/pion/rtp"
 	"github.com/pion/rtp/codecs"
 	"github.com/pion/webrtc/v4"
+	"io"
+	"net"
 	"testing"
 	"time"
 )
@@ -312,16 +315,16 @@ func TestReplacementAndRetirementCloseReaders(t *testing.T) {
 		"left": {close: func() { closed++ }}, "right": {close: func() { closed++ }},
 	}}
 	b.registerTrack("left", current, func() {})
-	if closed != 2 || len(b.sinks) != 0 {
+	if closed != 1 || len(b.sinks) != 1 {
 		t.Fatal("replacement reused old sockets")
 	}
 	b.sinks["left"] = &sink{close: func() { closed++ }}
 	b.retireTrack("left", old)
-	if closed != 2 {
+	if closed != 1 {
 		t.Fatal("retired reader closed replacement")
 	}
 	b.retireTrack("left", current)
-	if closed != 3 {
+	if closed != 2 {
 		t.Fatal("terminal loss left socket open")
 	}
 }
@@ -339,5 +342,38 @@ func TestRegistrationPrecedesWorkerScheduling(t *testing.T) {
 	b.deliver("left", current, accessUnit{data: []byte{2}})
 	if len(s.queue) != 1 || (<-s.queue).data[0] != 2 {
 		t.Fatal("stale worker replaced current subscription")
+	}
+}
+
+func TestExactTrackSelection(t *testing.T) {
+	for _, selection := range []string{"publisher\n head/left\n", "publisher \nhead/left\n", "publisher\nhead/left \n"} {
+		b := &bridge{publisher: "publisher", allowed: map[string]bool{"head/left": true}, sinks: map[string]*sink{}}
+		client, server := net.Pipe()
+		done := make(chan struct{})
+		go func() { b.serve(context.Background(), server); close(done) }()
+		client.SetDeadline(time.Now().Add(time.Second))
+		if _, err := io.WriteString(client, selection); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Fatal("nonmatching selection was accepted")
+		}
+		client.Close()
+	}
+}
+
+func TestRetiredSinkCannotRequestSuccessorKeyframe(t *testing.T) {
+	old, current := &sink{}, &sink{}
+	calls := 0
+	b := &bridge{sinks: map[string]*sink{"left": current}, plis: map[string]func(){"left": func() { calls++ }}}
+	b.requestKeyframe("left", old)
+	if calls != 0 {
+		t.Fatal("retired sink requested successor feedback")
+	}
+	b.requestKeyframe("left", current)
+	if calls != 1 {
+		t.Fatal("current sink lost feedback")
 	}
 }

@@ -32,7 +32,8 @@ import (
 
 const maxAU = 16 * 1024 * 1024
 
-var log *slog.Logger
+// Helpers are also invoked directly by tests, before main configures logging.
+var log = slog.Default().With("logger", "isaaccapture.transport.livekit.rtp")
 
 type accessUnit struct {
 	data, user         []byte
@@ -355,9 +356,10 @@ func (b *bridge) serve(ctx context.Context, c net.Conn) {
 	if e != nil {
 		return
 	}
-	name = strings.TrimSpace(name)
-	if strings.TrimSpace(pub) != b.publisher {
-		log.Warn("RTP selection rejected: publisher mismatch", "publisher", strings.TrimSpace(pub))
+	name = strings.TrimSuffix(name, "\n")
+	pub = strings.TrimSuffix(pub, "\n")
+	if pub != b.publisher {
+		log.Warn("RTP selection rejected: publisher mismatch", "publisher", pub)
 		return
 	}
 	if !b.allowed[name] {
@@ -398,12 +400,7 @@ func (b *bridge) serve(ctx context.Context, c net.Conn) {
 				return
 			}
 			if time.Since(last) > 250*time.Millisecond {
-				b.mu.Lock()
-				pli := b.plis[name]
-				b.mu.Unlock()
-				if pli != nil {
-					pli()
-				}
+				b.requestKeyframe(name, s)
 				last = time.Now()
 			}
 		}
@@ -448,19 +445,33 @@ func (b *bridge) registerTrack(name string, track *webrtc.TrackRemote, pli func(
 	b.tracks[name] = track
 	b.plis[name] = pli
 	if old != nil && old != track {
-		b.closeSinks()
+		b.closeSink(name)
 	}
 	b.mu.Unlock()
 	return old
 }
 
-// Caller holds mu. Closing all eyes also invalidates frames held by their native readers.
-func (b *bridge) closeSinks() {
-	for name, s := range b.sinks {
+// Caller holds mu. The receiver owns camera grouping and reconnects paired streams.
+func (b *bridge) closeSink(name string) {
+	if s := b.sinks[name]; s != nil {
 		if s.close != nil {
 			s.close()
 		}
 		delete(b.sinks, name)
+	}
+}
+
+func (b *bridge) requestKeyframe(name string, source *sink) {
+	b.mu.Lock()
+	var pli func()
+	if b.sinks[name] == source {
+		pli = b.plis[name]
+	}
+	b.mu.Unlock()
+	// Capture the callback under the ownership check; never resolve a successor
+	// track after releasing the lock, and never hold mu across network writes.
+	if pli != nil {
+		pli()
 	}
 }
 
@@ -470,7 +481,7 @@ func (b *bridge) retireTrack(name string, track *webrtc.TrackRemote) {
 	if b.tracks[name] == track {
 		delete(b.tracks, name)
 		delete(b.plis, name)
-		b.closeSinks()
+		b.closeSink(name)
 	}
 }
 
