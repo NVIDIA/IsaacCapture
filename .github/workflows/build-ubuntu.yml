@@ -206,6 +206,29 @@ jobs:
           --target media_codec media_codec_tests media_bridge_sender media_bridge_receiver media_bridge_receiver_test media_bridge_settings_test
         ctest --test-dir build-media-ci --output-on-failure -R "^media_bridge_settings$"
 
+    - name: Compile media codecs, plugins and LiveKit backend
+      if: ${{ matrix.build_type == 'Release' && matrix.python_version == '3.11' && matrix.arch == 'x64' }}
+      run: |
+        set -euo pipefail
+        sdk="$RUNNER_TEMP/livekit-sdk"
+        mkdir -p "$sdk"
+        curl --fail --location --retry 3 \
+          https://github.com/livekit/client-sdk-cpp/releases/download/v1.13.1/livekit-sdk-ubuntu-22.04-x64-1.13.1.tar.gz \
+          --output "$sdk/archive.tar.gz"
+        echo "df818eda28c916873efd2cc280c7fcd7cd81bb1be246617946f19ba6a07bb29d  $sdk/archive.tar.gz" | sha256sum --check
+        tar -xzf "$sdk/archive.tar.gz" -C "$sdk" --strip-components=1
+        cmake -S . -B build-media-ci \
+          -DCMAKE_BUILD_TYPE=Release -DISAAC_TELEOP_PYTHON_VERSION=3.11 \
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+          -DBUILD_VIZ=OFF -DBUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF \
+          -DBUILD_PYTHON_BINDINGS=OFF -DENABLE_CLOUDXR_BUNDLE_CHECK=OFF \
+          -DBUILD_PLUGINS=ON -DBUILD_PLUGIN_MEDIA_BRIDGE_SENDER=ON \
+          -DBUILD_PLUGIN_MEDIA_BRIDGE_RECEIVER=ON \
+          -DMEDIA_CODEC_ENCODER_BACKEND=NVENC -DMEDIA_CODEC_DECODER_BACKEND=NVDEC \
+          -DBUILD_MEDIA_TRANSPORT_LIVEKIT=ON -DLiveKit_DIR="$sdk/lib/cmake/LiveKit"
+        cmake --build build-media-ci --parallel "$(nproc)" \
+          --target media_codec media_bridge_sender media_bridge_receiver
+
     - name: ccache stats
       run: |
         ccache --show-stats

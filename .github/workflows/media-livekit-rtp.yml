@@ -7,12 +7,12 @@ on:
   pull_request:
     paths:
       - '.github/workflows/media-livekit-rtp.yml'
-      - 'src/core/media_transport/**'
+      - 'src/core/media_transport/cpp/livekit/**'
   push:
     branches: [main, 'release/*.*.x']
     paths:
       - '.github/workflows/media-livekit-rtp.yml'
-      - 'src/core/media_transport/**'
+      - 'src/core/media_transport/cpp/livekit/**'
   workflow_dispatch:
 
 permissions:
