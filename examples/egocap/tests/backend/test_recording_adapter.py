@@ -321,7 +321,9 @@ def test_the_sensor_layout_adds_the_split_fields_after_the_ones_earlier_takes_we
     without, transforms_only = MANUS_GLOVE_EARLIER_SPECS
     names = [field.name for field in MANUS_GLOVE_SENSORS_SPEC.fields]
 
-    assert without is MANUS_GLOVE_SPEC
+    # The earlier layouts are written out, not built from the live specs: what is on disk does not follow them.
+    assert without is not MANUS_GLOVE_SPEC and without == MANUS_GLOVE_SPEC
+    assert transforms_only.fields[: len(without.fields)] == without.fields
     assert [field.name for field in transforms_only.fields][len(MANUS_GLOVE_SPEC.fields) :] == [
         "left_sensor_pose",
         "right_sensor_pose",
@@ -379,6 +381,42 @@ def test_split_sensor_fields_of_a_glove_that_reported_none_are_zero():
     assert not fields["right_sensor_position"].any() and not fields["right_sensor_orientation"].any()
     assert fields["right_sensor_position"].shape == (15,) and fields["right_sensor_orientation"].shape == (20,)
     assert fields["left_sensor_count"] == 5 and fields["left_sensor_orientation"].any()
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"manus_left.sensor_orientations": [0.0, 0.0, 0.0, 0.0]},
+        {"manus_left.sensor_orientations": [np.nan, 0.0, 0.0, 1.0]},
+        {"manus_left.sensor_orientations": [np.inf, 0.0, 0.0, 1.0]},
+        {"manus_left.sensor_positions": [0.1, np.nan, 0.3]},
+        {"manus_left.sensor_positions": [np.inf, 0.2, 0.3]},
+    ],
+    ids=["zero-quaternion", "nan-quaternion", "inf-quaternion", "nan-position", "inf-position"],
+)
+def test_a_sensor_whose_value_cannot_be_used_is_a_zero_slot_and_the_row_is_still_recorded(bad):
+    values = default_tracking_values()
+    for name, value in bad.items():
+        sent = np.array(values[name], dtype=np.float32)
+        sent[2] = value  # the middle finger's sensor
+        values[name] = sent
+    frame = dataclasses.replace(
+        _tracking_frame(1_000_000_000, 1_000_100_000), payload=capture_protocol.encode_tracking_frame(values)
+    )
+    (glove,) = [s for s in convert_raw_item(frame, manus_sensors=True) if s.source == "manus_glove"]
+    fields = glove.fields
+
+    assert all(np.isfinite(value).all() for value in fields.values())
+    assert not fields["left_sensor_pose"][2].any()
+    assert not fields["left_sensor_position"].reshape(5, 3)[2].any()
+    assert not fields["left_sensor_orientation"].reshape(5, 4)[2].any()
+    others = [0, 1, 3, 4]
+    assert fields["left_sensor_pose"][others, 3, 3].tolist() == [1.0] * 4
+    assert np.linalg.norm(fields["left_sensor_orientation"].reshape(5, 4)[others], axis=1).tolist() == [1.0] * 4
+    assert fields["left_sensor_position"].reshape(5, 3)[others].all()
+    # The count stays what the glove reported; the slot's zeros are what says this sensor had no value.
+    assert (fields["left_sensor_count"], fields["right_sensor_count"]) == (5, 5)
+    assert fields["right_sensor_pose"][:, 3, 3].tolist() == [1.0] * 5
 
 
 def test_requested_sensors_are_kept_when_a_hand_skeleton_is_untracked():

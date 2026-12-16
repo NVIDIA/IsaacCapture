@@ -340,8 +340,32 @@ def test_controller_poses_are_slerped_and_buttons_stay_raw():
 
 def test_glove_poses_are_elementwise_linear_never_slerped():
     rules = FRAME_FIELD_RULES["ManusFrame"]
-    assert rules["left_hand_pose"] == rules["right_hand_pose"] == "linear"
+    assert rules["left_hand_pose"] == rules["right_hand_pose"] == "present"
     assert "pose" not in rules.values()
+    # Between two tracked rows every element is blended on its own, rotation entries included.
+    first = np.tile(np.eye(4), (25, 1, 1))
+    second = first.copy()
+    second[:, :3, :3] = np.diag([1.0, -1.0, -1.0])
+    second[:, 0, 3] = 2.0
+    out = interpolate_field(
+        rules["left_hand_pose"], np.array([0.0, 1.0]), np.stack([first, second]), np.array([0.25])
+    )
+    np.testing.assert_allclose(out[0], 0.75 * first + 0.25 * second)
+
+
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_a_hand_pose_is_never_blended_with_the_zero_row_of_an_untracked_wrist(side):
+    tracked = np.tile(np.eye(4), (25, 1, 1))
+    later = tracked.copy()
+    later[:, 0, 3] = 2.0
+    # The middle rows were kept while the wrist was untracked, for the sensors the glove still reported.
+    values = np.stack([tracked, np.zeros((25, 4, 4)), np.zeros((25, 4, 4)), later])
+    rule = FRAME_FIELD_RULES["ManusFrame"][f"{side}_hand_pose"]
+    out = interpolate_field(rule, np.arange(4.0), values, np.array([0.4, 0.6, 1.5, 2.4, 2.6]))
+
+    np.testing.assert_array_equal(out[0], tracked)
+    np.testing.assert_array_equal(out[4], later)
+    assert not out[1].any() and not out[2].any() and not out[3].any()
 
 
 @pytest.mark.parametrize("side", ["left", "right"])
@@ -412,6 +436,13 @@ def test_sensor_quaternions_that_barely_differ_are_still_unit_length():
     out = interpolate_field("quaternion", np.array([0.0, 1.0]), values, np.array([0.5]))
 
     np.testing.assert_allclose(out[0], _quaternions(0.3), atol=1e-12)
+
+
+@pytest.mark.parametrize("target", [-0.01, 1.01])
+def test_a_sensor_quaternion_is_not_made_up_outside_its_samples(target):
+    values = np.stack([_quaternions(0.0), _quaternions(1.0)])
+    with pytest.raises(ValueError, match="outside"):
+        interpolate_field("quaternion", np.array([0.0, 1.0]), values, np.array([0.5, target]))
 
 
 def test_sensor_quaternions_are_never_blended_with_an_unreported_row():

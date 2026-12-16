@@ -176,6 +176,7 @@ def _present(times: np.ndarray, values: np.ndarray, targets: np.ndarray) -> np.n
     one is reported, the nearest sample, since a blend of an absent sample and a reported one is neither."""
     times, values = _clean(times, values)
     out = interpolate.interp1d(times, values, kind="linear", axis=0)(targets)
+    # Read from the values themselves: an absent sample is written as zeros, so no other field is needed.
     reported = values.reshape(len(values), -1).any(axis=1)
     after = np.clip(np.searchsorted(times, targets), 1, len(times) - 1)
     mixed = reported[after - 1] != reported[after]
@@ -185,8 +186,12 @@ def _present(times: np.ndarray, values: np.ndarray, targets: np.ndarray) -> np.n
 
 def _quaternion(times: np.ndarray, values: np.ndarray, targets: np.ndarray) -> np.ndarray:
     """Rows of ``[w, x, y, z]`` quaternions, flat or stacked: each turns along the shorter arc between its two
-    neighbours and has unit length. Where either neighbour is zero (not reported) it is the nearest sample's."""
+    neighbours and has unit length. Where either neighbour is zero (not reported) it is the nearest sample's.
+    Targets outside the sample range are an error."""
     times, values = _clean(times, values)
+    targets = np.asarray(targets, dtype=np.float64)
+    if np.any((targets < times[0]) | (targets > times[-1])):
+        raise ValueError("a target time lies outside the range of the samples")
     stack = np.asarray(values, dtype=np.float64).reshape(len(values), -1, 4)
     length = np.linalg.norm(stack, axis=-1, keepdims=True)
     reported = length[..., 0] > _ZERO_QUATERNION
@@ -196,7 +201,7 @@ def _quaternion(times: np.ndarray, values: np.ndarray, targets: np.ndarray) -> n
     # q and -q are one rotation, and a glove reports either: the nearer of the two is the shorter arc.
     second = np.where((first * second).sum(axis=-1, keepdims=True) < 0.0, -second, second)
     angle = np.arccos(np.clip((first * second).sum(axis=-1, keepdims=True), -1.0, 1.0))
-    weight = np.clip((targets - times[after - 1]) / (times[after] - times[after - 1]), 0.0, 1.0)[:, None, None]
+    weight = ((targets - times[after - 1]) / (times[after] - times[after - 1]))[:, None, None]
     # Too small an angle to divide by its sine: the chord is the arc there.
     small = np.sin(angle) < 1e-9
     sine = np.where(small, 1.0, np.sin(angle))
@@ -276,9 +281,9 @@ class AlignedEpisode:
 
 #: How each field of a frame type is resampled when an episode is time aligned. A session's config.yaml names the
 #: frame type of each source. Head and controller poses are rigid transforms (slerp); the glove's transform stacks
-#: are interpolated element-wise, so their shape never selects slerp, and a sensor stack is never blended with
-#: an unreported (all-zero) one, whether it is recorded as transforms, as positions or as quaternions; triggers
-#: and sensor values are continuous;
+#: are interpolated element-wise, so their shape never selects slerp, and neither a hand's stack nor a sensor
+#: stack is ever blended with an unreported (all-zero) one, whether it is recorded as transforms, as positions
+#: or as quaternions; triggers and sensor values are continuous;
 #: a count is the nearest sample's; buttons and flags are not resampled, so they are absent here (raw).
 FRAME_FIELD_RULES: dict[str, dict[str, FieldRule]] = {
     "RGBCameraFrame": {"pose": "pose"},
@@ -291,8 +296,11 @@ FRAME_FIELD_RULES: dict[str, dict[str, FieldRule]] = {
         "right_trigger": "linear",
     },
     "ManusFrame": {
-        **{f"{side}_hand_pose": "linear" for side in ("left", "right")},
-        **{f"{side}_sensor_{kind}": "present" for side in ("left", "right") for kind in ("pose", "position")},
+        **{
+            f"{side}_{kind}": "present"
+            for side in ("left", "right")
+            for kind in ("hand_pose", "sensor_pose", "sensor_position")
+        },
         **{f"{side}_sensor_orientation": "quaternion" for side in ("left", "right")},
         **{f"{side}_sensor_rotation": "linear" for side in ("left", "right")},
         **{f"{side}_sensor_count": "nearest" for side in ("left", "right")},

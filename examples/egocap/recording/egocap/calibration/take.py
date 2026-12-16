@@ -23,6 +23,7 @@ import numpy as np
 import zarr
 
 from egocap.recording.alignment import FRAME_FIELD_RULES, interpolate_field
+from egocap.recording.capture_measure import rows_without_pose
 
 from .board import CalibrationError
 
@@ -187,8 +188,13 @@ class CalibrationTake:
         finally:
             capture.release()
 
-    def _samples(self, source: str, fields: tuple[str, ...]) -> tuple[np.ndarray, dict[str, np.ndarray]] | None:
-        """A source's rows in time order, one per distinct time; None when too few remain to interpolate."""
+    def _samples(
+        self, source: str, fields: tuple[str, ...], posed_only: bool = False
+    ) -> tuple[np.ndarray, dict[str, np.ndarray]] | None:
+        """A source's rows in time order, one per distinct time; None when too few remain to interpolate.
+
+        ``posed_only`` also leaves out a row in which a field holds no pose at all.
+        """
         arrays = [self._array(source, name) for name in ("capture_time", *fields)]
         # Checked before loading: a recording without the source, or with a single row, has nothing to read.
         if any(array is None for array in arrays) or arrays[0].shape[0] < 2:
@@ -199,6 +205,9 @@ class CalibrationTake:
         usable = np.isfinite(times)
         for value in values.values():
             usable &= np.isfinite(value).reshape(len(times), -1).all(axis=1)
+            # A row kept while the body was untracked is all zero: no row of that body, as far as a pose goes.
+            if posed_only:
+                usable &= ~rows_without_pose(value)
         # The interpolators need strictly increasing times; unique sorts and keeps one row per time.
         times, first = np.unique(times[usable], return_index=True)
         # Two distinct times are the least an interpolator can span.
@@ -215,16 +224,18 @@ class CalibrationTake:
         row_shape: tuple[int, ...],
         times: np.ndarray,
         max_gap_s: float | None,
+        posed_only: bool = False,
     ) -> tuple[dict[str, np.ndarray], np.ndarray]:
         """Fields of a source interpolated at ``times`` as ``{key: values}``, and which times they hold for.
 
         ``fields`` maps each output key to its field name, and ``frame_type`` names the aligner's rules for
         them. A time outside the source's samples, or inside a gap in them longer than ``max_gap_s``, is
-        invalid and its values are identity transforms of ``row_shape``.
+        invalid and its values are identity transforms of ``row_shape``. With ``posed_only`` a row in which
+        a field holds no pose is not a sample, so a run of such rows is a gap like any other.
         """
         targets = np.asarray(times, dtype=np.float64).reshape(-1)
         valid = np.zeros(len(targets), dtype=bool)
-        samples = self._samples(source, tuple(fields.values()))
+        samples = self._samples(source, tuple(fields.values()), posed_only)
         # With nothing to interpolate, no time is valid; the stored row shape is unknown, so the usual one.
         if samples is None:
             return {key: np.broadcast_to(np.eye(4), (len(targets), *row_shape)).copy() for key in fields}, valid
@@ -265,13 +276,32 @@ class CalibrationTake:
         fields = {"left": "left_pose", "right": "right_pose"}
         return self._poses_at(TRACKING_SOURCE, "PicoTrackingFrame", fields, (4, 4), times, max_gap_s)
 
+    def each_hand_poses_at(
+        self, times: np.ndarray, *, max_gap_s: float | None = None
+    ) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray]]:
+        """Each glove's joint transforms at each time as ``{"left", "right"}`` of (M, 25, 4, 4), and a mask
+        of its own for each hand.
+
+        Joints are interpolated element by element, as the aligner does for glove frames. A glove row can
+        hold a pose for one hand and none for the other, whose wrist was untracked: such a row is a hole in
+        that hand alone, never a pose to interpolate from.
+        """
+        poses, known = {}, {}
+        for side in ("left", "right"):
+            fields = {side: f"{side}_hand_pose"}
+            hand, known[side] = self._poses_at(
+                GLOVE_SOURCE, "ManusFrame", fields, (25, 4, 4), times, max_gap_s, True
+            )
+            poses[side] = hand[side]
+        return poses, known
+
     def hand_poses_at(
         self, times: np.ndarray, *, max_gap_s: float | None = None
     ) -> tuple[dict[str, np.ndarray], np.ndarray]:
-        """Both gloves' joint transforms at each time as ``{"left", "right"}`` of (M, 25, 4, 4), and the mask.
+        """Both gloves' joint transforms at each time as ``{"left", "right"}`` of (M, 25, 4, 4), and the mask
+        of the times both hands are known for.
 
-        Joints are interpolated element by element, as the aligner does for glove frames. An episode with no
-        glove rows gives an all-invalid mask.
+        Read as ``each_hand_poses_at`` reads them. An episode with no glove rows gives an all-invalid mask.
         """
-        fields = {"left": "left_hand_pose", "right": "right_hand_pose"}
-        return self._poses_at(GLOVE_SOURCE, "ManusFrame", fields, (25, 4, 4), times, max_gap_s)
+        poses, known = self.each_hand_poses_at(times, max_gap_s=max_gap_s)
+        return poses, known["left"] & known["right"]

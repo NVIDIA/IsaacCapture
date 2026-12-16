@@ -31,7 +31,9 @@ Gates that keep the data but flag the episode bad (a tracking problem):
 
 * ``tracking_gap`` (when ``tracking_gap_marks_bad``): a tracking source with no row for at least
   ``tracking_gap_seconds``, or with fewer than two rows. A source that omits rows while its device is untracked
-  shows a dropout this way; the freeze check cannot see it.
+  shows a dropout this way; the freeze check cannot see it. A row kept with a judged pose stream all zero (a
+  glove that still reports its sensors while a wrist is untracked) is such an omitted row to every tracking
+  check: it is no pose that held still or was zeroed, and the time it covers is a gap.
 * ``duration`` (when ``duration_marks_bad``): the take's length outside ``duration_limits_s``.
 
 Advisory (typed results and warnings only, never deciding): ``flat_motion``, ``dead_stream``, ``zero_pose``,
@@ -63,6 +65,7 @@ from .capture_measure import (
     longest_still_seconds,
     pico_body_problem,
     rate_measurable,
+    rows_without_pose,
     stream_liveness,
     total_frame_drops,
     video_frame_size,
@@ -95,7 +98,7 @@ __all__ = [
 ]
 
 #: Bump when a check's measurement or decision rule changes, so a stored decision names the rules that made it.
-ALGORITHM_VERSION = 4
+ALGORITHM_VERSION = 5
 
 CAMERA_MIN_FPS = "camera_min_fps"
 CAMERA_FRAME_PARITY = "camera_frame_parity"
@@ -425,6 +428,29 @@ def check_capture_quality(pending_dir: Path, config: CaptureQcConfig) -> Quality
     def times(source: str) -> np.ndarray:
         return root[source]["capture_time"][:]
 
+    tracked_rows: dict[str, np.ndarray] = {}
+
+    def tracked(source: str) -> np.ndarray:
+        """The rows of a source in which every judged pose stream holds a pose.
+
+        A source may keep a row for a device that was not tracked, its pose all zero. The tracking checks read
+        the rows left without those, which is what the source held when it omitted them.
+        """
+        if source not in tracked_rows:
+            group = root[source]
+            mask = np.ones(len(times(source)), dtype=bool)
+            for name in (f for s, f in config.pose_streams if s == source and f in group):
+                mask[: group[name].shape[0]] &= ~rows_without_pose(group[name][:])[: len(mask)]
+            tracked_rows[source] = mask
+        return tracked_rows[source]
+
+    def poses(source: str, field: str) -> tuple[np.ndarray, np.ndarray]:
+        """One pose stream's times and values over the rows its source was tracked in."""
+        stamps, values = times(source), root[source][field][:]
+        rows = min(len(stamps), len(values))
+        mask = tracked(source)[:rows]
+        return stamps[:rows][mask], values[:rows][mask]
+
     def camera_min_fps(name: str, expected: float | None):
         """The two questions of the camera rate rule; a take too short for both is not judged."""
         if expected is None:
@@ -486,7 +512,7 @@ def check_capture_quality(pending_dir: Path, config: CaptureQcConfig) -> Quality
         )
 
     def still(source: str, field: str, seconds: float, eps: float):
-        longest = longest_still_seconds(times(source), root[source][field][:], eps)
+        longest = longest_still_seconds(*poses(source, field), eps)
         issue = f"{source}/{field}: no motion for {longest:.2f}s (limit {seconds}s, eps {eps})"
         return (
             ([issue] if longest >= seconds else []),
@@ -496,7 +522,7 @@ def check_capture_quality(pending_dir: Path, config: CaptureQcConfig) -> Quality
 
     def tracking_gap(source: str):
         """The longest time one tracking source went without a row; too few rows to measure is a finding too."""
-        stamps = times(source)
+        stamps = times(source)[tracked(source)]
         rows, gap, limit = len(stamps), longest_gap_seconds(stamps), config.tracking_gap_seconds
         issues = []
         if rows < 2:
@@ -528,8 +554,14 @@ def check_capture_quality(pending_dir: Path, config: CaptureQcConfig) -> Quality
         return ([] if shortest <= seconds <= longest else [issue]), f"{seconds:.2f}s", measured
 
     def zero_pose(source: str, field: str):
-        """Rows of one pose stream that hold a zeroed pose, written for a joint that could not be tracked."""
+        """Rows of one pose stream that hold a zeroed pose, written for a joint that could not be tracked.
+
+        A row of a joint stack with no joint in it is an untracked device, which the gap check reports, and
+        is not counted. A single transform has no such row: zeroed, it is the pose that could not be tracked.
+        """
         values = root[source][field][:]
+        if values.ndim == 4:
+            values = values[~rows_without_pose(values)]
         zeroed = zeroed_pose_rows(values, config.zero_pose_eps)
         issue = (
             f"{source}/{field}: {zeroed} of {len(values)} rows hold a zeroed pose (below {config.zero_pose_eps})"
@@ -601,7 +633,7 @@ def check_capture_quality(pending_dir: Path, config: CaptureQcConfig) -> Quality
         return ([f"{body.source}: {problem}"] if problem else []), problem or "body-joint tracking valid", {}
 
     def dead_stream(source: str, field: str):
-        live = stream_liveness(root[source][field][:], config.dead_std_eps, config.dead_frac_identical)
+        live = stream_liveness(poses(source, field)[1], config.dead_std_eps, config.dead_frac_identical)
         issue = f"{source}/{field}: frozen for the whole episode" + (
             " at identity (sensor dropout)" if live["at_identity"] else ""
         )

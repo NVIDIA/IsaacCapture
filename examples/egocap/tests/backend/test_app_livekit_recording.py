@@ -124,6 +124,25 @@ def test_config_factory_names_the_glove_layouts_takes_were_left_waiting_with(tmp
     assert service_module._digest(as_before) == service_module._digest(without)
 
 
+#: The layout digest takes were recorded with under each earlier glove layout. Constants, not computed from the
+#: specs: a take left waiting on disk carries exactly these, whatever the specs become.
+EARLIER_LAYOUT_DIGESTS = (
+    "9616daffeefeb9cc6d472c3814d362bc42ae9ce56541e668ba3b361e258dc74e",
+    "17eb40f347a036e6a81ef918e9ca75d3d6e99e1921f323f9f86bac2e2c457df8",
+)
+
+
+def test_each_earlier_glove_layout_still_has_the_digest_its_takes_were_recorded_with(tmp_path):
+    monitor = SimpleNamespace(native=SimpleNamespace(started=None))
+    config = app_module._recording_config_factory(monitor, None, tmp_path, manus_sensors=True)()
+    digests = tuple(
+        service_module._layout_digest(dataclasses.replace(config, numeric_sources=earlier))
+        for earlier in config.earlier_numeric_sources
+    )
+    assert digests == EARLIER_LAYOUT_DIGESTS
+    assert service_module._layout_digest(config) not in EARLIER_LAYOUT_DIGESTS
+
+
 def test_recorder_token_is_signed_when_the_key_pair_is_set(monkeypatch):
     monkeypatch.setenv("LIVEKIT_API_KEY", "key")
     monkeypatch.setenv("LIVEKIT_API_SECRET", "secret")

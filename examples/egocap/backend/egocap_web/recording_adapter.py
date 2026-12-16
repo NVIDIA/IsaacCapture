@@ -96,18 +96,35 @@ MANUS_GLOVE_SPEC = NumericSourceSpec(
     ),
     "ManusFrame",
 )
-#: The glove source with the raw fingertip sensors as transforms only, the layout of takes recorded before the
-#: split fields below existed.
-_MANUS_GLOVE_SENSOR_POSE_SPEC = NumericSourceSpec(
-    MANUS_GLOVE_SOURCE,
-    (
-        *MANUS_GLOVE_SPEC.fields,
-        FieldSpec("left_sensor_pose", "float64", (5, 4, 4)),
-        FieldSpec("right_sensor_pose", "float64", (5, 4, 4)),
-        FieldSpec("left_sensor_count", "int64"),
-        FieldSpec("right_sensor_count", "int64"),
+#: The glove layouts a station with gloves recorded takes with before the sensors were always recorded: the
+#: hands alone, then the hands with the raw fingertip sensors as transforms only. A take left waiting with one
+#: of them is finished by it (``ServiceConfig.earlier_numeric_sources``). Each is written out in full and
+#: shares nothing with the specs above, so that a field added to those cannot change a layout already on disk.
+MANUS_GLOVE_EARLIER_SPECS = (
+    NumericSourceSpec(
+        MANUS_GLOVE_SOURCE,
+        (
+            FieldSpec("left_hand_pose", "float64", (25, 4, 4)),
+            FieldSpec("right_hand_pose", "float64", (25, 4, 4)),
+            FieldSpec("left_hand_joint_valid", "bool", (25,)),
+            FieldSpec("right_hand_joint_valid", "bool", (25,)),
+        ),
+        "ManusFrame",
     ),
-    "ManusFrame",
+    NumericSourceSpec(
+        MANUS_GLOVE_SOURCE,
+        (
+            FieldSpec("left_hand_pose", "float64", (25, 4, 4)),
+            FieldSpec("right_hand_pose", "float64", (25, 4, 4)),
+            FieldSpec("left_hand_joint_valid", "bool", (25,)),
+            FieldSpec("right_hand_joint_valid", "bool", (25,)),
+            FieldSpec("left_sensor_pose", "float64", (5, 4, 4)),
+            FieldSpec("right_sensor_pose", "float64", (5, 4, 4)),
+            FieldSpec("left_sensor_count", "int64"),
+            FieldSpec("right_sensor_count", "int64"),
+        ),
+        "ManusFrame",
+    ),
 )
 #: The glove source of a session that runs the Manus plugin: per hand, the raw fingertip sensors as transforms,
 #: how many of them the glove reported, and the same sensors as sent (flat positions, flat ``[w, x, y, z]``
@@ -115,7 +132,11 @@ _MANUS_GLOVE_SENSOR_POSE_SPEC = NumericSourceSpec(
 MANUS_GLOVE_SENSORS_SPEC = NumericSourceSpec(
     MANUS_GLOVE_SOURCE,
     (
-        *_MANUS_GLOVE_SENSOR_POSE_SPEC.fields,
+        *MANUS_GLOVE_SPEC.fields,
+        FieldSpec("left_sensor_pose", "float64", (5, 4, 4)),
+        FieldSpec("right_sensor_pose", "float64", (5, 4, 4)),
+        FieldSpec("left_sensor_count", "int64"),
+        FieldSpec("right_sensor_count", "int64"),
         FieldSpec("left_sensor_position", "float64", (15,)),
         FieldSpec("right_sensor_position", "float64", (15,)),
         FieldSpec("left_sensor_orientation", "float64", (20,)),
@@ -123,9 +144,6 @@ MANUS_GLOVE_SENSORS_SPEC = NumericSourceSpec(
     ),
     "ManusFrame",
 )
-#: The glove layouts a station with gloves recorded takes with before the sensors were always recorded: a take
-#: left waiting with one of them is finished by it (``ServiceConfig.earlier_numeric_sources``).
-MANUS_GLOVE_EARLIER_SPECS = (MANUS_GLOVE_SPEC, _MANUS_GLOVE_SENSOR_POSE_SPEC)
 
 
 def _pose_streams(spec: NumericSourceSpec) -> tuple[tuple[str, str], ...]:
@@ -405,20 +423,43 @@ def build_manus_glove_row(
     return row, (SKIP_NONE, SKIP_NONE)
 
 
-def convert_sensor_pose(tracking: dict[str, np.ndarray], side: Side) -> np.ndarray:
-    """One hand's (5,4,4) raw fingertip-sensor transforms in the Manus SDK frame, thumb to little finger; all
-    zero, like an invalid hand joint, when the glove reported none this tick (``{side}_sensor_count`` is 0).
+#: A sensor quaternion shorter than this is no rotation: it is recorded as a sensor without a value.
+_NO_ROTATION = 1e-6
 
-    Recorded as transforms, not quaternions: the SDK flips a quaternion's sign between samples, which the
-    element-wise interpolation of time alignment cannot cross. A rotation matrix has no second form."""
+
+def usable_sensors(tracking: dict[str, np.ndarray], side: Side) -> np.ndarray:
+    """Which of one glove's five sensors hold a value this tick, as a (5,) mask: none unless the glove reported
+    them, and of a reported set those whose position and quaternion are finite and whose quaternion is a
+    rotation. The rest are recorded as zero slots, so one bad sensor never fails the row or the take.
+
+    ``{side}_sensor_count`` is not reduced for them: it stays what the glove reported, 5 or 0."""
+    prefix = f"manus_{side}"
+    # Placeholder values of an unreported set are not data.
+    if not bool(tracking[f"{prefix}.sensor_present"]):
+        return np.zeros(5, dtype=bool)
+    positions = np.asarray(tracking[f"{prefix}.sensor_positions"], dtype=np.float64)
+    quats = np.asarray(tracking[f"{prefix}.sensor_orientations"], dtype=np.float64)
+    finite = np.isfinite(positions).all(axis=1) & np.isfinite(quats).all(axis=1)
+    # A non-finite norm compares false, so the comparison is made only on finite rows' values.
+    return finite & (np.linalg.norm(np.where(finite[:, None], quats, 0.0), axis=1) > _NO_ROTATION)
+
+
+def convert_sensor_pose(tracking: dict[str, np.ndarray], side: Side) -> np.ndarray:
+    """One hand's (5,4,4) raw fingertip-sensor transforms in the Manus SDK frame, thumb to little finger. A
+    sensor without a value (:func:`usable_sensors`) is all zero, like an invalid hand joint.
+
+    The row carries the same sensors as sent too (:func:`convert_sensor_values`). These transforms are the
+    form whose element-wise interpolation is sound: a rotation matrix has no second form, where the SDK flips
+    a quaternion's sign between samples."""
     prefix = f"manus_{side}"
     pose = np.zeros((5, 4, 4), dtype=np.float64)
-    # Only a reported set is converted: placeholder quaternions are not data.
-    if bool(tracking[f"{prefix}.sensor_present"]):
-        quats = np.asarray(tracking[f"{prefix}.sensor_orientations"], dtype=np.float64)
-        pose[:, :3, :3] = Rotation.from_quat(quats).as_matrix()
-        pose[:, :3, 3] = tracking[f"{prefix}.sensor_positions"]
-        pose[:, 3, 3] = 1.0
+    usable = usable_sensors(tracking, side)
+    # Only usable sensors are converted: a quaternion that is no rotation cannot be.
+    if usable.any():
+        quats = np.asarray(tracking[f"{prefix}.sensor_orientations"], dtype=np.float64)[usable]
+        pose[usable, :3, :3] = Rotation.from_quat(quats).as_matrix()
+        pose[usable, :3, 3] = np.asarray(tracking[f"{prefix}.sensor_positions"], dtype=np.float64)[usable]
+        pose[usable, 3, 3] = 1.0
     return pose
 
 
@@ -426,17 +467,16 @@ def convert_sensor_values(tracking: dict[str, np.ndarray], side: Side) -> tuple[
     """One hand's raw fingertip sensors as the glove sent them, thumb to little finger, in the Manus SDK frame:
     flat (15,) positions in metres and flat (20,) ``[w, x, y, z]`` quaternions.
 
-    Both are all zero when the glove reported none this tick: a zero quaternion is no rotation, so a reader
-    cannot take the wire's placeholder for a value."""
+    A sensor without a value (:func:`usable_sensors`) is zero in both: a zero quaternion is no rotation, so
+    a reader cannot take the wire's placeholder, or a value that could not be used, for one."""
     prefix = f"manus_{side}"
-    positions, quaternions = np.zeros(15, dtype=np.float64), np.zeros(20, dtype=np.float64)
-    # Only a reported set is copied: placeholder values are not data.
-    if bool(tracking[f"{prefix}.sensor_present"]):
-        positions = np.asarray(tracking[f"{prefix}.sensor_positions"], dtype=np.float64).reshape(15)
-        # The wire's quaternions are x, y, z, w.
-        xyzw = np.asarray(tracking[f"{prefix}.sensor_orientations"], dtype=np.float64)
-        quaternions = xyzw[:, [3, 0, 1, 2]].reshape(20)
-    return positions, quaternions
+    positions, quaternions = np.zeros((5, 3), dtype=np.float64), np.zeros((5, 4), dtype=np.float64)
+    usable = usable_sensors(tracking, side)
+    positions[usable] = np.asarray(tracking[f"{prefix}.sensor_positions"], dtype=np.float64)[usable]
+    # The wire's quaternions are x, y, z, w.
+    xyzw = np.asarray(tracking[f"{prefix}.sensor_orientations"], dtype=np.float64)
+    quaternions[usable] = xyzw[usable][:, [3, 0, 1, 2]]
+    return positions.reshape(15), quaternions.reshape(20)
 
 
 def build_manus_glove_fields(
