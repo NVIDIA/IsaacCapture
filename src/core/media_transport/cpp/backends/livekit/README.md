@@ -27,7 +27,8 @@ build/src/core/media_transport/cpp/backends/livekit/rtp/media_bridge_livekit_rtp
   --publisher client-camera --tracks head/left,head/right
 ```
 
-In the receiver YAML, use `backend: livekit` and
+In each receiver camera’s YAML entry, keep `backend: media-bridge`, set
+`transport: livekit`, and use
 `url: unix:/absolute/path/to/media-bridge-rtp.sock`, matching that socket. Keep the
 same `cameras` configuration and receiver command as TCP. The Go helper handles
 RTP reassembly and keyframe requests; the C++ receiver performs NVDEC decoding and
