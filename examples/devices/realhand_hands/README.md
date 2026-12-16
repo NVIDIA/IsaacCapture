@@ -14,7 +14,7 @@ tracking or controller triggers, without requiring a particular arm or glove.
 Build and install Isaac Capture following its source-build package guide, then:
 
 ```bash
-uv pip install -e ./examples/realhand_hands
+uv pip install -e ./examples/devices/realhand_hands
 python -m isaaccapture_examples.realhand_hands.hand_example --help
 ```
 

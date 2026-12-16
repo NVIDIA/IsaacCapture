@@ -3,10 +3,10 @@
 
 cmake_minimum_required(VERSION 3.20)
 include(${CMAKE_SOURCE_DIR}/cmake/InstallPythonExample.cmake)
-install_python_example(DESTINATION examples/realhand_hands)
+install_python_example(DESTINATION examples/devices/realhand_hands)
 
 # The shared Python example installer does not copy robot model data.
 install(DIRECTORY python/isaaccapture_examples/realhand_hands/config
-    DESTINATION examples/realhand_hands/python/isaaccapture_examples/realhand_hands
+    DESTINATION examples/devices/realhand_hands/python/isaaccapture_examples/realhand_hands
     FILES_MATCHING PATTERN "*.urdf" PATTERN "*.yml"
 )

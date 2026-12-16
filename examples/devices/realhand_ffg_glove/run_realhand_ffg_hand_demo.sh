@@ -6,7 +6,7 @@ set -euo pipefail
 # The calibration fitter shares the CPU with RTX.
 export OMP_NUM_THREADS="${OMP_NUM_THREADS:-1}"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-REPO="$(cd -- "$SCRIPT_DIR/../.." && pwd)"
+REPO="$(cd -- "$SCRIPT_DIR/../../.." && pwd)"
 BUILD="${REALHAND_CAPTURE_BUILD:-$REPO/build}"
 DEMO_CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/realhand_ffg_hand_demo"
 CAPTURE_PYTHON="${REALHAND_CAPTURE_PYTHON:-$REPO/.venv/bin/python}"

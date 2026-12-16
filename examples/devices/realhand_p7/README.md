@@ -14,7 +14,7 @@ No glove implementation or dexterous-hand model is required.
 Build and install Isaac Capture using its source-build package guide, then:
 
 ```bash
-uv pip install -e ./examples/realhand_p7
+uv pip install -e ./examples/devices/realhand_p7
 python -m isaaccapture_examples.realhand_p7.p7_bimanual_example --help
 ```
 

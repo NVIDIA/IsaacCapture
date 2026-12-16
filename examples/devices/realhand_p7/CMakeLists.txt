@@ -3,4 +3,4 @@
 
 cmake_minimum_required(VERSION 3.20)
 include(${CMAKE_SOURCE_DIR}/cmake/InstallPythonExample.cmake)
-install_python_example(DESTINATION examples/realhand_p7)
+install_python_example(DESTINATION examples/devices/realhand_p7)

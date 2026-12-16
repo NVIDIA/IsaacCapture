@@ -18,7 +18,7 @@ optional glove plugin:
 cmake -S . -B build -DBUILD_PLUGIN_REALHAND_FFG_GLOVE=ON
 cmake --build build
 cmake --install build
-uv pip install -e ./examples/realhand_ffg_glove
+uv pip install -e ./examples/devices/realhand_ffg_glove
 ```
 
 Use that build's interpreter and locally built Isaac Capture package. The
@@ -39,7 +39,7 @@ python -m isaaccapture_examples.realhand_ffg_glove.realhand_ffg_glove_calibratio
 
 The CLI and PC window share the same endpoint and repeated-contact sequence.
 The resulting human calibration is independent of the consuming robot. See
-the [FFG device page](../../docs/source/device/hand_tracking/realhand_ffg_glove.rst)
+the [FFG device page](../../../docs/source/device/hand_tracking/realhand_ffg_glove.rst)
 for pose instructions, USB permissions, status diagnostics, and the official
 CTS recording command.
 

@@ -21,7 +21,7 @@ Activate your Isaac Sim Python environment first, then substitute your checkout 
 
 ```bash
 cd /path/to/IsaacCapture
-bash examples/realhand_ffg_glove/run_realhand_ffg_hand_demo.sh --ports=/dev/ttyUSB0
+bash examples/devices/realhand_ffg_glove/run_realhand_ffg_hand_demo.sh --ports=/dev/ttyUSB0
 ```
 
 For two gloves use `--ports=/dev/ttyUSB0,/dev/ttyUSB1`. Firmware identifies left
@@ -71,7 +71,7 @@ If closed, reopen it from **Window > RealHand FFG Calibration**.
 The PC window and `realhand_ffg_glove_calibration` command use the same human
 calibration workflow used before CTS: open palm, fist, thumb-only curl, thumb
 opposition, finger spread, four thumb-to-fingertip contacts, a second set of those
-contacts, and repeated open palm. See the [device page](../../docs/source/device/hand_tracking/realhand_ffg_glove.rst)
+contacts, and repeated open palm. See the [device page](../../../docs/source/device/hand_tracking/realhand_ffg_glove.rst)
 for pose instructions. Both interfaces preserve repeated samples for fitting and
 require at least 120 samples per hold. Calibration is not a CTS test result.
 
@@ -102,7 +102,7 @@ starting OpenXR or accessing a USB device:
 cmake --build build --target realhand_ffg_skeleton_fixtures
 build/tests/cpp/plugins/realhand_ffg_glove/fixtures/realhand_ffg_skeleton_fixtures \
   --write-skeleton-fixtures /tmp/ffg_skeleton.yml
-PYTHONPATH=examples/realhand_ffg_glove/python python -m isaaccapture_examples.realhand_ffg_glove.realhand_ffg_hand_demo \
+PYTHONPATH=examples/devices/realhand_ffg_glove/python python -m isaaccapture_examples.realhand_ffg_glove.realhand_ffg_hand_demo \
   --test-frames /tmp/ffg_skeleton.yml
 ```
 
