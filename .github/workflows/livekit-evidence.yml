@@ -1,0 +1,29 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+name: External LiveKit SDK evidence
+on:
+  pull_request:
+    paths:
+      - 'scripts/livekit_evidence/**'
+      - '.github/workflows/livekit-evidence.yml'
+  push:
+    branches: [main, 'release/*.*.x']
+    paths:
+      - 'scripts/livekit_evidence/**'
+      - '.github/workflows/livekit-evidence.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - run: python3 -m unittest discover -s scripts/livekit_evidence -p 'test_*.py'
