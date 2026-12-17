@@ -21,17 +21,20 @@ rebuild to replace the installed wheel. `uv pip install` finds a repo-root
 `.venv` even when it is inactive and `python` does not, so activate it in every
 terminal you run an example from.
 
+Examples with a `__main__.py` entry point run with:
+
 ```bash
 uv pip install -e ./examples/<name> --no-sources
 python -m isaaccapture_examples.<name>
 ```
 
-Every example runs this way except vehicle_teleop, whose wrapper script calls
-`.venv/bin/python` inside the example directory, and manus_calibration, which
-runs from its directory on `PYTHONPATH`; their READMEs say how. televiz runs
-this way, with a config file as its argument, once its camera package,
-`./examples/televiz/cameras`, is installed first; its setup script, `televiz/televiz.sh`, builds an environment
-with both instead. `--no-sources` keeps the wheel installed: without it, an
+For examples without `__main__.py`, run the submodule listed in their README.
+vehicle_teleop instead uses a wrapper script that calls `.venv/bin/python` inside
+its directory, and manus_calibration runs from its directory on `PYTHONPATH`;
+their READMEs say how. televiz uses the command above with a config file as its
+argument once its camera package, `./examples/televiz/cameras`, is installed
+first; its setup script, `televiz/televiz.sh`, builds an environment with both
+instead. `--no-sources` keeps the wheel installed: without it, an
 example whose `pyproject.toml` points `[tool.uv.sources]` at this checkout
 replaces the wheel with an editable build that cannot start CloudXR
 ([step 4][editable-examples]).
