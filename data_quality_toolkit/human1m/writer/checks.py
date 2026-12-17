@@ -153,6 +153,14 @@ _FIELD_CHECKS = (
     ("hand.geometry_missing", "confidence", "the missing hand geometry check"),
     ("observation.invalid", "mask", "the hand mask range check"),
 )
+#: Checks that need a hand's geometry: ``(rule code, what is not checked)``.
+_GEOMETRY_CHECKS = (
+    ("observation.invalid", "the hand rotation and zero-confidence sentinel check"),
+    ("hand.geometry_missing", "the missing hand geometry check"),
+    ("hand.joint_far", "the hand joint range check"),
+    ("tracking.hand_liveness", "the hand liveness check"),
+    ("tracking.flat_pose", "the flat hand pose check"),
+)
 
 
 def skipped_checks(unavailable: frozenset[str]) -> list[tuple[str, str, str, str]]:
@@ -162,6 +170,12 @@ def skipped_checks(unavailable: frozenset[str]) -> list[tuple[str, str, str, str
         for side in schema.SIDES
         for code, kind, what in _FIELD_CHECKS
         if f"{side}_hand_{kind}" in unavailable
+    ] + [
+        (side, code, what, f"observation.state.hand_{side}_cam")
+        for side in schema.SIDES
+        for code, what in _GEOMETRY_CHECKS
+        if f"observation.state.hand_{side}_cam" in unavailable
+        or f"observation.state.hand_{side}_cam_rotation" in unavailable
     ]
 
 
@@ -170,8 +184,10 @@ def check_hand(side: str, row: Mapping[str, np.ndarray]) -> tuple[str | None, bo
 
     A hand whose confidence is unavailable keeps its real geometry: only a measured zero confidence implies the
     zero sentinel."""
-    pos = row[f"observation.state.hand_{side}_cam"]
-    rot = row[f"observation.state.hand_{side}_cam_rotation"]
+    pos = row.get(f"observation.state.hand_{side}_cam")
+    rot = row.get(f"observation.state.hand_{side}_cam_rotation")
+    if pos is None or rot is None:
+        return None, False  # the episode declares the hand geometry unavailable: nothing to check
     conf = float(row[f"{side}_hand_confidence"]) if f"{side}_hand_confidence" in row else None
     if conf == 0.0:
         if np.any(pos != 0) or np.any(rot != 0):

@@ -295,6 +295,8 @@ def _scan(shard, pq_file, rel, phase, episode_of, counts, owner_default=0, layou
             if conf in names and pos in names and rot in names:
                 dead = batch.column(conf).fill_null(1.0).to_numpy(zero_copy_only=False) == 0
                 for name in (pos, rot):
+                    if batch.column(name).null_count:
+                        continue  # declared unavailable: judged against the declaration above, holds no values
                     flat = batch.column(name).flatten().to_numpy(zero_copy_only=False).reshape(len(dead), -1)
                     problems.append((name, dead & (flat != 0).any(axis=1), "nonzero under zero confidence"))
         for name, bad, what in problems:
