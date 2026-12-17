@@ -175,6 +175,36 @@ def test_an_unlistable_subtree_is_reported_and_the_other_shards_are_still_found(
         (tmp_path / "b").chmod(0o755)
 
 
+def test_latest_complete_probes_candidate_versions_silently(tmp_path):
+    stub(tmp_path / "v1" / "shard")
+    old_blocked = tmp_path / "v1" / "blocked"
+    old_blocked.mkdir()
+    v2 = stub(tmp_path / "v2" / "shard")
+    old_blocked.chmod(0o000)
+    try:
+        problems = []
+        shards = found(tmp_path, version="latest_complete", on_error=lambda path, exc: problems.append(path))
+        assert shards == [v2]
+        assert problems == []
+    finally:
+        old_blocked.chmod(0o755)
+
+
+def test_an_unlistable_directory_in_the_selected_version_is_reported_once(tmp_path):
+    stub(tmp_path / "v1" / "shard")
+    v2 = stub(tmp_path / "v2" / "shard")
+    blocked = tmp_path / "v2" / "blocked"
+    blocked.mkdir()
+    blocked.chmod(0o000)
+    try:
+        problems = []
+        shards = found(tmp_path, version="latest_complete", on_error=lambda path, exc: problems.append(path))
+        assert shards == [v2]
+        assert problems == [blocked]
+    finally:
+        blocked.chmod(0o755)
+
+
 def test_a_partial_delivery_path_is_refused(tmp_path):
     staging = stub(tmp_path / "delivery.partial")
     with pytest.raises(reader.ReaderError, match="partial") as caught:
