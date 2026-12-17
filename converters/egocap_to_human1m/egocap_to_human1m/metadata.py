@@ -9,7 +9,7 @@ reported as missing evidence and blocks that take before any video is encoded.""
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -356,7 +356,15 @@ def head_T_camera(delivery: Delivery, take: Take) -> tuple[np.ndarray | None, st
     return matrix, "delivery", why
 
 
-OMITTABLE_FIELDS = frozenset(f"{side}_hand_{kind}" for side in ("left", "right") for kind in ("mask", "confidence"))
+def geometry_fields(sides: Iterable[str]) -> frozenset[str]:
+    """The delivered hand geometry fields of ``sides``."""
+    return frozenset(f"observation.state.hand_{side}_cam{tail}" for side in sides for tail in ("", "_rotation"))
+
+
+OMITTABLE_FIELDS = frozenset(
+    [f"{side}_hand_{kind}" for side in ("left", "right") for kind in ("mask", "confidence")]
+    + sorted(geometry_fields(("left", "right")))
+)
 
 
 def source_latency(take: Take, source: str, delivery: Delivery | None = None) -> tuple[float | None, str]:

@@ -71,9 +71,11 @@ class Inputs:
     """What the row math needs beyond the samples: qualified transforms and independent hand labels."""
 
     head_T_camera: np.ndarray
-    controller_T_glove: Mapping[str, np.ndarray]
-    joint_basis: np.ndarray
+    controller_T_glove: Mapping[str, np.ndarray] | None
+    joint_basis: np.ndarray | None
     labels: Mapping[str, np.ndarray] | None  # None when the delivery declares the hand labels unavailable
+    #: Hands whose geometry is delivered; the others are declared unavailable and their sources are not read.
+    sides: tuple[str, ...] = SIDES
 
 
 def _clock(take: Take, source: str, delivery: Delivery) -> np.ndarray:
@@ -130,12 +132,14 @@ def _check_continuity(take: Take, delivery: Delivery, sources: list[str], plan: 
     return breaks
 
 
-def plan_take(take: Take, delivery: Delivery, reference: str, cameras: list[str]) -> Plan:
+def plan_take(
+    take: Take, delivery: Delivery, reference: str, cameras: list[str], sides: tuple[str, ...] = SIDES
+) -> Plan:
     """Align the take; ``Plan.problems`` lists blocking reasons as ``(code, message, detail)``."""
     omissions: list[dict[str, Any]] = []
     empty = Plan(reference, {}, np.zeros(0), 0, {}, omissions)
     problems = empty.problems
-    tracking_names = [delivery.pico, delivery.glove]
+    tracking_names = [delivery.pico, delivery.glove] if sides else [delivery.pico]
     for name in [*cameras, *tracking_names]:
         if not timing_qualified(take, name, delivery) and name not in delivery.accept_unqualified:
             problems.append(
@@ -322,10 +326,11 @@ def _interp(a: np.ndarray, b: np.ndarray, w: float) -> np.ndarray:
 class _Tracking:
     """The recorded tracking arrays of one take, read once."""
 
-    def __init__(self, take: Take, delivery: Delivery) -> None:
-        self.pico = {n: take.array(delivery.pico, n) for n in ("head_pose", "left_pose", "right_pose")}
+    def __init__(self, take: Take, delivery: Delivery, sides: tuple[str, ...] = SIDES) -> None:
+        names = ["head_pose", *(f"{side}_pose" for side in sides)]
+        self.pico = {n: take.array(delivery.pico, n) for n in names}
         self.glove: dict[str, np.ndarray] = {}
-        for side in SIDES:
+        for side in sides:
             self.glove[f"{side}_hand_pose"] = take.array(delivery.glove, f"{side}_hand_pose")
             name = f"{side}_hand_joint_valid"
             if take.has(delivery.glove, name):
@@ -435,8 +440,10 @@ def iter_fields(
     its mask preserved; a tracking failure also forces the delivered confidence to zero (``stats`` counts it).
     Raises :class:`MissingEvidence` naming the row when the evidence for a row is absent or unqualified."""
     stats = stats if stats is not None else {}
-    tracking = _Tracking(take, delivery)
-    pico_b, glove_b = plan.brackets[delivery.pico], plan.brackets[delivery.glove]
+    sides = inputs.sides
+    tracking = _Tracking(take, delivery, sides)
+    pico_b = plan.brackets[delivery.pico]
+    glove_b = plan.brackets.get(delivery.glove)
     for start in range(0, plan.frames, batch):
         count = min(batch, plan.frames - start)
         out = {
@@ -444,8 +451,9 @@ def iter_fields(
             "observation.state.camera_rotation": np.zeros((count, 4), np.float32),
         }
         for side in SIDES:
-            out[f"observation.state.hand_{side}_cam"] = np.zeros((count, 21, 3), np.float32)
-            out[f"observation.state.hand_{side}_cam_rotation"] = np.zeros((count, 21, 4), np.float32)
+            if side in sides:
+                out[f"observation.state.hand_{side}_cam"] = np.zeros((count, 21, 3), np.float32)
+                out[f"observation.state.hand_{side}_cam_rotation"] = np.zeros((count, 21, 4), np.float32)
             if inputs.labels is not None:
                 out[f"{side}_hand_mask"] = inputs.labels[f"{side}_mask"][start : start + count].astype(np.float32)
                 out[f"{side}_hand_confidence"] = inputs.labels[f"{side}_confidence"][start : start + count].astype(
@@ -459,7 +467,7 @@ def iter_fields(
                 inverse = np.linalg.inv(camera)
                 out["observation.state.camera_position"][n] = camera[:3, 3]
                 out["observation.state.camera_rotation"][n] = _quat(camera)
-                for side in SIDES:
+                for side in sides:
                     joints, ok, any_valid = _hand(tracking, glove_b, k, side)
                     if inputs.labels is None:
                         if not ok.all():  # no confidence exists to carry a failed hand as the zero sentinel
