@@ -26,11 +26,51 @@ and stops it all on Ctrl-C. You normally run only that one command.
 | Where | Needs |
 | --- | --- |
 | PC | Ubuntu 22.04 or 24.04; NVIDIA GPU with HEVC NVDEC, NVENC and CUDA IPC, a matching driver and the CUDA 12 toolkit with `nvcc`; CMake and a C++17 compiler; `uv` (the project pins Python 3.12); Node and npm; `ffmpeg`; Git LFS; `chrony` (the launcher may install it, with sudo). Details: [`camera_streamer/README.md`](../camera_streamer/README.md#environment). |
-| Orin | The JetPack/L4T release your camera vendor package supports, the SIPL camera drivers installed, SSH key login, and passwordless `sudo` (the deploy stops `nvargus-daemon` with `sudo -n`, and time sync's `configure-remote` needs it too). |
+| Orin | An AGX Orin whose camera driver works, shown first with the vendor's own sample; SSH key login; and passwordless `sudo` (the deploy stops `nvargus-daemon` with `sudo -n` under SIPL, and time sync's `configure-remote` needs it too). The JetPack release and drivers depend on the capture backend, below. |
 | Binaries | A `livekit-server` binary from the LiveKit project (the launcher starts it with `--dev`), and the camera bridge you build in step 2 (needs CMake 3.24 or newer and `nlohmann_json`). |
 | Tracking | The real rig always runs real tracking, so it needs the headset, the gloves for a glove station and a running CloudXR service; see [Real tracking](#real-tracking-needed-before-the-real-rig). |
 
-The Orin needs three system files: `/usr/lib/nvsipl_drv/libnvuddf_shw5g_cameramodule_library.so`,
+### The rig
+
+A full station (the head and both wrist cameras, tracking and calibration) is:
+
+| Part | What |
+| --- | --- |
+| Cameras | One SHW5G head camera and two SHF3L wrist cameras, on the Orin's GMSL inputs |
+| Orin | AGX Orin with the SG8A-AGON-G2Y-A1 camera board |
+| Tracking | PICO headset and controllers; Manus gloves with a licence for a glove station |
+| Mounts | PICO head-camera mount, controller-glove mounts, wrist-camera holders |
+| Calibration | A printed ChArUco board |
+
+A station that has only the head camera can run the default profile below; the tests that need the wrist cameras need
+the full rig.
+
+### Capture backend: Argus or SIPL
+
+The sender captures through one of two backends, and an Orin supports the one its software provides:
+
+| | Argus | SIPL |
+| --- | --- | --- |
+| JetPack | 6.2 | 7.2.1 (L4T R39.2.1) |
+| On the Orin | The Jetson Multimedia API | The SIPL API (`/usr/src/jetson_sipl_api`), the vendor's SIPL drivers and the three system files below |
+| `nvargus-daemon` | Left running; Argus capture goes through it | Stopped by the launcher before the sender starts, and not restarted |
+| Sender profile | `capture_backend: argus` | `capture_backend: sipl` |
+
+A station can use either where its Orin supports it; if only one can be tested, test Argus first, which is the simpler
+to set up. `deploy_sender.py` is the launcher's deploy tool; from this directory, with the Orin as `user@IPv4`, these
+two read the Orin and change nothing:
+
+```bash
+python3 ../camera_streamer/argus_sender/deploy/deploy_sender.py user@192.0.2.10 check      # SIPL API: present or missing
+python3 ../camera_streamer/argus_sender/deploy/deploy_sender.py user@192.0.2.10 discover   # SIPL platform and tuning files
+```
+
+`check` prints `present: /usr/src/jetson_sipl_api` or `missing: /usr/src/jetson_sipl_api` under *SIPL and multimedia
+packages*. With it missing, use Argus.
+
+### SIPL system files
+
+A SIPL Orin needs three system files: `/usr/lib/nvsipl_drv/libnvuddf_shw5g_cameramodule_library.so`,
 `/usr/lib/nvsipl_drv/libnvsipl_qry_vb1940.so` and `/var/nvidia/nvcam/settings/sipl/SHW5G.nito`. With `--with-sipl`,
 which the launcher passes for the SIPL backend, `deploy_sender.py` checks them after it has configured, built and
 tested the sender, and stops naming the one that is missing. The platform file the sender profile points at
@@ -79,6 +119,28 @@ IsaacCapture Python package installed from this checkout, the tracking hardware
 station with gloves also needs `EGOCAP_CAPTURE_PLUGINS=manus` set for the launcher; the station file only lists the
 glove.
 
+### The sender profile
+
+The launcher uploads one sender profile to the Orin. Pick the one that matches the backend and the cameras:
+
+- **SIPL, one SHW5G head camera on the tested wiring:** nothing to do. [`configs/default-camera-settings.yaml`](configs/default-camera-settings.yaml)
+  is the launcher's default.
+- **SIPL, head and two wrist cameras, or another platform:** copy
+  [`configs/three-camera-settings.example.yaml`](configs/three-camera-settings.example.yaml) outside the repository and
+  replace every `PLACEHOLDER_...`; each comment says where the value comes from, and `discover` lists the platform files.
+- **Argus:** copy [`configs/three-camera-settings.argus.example.yaml`](configs/three-camera-settings.argus.example.yaml) the
+  same way. Each camera's `device` and `mode` come from a built release on the Orin, and `output.width` and
+  `output.height` must be that sensor mode's own size:
+
+  ```bash
+  python3 ../camera_streamer/argus_sender/deploy/deploy_sender.py user@192.0.2.10 deploy --name modes
+  ssh user@192.0.2.10 '~/camera-streamer/releases/modes/build/argus_sender --list-modes'
+  ```
+
+Pass a copy with `--sender-config` in the command below. The launcher refuses a profile that still holds a placeholder
+and names it. [`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md#which-example-a-station-uses) compares the two backends and
+describes every key.
+
 ### The station file and the command
 
 The SENSING cameras come from the Orin through LiveKit and the station file lists no `video_sources`: copy
@@ -100,15 +162,15 @@ EGOCAP_CAPTURE_PLUGINS=manus \
 uv run python tools/start_system.py --orin user@192.0.2.10 --open \
   --bridge ../camera_livekit_bridge/build/bridge/camera_livekit_bridge \
   --livekit-server /path/to/livekit-server \
-  --station-config ~/egocap_station.yaml
+  --station-config ~/egocap_station.yaml    # add --sender-config YOUR_PROFILE for any profile but the default
 ```
 
 Drop `EGOCAP_CAPTURE_PLUGINS=manus` for a station without gloves. `--orin` takes `user@IPv4`; a hostname is rejected
 because the bridge finds the sender's chrony by address. The launcher deploys and builds the sender on the Orin from
 the committed source (the deploy refuses a checkout with uncommitted changes to `argus_sender`) under the release
 name `egocap-start`, and the deploy refuses a release directory that already exists. **Run it with `--skip-deploy` the
-second time** to reuse that release, or pass a new `--release NAME` to deploy again. It then stops `nvargus-daemon`,
-starts each service in order, prints the page address and the recording control token (and opens the page with
+second time** to reuse that release, or pass a new `--release NAME` to deploy again. Under SIPL it then stops
+`nvargus-daemon` (under Argus it is left running), starts each service in order, prints the page address and the recording control token (and opens the page with
 `--open`), and sets up time sync. By default the page is at `http://127.0.0.1:8010/`. `--seconds` (default one hour)
 limits how long the sender runs; when it ends, the whole stack stops.
 
@@ -116,6 +178,18 @@ Open the page, enter an operator name, and paste the control token; both are req
 accepted. The sender's settings (60 fps and 4 Mbit/s HEVC by default) are in
 [`configs/default-camera-settings.yaml`](configs/default-camera-settings.yaml);
 [`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md) lists every key. **Not verified on hardware.**
+
+### First start: tell the cameras apart, then calibrate
+
+At a station's first start every stream is published as received and has no role. Open Settings, Station on the page and
+assign the head and wrist cameras to their roles, by port label or by identifying one camera at a time; the launcher
+reads that assignment at every start, and takes no role from a stream's id or its place in the profile
+([Which camera is which](CAMERA_SETTINGS.md#which-camera-is-which)). The camera tiles should then show live video and the
+Devices checklist should list each camera. Camera calibration (ChArUco intrinsics and extrinsics) and the glove offset
+tools are in [`CALIBRATION_TOOLS.md`](CALIBRATION_TOOLS.md).
+
+A launcher that exits at once names what it refused (a placeholder, a port already taken, a missing binary), and
+`launcher.log` in its run directory holds everything it and its helpers printed.
 
 ## 5. Record and find the take
 
