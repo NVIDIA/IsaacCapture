@@ -190,8 +190,11 @@ profile with a single stream, which is the head camera. Open Settings, Station o
 assign the head and wrist cameras to their roles, by port label or by identifying one camera at a time; the launcher
 reads that assignment at every start, and takes no role from a stream's id or its place in the profile
 ([Which camera is which](CAMERA_SETTINGS.md#which-camera-is-which)). The camera tiles should then show live video and the
-Devices checklist should list each camera. Camera calibration (ChArUco intrinsics and extrinsics) and the glove offset
-tools are in [`CALIBRATION_TOOLS.md`](CALIBRATION_TOOLS.md).
+Devices checklist should list each camera.
+
+The bridge keeps the roles it started with, so once you assign them the page holds recording until the capture stack
+is started again. Stop the launcher with Ctrl-C and run the same command with `--skip-deploy` to load the saved roles,
+then calibrate and record. Camera calibration (ChArUco intrinsics and extrinsics) and the glove offset tools are in [`CALIBRATION_TOOLS.md`](CALIBRATION_TOOLS.md).
 
 A launcher that exits at once names what it refused (a placeholder, a port already taken, a missing binary), and
 `launcher.log` in its run directory holds everything it and its helpers printed.
