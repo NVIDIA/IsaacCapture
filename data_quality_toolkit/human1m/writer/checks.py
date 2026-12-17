@@ -103,8 +103,10 @@ def shape_evidence(name: Any, value: Any, declared: Mapping[str, Any]) -> dict[s
     return {"observed": list(shape), "expected": list(spec[0]), "unit": "shape"}
 
 
-def check_value(name: str, value: Any, declared: Mapping[str, Any]) -> np.ndarray | str:
-    """The accepted copy of ``value`` as float64/int64, or a message saying why it is refused."""
+def check_value(name: str, value: Any, declared: Mapping[str, Any], *, semantic: bool = True) -> np.ndarray | str:
+    """The accepted copy of ``value`` as float64/int64, or a message saying why it is refused.
+
+    ``semantic=False`` keeps only what storing needs (a known field, numeric, the right shape)."""
     spec = field_spec(name, declared)
     if spec is None:
         return f"unknown observation field {name!r}"
@@ -115,6 +117,8 @@ def check_value(name: str, value: Any, declared: Mapping[str, Any]) -> np.ndarra
         return f"{name} is not numeric"
     if arr.shape != shape:
         return f"{name} must have shape {shape}, got {arr.shape}"
+    if not semantic:
+        return arr
     if not np.all(np.isfinite(arr)):
         return f"{name} holds a non-finite value"
     if kind == "mask" and arr not in (0, 1):

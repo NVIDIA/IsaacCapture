@@ -14,8 +14,6 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-import numpy as np
-
 from . import extension, hands, rows, video
 from . import metadata as meta
 from .native import discover, sha256_file
@@ -284,19 +282,11 @@ def _write_shard(group: Sequence[Prepared], shard_dir: Path, delivery: meta.Deli
         raise
 
 
-def _gaps(plan: Any, delivery: meta.Delivery) -> Any:
-    """The writer's declaration that a video's presentation times keep gaps, or ``None``.
-
-    The writer checks the declared count against the intervals of the delivered presentation times at the
-    nominal rate, so every interval of two or more nominal frames counts, whether the exposure was omitted here
-    or never recorded by the camera. The count is taken from the same ticks the video is written with."""
+def _gaps(plan: Any) -> Any:
+    """The writer's declaration that a video's presentation times keep the omitted exposures' gaps, or ``None``."""
     from data_quality_toolkit.human1m.types import VideoTiming
 
-    if delivery.missing_view != "omit" or plan.frames < 2:
-        return None  # without omit mode the video is written at the nominal rate and declares no gaps
-    steps = np.diff(video.timed_ticks(plan.times)) / video.TIMESCALE
-    seen = int(np.maximum(np.rint(steps * plan.fps) - 1, 0).sum())
-    return VideoTiming("capture", omitted_frames=seen) if seen else None
+    return VideoTiming("capture", omitted_frames=plan.omitted) if plan.omitted else None
 
 
 def _attribute(findings: Sequence[Any], group: Sequence[Prepared], report: Report) -> None:
@@ -364,7 +354,7 @@ def _write_take(shard: Any, item: Prepared, delivery: meta.Delivery, encoders: d
     for camera in item.cameras:
         if not encoders[camera].release():
             raise _Refused(f"the encoder of {camera} did not finish: {encoders[camera].error or 'no output'}")
-        if not episode.submit_video_file(item.views[camera], encoders[camera].frames, timing=_gaps(plan, delivery)):
+        if not episode.submit_video_file(item.views[camera], encoders[camera].frames, timing=_gaps(plan)):
             raise _Refused(f"the writer refused the video of {camera}")
     encoders.clear()
     if not episode.end_episode():

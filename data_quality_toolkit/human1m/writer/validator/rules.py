@@ -15,6 +15,18 @@ LEVELS = ("integrity", "capture", "audit")
 DEFAULT_LEVEL = "integrity"
 #: Runs no rule and emits no finding; a shard is published whatever it holds. Not part of the cumulative ``LEVELS``.
 NONE_LEVEL = "none"
+#: Findings that report a failure to store or publish, not a judgement of the content; they stay on at level none.
+OPERATIONAL_CODES = frozenset(
+    {
+        "writer.io_failed",
+        "video.capture_failed",
+        "shard.discard",
+        "shard.publish",
+        "shard.empty",
+        "shard.incomplete",
+        "frame.abandoned",
+    }
+)
 
 _PHASES = {
     "decl": "declaration",

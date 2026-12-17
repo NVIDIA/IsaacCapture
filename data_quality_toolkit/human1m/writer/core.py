@@ -37,7 +37,7 @@ from . import checks, tables
 from .checks import Issue, Refused, UsageError
 from .delivery import Dispatcher
 from .validator import RULES, CapturePolicy, Validator, check_timing, level_rank
-from .validator.rules import DEFAULT_LEVEL
+from .validator.rules import DEFAULT_LEVEL, OPERATIONAL_CODES
 from .validator.tracking import check_source_timing
 
 logger = logging.getLogger("isaaccapture.human1m.writer")
@@ -290,8 +290,10 @@ class ShardWriter:
         An ``error`` defaults to ``input_rejected``; a ``warning`` or ``info`` to ``continues``;
         ``publication_blocked`` also marks the shard (and the episode) as not publishable."""
         rule = RULES.get(code)
-        if self._rank < 0 or (rule is not None and rule.rank > self._rank):
-            return  # level "none" delivers no finding and blocks nothing
+        if rule is not None and rule.rank > self._rank:
+            return
+        if self._rank < 0 and code not in OPERATIONAL_CODES:
+            return  # level "none" mutes validation findings; failures to store or publish still count
         if effect is None:
             effect = "continues" if severity in ("info", "warning") else "input_rejected"
         where.setdefault("rule_version", 1 if rule is None else rule.version)
@@ -318,6 +320,11 @@ class ShardWriter:
                     if waiter is not None:
                         waiter.failed = True
         self._findings.post(finding)
+
+    @property
+    def validating(self) -> bool:
+        """False at level ``none``, which runs none of the optional input and media checks."""
+        return self._rank >= 0
 
     def _await_deliveries(self) -> None:
         """Wait until every finding raised so far has been delivered and its handler has returned."""
@@ -949,7 +956,7 @@ class EpisodeWriter:
             if isinstance(timing, VideoTiming) and isinstance(timing.segments, Sequence):
                 # A snapshot, so the caller may reuse its list after the call.
                 timing = dataclasses.replace(timing, segments=tuple(timing.segments))
-            problem = check_timing(timing, frame_count)
+            problem = check_timing(timing, frame_count) if self.shard.validating else None
             if problem:
                 raise self._refuse("timing.invalid", problem, phase="video", video_id=video_id)
             entry["timing"] = timing
@@ -1033,39 +1040,40 @@ class EpisodeWriter:
             raise UsageError(f"expected frame_index {self._next_frame}")
         if not checks.is_real(timestamp):
             raise UsageError("timestamp must be a number")
-        if not math.isfinite(timestamp) or timestamp < 0:
-            raise self._refuse(
-                "frame.timestamp",
-                "timestamp must be finite and nonnegative",
-                phase="observation",
-                unit="s",
-                **located,
-            )
-        if timestamp <= self._last_timestamp:
-            raise self._refuse(
-                "frame.timestamp",
-                "timestamps must increase",
-                phase="observation",
-                observed=float(timestamp),
-                expected=self._last_timestamp,
-                unit="s",
-                **located,
-            )
-        with np.errstate(over="ignore"):
-            stored, previous = np.float32(timestamp), np.float32(max(self._last_timestamp, 0.0))
-        if not np.isfinite(stored) or (self._next_frame > 0 and stored <= previous):
-            raise self._refuse(
-                "frame.timestamp",
-                "timestamp is not finite and distinct from the previous one at float32 precision",
-                phase="observation",
-                observed=float(timestamp),
-                expected=self._last_timestamp,
-                unit="s",
-                **located,
-            )
-        problem = check_source_timing(source_timing, float(timestamp)) if source_timing is not None else None
-        if problem:
-            raise self._refuse("timing.invalid", problem, phase="observation", **located)
+        if self.shard.validating:
+            if not math.isfinite(timestamp) or timestamp < 0:
+                raise self._refuse(
+                    "frame.timestamp",
+                    "timestamp must be finite and nonnegative",
+                    phase="observation",
+                    unit="s",
+                    **located,
+                )
+            if timestamp <= self._last_timestamp:
+                raise self._refuse(
+                    "frame.timestamp",
+                    "timestamps must increase",
+                    phase="observation",
+                    observed=float(timestamp),
+                    expected=self._last_timestamp,
+                    unit="s",
+                    **located,
+                )
+            with np.errstate(over="ignore"):
+                stored, previous = np.float32(timestamp), np.float32(max(self._last_timestamp, 0.0))
+            if not np.isfinite(stored) or (self._next_frame > 0 and stored <= previous):
+                raise self._refuse(
+                    "frame.timestamp",
+                    "timestamp is not finite and distinct from the previous one at float32 precision",
+                    phase="observation",
+                    observed=float(timestamp),
+                    expected=self._last_timestamp,
+                    unit="s",
+                    **located,
+                )
+            problem = check_source_timing(source_timing, float(timestamp)) if source_timing is not None else None
+            if problem:
+                raise self._refuse("timing.invalid", problem, phase="observation", **located)
         if not self.shard.reserve_slot():
             raise BlockingIOError("the observation buffer is full")
         self._frame = FrameWriter(self, frame_index, float(timestamp), dict(source_timing or {}))
@@ -1201,7 +1209,9 @@ class FrameWriter:
             raise UsageError(f"{field} was declared unavailable for this episode and cannot be written")
         if field in self.fields:
             raise UsageError(f"{field} was already written")
-        checked = checks.check_value(field, value, self.episode.shard.declared)
+        checked = checks.check_value(
+            field, value, self.episode.shard.declared, semantic=self.episode.shard.validating
+        )
         if isinstance(checked, str):
             raise self._refuse(
                 "observation.invalid",
@@ -1260,7 +1270,7 @@ class FrameWriter:
                 expected="required",
             )
         far = False
-        for side in schema.SIDES:
+        for side in schema.SIDES if self.episode.shard.validating else ():
             error, side_far = checks.check_hand(side, self.fields)
             if error:
                 raise self._refuse("observation.invalid", error)

@@ -127,6 +127,7 @@ class Delivery:
             "accepted_missing_continuity": self.accept_missing_continuity,
             "fps_override": self.fps,
             "writer_validation": self.validation_level,
+            "writer_verified_shard": self.validation_level != "none",
             "max_bracket_s": self.max_bracket_s,
             "alignment_missing_view": self.missing_view,
             "clock_latency": self.latency,
