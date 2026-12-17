@@ -43,10 +43,10 @@ livekit:
 - `width` and `height` are the size the publisher publishes, which is the size recorded. The backend records a
   LiveKit stream as it is published and applies no correction of its own (see "Corrected video" below).
 
-Start CaptureServer with the file (add `--mock` for synthetic tracking):
+Start CaptureServer with the file (add `--mock pico manus` for synthetic tracking):
 
 ```bash
-uv run capture-server --mock --livekit-streams livekit.yaml
+uv run capture-server --mock pico manus --livekit-streams livekit.yaml
 ```
 
 ## 2. Create the publisher's join token

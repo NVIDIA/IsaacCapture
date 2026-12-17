@@ -2728,7 +2728,7 @@ With the camera chain running it also:
    with a warning, and stop a start that passes `--stream-role`. It prints what it took each stream for, or
    that it has no camera role, with the port label the station states for it in quotes, to be held against the
    cabling: `stream 'left_wrist' (port label 'J2'): wrist_left, 1280x960, track sensing-left_wrist`. A start without the
-   camera chain (`--mock` with no bridge) bridges no stream: no role is read or saved, nothing is to be
+   camera chain (`--mock pico manus` with no camera ids) bridges no stream: no role is read or saved, nothing is to be
    identified, and a `--stream-role` is only checked for its form.
 2. **Reads the plan** `rectification/plan.json` in the calibration directory: `EGOCAP_CALIBRATION_DIR` as the
    launcher's own environment has it, resolved once. The backend it starts is given that directory by its whole
@@ -2885,7 +2885,7 @@ calibration) and start again. In a run started with it the Rectification tool sa
 saved for a bridged camera is applied by the next start made without it.
 
 The tables are removed when the launcher exits; a table for a 1920 x 1440 picture is about 22 MB, and nothing reads
-it once the bridge has stopped. The logs and `streams_state.json` stay. With `--mock` and the camera chain, the mock
+it once the bridge has stopped. The logs and `streams_state.json` stay. With `--mock` camera ids and the camera chain, the mock
 sender's video is planned and corrected the same way when a plan is switched on. The bridge binary given with
 `--bridge` has to be built from this tree's bridge, which has the `rectify` step: see
 [`../camera_livekit_bridge/README.md`](../camera_livekit_bridge/README.md) and, for the step and the table file's
