@@ -175,7 +175,7 @@ Use a fresh dedicated profile and the local service certificate configured in th
 ```bash
 google-chrome --user-data-dir="$SYNTHETIC_RUN/browser-profile" \
   --remote-debugging-address=127.0.0.1 --remote-debugging-port=9222 \
-  'https://localhost:48322/client/?syntheticXR=1&immersiveMode=vr&oobEnable=1&serverIP=localhost&port=48322&codec=h264#/sim/isaaclab'
+  'https://localhost:48322/client/?syntheticXR=1&immersiveMode=vr&oobEnable=1&serverIP=localhost&port=48322&codec=h264&warmupBeginTimeoutMs=0&warmupEndTimeoutMs=0#/sim/isaaclab'
 ```
 
 Click **CONNECT** and wait for the Synthetic XR panel to say **Connected**. Before starting the driver, require fresh browser XR frames with both controller grip poses and fresh scene feedback containing the tool/cube poses and matching observer `run_id`. For unattended startup, bound the complete service/observer/browser readiness sequence to 300 seconds; check process exits while polling and report the failed phase, frame/feedback ages and sanitized logs on timeout. Keep exactly one `syntheticXR=1` tab. The script starts teleoperation and moves the controllers; you do not need to select or manually move a controller.
