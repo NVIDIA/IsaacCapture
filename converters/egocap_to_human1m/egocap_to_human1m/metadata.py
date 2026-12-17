@@ -44,6 +44,12 @@ REQUIRED_METADATA = (
     "task_diversity_id",
 )
 ROLE_VIEWS = {"ego": "main", "wrist_left": "wrist_left", "wrist_right": "wrist_right"}
+# Stream names the capture stack gives each role; used only when neither the session nor the delivery names the role.
+FALLBACK_CAMERAS = {
+    "ego": "head_human_camera",
+    "wrist_left": "wrist_human_camera_left",
+    "wrist_right": "wrist_human_camera_right",
+}
 ROLE_INTRINSICS = {
     "ego": "head_camera_intrinsics.json",
     "wrist_left": "left_wrist_camera_intrinsics.json",
@@ -233,7 +239,9 @@ def rigid(value: Any, shape: tuple[int, ...] = (4, 4)) -> np.ndarray | None:
     return array
 
 
-def camera_roles(delivery: Delivery, take: Take) -> tuple[dict[str, str], dict[str, str], list[str]]:
+def camera_roles(
+    delivery: Delivery, take: Take, *, fallback: bool = True
+) -> tuple[dict[str, str], dict[str, str], list[str]]:
     """``({role: camera}, {camera: role}, problems)``.
 
     The session's recorded roles are authoritative. The delivery's ``cameras.roles`` (camera -> role) may only
@@ -255,10 +263,25 @@ def camera_roles(delivery: Delivery, take: Take) -> tuple[dict[str, str], dict[s
             continue
         else:
             roles[role] = camera
+    if fallback:
+        roles.update(role_fallbacks(take, roles))
     by_camera = {c: r for r, c in roles.items()}
     if len(by_camera) != len(roles):
         problems.append("cameras.roles: one camera is bound to two roles")
     return roles, by_camera, problems
+
+
+def role_fallbacks(take: Take, roles: dict[str, str]) -> dict[str, str]:
+    """``{role: camera}`` inferred from the stream names for roles ``roles`` leaves unbound.
+
+    Only an unambiguous name is used: the stream must exist in the take and not already serve another role.
+    Anything the session or the delivery states wins, and a role with no such stream stays unknown."""
+    taken = set(roles.values())
+    return {
+        role: camera
+        for role, camera in FALLBACK_CAMERAS.items()
+        if role not in roles and camera in take.cameras and camera not in taken
+    }
 
 
 def expected_cameras(delivery: Delivery, take: Take) -> tuple[list[str], str | None, list[str]]:

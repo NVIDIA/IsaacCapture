@@ -142,6 +142,15 @@ def prepare_take(
     cameras, reference, problems = meta.expected_cameras(delivery, take)
     for problem in problems:
         report.add("evidence.missing", problem)
+    stated, _, _ = meta.camera_roles(delivery, take, fallback=False)
+    for role, camera in meta.role_fallbacks(take, stated).items():
+        report.add(
+            "camera_roles.fallback",
+            f"the session does not record a {role} camera; stream {camera!r} is taken as {role} by name",
+            "info",
+            camera=camera,
+            role=role,
+        )
     for camera in cameras:
         if camera not in take.groups:
             report.add("source.camera_missing", f"expected camera {camera!r} has no recorded stream", camera=camera)
