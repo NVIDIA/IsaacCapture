@@ -164,6 +164,10 @@ class WatchedLiveKitSource:
         """The clock mappings the take's video was placed with, as the source reports them."""
         return self._source.timing_evidence()
 
+    def mock_source_names(self) -> frozenset[str]:
+        """The recording sources whose camera the producer declared mock, as the source reports them."""
+        return self._source.mock_source_names()
+
     def loss(self) -> dict[str, dict[str, int]] | None:
         """What the receiver lost on the way to the take in progress, as the source counts it; None when no
         take is feeding. The recorder asks before it stops the feed and writes the counts into the take."""
