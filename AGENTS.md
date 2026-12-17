@@ -175,15 +175,15 @@ Use `git commit -s` or add the matching line manually.
    SKIP=check-copyright-year pre-commit run --all-files
    ```
 
-6. CI checks C++ formatting separately. Before pushing, use clang-format 14
-   on touched C++ files. For a branch based on `main`, run these commands
-   from the root in Bash, skipping deleted files and an empty diff.
+6. Use `clang-format-14` for CI's separate C++ check. For branches based
+   on `main`, run this in Bash from the root. Review the diff, restage only
+   intended formatting changes and commit them before pushing.
 
    ```bash
    set -o pipefail
    git diff --name-only -z --diff-filter=ACMRT main -- '*.cpp' '*.hpp' '*.h' '*.cc' |
      while IFS= read -r -d '' file; do
-       clang-format -i -- "$file" && clang-format --dry-run --Werror -- "$file" || exit 1
+       clang-format-14 -i -- "$file" && clang-format-14 --dry-run --Werror -- "$file" || exit 1
      done
    ```
 
