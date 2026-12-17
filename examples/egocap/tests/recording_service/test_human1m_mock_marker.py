@@ -14,11 +14,9 @@ import shutil
 import pytest
 from synthetic import take_samples  # noqa: F401 -- keeps the helper module on the path like its siblings
 from test_human1m_live_end_to_end import (
-    EGO,
     PICO,
     World,
     _coordinator,
-    _record,
     _samples,
     _write_calibration,
 )
@@ -39,7 +37,7 @@ def _info(final_path) -> dict:
 
 
 async def _take(tmp_path, monkeypatch, mock):
-    """One Human-1M take whose generated sources are named before the stop, like the coordinator's handoff."""
+    """One Human-1M take whose tracking descriptor declared the ``mock`` sources generated."""
     calibration, root = tmp_path / "cal", tmp_path / "out"
     _write_calibration(calibration)
     coordinator = _coordinator(root, calibration, monkeypatch)
@@ -47,8 +45,8 @@ async def _take(tmp_path, monkeypatch, mock):
     coordinator.set_task("wipe")
     episode = await coordinator.start_episode()
     service = coordinator._service
-    if mock is not None:
-        service.set_episode_mock_sources(episode.episode_id, mock)
+    # The coordinator hands the service its provenance at the stop; this stands in for the validated descriptor.
+    coordinator._take_tracking_mock = frozenset(mock)
     for sample in _samples(World()):
         service.submit_sample(episode.episode_id, sample)
     result = await coordinator.stop_episode(episode.episode_id)
@@ -57,10 +55,11 @@ async def _take(tmp_path, monkeypatch, mock):
     return result, read_manifest(path)
 
 
-async def test_a_take_with_a_generated_source_is_flagged_and_its_manifest_says_so(tmp_path, monkeypatch):
+async def test_a_take_with_a_generated_source_says_so_in_its_manifest(tmp_path, monkeypatch):
     result, manifest = await _take(tmp_path, monkeypatch, {PICO})
     assert manifest.synthetic_capture is True
-    assert result.qc_decision is QcDecision.FLAGGED_BAD
+    # This station configures no capture checks, so the synthetic gate has nothing to join.
+    assert result.qc_decision is QcDecision.SKIPPED
 
 
 async def test_a_real_take_carries_no_mock_marker_in_its_shard(tmp_path, monkeypatch):
@@ -72,12 +71,9 @@ async def test_a_real_take_carries_no_mock_marker_in_its_shard(tmp_path, monkeyp
 async def test_the_shard_begins_before_the_flag_is_known_so_a_generated_take_is_not_marked_in_it(
     tmp_path, monkeypatch
 ):
-    """Records the present behaviour: the manifest is None when the shard begins, so the begin-time marker is silent."""
+    """Present behaviour: the manifest is None when the shard begins, so the begin-time marker is silent."""
     result, manifest = await _take(tmp_path, monkeypatch, {PICO})
     assert manifest.synthetic_capture is True
-    if result.final_path is None or not (result.final_path / "meta" / "info.json").exists():
-        # A flagged-bad take is kept out of the delivered tree; read its retained shard instead.
-        (info_path,) = (tmp_path / "out").rglob("info.json")
-    else:
-        info_path = result.final_path / "meta" / "info.json"
-    assert MOCK_KEY not in info_path.read_text()
+    info = result.final_path / "meta" / "info.json"
+    assert info.exists()
+    assert MOCK_KEY not in info.read_text()

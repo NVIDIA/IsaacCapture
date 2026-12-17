@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Mock is declared metadata on a stream and nothing else: descriptors, offers, replay marks and the session mode."""
+"""Mock is declared metadata on a stream and nothing else: descriptors, offers, replay marks, session mode."""
 
 from __future__ import annotations
 
@@ -100,7 +100,11 @@ _OFFER = """livekit:
 def test_the_offer_file_marks_only_the_cameras_that_say_so(tmp_path: Path):
     path = tmp_path / "streams.yaml"
     path.write_text(_OFFER)
-    assert {s.name: s.mock for s in load_livekit_offer(path).streams} == {"head": True, "left": False, "right": False}
+    assert {s.name: s.mock for s in load_livekit_offer(path).streams} == {
+        "head": True,
+        "left": False,
+        "right": False,
+    }
 
 
 def test_the_offer_file_refuses_a_non_boolean_mock(tmp_path: Path):
@@ -135,7 +139,6 @@ async def test_a_session_with_mock_sources_is_mock_and_names_them(unused_tcp_por
 
 async def test_a_session_without_mock_sources_is_live(unused_tcp_port, monkeypatch):
     from capture_server.acquisition import Acquisition
-
     from tests.support.fake_isaac_capture import build_mock_source_factory
 
     real_factory = build_mock_source_factory()
@@ -156,7 +159,6 @@ async def test_a_session_without_mock_sources_is_live(unused_tcp_port, monkeypat
 
 async def test_a_mixed_session_names_only_the_generated_source(unused_tcp_port):
     from capture_server.acquisition import Acquisition
-
     from tests.support.fake_isaac_capture import build_mock_source_factory
 
     real_factory = build_mock_source_factory()
