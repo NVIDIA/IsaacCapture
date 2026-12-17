@@ -79,12 +79,14 @@ def test_publisher_token_is_a_verifiable_hs256_jwt():
     assert claims["video"]["canPublish"] is True
 
 
-def test_generated_configs_parse_and_carry_parameters():
+def test_generated_configs_parse_and_carry_parameters(tmp_path):
     streams = yaml.safe_load(ss.streams_yaml("ws://h:1", "r", "p", [("head", 640, 480)], 30, "b"))
     stream = streams["livekit"]["streams"][0]
     assert (stream["track"], stream["width"], stream["height"]) == ("sensing-head", 640, 480)
 
-    receiver = yaml.safe_load(ss.receiver_yaml("h", 5555, "/tmp/s.sock", [("head", 640, 480)]))
+    socket_path = str(tmp_path / "s.sock")
+    receiver = yaml.safe_load(ss.receiver_yaml("h", 5555, socket_path, [("head", 640, 480)]))
+    assert receiver["ipc"]["socket_path"] == socket_path
     assert receiver["receiver"]["port"] == 5555
     assert (receiver["streams"][0]["width"], receiver["streams"][0]["height"]) == (640, 480)
 
@@ -94,7 +96,7 @@ def test_generated_configs_parse_and_carry_parameters():
     assert receiver["streams"][0]["ipc"]["mono"] == "head"
     assert (receiver["streams"][0]["full_range"], receiver["streams"][0]["color_matrix"]) == (False, "bt601")
     sipl = yaml.safe_load(
-        ss.receiver_yaml("h", 5555, "/tmp/s.sock", [("head", 640, 480)], full_range=True, color_matrix="bt709")
+        ss.receiver_yaml("h", 5555, socket_path, [("head", 640, 480)], full_range=True, color_matrix="bt709")
     )
     assert (sipl["streams"][0]["full_range"], sipl["streams"][0]["color_matrix"]) == (True, "bt709")
 
