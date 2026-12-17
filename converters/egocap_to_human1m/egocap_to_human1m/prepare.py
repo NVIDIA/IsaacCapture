@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -93,6 +93,8 @@ class Prepared:
     subtask_columns: dict[str, str] = field(default_factory=dict)
     geometry: tuple[Any, ...] = ()
     unavailable: frozenset[str] = frozenset()
+    #: The glove stream this take was prepared with, which may differ from the delivery's default.
+    glove: str = meta.DEFAULT_GLOVE
 
     @property
     def video_ids(self) -> list[str]:
@@ -126,6 +128,11 @@ def _hand_sides(
     sides = [] if why or unusable else list(meta.SIDES)
     if delivery.glove not in take.numeric:
         why, sides = {delivery.glove: "the take has no such stream"}, []
+    elif delivery.glove == meta.AVATAR_GLOVE:
+        why[f"{meta.AVATAR_GLOVE}_keypoint_layout"] = (
+            "the Avatar keypoint joint order, units and frame are not verified against the recorder"
+        )
+        sides = []
     elif delivery.glove in take.groups and delivery.validity != meta.LEGACY_VALIDITY:
         for side in meta.SIDES:
             if not take.has(delivery.glove, f"{side}_hand_joint_valid"):
@@ -152,6 +159,14 @@ def prepare_take(
     except Exception as error:  # noqa: BLE001 - an unreadable take is reported, not raised
         report.add("source.unreadable", f"{type(error).__name__}: {error}")
         return report, None
+    if not delivery.glove_explicit and delivery.glove not in take.numeric and meta.AVATAR_GLOVE in take.numeric:
+        delivery = replace(delivery, glove=meta.AVATAR_GLOVE)
+        report.add(
+            "glove.source_selected",
+            f"the take has no {meta.DEFAULT_GLOVE} stream; {meta.AVATAR_GLOVE} is used as the glove stream",
+            "info",
+            glove=meta.AVATAR_GLOVE,
+        )
     report.streams = {
         "cameras": {c: take.rows(c) for c in take.cameras},
         "tracking": {n: take.rows(n) for n in take.numeric},
@@ -219,9 +234,13 @@ def prepare_take(
         required[(delivery.pico, "capture_time")] = ()
         required.update({(delivery.pico, f"{n}_pose"): (4, 4) for n in ("head", *sides)})
     required[(delivery.glove, "capture_time")] = ()
-    required.update({(delivery.glove, f"{s}_hand_pose"): (25, 4, 4) for s in meta.SIDES})
+    required.update({(delivery.glove, meta.pose_array(delivery.glove, s)): (25, 4, 4) for s in meta.SIDES})
     # Validity may be absent (legacy takes, reported below) but must be well formed when present.
     optional = {(delivery.glove, f"{s}_hand_joint_valid"): (25,) for s in meta.SIDES}
+    if delivery.glove == meta.AVATAR_GLOVE:
+        optional.update(
+            {(delivery.glove, f"{s}_hand_joints_{c}"): (22,) for s in meta.SIDES for c in meta.AVATAR_CHANNELS}
+        )
     for (source, array), tail in {**required, **optional}.items():
         if source not in take.groups:
             continue
@@ -368,7 +387,7 @@ def prepare_take(
     inputs = rows.Inputs(head, glove, basis, label_arrays, sides, pose)  # type: ignore[arg-type]
     prepared = Prepared(
         take, report, episode_id, reference, cameras, views, plan, inputs, metadata, calibration, features, extrinsics, sizes,
-        occurrences, columns,
+        occurrences, columns, glove=delivery.glove,
     )  # fmt: skip
     prepared.unavailable = (
         meta.unavailable_fields(delivery)

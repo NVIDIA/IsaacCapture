@@ -11,9 +11,9 @@ import pyarrow.parquet as pq
 import pytest
 import synth
 import zarr
+from data_quality_toolkit.human1m import reader
 
 import egocap_to_human1m as converter
-from data_quality_toolkit.human1m import reader
 
 CAMERA = ("observation.state.camera_position", "observation.state.camera_rotation")
 HANDS = (
@@ -108,7 +108,7 @@ def test_the_reader_returns_masked_arrays_for_the_declared_fields(case, out_dir)
 
 
 def test_the_native_glove_extension_exists_only_with_a_glove_stream(case, out_dir):
-    name, take, _, has_glove, _ = case
+    _name, take, _, has_glove, _ = case
     shard = out_dir / "shard-0000"
     info = json.loads((shard / "meta" / "info.json").read_text())
     if has_glove:
