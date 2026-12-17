@@ -301,13 +301,16 @@ def role_fallbacks(delivery: Delivery, take: Take, roles: dict[str, str]) -> dic
 
     Only an unambiguous name is used: the stream must exist in the take, not already serve another role, and
     not contradict the delivery (a declared view other than the role's view, or a declared reference other than
-    this ego camera). Anything stated explicitly wins, and a role with no such stream stays unknown."""
+    this ego camera, or a camera that ``cameras.views`` leaves out). Anything stated explicitly wins, and a role
+    with no such stream stays unknown."""
     taken = set(roles.values())
     out: dict[str, str] = {}
     for role, camera in FALLBACK_CAMERAS.items():
         if role in roles or camera not in take.cameras or camera in taken:
             continue
         view = delivery.views.get(camera)
+        if delivery.views and view is None:
+            continue
         if view is not None and full_id(view) != full_id(ROLE_VIEWS[role]):
             continue
         if role == "ego" and delivery.reference and delivery.reference != camera:
@@ -365,12 +368,15 @@ def head_T_camera(delivery: Delivery, take: Take) -> tuple[np.ndarray | None, st
     """The camera pose in the headset frame, its source, and why it is unusable (None when usable)."""
     value = delivery.head_T_camera
     if isinstance(value, str) or value is None:
-        data = take.session_json("head_camera_extrinsics.json") or {}
+        name = "head_camera_extrinsics.json"
+        data = take.session_json(name)
+        source = f"session:{name}"
+        if data is None:
+            return None, source, ("unreadable or not a JSON object" if take.session_has(name) else Absent("absent"))
         legacy = delivery.convention == LEGACY_CONVENTION
-        raw = data.get("T_headset_camera" if legacy else "T_headset_camera_openxr")
-        matrix = rigid(raw)
-        why = None if matrix is not None else (Absent("absent") if raw is None else "not a rigid 4x4 transform")
-        return matrix, "session:head_camera_extrinsics.json", why
+        key = "T_headset_camera" if legacy else "T_headset_camera_openxr"
+        matrix = rigid(data.get(key))
+        return matrix, source, None if matrix is not None else f"{key} is missing or not a rigid 4x4 transform"
     matrix = rigid(value)
     why = None
     if matrix is None:
@@ -449,6 +455,9 @@ def controller_T_glove(delivery: Delivery, take: Take | None = None) -> tuple[di
         if delivery.convention != LEGACY_CONVENTION or take is None:
             return None, "controller_T_glove: from_session is defined only for transforms.convention: legacy_umi"
         return _legacy_wrist_offsets(take, delivery)
+    supplied = delivery.raw.get("transforms", {}).get("controller_T_glove")
+    if supplied is not None and not isinstance(supplied, Mapping):
+        return None, "controller_T_glove must map left and right to rigid 4x4 transforms"
     if all(delivery.controller_T_glove.get(s) is None for s in SIDES):
         return None, Absent("controller_T_glove is not supplied")
     out = {s: rigid(delivery.controller_T_glove.get(s)) for s in SIDES}

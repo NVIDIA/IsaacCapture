@@ -103,6 +103,36 @@ def _sample_columns(item: Prepared, start: int, stop: int, episode: int) -> dict
     return out
 
 
+def _same(stored: Any, source: Any) -> bool:
+    """Whether two columns hold the same values; a NaN equals a NaN, which Arrow's own comparison does not."""
+    import pyarrow as pa
+    import pyarrow.compute as pc
+
+    if stored.equals(source):
+        return True
+    if stored.type != source.type or len(stored) != len(source):
+        return False
+    if not stored.is_null().equals(source.is_null()):
+        return False
+    if pa.types.is_floating(stored.type):
+        return bool(np.array_equal(stored.fill_null(0.0).to_numpy(), source.fill_null(0.0).to_numpy(), equal_nan=True))
+    if pa.types.is_list(stored.type) or pa.types.is_fixed_size_list(stored.type):
+        if not pa.types.is_floating(stored.type.value_type):
+            return False
+        keep = pc.invert(stored.is_null())
+        a, b = stored.filter(keep), source.filter(keep)
+        if not pc.list_value_length(a).equals(pc.list_value_length(b)):
+            return False
+        return bool(
+            np.array_equal(
+                pc.list_flatten(a).to_numpy(zero_copy_only=False),
+                pc.list_flatten(b).to_numpy(zero_copy_only=False),
+                equal_nan=True,
+            )
+        )
+    return False
+
+
 def write(shard_dir: Path, group: Sequence[Prepared]) -> bool:
     """Write the extension for the episodes of ``group`` that need it; returns whether anything was written."""
     import pyarrow as pa
@@ -179,7 +209,7 @@ def verify(shard_dir: Path, group: Sequence[Prepared] | None, report: Any) -> No
         position += rows
         source = _sample_columns(item, 0, rows, episode)
         for name, column in source.items():
-            if not stored[name].combine_chunks().equals(column):
+            if not _same(stored[name].combine_chunks(), column):
                 report.add(
                     "verify.native_glove",
                     f"{name} differs from the source glove stream",

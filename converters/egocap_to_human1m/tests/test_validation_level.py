@@ -9,7 +9,8 @@ import pytest
 import synth
 
 import egocap_to_human1m as converter
-from egocap_to_human1m import metadata as meta
+
+meta = converter.metadata
 
 convert_module = importlib.import_module("egocap_to_human1m.convert")
 
