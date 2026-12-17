@@ -94,6 +94,14 @@ that is supplied but unusable still blocks the take as `evidence.missing`. The o
 episode are kept in the `native_glove` shard extension (`isaac_capture_extensions.native_glove`, version 1, rows in
 `extensions/native_glove/v1/samples.parquet`), verified against the source.
 
+**Missing streams and head extrinsics.** A session without `head_camera_extrinsics.json` (and none supplied in the
+delivery file), or a take without the pico stream, still converts: `observation.state.camera_position` and
+`camera_rotation` are declared unavailable for that episode, and so is every hand pose, which is expressed in the
+camera frame. Each missing input is reported as `evidence.unavailable`. A take without the glove stream delivers
+no hand geometry, and a recorded stream that is not delivered (a different glove, for example) is reported as
+`source.not_delivered`. An extrinsics file that exists but is not a rigid transform still blocks. A take with no
+stream arrays at all, only videos and metadata, has no sample times and fails as `source.no_streams`.
+
 **Writer validation.** `shard.validation` selects the writer's level: `audit` (default), `capture`, `integrity`
 or `none`, which runs no writer rule. The converter's own verification is not affected.
 

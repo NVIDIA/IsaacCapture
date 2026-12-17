@@ -179,6 +179,8 @@ class EpisodeTracking:
 
     # -- freeze ------------------------------------------------------------------------------------------------
     def _freeze(self, fields: dict, ts: float, index: int) -> None:
+        if any(name not in fields for name in CAMERA):
+            return  # the episode declares the camera pose unavailable
         if self._moved(fields):
             self._freeze_since = ts
             return
@@ -271,7 +273,7 @@ class EpisodeTracking:
             state["start"], state["varying"] = ts, 0
 
     def _flat(self, fields: dict, ts: float, index: int) -> None:
-        blocks = [(name, "camera", fields[name].reshape(-1)) for name in CAMERA]
+        blocks = [(name, "camera", fields[name].reshape(-1)) for name in CAMERA if name in fields]
         for side in ("left", "right"):
             confidence = fields.get(f"{side}_hand_confidence")
             if confidence is None or float(confidence) != 0.0:

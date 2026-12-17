@@ -31,9 +31,9 @@ JOINTS = 25
 _BATCH = 4096
 
 
-def needed(item: Prepared) -> bool:
-    """Whether the episode's canonical hand output is unavailable, so the raw glove stream is preserved."""
-    return bool(item.unavailable & geometry_fields(SIDES))
+def needed(item: Prepared, glove: str) -> bool:
+    """Whether the episode's canonical hand output is unavailable and the take has a glove stream to preserve."""
+    return bool(item.unavailable & geometry_fields(SIDES)) and glove in item.take.numeric
 
 
 def _schema() -> Any:
@@ -91,7 +91,7 @@ def write(shard_dir: Path, group: Sequence[Prepared], glove: str) -> bool:
     import pyarrow as pa
     import pyarrow.parquet as pq
 
-    chosen = [(e, item) for e, item in enumerate(group) if needed(item)]
+    chosen = [(e, item) for e, item in enumerate(group) if needed(item, glove)]
     if not chosen:
         return False
     target = shard_dir / RELATIVE_PATH
@@ -116,7 +116,9 @@ def verify(shard_dir: Path, group: Sequence[Prepared] | None, glove: str | None,
     info = json.loads((shard_dir / "meta" / "info.json").read_text())
     declared = (info.get(EXTENSION_KEY) or {}).get(KEY)
     path = shard_dir / RELATIVE_PATH
-    wanted = [(e, i) for e, i in enumerate(group or []) if needed(i)] if group is not None else None
+    wanted = (
+        [(e, i) for e, i in enumerate(group) if glove is not None and needed(i, glove)] if group is not None else None
+    )
     if declared is None and not path.exists() and not wanted:
         return
     if declared != VERSION or not path.is_file():

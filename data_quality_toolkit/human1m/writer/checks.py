@@ -166,20 +166,37 @@ _GEOMETRY_CHECKS = (
 )
 
 
-def skipped_checks(unavailable: frozenset[str]) -> list[tuple[str, str, str, str]]:
-    """``(side, rule code, what is not checked, missing field)`` for each check whose input is unavailable."""
-    return [
-        (side, code, what, f"{side}_hand_{kind}")
-        for side in schema.SIDES
-        for code, kind, what in _FIELD_CHECKS
-        if f"{side}_hand_{kind}" in unavailable
-    ] + [
-        (side, code, what, f"observation.state.hand_{side}_cam")
-        for side in schema.SIDES
-        for code, what in _GEOMETRY_CHECKS
-        if f"observation.state.hand_{side}_cam" in unavailable
-        or f"observation.state.hand_{side}_cam_rotation" in unavailable
-    ]
+#: Checks that need the camera pose: ``(rule code, what is not checked)``.
+_CAMERA_CHECKS = (
+    ("tracking.freeze", "the camera freeze check"),
+    ("tracking.flat_pose", "the flat camera pose check"),
+)
+CAMERA_FIELDS = ("observation.state.camera_position", "observation.state.camera_rotation")
+
+
+def skipped_checks(unavailable: frozenset[str]) -> list[tuple[str, str, str, str, str]]:
+    """``(subject, source id, rule code, what is not checked, missing field)`` per check lacking an input."""
+    return (
+        [
+            (f"the {side} hand", f"{side}_hand", code, what, f"{side}_hand_{kind}")
+            for side in schema.SIDES
+            for code, kind, what in _FIELD_CHECKS
+            if f"{side}_hand_{kind}" in unavailable
+        ]
+        + [
+            (f"the {side} hand", f"{side}_hand", code, what, f"observation.state.hand_{side}_cam")
+            for side in schema.SIDES
+            for code, what in _GEOMETRY_CHECKS
+            if f"observation.state.hand_{side}_cam" in unavailable
+            or f"observation.state.hand_{side}_cam_rotation" in unavailable
+        ]
+        + [
+            ("the camera", "camera", code, what, missing)
+            for missing in [next((n for n in CAMERA_FIELDS if n in unavailable), None)]
+            if missing is not None
+            for code, what in _CAMERA_CHECKS
+        ]
+    )
 
 
 def check_hand(side: str, row: Mapping[str, np.ndarray]) -> tuple[str | None, bool]:

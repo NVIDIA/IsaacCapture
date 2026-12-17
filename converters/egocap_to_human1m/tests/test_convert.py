@@ -195,7 +195,6 @@ def test_trimming_without_margin_also_trims_wrist_view_coverage(make_take, out_d
         pytest.param(synth.Spec(backward_ref_time=4), None, "align.order", None, id="backward_times"),
         pytest.param(synth.Spec(video_extra_frames=2), None, "source.frame_count", None, id="mp4_frame_count"),
         pytest.param(synth.Spec(attrs={"index_source": "x"}), None, "source.aligned", None, id="aligned_copy"),
-        pytest.param(synth.Spec(streams=("pico_controller",)), None, "source.missing", None, id="no_glove_stream"),
     ],
 )
 def test_blocking_cases_leave_nothing_behind(make_take, out_dir, delivery, spec, mutate, code, needle):
