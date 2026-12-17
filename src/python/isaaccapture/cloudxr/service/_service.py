@@ -389,9 +389,10 @@ class CloudXRService:
         Safe to call multiple times or when nothing is running.
 
         Raises:
-            RuntimeError: If the WSS proxy or runtime could not be stopped.
-                Their handles are retained so callers can retry or inspect
-                the still-running component.
+            RuntimeError: If teardown fails or stop() is called from an active
+                same-thread runtime poll. Handles are retained. A custom signal
+                handler that catches the reentrant error must retry after the status
+                query unwinds, or propagate it to normal context cleanup.
         """
         # Check before taking the stop lock: another stop may already be waiting
         # for this thread's poll to finish under the runtime lock.
