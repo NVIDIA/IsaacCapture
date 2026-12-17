@@ -180,7 +180,7 @@ class MockClipContentTest(unittest.TestCase):
     def test_background_is_steady_mid_grey(self):
         for fps, frames in self.clips.items():
             with self.subTest(fps=fps):
-                max_y, max_x = self._label_limits()
+                max_y, _ = self._label_limits()
                 background = frames[:, max_y:, :].astype(int)
                 self.assertLess(np.abs(background - 0x80).max(), 4)
                 means = frames.reshape(len(frames), -1).mean(axis=1)
