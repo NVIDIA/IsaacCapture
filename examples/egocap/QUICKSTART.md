@@ -54,15 +54,17 @@ Python environment and decoder the first time the launcher needs it
 ## 3. Try it with no hardware
 
 ```bash
-uv run python tools/start_system.py --mock --open \
+uv run python tools/start_system.py --mock pico manus head --open \
   --bridge ../camera_livekit_bridge/build/bridge/camera_livekit_bridge \
-  --livekit-server /path/to/livekit-server \
-  --mock-sender ../camera_streamer/mock_sender/mock_sender.py
+  --livekit-server /path/to/livekit-server
 ```
 
-CaptureServer gives synthetic tracking, and a local mock sender stands in for the Orin; the mock video goes
-through the same receiver, bridge and page. The mock sender needs `ffmpeg` built with `libx265` and `drawtext`.
-Everything recorded in this mode is synthetic. Without `--bridge`, `--livekit-server` and `--mock-sender` the launcher
+Mock is strictly opt-in and per device; whatever is not named stays real. `pico` is a synthetic headset and
+controllers, `manus` synthetic gloves, and every camera id of the sender profile (`head` in the default profile) is a
+steady grey video with a "mock frame N" counter from a local mock sender that stands in for the Orin. The video goes
+through the same receiver, bridge and page. Cameras are all mock or all real, so name every camera of the profile or
+none; `--orin` and `--detect` are refused with mock cameras. The mock sender needs `ffmpeg` built with `libx265` and
+`drawtext`. Without camera ids the launcher keeps the real camera chain, and without `--bridge` and `--livekit-server`
 starts only CaptureServer and the backend; for that three-terminal route see
 [Quickstart](README.md#quickstart-mock-data-no-hardware) in the README.
 
@@ -70,7 +72,7 @@ starts only CaptureServer and the backend; for that three-terminal route see
 
 ### Real tracking: needed before the real rig
 
-`--mock` is refused together with `--orin`, so the real-rig command always runs real capture. That needs the
+`--mock` is opt-in, so the real-rig command, which omits it, always runs real capture. That needs the
 IsaacCapture Python package installed from this checkout, the tracking hardware
 (headset, and gloves for a glove station) and the CloudXR service running before the backend starts; see
 [`capture_server/README.md`](capture_server/README.md#setup-real) for the exact commands and validated versions. A

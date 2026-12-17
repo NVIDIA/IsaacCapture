@@ -822,7 +822,7 @@ npm install
 ## Development
 
 A CaptureServer must already be listening before the backend starts --
-either the real one or `uv run python -m capture_server --mock` (run from
+either the real one or `uv run python -m capture_server --mock pico manus` (run from
 `egocap/`). The backend owns the connection to it and makes one attempt at
 backend startup; this page's Refresh button never starts, stops, or restarts
 it. At a station with gloves the backend starts another capture session when

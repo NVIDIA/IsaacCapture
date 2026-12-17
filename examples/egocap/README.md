@@ -62,13 +62,13 @@ pytest fixture; the rest of `tests/backend` needs no Node/npm.
 ## Quickstart (mock data, no hardware)
 
 Camera video reaches the backend only through LiveKit (see [`LIVEKIT_PREVIEW.md`](LIVEKIT_PREVIEW.md)), so a take
-needs a camera stream even with no hardware. The launcher's `--mock` supplies synthetic tracking and a local mock
-sender in place of the Orin; it needs the LiveKit server and the camera bridge (built separately, see
+needs a camera stream even with no hardware. The launcher's `--mock pico manus head` supplies synthetic tracking and
+a local mock sender in place of the Orin; it needs the LiveKit server and the camera bridge (built separately, see
 [One command for the whole stack](#one-command-for-the-whole-stack)) and a built frontend. From `egocap/`:
 
 ```bash
 (cd frontend && npm install && npm run build)
-uv run python tools/start_system.py --mock --livekit-server PATH --bridge PATH --open
+uv run python tools/start_system.py --mock pico manus head --livekit-server PATH --bridge PATH --open
 ```
 
 It starts every process, serves both frontends and prints the page's address and the
@@ -81,7 +81,7 @@ launcher printed — both are required before any recording command is accepted.
 reference.
 
 A take recorded this way is judged when it stops, like any other; see [Capture checks](#capture-checks) for what
-the page then says and for the mock faults that show each outcome.
+the page then says.
 
 ## Capture checks
 
@@ -227,13 +227,8 @@ The two buttons are the commands `recover_pending` and `discard_pending` on `WS 
 ### Seeing each outcome without hardware
 
 The `--mock` launch of the [Quickstart](#quickstart-mock-data-no-hardware) records a healthy take, which is kept.
-The launcher takes no fault option. To inject one, start the mock CaptureServer yourself with the LiveKit streams
-and emulator of [`LIVEKIT_PREVIEW.md`](LIVEKIT_PREVIEW.md), then the backend after it:
-
-```bash
-uv run capture-server --mock --fault sample_freeze  # every tracking pose stops changing: the take is quarantined,
-                                                    # or flagged where the station sets quarantine: false
-```
+The shipped mock is one deterministic sequence and takes no fault option; the failing outcomes are produced by the
+test doubles in `tests/support`.
 
 Stopping the mock capture server during a take interrupts the take; it was cut off while being written, so it
 can only be discarded.
@@ -509,13 +504,18 @@ glove calibration files (`--glove-calibration-dir`, by default `gloves/` under t
 EGOCAP_CAPTURE_PLUGINS=manus uv run python tools/start_system.py --orin user@orin --deploy-script PATH --livekit-server PATH --bridge PATH --open
 ```
 
-`--mock` runs without hardware: CaptureServer gives synthetic tracking, and a local mock sender replaces
-the Orin, so nothing real is started and `--orin` is refused. The mock sender is `camera_streamer`'s `mock_sender.py`
-(`--mock-sender` overrides the path); it needs `ffmpeg` with `libx265`. With `--bridge`, `--livekit-server` and the
-mock sender the mock video goes through the same receiver, bridge and page, with the frame-ready time as its
-timestamp because the mock sender has no clock to measure. A recording made in this mode is synthetic data.
+`--mock DEVICE ...` makes the named devices synthetic and is the only way to get synthetic data; every device not
+named stays real, and each name is checked against the sender profile before anything starts. `pico` is CaptureServer's
+synthetic headset and controllers, `manus` its synthetic gloves (the launcher asks the backend for the glove plugin
+when `EGOCAP_CAPTURE_PLUGINS` is unset), and the ids of sender-profile cameras give steady grey "mock frame N" video
+from `camera_streamer`'s `mock_sender.py` in place of the Orin (`--mock-sender` overrides the path; it needs `ffmpeg`
+with `libx265`, `--bridge` and `--livekit-server`). Cameras are all mock or all real: name every camera of the
+profile or none, and `--orin` and `--detect` are refused with mock cameras. The video goes through the same receiver,
+bridge and page, with the frame-ready time as its timestamp because the mock sender has no clock to measure. A
+recording made with any mock device is synthetic data. Any real tracking device, the gloves included, still needs a
+CloudXR service running; only `--mock pico manus` skips that check.
 
-Without `--orin` or `--mock` only the PC side starts. `--skip-deploy` reuses the previous release. `--detect` (with
+Without `--orin` or `--mock` cameras only the PC side starts. `--skip-deploy` reuses the previous release. `--detect` (with
 `--orin` and a SIPL profile) first finds which camera route the Orin's camera is attached to, by a bounded capture on
 each route in the platform files, deploys the sender with the profile for the route that produced frames, and runs that
 profile; the start's checks then run against it. `--sender-config` is the template, and with `--skip-deploy` the
@@ -561,7 +561,7 @@ checks each port only when the program that binds it will be started, and on the
 | `EGOCAP_VISER_PORT`, 8085, TCP | the backend's 3D view | unless `EGOCAP_VISER_ENABLED` switches it off | `EGOCAP_VISER_HOST`, loopback unless set |
 | 7880, TCP | LiveKit, signalling | with `--livekit-server` | loopback |
 | 7881, TCP and 7882, UDP | LiveKit, media | with `--livekit-server` | every address of this PC, since LiveKit listens for media on the network interfaces' own addresses |
-| the profile's `network.port`, TCP | the mock sender | with `--mock` and the camera chain | loopback |
+| the profile's `network.port`, TCP | the mock sender | with `--mock` naming the cameras | loopback |
 | `--chrony-cmd-port`, 12301, UDP | the time-sync follower | with `--orin` | loopback |
 
 The refusal names each port, whose it is and, where the system tells (`ss`, else `lsof`), the program that holds
@@ -570,7 +570,7 @@ program that fails to bind it, and the stack is stopped. A port outside 1 to 655
 
 The page needs the frontend built once (`cd frontend && npm install && npm run build`); the launcher refuses to start
 without `frontend/dist`. For the default receiver, the launcher runs the receiver's `setup.sh` (venv, requirements,
-native decoder) when the venv or decoder is missing and the camera chain starts (`--orin`, or `--mock` with the
+native decoder) when the venv or decoder is missing and the camera chain starts (`--orin`, or `--mock` with the cameras and the
 bridge); `CAMERA_RECEIVER_VENV` and `CAMERA_RECEIVER_PYTHON` select the environment as they do for the receiver's own
 scripts.
 
