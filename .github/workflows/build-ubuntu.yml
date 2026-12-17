@@ -203,7 +203,7 @@ jobs:
           -DMEDIA_CODEC_ENCODER_BACKEND=NVENC -DMEDIA_CODEC_DECODER_BACKEND=NVDEC \
           -DBUILD_MEDIA_TRANSPORT_LIVEKIT=OFF
         cmake --build build-media-ci --parallel "$(nproc)" \
-          --target media_codec media_bridge_sender media_bridge_receiver media_bridge_settings_test
+          --target media_codec media_codec_tests media_bridge_sender media_bridge_receiver media_bridge_receiver_test
         ctest --test-dir build-media-ci --output-on-failure -R "^media_bridge_settings$"
 
     - name: ccache stats
