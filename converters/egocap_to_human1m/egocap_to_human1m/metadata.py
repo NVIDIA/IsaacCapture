@@ -362,6 +362,11 @@ def head_T_camera(delivery: Delivery, take: Take) -> tuple[np.ndarray | None, st
     return matrix, "delivery", why
 
 
+class Absent(str):
+    """A reason that evidence was never supplied, as opposed to supplied and unusable: the first leaves the
+    outputs that need it unavailable, the second blocks the take."""
+
+
 def geometry_fields(sides: Iterable[str]) -> frozenset[str]:
     """The delivered hand geometry fields of ``sides``."""
     return frozenset(f"observation.state.hand_{side}_cam{tail}" for side in sides for tail in ("", "_rotation"))
@@ -421,6 +426,8 @@ def controller_T_glove(delivery: Delivery, take: Take | None = None) -> tuple[di
         if delivery.convention != LEGACY_CONVENTION or take is None:
             return None, "controller_T_glove: from_session is defined only for transforms.convention: legacy_umi"
         return _legacy_wrist_offsets(take, delivery)
+    if all(delivery.controller_T_glove.get(s) is None for s in SIDES):
+        return None, Absent("controller_T_glove is not supplied")
     out = {s: rigid(delivery.controller_T_glove.get(s)) for s in SIDES}
     if any(m is None for m in out.values()):
         return None, "controller_T_glove needs a rigid 4x4 for left and right"
@@ -443,8 +450,10 @@ def _legacy_wrist_offsets(take: Take, delivery: Delivery) -> tuple[dict[str, np.
 
     data = take.session_json("wrist_calibration_offsets.json")
     if not isinstance(data, dict):
-        return None, "wrist_calibration_offsets.json is absent or unreadable"
+        return None, Absent("wrist_calibration_offsets.json is absent or unreadable")
     frame = delivery.raw.get("transforms", {}).get("legacy_joint_frame")
+    if frame is None:
+        return None, Absent("transforms.legacy_joint_frame is not stated")
     try:
         z_deg = {s: float(frame["z_deg"][s]) for s in SIDES}
         flip = np.asarray(frame["flip_deg"], dtype=np.float64)
@@ -482,7 +491,7 @@ def joint_basis(delivery: Delivery) -> tuple[np.ndarray | None, str | None]:
     if value == "identity":
         return np.broadcast_to(np.eye(4), (21, 4, 4)).copy(), None
     if value is None:
-        return None, "joint_basis is not set"
+        return None, Absent("joint_basis is not set")
     matrix = rigid(value, (21, 4, 4))
     return matrix, None if matrix is not None else "joint_basis must be 21 rigid 4x4 transforms"
 
