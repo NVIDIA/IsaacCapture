@@ -161,3 +161,23 @@ def test_a_measured_camera_failure_still_outranks_the_synthetic_flag():
         Outcome.FAILED, ("x",), (), (CheckResult("camera_min_fps:cam", Outcome.FAILED, ("x",)),)
     )
     assert capture_qc.decide(capture_qc.with_synthetic_gate(camera_bad, True)) is QcDecision.REJECTED_CAMERA
+
+
+async def test_a_generated_take_is_flagged_even_with_no_capture_policy(tmp_path, own):
+    service = own(RecordingService(make_config(tmp_path / "out", capture=None)))
+    await service.open_session()
+    marked = await _record(service, {"tracker"})
+    real = await _record(service, set())
+    assert marked.qc_decision is QcDecision.FLAGGED_BAD
+    assert [r.name for r in marked.capture_quality.check_results] == ["synthetic_capture"]
+    assert real.qc_decision is QcDecision.SKIPPED and real.capture_quality is None
+
+
+async def test_an_exempt_generated_take_stays_unjudged_without_a_policy(tmp_path, own):
+    service = own(RecordingService(make_config(tmp_path / "out", capture=None)))
+    await service.open_session()
+    episode = await service.start_episode("t", "op", exempt_from_capture_checks=True)
+    service.set_episode_mock_sources(episode.episode_id, {"tracker"})
+    await submit_all(service, episode.episode_id, take_samples())
+    result = await service.stop_episode(episode.episode_id)
+    assert result.qc_decision is QcDecision.SKIPPED

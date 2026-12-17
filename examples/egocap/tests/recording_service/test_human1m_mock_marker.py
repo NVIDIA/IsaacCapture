@@ -4,8 +4,8 @@
 
 """What a Human-1M shard says about generated data, through the launcher's own path and the real writer.
 
-The shard's mock marker is decided when the shard begins, from the take's manifest. A take's synthetic flag is
-sealed only at the stop, so these tests record what actually reaches the delivered shard.
+A take's synthetic flag is sealed at the stop, so the shard's mock marker is written then, through the format's
+attribute hook; these tests read what actually reaches the published shard.
 """
 
 import json
@@ -22,7 +22,8 @@ from test_human1m_live_end_to_end import (
 )
 
 from egocap.recording.episode_layout import read_manifest
-from recording_service import QcDecision
+from recording_service import QcDecision, RecordingService
+from recording_service.human1m_recorder import SHARD_DIR, Human1MFormat
 
 pq = pytest.importorskip("pyarrow.parquet")
 
@@ -55,25 +56,69 @@ async def _take(tmp_path, monkeypatch, mock):
     return result, read_manifest(path)
 
 
-async def test_a_take_with_a_generated_source_says_so_in_its_manifest(tmp_path, monkeypatch):
+def _published(result):
+    """The directory a finished take's shard was published into, kept or set apart."""
+    return result.final_path or result.quarantine_path
+
+
+async def test_a_take_with_a_generated_source_says_so_in_its_manifest_and_is_flagged_without_a_policy(
+    tmp_path, monkeypatch
+):
     result, manifest = await _take(tmp_path, monkeypatch, {PICO})
     assert manifest.synthetic_capture is True
-    # This station configures no capture checks, so the synthetic gate has nothing to join.
-    assert result.qc_decision is QcDecision.SKIPPED
+    # This station configures no capture checks; the one synthetic check still judges the take.
+    assert result.qc_decision is QcDecision.FLAGGED_BAD
+
+
+async def test_a_generated_take_carries_the_marker_in_its_published_shard(tmp_path, monkeypatch):
+    result, _ = await _take(tmp_path, monkeypatch, {PICO})
+    extensions = _info(_published(result))["isaac_capture_extensions"]
+    assert extensions[MOCK_KEY] is True
 
 
 async def test_a_real_take_carries_no_mock_marker_in_its_shard(tmp_path, monkeypatch):
     result, manifest = await _take(tmp_path, monkeypatch, set())
     assert manifest.synthetic_capture is False
-    assert MOCK_KEY not in json.dumps(_info(result.final_path))
+    assert result.qc_decision is QcDecision.SKIPPED
+    assert MOCK_KEY not in json.dumps(_info(_published(result)))
 
 
-async def test_the_shard_begins_before_the_flag_is_known_so_a_generated_take_is_not_marked_in_it(
-    tmp_path, monkeypatch
-):
-    """Present behaviour: the manifest is None when the shard begins, so the begin-time marker is silent."""
+async def test_a_take_whose_provenance_was_never_handed_over_carries_no_marker(tmp_path, monkeypatch):
+    monkeypatch.setattr(RecordingService, "set_episode_mock_sources", lambda *_: None)
     result, manifest = await _take(tmp_path, monkeypatch, {PICO})
-    assert manifest.synthetic_capture is True
-    info = result.final_path / "meta" / "info.json"
-    assert info.exists()
-    assert MOCK_KEY not in info.read_text()
+    assert manifest.synthetic_capture is None
+    assert MOCK_KEY not in json.dumps(_info(_published(result)))
+
+
+async def test_writing_the_attributes_again_changes_nothing(tmp_path, monkeypatch):
+    result, _ = await _take(tmp_path, monkeypatch, {PICO})
+    # A container as the recorder leaves it, holding the marked info the take was published with.
+    meta = tmp_path / "container" / SHARD_DIR / "meta"
+    meta.mkdir(parents=True)
+    info_path = meta / "info.json"
+    info_path.write_text(json.dumps(_info(_published(result))))
+    before = info_path.read_bytes()
+    format_ = Human1MFormat()
+    format_.write_attributes(info_path.parents[2], {"synthetic_capture": True})
+    format_.write_attributes(info_path.parents[2], {"synthetic_capture": True})
+    assert json.loads(info_path.read_bytes()) == json.loads(before)
+    # A real or unknown attribute set never touches it either.
+    format_.write_attributes(info_path.parents[2], {"synthetic_capture": False})
+    format_.write_attributes(info_path.parents[2], {})
+    assert json.loads(info_path.read_bytes()) == json.loads(before)
+
+
+def test_the_hook_adds_the_marker_once_to_an_unmarked_info_and_keeps_other_extensions(tmp_path):
+    meta = tmp_path / SHARD_DIR / "meta"
+    meta.mkdir(parents=True)
+    info_path = meta / "info.json"
+    info_path.write_text(json.dumps({"isaac_capture_extensions": {"unavailable_fields_version": 1}, "fps": 30}))
+    format_ = Human1MFormat()
+    format_.write_attributes(tmp_path, {"synthetic_capture": True})
+    once = info_path.read_bytes()
+    format_.write_attributes(tmp_path, {"synthetic_capture": True})
+    assert info_path.read_bytes() == once
+    assert json.loads(once) == {
+        "isaac_capture_extensions": {"unavailable_fields_version": 1, MOCK_KEY: True},
+        "fps": 30,
+    }

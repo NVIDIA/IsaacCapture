@@ -78,7 +78,9 @@ async def test_each_take_is_marked_by_its_declared_sources_whatever_the_page_sen
     assert [take.episode_id for take in batch.takes] == [second]
     assert batch.never == {"mock": 1} and batch.skipped == {first: "mock"}
     # The take's own metadata says so too, for whoever copies it by hand.
-    attributes = json.loads((session / "episode_0" / "zarr.json").read_text())["attributes"]
+    # (the capture checks flag a generated take bad, which sets it apart in the quarantine folder)
+    flagged = tmp_path / "_quarantine" / session.name / "episode_0"
+    attributes = json.loads((flagged / "zarr.json").read_text())["attributes"]
     assert attributes["synthetic_capture"] is True
     assert (
         json.loads((session / "episode_1" / "zarr.json").read_text())["attributes"]["synthetic_capture"] is False
