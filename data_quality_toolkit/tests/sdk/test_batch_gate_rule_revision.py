@@ -103,3 +103,26 @@ def test_joint_revisions_follow_the_robot_files_not_just_their_path(tmp_path):
         "joint_feasibility",
         "joint_quality",
     }
+
+
+def test_robot_dependent_revisions_follow_the_converter_version(tmp_path, monkeypatch):
+    """A converter bump changes the Joint Quality criterion and gate revisions and no others."""
+    from data_quality_toolkit.batch_processing.processes import sdk as processes
+    from data_quality_toolkit.batch_processing.processes.sdk import sdk_definitions
+    from data_quality_toolkit.sdk.profile import Profile
+    from joint_world import write_robot
+
+    write_robot(tmp_path)
+    profile = Profile(joint_quality={"robot_profile": str(tmp_path / "robot.yaml")})
+    before = {d.name: d.revision for d in sdk_definitions(profile)}
+    monkeypatch.setattr(processes, "CONVERTER_VERSION", "next")
+    after = {d.name: d.revision for d in sdk_definitions(profile)}
+    changed = {n for n in before if before[n] != after[n]}
+    assert changed == {
+        "wrist_pose_fidelity",
+        "hand_articulation_fidelity",
+        "command_smoothness",
+        "joint_feasibility",
+        "joint_quality",
+    }
+    assert all("+converter-next" in after[n] for n in changed)

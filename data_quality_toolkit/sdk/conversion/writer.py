@@ -18,7 +18,7 @@ from typing import Any
 
 import numpy as np
 
-from ..errors import EvidenceUnavailable, ValidationError
+from ..errors import EvidenceUnavailable, UnevenCadenceError, ValidationError
 from .artifact import JointArtifacts
 from .evaluation import DATA_PATH, Evaluation, artifact_identity, commands_from_rows, read_published
 from .robot import ACTION_SLICES, ACTION_WIDTH, SIDES, STATE_SLICES, STATE_WIDTH
@@ -139,7 +139,7 @@ def write_dataset(art: JointArtifacts, output_dir: str | Path, task: str = "egoc
     steps = np.diff(art.times)
     if steps.size and np.abs(steps * fps - 1.0).max() > CADENCE_TOLERANCE:
         worst = int(np.abs(steps * fps - 1.0).argmax())
-        raise ValidationError(
+        raise UnevenCadenceError(
             f"the take is not uniformly sampled at its declared {fps:g} Hz: the interval after row {worst} is "
             f"{steps[worst] * 1e3:.1f} ms against {1e3 / fps:.1f} ms; a LeRobot export cannot represent it"
         )
@@ -242,6 +242,8 @@ def published_evaluation(art: JointArtifacts, settings: dict[str, Any]) -> Evalu
             root.parent.mkdir(parents=True, exist_ok=True)
             try:
                 write_dataset(art, root)
+            except UnevenCadenceError as error:  # an expected limit of the export, not a failure of scoring
+                raise EvidenceUnavailable(str(error)) from error
             except (ValidationError, OSError):  # a concurrent worker's atomic rename may have won
                 if not (root / MANIFEST_PATH).is_file():
                     raise

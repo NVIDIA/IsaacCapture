@@ -78,8 +78,12 @@ def _duration_result(
     metrics: dict[str, Any],
     evidence: dict[str, Any],
     advisories: list[str],
+    art: JointArtifacts,
 ) -> dict[str, Any]:
-    """The completed outcome for a duration criterion, or unavailable when nothing was assessable."""
+    """The completed outcome for a duration criterion, or unavailable when nothing was assessable.
+
+    ``evidence["conversion"]`` names the converted artifacts the result was judged on; the gate requires every
+    member to name the same."""
     if not fractions:
         raise EvidenceUnavailable("no eligible time to assess")
     limiting = min(fractions, key=fractions.get)
@@ -90,7 +94,12 @@ def _duration_result(
         "level": _level(score, budgets),
         "advisories": advisories,
         "metrics": {"assessed_seconds": assessed_s, **metrics},
-        "evidence": {"limiting_side": limiting, "side_fractions": fractions, **evidence},
+        "evidence": {
+            "limiting_side": limiting,
+            "side_fractions": fractions,
+            "conversion": art.identity,
+            **evidence,
+        },
     }
 
 
@@ -177,6 +186,7 @@ def compute_wrist_pose_fidelity(data: EpisodeData, profile: Profile) -> dict[str
         {"peak_position_mm": peak_p, "peak_rotation_deg": peak_r},
         {"relative_placement": relative, "source_findings": _findings(art, "wrist")},
         [],
+        art,
     )
 
 
@@ -220,6 +230,7 @@ def compute_hand_articulation_fidelity(data: EpisodeData, profile: Profile) -> d
         {"peak_landmark_mm": max(peaks)},
         {"compared_landmarks": compared, "source_findings": _findings(art, "hand")},
         [],
+        art,
     )
 
 
@@ -251,7 +262,7 @@ def compute_command_smoothness(data: EpisodeData, profile: Profile) -> dict[str,
     Derivatives are taken over the actual sample intervals (not centred), so a command alternating every row
     is not smoothed away. An acceleration at a row spoils the two intervals that meet there.
     """
-    ev, _ = _evaluation(data, profile)
+    ev, art = _evaluation(data, profile)
     budgets, weights = _budgets(profile), ev.intervals
     vel, acc, names = ev.velocity, ev.acceleration, ev.commands.names
     robot = ev.robot
@@ -275,6 +286,7 @@ def compute_command_smoothness(data: EpisodeData, profile: Profile) -> dict[str,
         {"peak_velocity_rad_s": float(np.abs(vel).max()), "peak_acceleration_rad_s2": float(np.abs(acc).max())},
         {"fastest_joint": worst_joint},
         advisories,
+        art,
     )
 
 
@@ -335,6 +347,7 @@ def compute_joint_feasibility(data: EpisodeData, profile: Profile) -> dict[str, 
         {"out_of_range_rows": out_rows, "held_rows": held_rows},
         {"holds": holds},
         advisories,
+        art,
     )
 
 

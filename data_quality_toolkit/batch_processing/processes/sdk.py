@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from ...sdk.conversion.artifact import CONVERTER_VERSION
 from ...sdk.conversion.robot import load_robot_profile
 from ...sdk.criteria import CRITERIA
 from ...sdk.criteria.joint_quality import MEMBERS as JOINT_MEMBERS
@@ -52,7 +53,8 @@ def _robot_identity(profile: Profile) -> str:
 def _revision(descriptor: CriterionDescriptor | GateDescriptor, profile: Profile) -> str:
     """Implementation revision: descriptor version, gate rule id and version (gates), readers, profile digest.
 
-    Joint-quality processes also carry the robot identity, so a changed robot file never reuses their products.
+    Joint-quality processes also carry the robot identity and the converter version, so a changed robot file or
+    converter never reuses their products.
     """
     readers = ".".join(sorted(r.revision for r in READERS.values()))
     gate_rule = (
@@ -60,7 +62,11 @@ def _revision(descriptor: CriterionDescriptor | GateDescriptor, profile: Profile
         if isinstance(descriptor, GateDescriptor)
         else ""
     )
-    robot = f"+robot-{_robot_identity(profile)}" if descriptor.id in _ROBOT_DEPENDENT else ""
+    robot = (
+        f"+robot-{_robot_identity(profile)}+converter-{CONVERTER_VERSION}"
+        if descriptor.id in _ROBOT_DEPENDENT
+        else ""
+    )
     return f"{descriptor.id}-{descriptor.version}{gate_rule}+{readers}+profile-{profile.digest[:12]}{robot}"
 
 
