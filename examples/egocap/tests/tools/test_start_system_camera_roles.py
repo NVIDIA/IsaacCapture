@@ -22,6 +22,7 @@ one_camera = three.one_camera
 recorded_main = three.recorded_main
 station_calibration = three.station_calibration
 
+MOCK = ["--mock", "pico", "manus"]
 ROLES = {"ego": "head", "wrist_left": "left_wrist", "wrist_right": "right_wrist"}
 SWAPPED = {"ego": "head", "wrist_left": "right_wrist", "wrist_right": "left_wrist"}
 ON_THE_PAGE = "the page's Settings, Station tab"
@@ -412,18 +413,16 @@ def test_without_the_camera_chain_nothing_is_read_or_saved_and_the_values_are_st
     station_store_path(saved_roles_file).parent.mkdir(parents=True)
     station_store_path(saved_roles_file).write_text("{")
     profile = three._profile(tmp_path)
-    assert ss.main(["--mock", "--sender-config", str(profile), *three.ROLE_ARGS]) == 0
+    assert ss.main([*MOCK, "--sender-config", str(profile), *three.ROLE_ARGS]) == 0
     assert station_store_path(saved_roles_file).read_text() == "{" and not saved_roles_file.exists()
-    assert ss.main(["--mock", "--sender-config", str(profile), "--stream-role", "head=chest"]) == 1
+    assert ss.main([*MOCK, "--sender-config", str(profile), "--stream-role", "head=chest"]) == 1
     assert "--stream-role needs STREAM=ROLE" in capsys.readouterr().err
 
 
 def test_the_mock_chain_reports_no_device_since_no_camera_is_behind_its_streams(
     recorded_main, saved_roles_file, tmp_path: Path
 ):
-    sender = tmp_path / "mock_sender.py"
-    sender.write_text("")
-    argv = ["--mock", "--bridge", "b", "--livekit-server", "l", "--mock-sender", str(sender)]
+    argv = one_camera._mock_chain(tmp_path, *three.STREAM_IDS)
     assert ss.main([*argv, "--sender-config", str(three._profile(tmp_path))]) == 0
     state = _state(recorded_main)
     assert state.capture_backend is None and state.devices == {} and len(state.cameras) == 3
