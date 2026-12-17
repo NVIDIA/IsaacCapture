@@ -72,6 +72,13 @@ def test_what_an_exempt_take_is_let_off_does_not_change_either_digest():
     assert impl._layout_digest(base) == impl._layout_digest(let_off)
 
 
+def test_which_rows_of_a_required_source_count_as_its_data_does_not_change_either_digest():
+    base = _config()
+    posed = dataclasses.replace(base, qc=dataclasses.replace(base.qc, posed_rows=(("tracker", ("pose",)),)))
+    assert impl._digest(base) == impl._digest(posed)
+    assert impl._layout_digest(base) == impl._layout_digest(posed)
+
+
 def test_where_the_thresholds_were_read_from_does_not_change_either_digest():
     base = _config()
     edited_file = dataclasses.replace(

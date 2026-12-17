@@ -78,7 +78,7 @@ The callback receives one `ValidationFinding` per occurrence. Fields that do not
 |---|---|
 | `code`, `rule_version` | The rule and its version. Always set. |
 | `message` | An explanation for the operator. For `video.capture_failed` it is exactly the `failure_reason` you supplied. |
-| `severity` | `warning` or `error`. |
+| `severity` | `info`, `warning` or `error`. |
 | `effect` | What the writer did: `continues` (processing carries on), `input_rejected` (the attempted call was refused: it consumed nothing and returned `False`, or `None` where it returns a handle or path) or `publication_blocked` (the shard cannot be published as verified). |
 | `phase` | When the writer detected it: `declaration`, `observation`, `video`, `episode_close` or `shard_close`. |
 | `destination` | The shard's final directory. Always set. |

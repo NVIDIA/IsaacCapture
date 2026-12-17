@@ -804,6 +804,21 @@ _r(
     why="Unreadable output cannot be verified, so the shard is not published as verified.",
 )
 
+_fam("Skipped checks", "Checks skipped for missing input")
+_r(
+    "validation.skipped",
+    "integrity",
+    "info",
+    "decl:warn",
+    "An episode declares a field unavailable, so a check that reads it is not evaluated. Reported once per "
+    "episode, side and check; checks whose inputs are present still run.",
+    "``unavailable_fields`` of ``begin_episode``.",
+    "",
+    "Episode; ``field`` is the unavailable input, ``source_id`` the hand and ``expected`` the code of the "
+    "rule whose check was not evaluated.",
+    "field left_hand_confidence; source_id left_hand; expected observation.invalid.",
+)
+
 
 def rule(code: str) -> Rule | None:
     return RULES.get(code)

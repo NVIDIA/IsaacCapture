@@ -84,8 +84,11 @@ from .operator_settings import router as operator_settings_router
 from .preview_protocol import capture_session_facts
 from .preview_routes import router as preview_router
 from .recording_adapter import (
+    MANUS_GLOVE_EARLIER_SPECS,
     MANUS_GLOVE_SENSORS_SPEC,
+    MANUS_GLOVE_SOURCE,
     MANUS_GLOVE_SPEC,
+    MANUS_HAND_FIELDS,
     MANUS_POSE_STREAMS,
     PICO_CONTROLLER_SPEC,
     PICO_POSE_STREAMS,
@@ -395,7 +398,7 @@ def _recording_config_factory(
     opens_sessions: bool = True,
     glove_assets: Callable[[], tuple[CalibrationAsset, ...]] | None = None,
     roles_record: Callable[[], tuple[CalibrationAsset, ...]] | None = None,
-    manus_sensors: bool = False,
+    manus_plugin: bool = False,
 ):
     """Builds the real ``ServiceConfig`` lazily, read fresh each time the
     coordinator actually opens/reopens a session (not once at import time)
@@ -417,6 +420,9 @@ def _recording_config_factory(
     calibration files capture runs with, at a station with gloves; for the configuration that only looks, the
     same two names with nothing to copy. ``roles_record``, read at each session open too, is the session's
     record of which camera filled each role (session_roles.py).
+
+    ``manus_plugin`` says the session runs the Manus plugin: the glove source then holds the raw fingertip
+    sensors (recording/README.md).
 
     ``qc_policy`` is the station's capture-QC policy, resolved once at backend start. Every camera, however it
     arrives, and the tracking pose streams are judged by it, so no take is recorded as unjudged unless the
@@ -454,16 +460,10 @@ def _recording_config_factory(
                 frozenset(v.name for v in video_sources),
                 sensor_capture_names(livekit_streams),
             )
-        # A supported profile must record actual tracking AND the
-        # selected cameras -- pico_controller and every configured camera
-        # are required for a KEPT result. manus_glove is required only
-        # where the station expects gloves: elsewhere a hand legitimately
-        # going untracked (the whole-row omission policy in
-        # recording_adapter.py) must not by itself invalidate an
-        # otherwise-good take, and a station without gloves records no
-        # glove row at all. A take exempt from the capture checks (a
-        # calibration recording) is let off the glove: its tool films a
-        # board, and no hand need be tracked meanwhile.
+        # A kept take needs tracking and every selected camera. The gloves are required only where the station
+        # expects them, and then with a pose for both hands in some row: a row kept for the sensors while a
+        # hand has no pose is not one. A calibration take, exempt from the capture checks, is let off the
+        # gloves: its tool films a board.
         gloves = (MANUS_GLOVE_SPEC.name,) if qc_policy.gloves_expected else ()
         required = (PICO_CONTROLLER_SPEC.name, *gloves, *(v.name for v in video_sources))
         # Which streams the checks read follows from what this session records; the thresholds are the policy's.
@@ -474,10 +474,17 @@ def _recording_config_factory(
             output_root=output_root,
             numeric_sources=(
                 PICO_CONTROLLER_SPEC,
-                MANUS_GLOVE_SENSORS_SPEC if manus_sensors else MANUS_GLOVE_SPEC,
+                MANUS_GLOVE_SENSORS_SPEC if manus_plugin else MANUS_GLOVE_SPEC,
             ),
+            # A take on disk laid out by another glove layout is finished by that layout.
+            earlier_layouts={MANUS_GLOVE_SOURCE: MANUS_GLOVE_EARLIER_SPECS} if manus_plugin else {},
             video_sources=video_sources,
-            qc=QcConfig(required_sources=required, capture=capture_qc, not_required_when_exempt=gloves),
+            qc=QcConfig(
+                required_sources=required,
+                capture=capture_qc,
+                not_required_when_exempt=gloves,
+                posed_rows=tuple((source, MANUS_HAND_FIELDS) for source in gloves),
+            ),
             # A take the checks mark bad is finalized apart from its session where the station says so.
             quarantine=qc_policy.quarantine,
             calibration_assets=_session_calibration_assets(session_files, opens_sessions=opens_sessions)
@@ -912,7 +919,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             if resolved_station is not None
             else DEFAULT_VIDEO_ENCODER,
             video_encoder_options=resolved_station.video_encoder_options if resolved_station is not None else None,
-            manus_sensors=config.manus_sensors,
+            manus_plugin=config.manus_plugin,
             session_files=session_files,
             qc_policy=qc_policy,
             opens_sessions=opens_sessions,
@@ -955,7 +962,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         tracking_latency=resolved_station.latency if resolved_station is not None else None,
         # Written into each take's record when it starts: a take recorded from the mock is never uploaded.
         capture_is_synthetic=lambda: _capture_is_synthetic(monitor),
-        manus_sensors=config.manus_sensors,
+        manus_plugin=config.manus_plugin,
         capture_facts=lambda: capture_session_facts(monitor.native),
         # A practice batch stays one across a restart of the backend: nothing recorded after it becomes data
         # until the operator starts a real batch.

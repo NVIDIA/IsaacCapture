@@ -96,12 +96,12 @@ def test_registry_entries_are_well_formed():
     for code, rule in RULES.items():
         assert rule.code == code and CODE.match(code), code
         assert rule.level in LEVELS, code  # exactly one minimum level, drawn from the cumulative order
-        assert rule.severity in ("warning", "error")
+        assert rule.severity in ("info", "warning", "error")
         assert rule.outcomes and len(set(rule.outcomes)) == len(rule.outcomes)
         for phase, effect in rule.outcomes:
             assert phase in ("declaration", "observation", "video", "episode_close", "shard_close")
             assert effect in ("continues", "input_rejected", "publication_blocked")
-            assert (effect == "continues") == (rule.severity == "warning"), code
+            assert (effect == "continues") == (rule.severity in ("info", "warning")), code
         assert rule.version >= 1 and rule.trigger
 
 

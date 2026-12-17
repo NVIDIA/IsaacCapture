@@ -81,7 +81,7 @@ def _by_name(report):
 
 
 def test_the_algorithm_version_names_the_rules_with_the_added_checks():
-    assert ALGORITHM_VERSION == 4
+    assert ALGORITHM_VERSION == 5
 
 
 def test_a_healthy_take_passes_every_added_check_and_stores_its_measurements(tmp_path):

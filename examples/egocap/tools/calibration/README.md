@@ -89,8 +89,9 @@ that Manus reports.
 | `EPISODE` (first argument) | solve a recording again instead of recording a new take |
 
 `EPISODE` is an episode directory, or a session directory to use its last episode. A recording made with the
-full stack also works when it was started with `EGOCAP_MANUS_DATASETS=human,sensors`, which records the
-fingertip sensors; it has controller data only while the headset sees both controllers.
+full stack with the `manus` plugin also works when its take holds the fingertip sensor fields (see "Data layout and
+format" in `recording/README.md` for which takes do). It has controller data only while the headset sees both
+controllers.
 
 ## Results
 

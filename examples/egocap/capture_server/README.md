@@ -347,7 +347,7 @@ The client validates the wire SessionInit notification and converts it to Captur
 | `plugin` | `PluginType`: `MANUS=1`. | Plugin kind. |
 | `enabled` | `bool` | Whether the station launches it; true for a plugin selected through start. |
 | `required` | `bool` | Whether failure to discover the plugin fails startup; false for start selections. It does not require connected gloves. |
-| `datasets` | `tuple[ManusDataset, ...]`: `HUMAN=1`, `SENSORS=2`. | Requested plugin outputs. start selects HUMAN unless a `ManusPluginConfig` names others. |
+| `datasets` | `tuple[ManusDataset, ...]`: `HUMAN=1`, `SENSORS=2`. | Requested plugin outputs. start selects HUMAN unless a `ManusPluginConfig` names others; the Ego Capture backend always names HUMAN and SENSORS. |
 | `left_calibration`, `right_calibration` | `str` or omitted: an `.mcal` basename. | MCAL file for that glove, chosen from the server's MCAL folder (see Device query). Omitted when none was selected. |
 
 #### CaptureClock
