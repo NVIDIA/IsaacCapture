@@ -172,6 +172,10 @@ class Take:
         self.session_reads[str(path)] = sha256_file(path)
         return data if isinstance(data, dict) else None
 
+    def session_has(self, name: str) -> bool:
+        """Whether a session file of this name exists, readable or not."""
+        return any((folder / name).exists() for folder in (self.session, self.session.parent))
+
     def session_json(self, name: str) -> dict[str, Any] | None:
         """A session file, recording its hash so a report can name every external input that was read."""
         for folder in (self.session, self.session.parent):

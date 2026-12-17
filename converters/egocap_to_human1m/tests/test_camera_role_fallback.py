@@ -6,8 +6,9 @@
 import synth
 
 import egocap_to_human1m as converter
-from egocap_to_human1m import metadata as meta
 from egocap_to_human1m.native import Take
+
+meta = converter.metadata
 
 HEAD, WRIST_L, WRIST_R = "head_human_camera", "wrist_human_camera_left", "wrist_human_camera_right"
 
@@ -135,3 +136,21 @@ def test_the_same_reference_camera_keeps_the_ego_fallback(make_take, delivery):
     take = _take(make_take, (HEAD, WRIST_L))
     delivery["cameras"] = {"reference": HEAD}
     assert _roles(delivery, take)[0]["ego"] == HEAD
+
+
+def test_a_camera_the_delivery_views_leave_out_gets_no_fallback_role(make_take, delivery):
+    take = _take(make_take, (HEAD, "other_cam"))
+    delivery["cameras"] = {"views": {"other_cam": "main"}}
+    roles, _, _ = _roles(delivery, take)
+    assert HEAD not in roles.values()
+    cameras, reference, _ = meta.expected_cameras(meta.load(delivery), Take(take))
+    assert cameras == ["other_cam"]
+    assert reference != HEAD
+
+
+def test_a_camera_the_delivery_views_leave_out_gets_no_finding(make_take, delivery):
+    take = _take(make_take, (HEAD, "other_cam"))
+    delivery["cameras"] = {"views": {"other_cam": "main"}}
+    report = converter.inspect(take, metadata=delivery)
+    found = [f.detail["camera"] for f in report.takes[0].findings if f.code == "camera_roles.fallback"]
+    assert HEAD not in found

@@ -13,8 +13,9 @@ import synth
 import yaml
 
 import egocap_to_human1m as converter
-from egocap_to_human1m import metadata as meta
-from egocap_to_human1m.prepare import EPISODE_ID_NAMESPACE
+
+meta = converter.metadata
+prepare = converter.prepare
 
 
 @pytest.fixture
@@ -58,7 +59,7 @@ def test_derived_id_is_a_uuid5_of_the_content_digest_under_the_fixed_namespace(m
     _label(labels_path, delivery, make_take, (synth.Spec(episode_id=None), "session"))
     t = _inspect_one(take, delivery)
     assert t.episode_id_origin == "derived"
-    assert t.episode_id == str(uuid.uuid5(EPISODE_ID_NAMESPACE, t.source_hashes["tree"]))
+    assert t.episode_id == str(uuid.uuid5(prepare.EPISODE_ID_NAMESPACE, t.source_hashes["tree"]))
     (finding,) = _finding(t, "episode_id.derived")
     assert finding.severity == "info"
     assert finding.detail["basis"] == "tree_sha256"

@@ -336,3 +336,44 @@ def test_standalone_verify_rejects_a_file_that_is_not_declared(written, tmp_path
     info["isaac_capture_extensions"].pop("native_glove")
     info_path.write_text(json.dumps(info))
     assert "verify.native_glove" in _codes(copy)
+
+
+def _put_nan(take, stream, name, index):
+    synth.set_writable(take.parent)
+    array = zarr.open_group(str(take), mode="a")[stream][name]
+    data = np.asarray(array[:])
+    data.reshape(data.shape[0], -1)[index, 0] = np.nan
+    array[:] = data
+
+
+def test_nan_in_the_preserved_avatar_channels_still_verifies(avatar_take, delivery, out_dir):
+    _put_nan(avatar_take, "avatar_glove", "left_hand_keypoints", 1)
+    _put_nan(avatar_take, "avatar_glove", "right_hand_joints_raw", 2)
+    _put_nan(avatar_take, "avatar_glove", "left_hand_joints_robot", 0)
+    assert _convert(avatar_take, out_dir, _delivery(delivery)).ok
+    report = converter.validate(out_dir, source=avatar_take)
+    assert report.ok, synth.codes(report)
+    assert "verify.native_glove" not in synth.codes(report)
+
+
+def test_nan_in_a_manus_glove_pose_still_verifies(make_take, delivery, out_dir):
+    take = make_take(synth.Spec())
+    _put_nan(take, "manus_glove", "left_hand_pose", 1)
+    assert _convert(take, out_dir, delivery).ok
+    report = converter.validate(out_dir, source=take)
+    assert report.ok, synth.codes(report)
+    assert "verify.native_glove" not in synth.codes(report)
+
+
+def test_a_real_difference_next_to_nan_is_still_reported(avatar_take, delivery, out_dir, tmp_path):
+    _put_nan(avatar_take, "avatar_glove", "right_hand_joints_raw", 2)
+    assert _convert(avatar_take, out_dir, _delivery(delivery)).ok
+    path = out_dir / "shard-0000" / PATH
+    table = pq.read_table(path)
+    rows = np.asarray(table["right_hand_joints_raw"].to_pylist())
+    rows[0, 3] += 1.0
+    columns = {n: table[n] for n in table.column_names}
+    columns["right_hand_joints_raw"] = pa.FixedSizeListArray.from_arrays(pa.array(rows.reshape(-1)), 22)
+    synth.set_writable(out_dir)
+    pq.write_table(pa.table(columns, schema=table.schema), path)
+    assert "verify.native_glove" in synth.codes(converter.validate(out_dir, source=avatar_take))

@@ -44,7 +44,8 @@ def run_episode(world, episode_id, unavailable=()):
         with episode.begin_frame(i, stamps[i]) as frame:
             for name, value in values(i).items():
                 if name not in unavailable:
-                    assert frame.write(name, value) is True
+                    written = frame.write(name, value)
+                    assert written is True
     encode_episode_videos(episode, COUNT)
     return episode
 

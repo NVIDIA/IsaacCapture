@@ -8,7 +8,8 @@ import pytest
 import synth
 
 import egocap_to_human1m as converter
-from egocap_to_human1m import metadata as meta
+
+meta = converter.metadata
 
 NOT_RIGID = np.diag([2.0, 1.0, 1.0, 1.0]).tolist()
 SHORT_BASIS = np.broadcast_to(np.eye(4), (20, 4, 4)).tolist()  # 20 joints, 21 required
