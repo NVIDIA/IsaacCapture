@@ -467,7 +467,9 @@ def test_directory_uses_protected_system_root_instead_of_tmpdir(
     inherited.mkdir(mode=0o777)
     inherited.chmod(0o777)
     root = tmp_path / "system-parent" / "system-temp"
-    root.mkdir(parents=True, mode=0o700)
+    # mkdir(parents=True) applies its mode only to the leaf.
+    root.parent.mkdir(mode=0o700)
+    root.mkdir(mode=0o700)
     if unsafe_system_root:
         root.parent.chmod(0o777)
     monkeypatch.setenv("TMPDIR", str(inherited))
