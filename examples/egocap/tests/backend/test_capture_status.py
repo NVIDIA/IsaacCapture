@@ -22,12 +22,12 @@ import pytest
 
 from capture_server import protocol as p
 from capture_server.client import ManusPluginConfig
-from capture_server.launch import build_mock_source_factory
 from egocap_web.capture_status import CaptureStatusMonitor
 from egocap_web.config import MANUS_DATASETS, CaptureStatusConfig
 from tests.support.capture_server import poll_until as _poll_until
 from tests.support.capture_server import start_capture_server as _start_server
 from tests.support.capture_server import stop_capture_server as _stop_server
+from tests.support.fake_isaac_capture import build_mock_source_factory
 
 pytestmark = pytest.mark.asyncio
 

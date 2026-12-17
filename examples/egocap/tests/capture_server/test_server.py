@@ -25,9 +25,9 @@ from capture_server import protocol as p
 from capture_server.acquisition import Acquisition
 from capture_server.acquisition._thread_runner import ThreadRunner
 from capture_server.client import CaptureClient
-from capture_server.launch import build_mock_source_factory
 from capture_server.server import CaptureServer, ServerConfig
 from tests.support.capture_server import start_capture_server, stop_capture_server
+from tests.support.fake_isaac_capture import build_mock_source_factory
 
 pytestmark = pytest.mark.asyncio
 

@@ -28,6 +28,9 @@ __all__ = ["Acquisition"]
 @dataclass
 class Acquisition:
     tracking: IsaacCaptureAdapter | None
+    #: Whether this session actually uses a synthetic input; ``None`` when the builder does not say, which
+    #: leaves the server's configured mode in force.
+    synthetic: bool | None = None
 
     async def enter(self) -> None:
         """Start tracking when it was requested; its startup failure is fatal and propagates."""

@@ -9,7 +9,7 @@ The adapter composes its session graph through an ``sdk`` module exposing
 ``HeadSource``/``ControllersSource``/``HandsSource``/``OutputCombiner``/
 ``PluginConfig``/``TeleopSessionConfig``/``CloudXRLauncher`` and reads
 status through the native status dataclasses. Those SDK-shaped
-reproductions live in :mod:`capture_server.mock.mock_isaac_capture` and
+reproductions live in :mod:`capture_server.acquisition.sdk_shape` and
 are re-exported here unchanged, so this module can be passed as the
 adapter's ``sdk`` exactly like the mock module is; only
 :class:`TeleopSession` is replay's own. None of the mock's motion model,
@@ -28,8 +28,7 @@ from typing import Any
 import numpy as np
 
 from capture_server.acquisition.clock import Clock, MonotonicClock
-from capture_server.acquisition.tensor_indices import ControllerInputIndex, HandInputIndex, HeadInputIndex
-from capture_server.mock.mock_isaac_capture import (
+from capture_server.acquisition.sdk_shape import (
     MANUS_PLUGIN_NAME,
     CloudXRLauncher,
     ControllersSource,
@@ -51,6 +50,7 @@ from capture_server.mock.mock_isaac_capture import (
     TeleopSessionConfig,
     sensor_frame,
 )
+from capture_server.acquisition.tensor_indices import ControllerInputIndex, HandInputIndex, HeadInputIndex
 
 from . import tracking_map
 from .episode import Episode
