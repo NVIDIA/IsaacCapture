@@ -157,13 +157,18 @@ _FIELD_CHECKS = (
     ("hand.geometry_missing", "confidence", "the missing hand geometry check"),
     ("observation.invalid", "mask", "the hand mask range check"),
 )
-#: Checks that need a hand's geometry: ``(rule code, what is not checked)``.
+#: Checks that need a hand's geometry: ``(rule code, what is not checked, applies)``, where ``applies`` takes
+#: ``(position unavailable, rotation unavailable)`` and says whether the check is lost. The field named in the
+#: notice is the rotation only when it alone is unavailable.
 _GEOMETRY_CHECKS = (
-    ("observation.invalid", "the hand rotation and zero-confidence sentinel check"),
-    ("hand.geometry_missing", "the missing hand geometry check"),
-    ("hand.joint_far", "the hand joint range check"),
-    ("tracking.hand_liveness", "the hand liveness check"),
-    ("tracking.flat_pose", "the flat hand pose check"),
+    ("observation.invalid", "the hand rotation and zero-confidence sentinel check", lambda p, r: p and r),
+    ("observation.invalid", "the hand rotation check", lambda p, r: r and not p),
+    ("observation.invalid", "the zero-confidence sentinel check on joint positions", lambda p, r: p and not r),
+    ("observation.invalid", "the zero-confidence sentinel check on joint rotations", lambda p, r: r and not p),
+    ("hand.geometry_missing", "the missing hand geometry check", lambda p, r: p),
+    ("hand.joint_far", "the hand joint range check", lambda p, r: p),
+    ("tracking.hand_liveness", "the hand liveness check", lambda p, r: p),
+    ("tracking.flat_pose", "the flat hand pose check", lambda p, r: p and r),
 )
 
 
@@ -185,11 +190,25 @@ def skipped_checks(unavailable: frozenset[str]) -> list[tuple[str, str, str, str
             if f"{side}_hand_{kind}" in unavailable
         ]
         + [
-            (f"the {side} hand", f"{side}_hand", code, what, f"observation.state.hand_{side}_cam")
+            (
+                f"the {side} hand",
+                f"{side}_hand",
+                code,
+                what,
+                f"observation.state.hand_{side}_cam_rotation"
+                if rot_only
+                else f"observation.state.hand_{side}_cam",
+            )
             for side in schema.SIDES
-            for code, what in _GEOMETRY_CHECKS
-            if f"observation.state.hand_{side}_cam" in unavailable
-            or f"observation.state.hand_{side}_cam_rotation" in unavailable
+            for pos, rot in [
+                (
+                    f"observation.state.hand_{side}_cam" in unavailable,
+                    f"observation.state.hand_{side}_cam_rotation" in unavailable,
+                )
+            ]
+            for code, what, applies in _GEOMETRY_CHECKS
+            for rot_only in [rot and not pos]
+            if applies(pos, rot)
         ]
         + [
             ("the camera", "camera", code, what, missing)
@@ -204,19 +223,20 @@ def check_hand(side: str, row: Mapping[str, np.ndarray]) -> tuple[str | None, bo
     """``(error, far_joint)`` for one hand of a complete row: the zero-confidence sentinel and unit rotations.
 
     A hand whose confidence is unavailable keeps its real geometry: only a measured zero confidence implies the
-    zero sentinel."""
+    zero sentinel. Each check runs on the geometry the episode supplies: a hand with only one of position and
+    rotation declared unavailable still has the other checked."""
     pos = row.get(f"observation.state.hand_{side}_cam")
     rot = row.get(f"observation.state.hand_{side}_cam_rotation")
-    if pos is None or rot is None:
+    if pos is None and rot is None:
         return None, False  # the episode declares the hand geometry unavailable: nothing to check
     conf = float(row[f"{side}_hand_confidence"]) if f"{side}_hand_confidence" in row else None
     if conf == 0.0:
-        if np.any(pos != 0) or np.any(rot != 0):
+        if (pos is not None and np.any(pos != 0)) or (rot is not None and np.any(rot != 0)):
             return f"{side} hand has confidence 0 but nonzero positions or rotations", False
         return None, False
-    if not np.allclose(np.linalg.norm(rot, axis=-1), 1.0, atol=1e-3):
+    if rot is not None and not np.allclose(np.linalg.norm(rot, axis=-1), 1.0, atol=1e-3):
         return f"{side} hand has a tracked joint with a non-unit quaternion", False
-    return None, bool(np.any(np.linalg.norm(pos, axis=-1) > schema.MAX_JOINT_RANGE_M))
+    return None, pos is not None and bool(np.any(np.linalg.norm(pos, axis=-1) > schema.MAX_JOINT_RANGE_M))
 
 
 def check_metadata(metadata: Mapping[str, Any], collection: bool) -> tuple[list[Issue], list[str]]:
