@@ -167,6 +167,15 @@ and check for missing items. Never clear claims while workers are running.
 
 ### Three-stage memory limits
 
+In `serial` and `thr` modes, each reported video (including failures) triggers
+`malloc_trim(0)` when the process allocator exposes it. Every fifth video also
+runs a full Python GC before trimming, to release cyclic owners of native
+buffers. This reduces unused CPU heap retention across a long queue; it does
+not free live buffers or bound a single clip's memory. Unsupported allocators
+skip trimming. Cleanup runs on the caller's thread before the completion
+callback; in `thr` mode the other stages can continue running. `proc` mode is
+unchanged.
+
 The queue hands off a **whole clip** from Stage 1 to Stage 2. Once the crops
 are ready, Stage 1 can prepare the next video while Stage 2 runs the model on
 the current one. The model takes batches, but the queue retains the clip's

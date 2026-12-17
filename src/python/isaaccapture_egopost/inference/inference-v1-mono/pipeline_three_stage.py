@@ -47,6 +47,7 @@ from inference.hand_detector_2d.configs import build_detector
 from inference.hand_detector_2d.hand_bbox_detector import WholeClipDetector
 from inference.preprocessing.crop import build_crop_record
 
+from .clip_memory import ClipMemoryCleanup
 from .results_io import check_queue_output_layout, staged_exports
 
 log = logging.getLogger("isaaccapture.egopost.pipeline_three_stage")
@@ -1700,6 +1701,7 @@ class ThreadedThreeStage:
         self, requests: Iterable[ClipRequest], on_record: Callable[[dict], None]
     ) -> None:
         """Process ``requests``; ``on_record`` gets one record per finished clip."""
+        on_record = ClipMemoryCleanup(on_record)
         q12: queue.Queue = queue.Queue(maxsize=1)
         q23: queue.Queue = queue.Queue()
         slots = threading.Semaphore(self.soma_videos)
@@ -1821,6 +1823,7 @@ def run_serial(
     warp_mempool: bool = False,
 ) -> None:
     """The three stages one after the other per clip, in the calling thread."""
+    on_record = ClipMemoryCleanup(on_record)
     wp_restore = (
         _enable_warp_mempool(soma.device) if warp_mempool and soma.cuda else None
     )
