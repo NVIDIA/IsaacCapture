@@ -1,0 +1,113 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""Camera roles inferred from stream names, only for roles neither the session nor the delivery binds."""
+
+import synth
+
+import egocap_to_human1m as converter
+from egocap_to_human1m import metadata as meta
+from egocap_to_human1m.native import Take
+
+HEAD, WRIST_L, WRIST_R = "head_human_camera", "wrist_human_camera_left", "wrist_human_camera_right"
+
+
+def _take(make_take, cameras, role_map=None, **kwargs):
+    """A take with the given camera streams; a session records roles only when ``role_map`` is given."""
+    spec = synth.Spec(cameras=cameras, roles=role_map is not None, role_map=role_map, **kwargs)
+    return make_take(spec)
+
+
+def _roles(delivery, take, **kwargs):
+    return meta.camera_roles(meta.load(delivery), Take(take), **kwargs)
+
+
+def _no_views(delivery):
+    delivery["cameras"] = {}
+    return delivery
+
+
+def test_fallback_applies_when_no_roles_are_recorded_or_declared(make_take, delivery):
+    take = _take(make_take, (HEAD, WRIST_L, WRIST_R))
+    roles, by_camera, problems = _roles(_no_views(delivery), take)
+    assert roles == {"ego": HEAD, "wrist_left": WRIST_L, "wrist_right": WRIST_R}
+    assert by_camera == {HEAD: "ego", WRIST_L: "wrist_left", WRIST_R: "wrist_right"}
+    assert problems == []
+
+
+def test_fallback_can_be_switched_off(make_take, delivery):
+    take = _take(make_take, (HEAD, WRIST_L))
+    assert _roles(_no_views(delivery), take, fallback=False)[0] == {}
+
+
+def test_a_recorded_role_wins(make_take, delivery):
+    take = _take(make_take, (HEAD, WRIST_L, "other_cam"), role_map={"ego": "other_cam"})
+    roles = _roles(_no_views(delivery), take)[0]
+    assert roles["ego"] == "other_cam"
+    assert roles["wrist_left"] == WRIST_L
+    assert HEAD not in roles.values()
+
+
+def test_a_delivery_declared_role_wins(make_take, delivery):
+    take = _take(make_take, (HEAD, WRIST_L, "other_cam"))
+    _no_views(delivery)["cameras"]["roles"] = {"other_cam": "ego"}
+    roles, _, problems = _roles(delivery, take)
+    assert roles["ego"] == "other_cam"
+    assert roles["wrist_left"] == WRIST_L
+    assert problems == []
+
+
+def test_a_stream_already_bound_to_another_role_is_not_reused(make_take, delivery):
+    recorded = _take(make_take, (HEAD, WRIST_L), role_map={"wrist_right": HEAD})
+    roles = _roles(_no_views(delivery), recorded)[0]
+    assert roles == {"wrist_right": HEAD, "wrist_left": WRIST_L}
+
+
+def test_a_stream_declared_for_another_role_by_the_delivery_is_not_reused(make_take, delivery):
+    take = _take(make_take, (HEAD, WRIST_L))
+    _no_views(delivery)["cameras"]["roles"] = {WRIST_L: "wrist_right"}
+    roles = _roles(delivery, take)[0]
+    assert roles == {"wrist_right": WRIST_L, "ego": HEAD}
+
+
+def test_a_missing_stream_leaves_the_role_unknown(make_take, delivery):
+    take = _take(make_take, (HEAD,))
+    roles = _roles(_no_views(delivery), take)[0]
+    assert roles == {"ego": HEAD}
+    assert "wrist_left" not in roles
+    assert "wrist_right" not in roles
+
+
+def test_an_unrelated_stream_name_is_never_guessed(make_take, delivery):
+    take = _take(make_take, ("head_camera", "left_cam"))
+    assert _roles(_no_views(delivery), take)[0] == {}
+
+
+def test_the_reference_becomes_the_head_camera(make_take, delivery):
+    take = _take(make_take, (HEAD, WRIST_L))
+    cameras, reference, problems = meta.expected_cameras(meta.load(_no_views(delivery)), Take(take))
+    assert cameras == [HEAD, WRIST_L]
+    assert reference == HEAD
+    assert problems == []
+
+
+def test_the_finding_appears_in_the_report(make_take, delivery):
+    take = _take(make_take, (HEAD, WRIST_L))
+    report = converter.inspect(take, metadata=_no_views(delivery))
+    found = [f for f in report.takes[0].findings if f.code == "camera_roles.fallback"]
+    assert {f.detail["role"]: f.detail["camera"] for f in found} == {"ego": HEAD, "wrist_left": WRIST_L}
+    assert {f.severity for f in found} == {"info"}
+    assert "camera_roles.fallback" in report.to_json()
+
+
+def test_no_finding_when_the_session_records_the_roles(make_take, delivery):
+    take = _take(make_take, (HEAD, WRIST_L), role_map={"ego": HEAD, "wrist_left": WRIST_L})
+    report = converter.inspect(take, metadata=_no_views(delivery))
+    assert "camera_roles.fallback" not in synth.codes(report)
+
+
+def test_only_the_unbound_roles_get_a_finding(make_take, delivery):
+    take = _take(make_take, (HEAD, WRIST_L), role_map={"ego": HEAD})
+    report = converter.inspect(take, metadata=_no_views(delivery))
+    found = [f.detail["role"] for f in report.takes[0].findings if f.code == "camera_roles.fallback"]
+    assert found == ["wrist_left"]

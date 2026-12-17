@@ -185,9 +185,6 @@ def test_trimming_without_margin_also_trims_wrist_view_coverage(make_take, out_d
     ("spec", "mutate", "code", "needle"),
     [
         pytest.param(
-            synth.Spec(), "no_glove", "evidence.missing", "controller_to_glove_offsets", id="controller_T_glove"
-        ),
-        pytest.param(
             synth.Spec(), "no_evidence", "evidence.missing", "hand_visibility_and_confidence", id="no_hand_evidence"
         ),
         pytest.param(synth.Spec(identity_head_row=5), None, "evidence.missing", "head_pose", id="identity_head_pose"),
@@ -203,9 +200,7 @@ def test_trimming_without_margin_also_trims_wrist_view_coverage(make_take, out_d
 )
 def test_blocking_cases_leave_nothing_behind(make_take, out_dir, delivery, spec, mutate, code, needle):
     take = make_take(spec)
-    if mutate == "no_glove":
-        delivery["transforms"].pop("controller_T_glove")
-    elif mutate == "no_evidence":
+    if mutate == "no_evidence":
         delivery["hands"] = {}
     before = synth.sha_tree(make_take.archive)
     report = _convert(take, out_dir, delivery)
@@ -219,13 +214,14 @@ def test_blocking_cases_leave_nothing_behind(make_take, out_dir, delivery, spec,
     assert synth.sha_tree(make_take.archive) == before
 
 
-def test_one_blocked_take_blocks_the_batch(make_take, out_dir, delivery):
+def test_one_blocked_take_is_left_out_and_the_others_publish(make_take, out_dir, delivery):
     make_take(synth.Spec(episode_id="good"), session="s", episode="episode_0")
     make_take(synth.Spec(episode_id="bad", identity_head_row=4), session="s", episode="episode_1")
     report = _convert(make_take.archive / "s", out_dir, delivery)
-    assert not report.ok
-    assert not out_dir.exists() and synth.leftovers(out_dir.parent) == []
+    assert not report.ok  # the report still says a take was blocked
     assert report.takes[0].ok and not report.takes[1].ok
+    assert synth.read_episodes(out_dir / "shard-0000").column("episode_id").to_pylist() == ["good"]
+    assert synth.leftovers(out_dir.parent) == []
 
 
 def test_takes_with_different_camera_size_use_separate_shards(make_take, out_dir, delivery):

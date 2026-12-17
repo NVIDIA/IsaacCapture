@@ -24,6 +24,14 @@ def _blocked(report, out_dir, *codes):
     assert not out_dir.exists() and synth.leftovers(out_dir.parent) == []
 
 
+_GEOMETRY = (
+    "observation.state.hand_left_cam",
+    "observation.state.hand_left_cam_rotation",
+    "observation.state.hand_right_cam",
+    "observation.state.hand_right_cam_rotation",
+)
+
+
 def _writable(path):
     synth.set_writable(path)
 
@@ -31,34 +39,36 @@ def _writable(path):
 # --- legacy gloves and missing arrays --------------------------------------------------------------------------------
 
 
-def test_legacy_glove_is_reported_by_inspect(make_take, delivery):
+def test_legacy_glove_is_reported_by_inspect_as_unavailable_evidence(make_take, delivery):
     take = make_take(synth.Spec(legacy_glove=True))
     report = converter.inspect(take, metadata=delivery)
-    found = [f for f in report.takes[0].findings if f.code == "source.legacy_glove"]
-    assert [f.detail["source"] for f in found] == ["manus_glove", "manus_glove"]  # one per side
-    assert {"left_hand_joint_valid", "right_hand_joint_valid"} == {
-        n for n in ("left_hand_joint_valid", "right_hand_joint_valid") if any(n in f.message for f in found)
-    }
-    assert not report.ok
+    found = [f for f in report.takes[0].findings if f.code == "evidence.unavailable"]
+    assert {f.detail["evidence"] for f in found} == {"left_hand_joint_valid", "right_hand_joint_valid"}
+    assert {f.severity for f in found} == {"warning"}
+    assert "source.legacy_glove" not in synth.codes(report)
+    assert report.ok, synth.blocking_codes(report)
 
 
-def test_legacy_glove_blocks_convert_without_writing(make_take, out_dir, delivery):
+def test_legacy_glove_converts_with_the_hand_geometry_unavailable(make_take, out_dir, delivery):
     take = make_take(synth.Spec(legacy_glove=True))
-    _blocked(_convert(take, out_dir, delivery), out_dir, "source.legacy_glove")
+    report = _convert(take, out_dir, delivery)
+    assert report.ok, synth.blocking_codes(report)
+    declared = synth.read_episodes(out_dir / "shard-0000").column("unavailable_fields").to_pylist()
+    assert declared == [sorted(_GEOMETRY)]
 
 
-def test_legacy_glove_blocks_even_when_every_hand_label_is_zero(make_take, out_dir, delivery):
+def test_legacy_glove_converts_even_when_every_hand_label_is_zero(make_take, out_dir, delivery):
     take = make_take(synth.Spec(legacy_glove=True, left_confidence=0.0, right_confidence=0.0))
-    _blocked(_convert(take, out_dir, delivery), out_dir, "source.legacy_glove")
+    assert _convert(take, out_dir, delivery).ok
 
 
-def test_validate_with_a_legacy_source_returns_findings(delivered, take):
+def test_validate_with_a_legacy_source_reports_the_unavailable_inputs(delivered, take):
     _writable(take.parent)
     for side in ("left", "right"):
         shutil.rmtree(take / "manus_glove" / f"{side}_hand_joint_valid")
     report = converter.validate(delivered, source=take)
-    assert not report.ok
-    assert "source.legacy_glove" in synth.blocking_codes(report)
+    assert not report.ok  # the delivery holds geometry the source can no longer deliver
+    assert "verify.availability" in synth.blocking_codes(report)
 
 
 @pytest.fixture
@@ -295,7 +305,7 @@ def test_readme_documents_only_codes_the_package_emits():
     source = "".join(p.read_text() for p in (root / "egocap_to_human1m").glob("*.py"))
     prefixes = ("source", "hand", "verify", "timing", "continuity", "align", "evidence", "calibration", "subtask")
     documented = {token for token in re.findall(r"`([a-z_]+\.[a-z_]+)`", readme) if token.split(".")[0] in prefixes}
-    assert {"source.legacy_glove", "source.unsupported_format", "verify.content_unverified"} <= documented
+    assert {"source.unsupported_format", "verify.content_unverified"} <= documented
     assert [c for c in sorted(documented) if f'"{c}"' not in source] == []
 
 

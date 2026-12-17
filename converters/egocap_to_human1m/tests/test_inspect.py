@@ -22,7 +22,10 @@ def test_inspect_reports_counts_hashes_and_missing_evidence(make_take):
     assert t.source_hashes["tree"]
     assert any(k.endswith("head_camera.mp4") for k in t.source_hashes)
     evidence = {f.detail.get("evidence") for f in t.findings if f.code == "evidence.missing"}
-    assert {"controller_to_glove_offsets", "joint_basis"} <= evidence
+    assert "head_pose" not in evidence
+    unavailable = {f.detail.get("evidence") for f in t.findings if f.code == "evidence.unavailable"}
+    assert {"controller_to_glove_offsets", "joint_basis"} <= unavailable
+    assert all(f.severity == "warning" for f in t.findings if f.code == "evidence.unavailable")
     assert not report.ok
     assert synth.sha_tree(make_take.archive) == before
     assert sorted(p.name for p in make_take.archive.rglob("*")) == listing
@@ -52,14 +55,15 @@ def test_inspect_backfills_missing_episode_metadata_keys(make_take, delivery):
     assert report.ok
 
 
-def test_inspect_blocks_a_take_without_a_recorded_episode_id(make_take, delivery):
+def test_inspect_derives_an_id_for_a_take_without_a_recorded_episode_id(make_take, delivery):
     make_take(synth.Spec(episode_id="kept"), session="s1")
-    make_take(synth.Spec(episode_id=None), session="s2")
+    make_take(synth.Spec(episode_id=None, frames=14), session="s2")
     report = converter.inspect(make_take.archive, metadata=delivery)
-    by_id = {t.episode_id: t for t in report.takes}
-    assert set(by_id) == {"kept", None}
-    assert "episode_id.missing" in {f.code for f in by_id[None].findings}
-    assert by_id["kept"].ok
+    by_origin = {t.episode_id_origin: t for t in report.takes}
+    assert set(by_origin) == {"recorded", "derived"}
+    assert by_origin["recorded"].episode_id == "kept"
+    assert by_origin["derived"].episode_id
+    assert "episode_id.derived" in {f.code for f in by_origin["derived"].findings}
 
 
 def test_inspect_flags_aligned_copy(make_take, delivery):
