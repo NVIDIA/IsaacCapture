@@ -89,7 +89,10 @@ CONTEXT_COLUMNS: tuple[Column, ...] = (
 SUPPLIED_NAMES = frozenset(c.name for c in SUPPLIED_COLUMNS)
 #: Fields an episode may declare unavailable: stored as real nulls, never as a placeholder value. Everything else
 #: is required of every frame.
-OMITTABLE_FIELDS = frozenset(f"{side}_hand_{kind}" for side in SIDES for kind in ("mask", "confidence"))
+OMITTABLE_FIELDS = frozenset(
+    [f"{side}_hand_{kind}" for side in SIDES for kind in ("mask", "confidence")]
+    + [f"observation.state.hand_{side}_cam{tail}" for side in SIDES for tail in ("", "_rotation")]
+)
 #: Episode-table column and ``info.json`` key of the availability extension, present only when some episode
 #: of the shard declares a field unavailable.
 UNAVAILABLE_COLUMN = "unavailable_fields"
