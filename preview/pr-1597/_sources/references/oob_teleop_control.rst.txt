@@ -853,10 +853,11 @@ loopback).
 ``turnserver`` process on 127.0.0.1:3478; no systemd service is needed
 (and may conflict — stop the system ``coturn.service`` if enabled).
 
-Use the coturn log path reported at startup while the relay runs. On startup
-failure or restart, inspect the log tail in the launcher output; private coturn
-files are removed after the owned process exits. If shutdown cannot stop the
-relay, its private files remain; stop that relay before removing its reported
+Use the coturn log path reported at startup while the relay runs. Check launcher
+warnings if configuration writing or process startup fails; if coturn starts and
+then exits, inspect its log tail in the launcher output. Private files are removed
+after confirmed exit; a removal failure reports the retained directory for manual
+cleanup. If shutdown cannot stop the relay, stop it before removing its reported
 directory or reusing the port.
 
 Tab not found within timeout
