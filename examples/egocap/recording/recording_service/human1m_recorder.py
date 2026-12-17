@@ -231,9 +231,6 @@ class Human1MDataRecorder:
         }
         if features:
             config["calibration_features"] = features
-        if manifest.synthetic_capture is True:
-            logger.warning("this take is recorded with mock data; its shard is marked as such")
-            config["recorded_with_mock_data"] = True
         self._shard = begin(self.container / SHARD_DIR, config, on_validation=self._on_finding)
         if self._shard is None:
             raise Human1MError("the writer refused the shard: " + self._refusals())
@@ -726,7 +723,21 @@ class Human1MFormat:
 
     # -- late attributes, locate, publish, remove ---------------------------------------------------------------
     def write_attributes(self, episode_dir: Path, attributes: dict[str, object]) -> None:
-        """A published shard has no place for service attributes, so there is nothing to record."""
+        """Mark a take recorded from a generated source in its shard's info; nothing else of the attributes has a
+        place there. A real or unknown take is left as it is, and repeating the call changes nothing."""
+        if attributes.get("synthetic_capture") is not True:
+            return
+        from data_quality_toolkit.human1m import schema
+
+        info_path = episode_dir / SHARD_DIR / "meta" / "info.json"
+        info = _read_json(info_path)
+        if info is None:
+            raise Human1MError(f"the shard's info file cannot be read: {info_path}")
+        extensions = info.get(schema.EXTENSION_KEY) or {}
+        if extensions.get(schema.MOCK_DATA_KEY) is True:
+            return
+        info[schema.EXTENSION_KEY] = {**extensions, schema.MOCK_DATA_KEY: True}
+        write_json_atomic(info_path, info)
 
     def _owned_container(self, pending: Path, manifest: EpisodeManifest) -> None:
         identity = self._marker(pending)

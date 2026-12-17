@@ -31,6 +31,8 @@ HEAD_STREAM = p.LiveKitCameraStream(
     width=1280,
     height=720,
     fps=30.0,
+    # The mock capture side declares its generated camera, which is all that tells it from a real one.
+    mock=True,
 )
 
 

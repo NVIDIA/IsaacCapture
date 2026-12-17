@@ -6,8 +6,8 @@
 
 The production CaptureServer runs in its mock mode, the backend's own capture monitor connects to it, and the
 coordinator is configured by the application's factory. The mock offers tracking only, so a take records no
-camera and its readiness is the live tracking alone. Each take lasts a few real seconds. A healthy take is kept
-and the mock tracking source's freeze fault gets it quarantined.
+camera and its readiness is the live tracking alone. Each take lasts a few real seconds. A healthy take is
+flagged only for being generated, and the mock tracking source's freeze fault adds the freeze failure.
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ from pathlib import Path
 
 import zarr
 
+from egocap.recording import capture_qc
 from egocap_web import app as app_module
 from egocap_web.capture_status import CaptureStatusMonitor
 from egocap_web.config import CaptureStatusConfig
@@ -65,12 +66,19 @@ async def _take(coordinator: RecordingSessionCoordinator):
     return await coordinator.stop_episode(episode.episode_id)
 
 
-async def test_a_healthy_take_through_the_mock_stack_is_judged_and_kept(unused_tcp_port, tmp_path):
-    async with _mock_stack(unused_tcp_port, tmp_path / "out") as coordinator:
+async def test_a_healthy_take_through_the_mock_stack_is_judged_and_flagged_only_for_being_generated(
+    unused_tcp_port, tmp_path
+):
+    root = tmp_path / "out"
+    async with _mock_stack(unused_tcp_port, root) as coordinator:
         result = await _take(coordinator)
-    assert result.disposition is Disposition.KEPT and result.qc_decision is QcDecision.PASSED
-    attrs = zarr.open_group(str(result.final_path), mode="r").attrs
-    assert attrs["capture_qc_decision"] == "PASSED" and attrs["domain_checks"] == "EXECUTED"
+    # The mock declares its tracking generated in the descriptor; that is the one thing wrong with the take.
+    assert result.disposition is Disposition.QUARANTINED and result.qc_decision is QcDecision.FLAGGED_BAD
+    deciding = capture_qc.deciding_results(result.capture_quality, result.qc_decision)
+    assert [r.name for r in deciding] == ["synthetic_capture"]
+    attrs = zarr.open_group(str(result.quarantine_path), mode="r").attrs
+    assert attrs["capture_qc_decision"] == "FLAGGED_BAD" and attrs["domain_checks"] == "EXECUTED"
+    assert attrs["synthetic_capture"] is True
 
 
 async def test_the_mock_tracking_freeze_fault_gets_the_take_quarantined(unused_tcp_port, tmp_path):

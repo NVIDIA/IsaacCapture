@@ -214,6 +214,11 @@ class _Source:
     async def stop(self) -> None:
         pass
 
+    mock = frozenset()  # the sources this fake declares generated
+
+    def mock_source_names(self) -> frozenset[str]:
+        return self.mock
+
     def stop_feeding(self) -> None:
         pass
 
@@ -386,13 +391,16 @@ class _RecordingService:
     """Remembers what it was given; may raise from either setter."""
 
     def __init__(self, timing_error=None, session_error=None) -> None:
-        self.timing, self.sessions = [], []
+        self.timing, self.sessions, self.mock_sources = [], [], []
         self._timing_error, self._session_error = timing_error, session_error
 
     def set_episode_timing(self, episode_id, timing) -> None:
         self.timing.append(timing)
         if self._timing_error is not None:
             raise self._timing_error
+
+    def set_episode_mock_sources(self, episode_id, sources) -> None:
+        self.mock_sources.append(frozenset(sources))
 
     def set_episode_capture_session(self, episode_id, facts) -> None:
         self.sessions.append(facts)

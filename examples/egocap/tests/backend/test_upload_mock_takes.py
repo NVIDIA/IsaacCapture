@@ -51,38 +51,31 @@ async def _send(context: RecordingContext, action: str, **payload) -> dict:
     return await handle_recording_command(command, context)
 
 
-async def _take(context: RecordingContext, **hostile) -> str:
+async def _take(context: RecordingContext, *, frames=None, **hostile) -> str:
     started = await _send(context, "start_episode", **hostile)
     assert started["outcome"] == "ok", started["reason"]
     episode_id = started["snapshot"]["current_episode_id"]
-    qc_takes.offer(context.coordinator, qc_takes.take_frames())
+    qc_takes.offer(context.coordinator, qc_takes.take_frames() if frames is None else frames)
     stopped = await _send(context, "stop_episode", episode_id=episode_id, **hostile)
     assert stopped["outcome"] == "ok", stopped["reason"]
     return episode_id
 
 
-async def test_each_take_is_marked_by_what_the_capture_side_says_when_it_starts_whatever_the_page_sends(
-    tmp_path: Path,
-):
-    said: list[bool | None] = [True]
-    coordinator = qc_takes.make_coordinator(tmp_path, capture_is_synthetic=lambda: said[0])
+async def test_each_take_is_marked_by_its_declared_sources_whatever_the_page_sends(tmp_path: Path):
+    coordinator = qc_takes.make_coordinator(tmp_path)
     coordinator.set_task("pour water")
     context = RecordingContext(coordinator=coordinator, control_token=TOKEN)
     # The page tries every name it could think of to say the take is real.
     hostile = {"synthetic_capture": False, "mock": False, "mock_capture": False, "mode": 1, "capture_mode": "live"}
-    first = await _take(context, **hostile)
+    first = await _take(context, frames=qc_takes.take_frames(mock_sources=(p.SourceType.HEAD,)), **hostile)
     # The station is restarted from mock to real capture; the batch stays open. The page now claims mock.
-    said[0] = False
     second = await _take(context, synthetic_capture=True, mock=True)
-    # A moment in which the backend cannot know: the take says nothing, and is treated as real.
-    said[0] = None
-    third = await _take(context)
     session = tmp_path / first.split("/")[0]
-    marks = [read_manifest(manifest_path(session, index)).synthetic_capture for index in range(3)]
-    assert marks == [True, False, None]
+    marks = [read_manifest(manifest_path(session, index)).synthetic_capture for index in range(2)]
+    assert marks == [True, False]
     await coordinator.close(final=True)
     batch = plan.plan_batch(tmp_path.resolve(), tmp_path.resolve() / session.name)
-    assert [take.episode_id for take in batch.takes] == [second, third]
+    assert [take.episode_id for take in batch.takes] == [second]
     assert batch.never == {"mock": 1} and batch.skipped == {first: "mock"}
     # The take's own metadata says so too, for whoever copies it by hand.
     attributes = json.loads((session / "episode_0" / "zarr.json").read_text())["attributes"]
@@ -90,15 +83,14 @@ async def test_each_take_is_marked_by_what_the_capture_side_says_when_it_starts_
     assert (
         json.loads((session / "episode_1" / "zarr.json").read_text())["attributes"]["synthetic_capture"] is False
     )
-    assert "synthetic_capture" not in json.loads((session / "episode_2" / "zarr.json").read_text())["attributes"]
 
 
-async def test_a_coordinator_that_is_told_nothing_leaves_the_mark_unsaid(tmp_path: Path):
+async def test_a_take_from_a_station_with_no_mock_source_is_marked_real(tmp_path: Path):
     coordinator = qc_takes.make_coordinator(tmp_path)
     coordinator.set_task("pour water")
     result = await qc_takes.record(coordinator)
     await coordinator.close(final=True)
-    assert read_manifest(manifest_path(result.final_path.parent, 0)).synthetic_capture is None
+    assert read_manifest(manifest_path(result.final_path.parent, 0)).synthetic_capture is False
 
 
 @pytest.fixture

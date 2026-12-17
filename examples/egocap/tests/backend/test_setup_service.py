@@ -671,7 +671,7 @@ def _device(
     )
 
 
-def _livekit(name: str) -> p.LiveKitCameraStream:
+def _livekit(name: str, mock: bool = False) -> p.LiveKitCameraStream:
     return p.LiveKitCameraStream(
         stream_id=16,
         name=name,
@@ -683,6 +683,7 @@ def _livekit(name: str) -> p.LiveKitCameraStream:
         width=8,
         height=4,
         fps=30.0,
+        mock=mock,
     )
 
 
@@ -761,7 +762,23 @@ def test_capture_facts_before_a_session_and_after_it_stopped():
     )
     stopped = capture_facts(_monitor(stopped=object()), CaptureStatusConfig())
     assert (stopped.running, stopped.error) == (False, "capture is not running")
-    assert capture_facts(_monitor(mode=p.CaptureMode.MOCK), CaptureStatusConfig()).mock is True
+
+
+def test_capture_facts_follow_the_camera_declarations_and_not_the_session_mode():
+    config = CaptureStatusConfig()
+
+    def mock(streams, mode=p.CaptureMode.LIVE) -> bool:
+        return capture_facts(_monitor(mode=mode, streams=streams), config).mock
+
+    # Every camera declared mock: nothing to calibrate against.
+    assert mock((_livekit("a", True), _livekit("b", True))) is True
+    # Real video with mock tracking (the session says MOCK): the lens check still runs.
+    assert mock((_livekit("a"),), p.CaptureMode.MOCK) is False
+    # Mock video with real tracking: the lens check is skipped.
+    assert mock((_livekit("a", True),), p.CaptureMode.LIVE) is True
+    # A mix is not mock, and no cameras is not mock.
+    assert mock((_livekit("a", True), _livekit("b"))) is False
+    assert mock((), p.CaptureMode.MOCK) is False
 
 
 def test_capture_facts_report_livekit_cameras_and_why_they_cannot_be_recorded():

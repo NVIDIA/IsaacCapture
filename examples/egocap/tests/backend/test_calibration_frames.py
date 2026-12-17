@@ -65,6 +65,11 @@ class Source:
     async def close(self) -> None:
         self.calls.append("close")
 
+    mock = frozenset()  # the sources this fake declares generated
+
+    def mock_source_names(self) -> frozenset[str]:
+        return self.mock
+
     def stop_feeding(self) -> None:
         self.calls.append("stop_feeding")
 
@@ -261,8 +266,15 @@ def test_the_watched_source_answers_every_call_the_recorder_makes_of_its_livekit
         "prepare",
         "start",
         "loss",
+        "mock_source_names",
         "timing_evidence",
         "stop_feeding",
         "stop",
     }
     assert public <= {name for name in vars(WatchedLiveKitSource) if not name.startswith("_")}
+
+
+def test_the_watched_source_reports_the_generated_cameras_of_the_source_it_stands_for():
+    source = Source()
+    source.mock = frozenset({HEAD})
+    assert WatchedLiveKitSource(source, NewestFrames()).mock_source_names() == {HEAD}

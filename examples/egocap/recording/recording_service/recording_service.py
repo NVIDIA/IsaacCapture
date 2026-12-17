@@ -55,7 +55,7 @@ from egocap.recording.capture_qc import (
     quality_attributes,
     with_synthetic_gate,
 )
-from egocap.recording.dataset_check import Outcome, report_from_dict, report_to_dict
+from egocap.recording.dataset_check import Outcome, QualityReport, report_from_dict, report_to_dict
 from egocap.recording.episode_error_log import ERROR_LOG_FILENAME, log_episode_errors
 from egocap.recording.episode_layout import (
     CALIBRATION_RECORD,
@@ -1855,6 +1855,13 @@ class RecordingService:
                             self._config.qc.capture,
                         )
                         capture = with_synthetic_gate(capture, m.synthetic_capture)
+                elif (
+                    report.outcome is Outcome.PASSED
+                    and m.synthetic_capture is True
+                    and not m.capture_checks_exempt
+                ):
+                    # No capture policy, but a take from a generated source still fails its one check.
+                    capture = with_synthetic_gate(QualityReport(Outcome.PASSED, (), (), ()), True)
                 decision = decide(capture)
                 if decision is QcDecision.ERROR:
                     # Unlike a measured failure, an unmeasured gate says nothing about the take: keep it SEALED and

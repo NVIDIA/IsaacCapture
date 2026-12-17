@@ -52,6 +52,7 @@ async def test_a_healthy_take_with_only_a_capture_server_camera_is_judged_and_ke
         "sustained_freeze:pico_controller/right_pose": "PASSED",
         "tracking_gap_warning:pico_controller": "PASSED",
         "duration_warning": "PASSED",
+        "synthetic_capture": "PASSED",
         "flat_motion:pico_controller/head_pose": "PASSED",
         "flat_motion:pico_controller/left_pose": "PASSED",
         "flat_motion:pico_controller/right_pose": "PASSED",

@@ -698,7 +698,8 @@ def test_recording_context_survives_a_reconnect_not_scoped_per_connection(unused
                 # Answered with the take safe on disk; it is counted once its checks have ended.
                 context = client.app.state.recording_context
                 client.portal.call(context.coordinator.verdicts_published)
-                assert context.snapshot()["saved_count"] == 1
+                # The mock's take is generated: the capture checks flag it bad and set it apart.
+                assert context.snapshot()["quarantined_count"] == 1
     finally:
         server.stop()
 
