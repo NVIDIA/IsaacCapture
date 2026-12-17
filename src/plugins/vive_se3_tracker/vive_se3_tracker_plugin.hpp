@@ -33,8 +33,8 @@ constexpr const char* kCollectionPrefix = "vive_tracker_";
 // Default VIVEHub VUT daemon socket (README: /tmp/vut.sock, per-user).
 constexpr const char* kDefaultVutSocket = "/tmp/vut.sock";
 
-// Collection-id advertisement in a private temporary namespace shared with
-// record_se3_vive.py. VIVE_SE3_COLLECTIONS_FILE overrides the whole path.
+// Collection-id advertisement in trusted XDG, or a private per-user temporary
+// directory when XDG is unset. VIVE_SE3_COLLECTIONS_FILE overrides the whole path.
 // Rewritten on each new collection and removed on exit.
 constexpr const char* kCollectionsFileName = "vive_se3_collections.txt";
 

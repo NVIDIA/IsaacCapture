@@ -265,22 +265,18 @@ application.
 Collection auto-discovery
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
-While the plugin runs, it writes its live collection ids, one per line, to a
-private directory under the canonical system temporary root:
-``/tmp/vive_se3_tracker-<euid>[-<namespace>]/vive_se3_collections.txt``. A nonempty
-``XDG_RUNTIME_DIR`` adds a namespace: the 16-digit lowercase hexadecimal
-FNV-1a-64 hash of its exact environment bytes. Automatic discovery does not
-access that XDG directory, so changing its permissions does not move the
-advertisement. The file is updated as trackers appear and removed when the
-plugin exits; startup clears a stale file in the selected namespace.
+The plugin advertises live collection ids in
+``$XDG_RUNTIME_DIR/vive_se3_collections.txt`` when the configured directory is
+trusted. Missing or unsafe configured XDG disables advertisement with a warning;
+it is never created and does not fall back elsewhere. When XDG is unset, the
+plugin uses ``/tmp/vive_se3_tracker-<euid>/vive_se3_collections.txt`` in a private
+per-user directory. The file is updated as trackers appear, cleared at startup
+and removed on exit.
 
-Readers such as ``record_se3_vive`` use the same namespace without creating it.
-Run one publisher per namespace. For multiple publishers with the same XDG
-value, set a separate ``VIVE_SE3_COLLECTIONS_FILE`` for each publisher and its
-reader. Automatic discovery requires matching updated versions. For an older
-publisher or reader, set the same explicit private path in both processes, or
-pass collection ids explicitly to the reader. Explicit paths remain the
-operator's responsibility.
+After repairing XDG, restart the publisher before starting a reader; a stale file
+does not establish liveness. Use separate ``VIVE_SE3_COLLECTIONS_FILE`` paths for
+concurrent publishers. An explicit private path in both processes, or explicit
+collection ids in the reader, also works when automatic discovery is unavailable.
 
 To read the poses in your own code, create one ``Se3Tracker`` per collection id. See
 :doc:`/device/trackers/index`.
@@ -330,7 +326,7 @@ The plugin is configured with environment variables:
      - ``250``
      - Time in ms (1 to 3600000) after which a tracker without new samples is pushed as invalid.
    * - ``VIVE_SE3_COLLECTIONS_FILE``
-     - Private namespace under ``/tmp`` (see above)
+     - Trusted ``$XDG_RUNTIME_DIR`` (else private ``/tmp`` if unset)
      - Where live collection ids are advertised.
    * - ``VIVE_SE3_SYNTHETIC``
      - (unset)

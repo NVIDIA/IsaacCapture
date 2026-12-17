@@ -41,34 +41,36 @@ int64_t env_int(const char* name, int64_t fallback)
     return std::strtoll(v, nullptr, 10);
 }
 
-// Keep automatic discovery independent of XDG permission changes. Its raw bytes
-// name the private temporary namespace; match record_se3_vive.py exactly.
+// A configured rendezvous must not silently switch to another directory.
+// Keep selection in sync with record_se3_vive.py.
 std::optional<std::string> resolve_collections_file()
 {
     const char* env_cf = std::getenv("VIVE_SE3_COLLECTIONS_FILE");
     if (env_cf && *env_cf)
         return env_cf;
 
-    std::string name = "vive_se3_tracker-" + std::to_string(::geteuid());
+    std::string reason;
     const char* xdg = std::getenv("XDG_RUNTIME_DIR");
     if (xdg && *xdg)
     {
-        uint64_t hash = UINT64_C(0xcbf29ce484222325);
-        for (const unsigned char* p = reinterpret_cast<const unsigned char*>(xdg); *p; ++p)
-            hash = (hash ^ *p) * UINT64_C(0x100000001b3);
-        char suffix[18];
-        std::snprintf(suffix, sizeof(suffix), "-%016llx", static_cast<unsigned long long>(hash));
-        name += suffix;
+        if (isaaccapture::is_secure_directory(xdg, &reason))
+            return std::string(xdg) + "/" + kCollectionsFileName;
     }
-    std::error_code root_error;
-    const auto root = std::filesystem::canonical("/tmp", root_error);
-    const std::string dir = ((root_error ? std::filesystem::path("/tmp") : root) / name).string();
-    std::string reason;
-    if (isaaccapture::ensure_secure_directory(dir, &reason))
-        return dir + "/" + kCollectionsFileName;
-
+    else
+    {
+        std::error_code root_error;
+        const auto root = std::filesystem::canonical("/tmp", root_error);
+        const std::string dir =
+            ((root_error ? std::filesystem::path("/tmp") : root) / ("vive_se3_tracker-" + std::to_string(::geteuid())))
+                .string();
+        if (isaaccapture::ensure_secure_directory(dir, &reason))
+            return dir + "/" + kCollectionsFileName;
+    }
     isaaccapture::Logger::get("isaaccapture.plugins.vive_se3_tracker.ViveSe3TrackerPlugin")
-        ->warn("Collection advertisement disabled: {}. Set VIVE_SE3_COLLECTIONS_FILE to a private path.", reason);
+        ->warn(
+            "Collection advertisement disabled: {}. Repair the directory and restart, or set "
+            "VIVE_SE3_COLLECTIONS_FILE to a private path.",
+            reason);
     // Tracking also works with explicit collection IDs when discovery is unavailable.
     return std::nullopt;
 }

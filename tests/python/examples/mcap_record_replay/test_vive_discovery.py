@@ -16,31 +16,14 @@ from isaaccapture_examples.mcap_record_replay import record_se3_vive as recorder
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="POSIX Vive discovery")
 
 
-def namespace_directory(root, xdg):
-    # The advertisement fixture models the publisher's FNV-1a namespace.
-    value = 0xCBF29CE484222325
-    for byte in os.fsencode(xdg):
-        value = ((value ^ byte) * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
-    return root / f"vive_se3_tracker-{os.geteuid()}-{value:016x}"
-
-
-def advertise(root, xdg, text):
-    directory = namespace_directory(root, xdg)
-    directory.mkdir(mode=0o700, exist_ok=True)
-    path = directory / "vive_se3_collections.txt"
-    path.write_text(text)
-    path.chmod(0o600)
-    return path
-
-
 @pytest.fixture
 def advertisement(tmp_path, monkeypatch):
     monkeypatch.delenv("VIVE_SE3_COLLECTIONS_FILE", raising=False)
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
-    root = tmp_path / "temp-root"
-    root.mkdir()
-    monkeypatch.setattr(_core, "default_temp_root", lambda: root)
-    return advertise(root, str(tmp_path), "one\ntwo\none\n\n")
+    path = tmp_path / "vive_se3_collections.txt"
+    path.write_text("one\ntwo\none\n\n")
+    path.chmod(0o600)
+    return path
 
 
 def test_discovery_follows_environment_changes_after_import(
@@ -49,104 +32,49 @@ def test_discovery_follows_environment_changes_after_import(
     assert recorder.discover_collections() == ["one", "two"]
     second = tmp_path / "second"
     second.mkdir()
-    advertise(_core.default_temp_root(), str(second), "three\n")
+    path = second / advertisement.name
+    path.write_text("three\n")
+    path.chmod(0o600)
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(second))
     assert recorder.discover_collections() == ["three"]
 
 
-@pytest.mark.parametrize("kind", ["missing", "symlink", "writable"])
-def test_xdg_only_names_the_namespace_and_is_not_accessed(tmp_path, monkeypatch, kind):
-    monkeypatch.delenv("VIVE_SE3_COLLECTIONS_FILE", raising=False)
-    xdg = tmp_path / "xdg"
-    if kind == "symlink":
-        xdg.symlink_to(tmp_path, target_is_directory=True)
-    elif kind == "writable":
-        xdg.mkdir()
-        xdg.chmod(0o777)
-    monkeypatch.setenv("XDG_RUNTIME_DIR", str(xdg))
-    fallback = namespace_directory(tmp_path, str(xdg))
-    monkeypatch.setattr(_core, "default_temp_root", lambda: tmp_path)
-    checked = []
-    monkeypatch.setattr(
-        _core, "is_private_dir", lambda path: checked.append(path) or True
-    )
-    assert recorder._collections_file() == str(fallback / "vive_se3_collections.txt")
-    assert checked == [fallback]
-    assert not fallback.exists()
-    if kind == "missing":
-        assert not xdg.exists()
-
-
-@pytest.mark.parametrize("stale_xdg", [False, True])
-def test_ancestor_repair_keeps_live_namespace_and_ignores_old_xdg_advertisement(
-    tmp_path, monkeypatch, stale_xdg
-):
+@pytest.mark.parametrize("kind", ["missing", "symlink", "writable", "unsafe-ancestor"])
+def test_untrusted_configured_xdg_disables_discovery(tmp_path, monkeypatch, kind):
     monkeypatch.delenv("VIVE_SE3_COLLECTIONS_FILE", raising=False)
     parent = tmp_path / "parent"
     parent.mkdir()
     xdg = parent / "xdg"
-    xdg.mkdir(mode=0o700)
-    old = xdg / "vive_se3_collections.txt"
-    if stale_xdg:
-        old.write_text("old-id\n")
-        old.chmod(0o600)
-    parent.chmod(0o777)
+    if kind == "symlink":
+        xdg.symlink_to(tmp_path, target_is_directory=True)
+    elif kind != "missing":
+        xdg.mkdir(mode=0o700)
+        (xdg if kind == "writable" else parent).chmod(0o777)
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(xdg))
     root = tmp_path / "temp-root"
-    root.mkdir()
+    fallback = root / f"vive_se3_tracker-{os.geteuid()}"
+    fallback.mkdir(mode=0o700, parents=True)
+    old = fallback / "vive_se3_collections.txt"
+    old.write_text("another publisher\n")
     monkeypatch.setattr(_core, "default_temp_root", lambda: root)
-    path = advertise(root, str(xdg), "live-id\n")
-    assert recorder.discover_collections() == ["live-id"]
-    parent.chmod(0o700)
-    assert recorder.discover_collections() == ["live-id"]
-    path.unlink()
+    assert recorder._collections_file() is None
     assert recorder.discover_collections() == []
-    if stale_xdg:
-        assert old.read_text() == "old-id\n"
+    assert old.read_text() == "another publisher\n"
+    if kind == "missing":
+        assert not xdg.exists()
 
 
-@pytest.mark.parametrize("ancestor_mode", [0o700, 0o777])
-def test_distinct_xdg_namespaces_survive_another_publisher_stopping(
-    tmp_path, monkeypatch, ancestor_mode
+def test_healthy_xdg_needs_no_temp_root_and_follows_session_lifetime(
+    advertisement, monkeypatch
 ):
-    monkeypatch.delenv("VIVE_SE3_COLLECTIONS_FILE", raising=False)
-    parent = tmp_path / "parent"
-    parent.mkdir()
-    parent.chmod(ancestor_mode)
-    root = tmp_path / "temp-root"
-    root.mkdir()
-    monkeypatch.setattr(_core, "default_temp_root", lambda: root)
-    xdgs = [parent / "one", parent / "two"]
-    for xdg in xdgs:
-        xdg.mkdir(mode=0o700)
-    first = advertise(root, str(xdgs[0]), "publisher-1\n")
-    second = advertise(root, str(xdgs[1]), "publisher-2\n")
-    assert first != second
-    monkeypatch.setenv("XDG_RUNTIME_DIR", str(xdgs[1]))
-    assert recorder.discover_collections() == ["publisher-2"]
-    first.unlink()
-    assert recorder.discover_collections() == ["publisher-2"]
+    def unexpected_fallback():
+        pytest.fail("configured XDG must not consult the temporary root")
 
-
-@pytest.mark.parametrize(
-    ("xdg", "suffix"),
-    [
-        ("/run/user/1000", "582803ab30ff569d"),
-        ("/runtime/é", "d1c3db6871545423"),
-        (os.fsdecode(b"/runtime/\xff"), "581935964f1ea97c"),
-    ],
-)
-def test_namespace_uses_exact_environment_bytes(tmp_path, monkeypatch, xdg, suffix):
-    monkeypatch.delenv("VIVE_SE3_COLLECTIONS_FILE", raising=False)
-    monkeypatch.setenv("XDG_RUNTIME_DIR", xdg)
-    monkeypatch.setattr(_core, "default_temp_root", lambda: tmp_path)
-    monkeypatch.setattr(_core, "is_private_dir", lambda _path: True)
-    expected = (
-        tmp_path
-        / f"vive_se3_tracker-{os.geteuid()}-{suffix}"
-        / "vive_se3_collections.txt"
-    )
-    assert recorder._collections_file() == str(expected)
+    monkeypatch.setattr(_core, "default_temp_root", unexpected_fallback)
+    assert recorder.discover_collections() == ["one", "two"]
+    advertisement.unlink()
+    advertisement.parent.rmdir()
+    assert recorder.discover_collections() == []
 
 
 def test_no_trusted_directory_disables_discovery(monkeypatch):

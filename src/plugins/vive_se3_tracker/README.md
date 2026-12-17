@@ -53,7 +53,7 @@ Push policy per device, per ~90 Hz tick:
 |---|---|---|
 | `VIVE_VUT_SOCKET` | `/tmp/vut.sock` | VIVEHub VUT daemon socket path |
 | `VIVE_SE3_STALE_MS` | `250` (ms; 1..3600000, else default) | staleness threshold before a tracker is pushed invalid |
-| `VIVE_SE3_COLLECTIONS_FILE` | private namespace under `/tmp` (see below) | where live collection ids are advertised |
+| `VIVE_SE3_COLLECTIONS_FILE` | trusted `$XDG_RUNTIME_DIR` (else private `/tmp` if unset) | where live collection ids are advertised |
 | `VIVE_SE3_SYNTHETIC` | (unset) | `1` = fake trackers, no VIVEHub (smoke test) |
 
 No role or naming knobs: collections are always named by serial.
@@ -93,24 +93,18 @@ Verify with the stock SE3 reader (per collection):
 
 ## Collection auto-discovery
 
-While running, the plugin writes its live collection ids (one per line) to
-`/tmp/vive_se3_tracker-<euid>[-<namespace>]/vive_se3_collections.txt`, under the
-canonical system temporary root. A nonempty `XDG_RUNTIME_DIR` adds a namespace:
-the 16-digit lowercase hexadecimal FNV-1a-64 hash of its exact environment bytes.
-The path stays fixed when XDG permissions change; the plugin does not access XDG
-for automatic discovery. It creates and validates its private directory, while
-`record_se3_vive.py` only validates an existing one.
+The plugin advertises live collection ids in `$XDG_RUNTIME_DIR/vive_se3_collections.txt`
+when that configured directory is trusted. A configured but missing or unsafe
+XDG directory disables advertisement with a warning; it is never created and does
+not fall back elsewhere. With XDG unset, the plugin uses a private per-user directory for
+`/tmp/vive_se3_tracker-<euid>/vive_se3_collections.txt` instead.
 
-The file is rewritten as collections appear and removed on exit (including on
-Ctrl+C / SIGTERM). Startup clears a stale advertisement in the selected namespace.
-Run one publisher per namespace. Different configured XDG values use separate
-namespaces. To run multiple publishers with the same XDG value, give each a
-separate `VIVE_SE3_COLLECTIONS_FILE` and use that same path in its reader.
-
-Automatic discovery requires a matching updated publisher and reader. To pair
-with an older version, set `VIVE_SE3_COLLECTIONS_FILE` to the same private path
-in both processes, or pass collection ids explicitly to the reader. Explicit
-paths remain the operator's responsibility.
+The file is updated as collections appear, cleared at startup and removed on
+exit. After repairing XDG, restart the publisher before starting a reader: old
+files do not prove a publisher is alive. Concurrent publishers must use separate
+`VIVE_SE3_COLLECTIONS_FILE` paths. The same explicit private path in publisher and
+reader, or explicit collection ids, also works when automatic discovery is unavailable.
+Explicit paths remain the operator's responsibility.
 
 ## Recording / replay (Python examples)
 
