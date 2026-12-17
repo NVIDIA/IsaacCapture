@@ -110,24 +110,27 @@ def _hand_sides(
     offsets_why: str | None,
     have_basis: bool,
     basis_why: str | None,
-) -> tuple[tuple[str, ...], dict[str, str]]:
+) -> tuple[tuple[str, ...], dict[str, str], dict[str, str]]:
     """The hands whose geometry this take can deliver, and why each missing input leaves the others unavailable.
 
     Missing evidence is never replaced by a default: a hand lacking the controller-to-glove transform, the joint
     basis or recorded per-joint validity delivers no geometry."""
     why: dict[str, str] = {}
-    if not have_offsets:
-        why["controller_to_glove_offsets"] = offsets_why or "absent"
-    if not have_basis:
-        why["joint_basis"] = basis_why or "absent"
-    sides = [] if why else list(meta.SIDES)
+    unusable: dict[str, str] = {}
+    for have, what, reason in (
+        (have_offsets, "controller_to_glove_offsets", offsets_why),
+        (have_basis, "joint_basis", basis_why),
+    ):
+        if not have:
+            (why if isinstance(reason, meta.Absent) or reason is None else unusable)[what] = reason or "absent"
+    sides = [] if why or unusable else list(meta.SIDES)
     if delivery.glove in take.groups and delivery.validity != meta.LEGACY_VALIDITY:
         for side in meta.SIDES:
             if not take.has(delivery.glove, f"{side}_hand_joint_valid"):
                 if side in sides:
                     sides.remove(side)
                 why[f"{side}_hand_joint_valid"] = "per-joint validity was not recorded"
-    return tuple(sides), why
+    return tuple(sides), why, unusable
 
 
 def prepare_take(
@@ -190,7 +193,9 @@ def prepare_take(
             report.add("source.missing", f"the take has no {name} stream", source=name)
     glove, glove_why = meta.controller_T_glove(delivery, take)
     basis, basis_why = meta.joint_basis(delivery)
-    sides, unavailable_why = _hand_sides(delivery, take, glove is not None, glove_why, basis is not None, basis_why)
+    sides, unavailable_why, unusable_why = _hand_sides(
+        delivery, take, glove is not None, glove_why, basis is not None, basis_why
+    )
     # One definition of the arrays each source must hold and the per-row shape of each.
     required: dict[tuple[str, str], tuple[int, ...]] = {(c, "capture_time"): () for c in cameras if c in take.cameras}
     required[(delivery.pico, "capture_time")] = ()
@@ -245,6 +250,10 @@ def prepare_take(
             f"required evidence is missing or invalid: head_camera_extrinsics: {why}",
             evidence="head_camera_extrinsics",
         )
+    for what, reason in unusable_why.items():
+        report.add(
+            "evidence.missing", f"required evidence is invalid: {what}: {reason}", evidence=what
+        )  # supplied but unusable: never treated as absent
     for what, reason in unavailable_why.items():
         report.add(
             "evidence.unavailable",

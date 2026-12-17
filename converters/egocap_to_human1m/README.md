@@ -70,18 +70,38 @@ exposure and interpolated (linear translation, shortest-arc SLERP) across gaps o
 seconds (default 0.25). Nothing is extrapolated or reused. Exposures outside the tracking span, or without a
 match, are trimmed from the ends and reported as omissions; a missing match inside the recording blocks the take.
 
-**Episode ID.** A take's ID is the one it recorded (`recording_episode_id`). A take that records none is blocked
-with `episode_id.missing`; the converter does not invent one.
+**Episode ID.** A take's ID is the one it recorded (`recording_episode_id`). Otherwise it is the ID the
+delivery's optional `episode_ids` mapping (source-relative take path to ID) supplies, and otherwise a UUIDv5
+derived from the take's content digest, so it is stable across reruns and moves. The report records the origin
+(`recorded`, `supplied`, `derived`) with the findings `episode_id.supplied` and `episode_id.derived`; a supplied
+ID that differs from a recorded one is reported as `episode_id.conflict` and the recorded one is kept, and an
+ambiguous mapping key is `episode_id.ambiguous`.
 
 **Cameras.** The expected cameras come from the delivery file or the session's `camera_roles.json`, never from
 the files found. The session's recorded roles are authoritative: the delivery's optional `cameras.roles`
 (camera to `ego`, `wrist_left` or `wrist_right`) only fills roles the session does not record, and a mapping that
 contradicts the record, names another role or binds one role twice blocks the take. A missing stream or MP4, a role bound to the wrong view, or a duplicate video ID blocks the take.
-The writer is told the complete view list.
+The writer is told the complete view list. When neither the session nor the delivery binds a role, the stream
+names `head_human_camera` (ego, reference), `wrist_human_camera_left` and `wrist_human_camera_right` are taken as
+those roles, recorded as `camera_roles.fallback`; an explicit view, role or reference always wins over the
+fallback.
 
-**Historical takes.** Per-joint validity (`left_hand_joint_valid`, `right_hand_joint_valid`) is normally a
-prerequisite, and a take without it is reported as `source.legacy_glove` and blocked. Takes from the earlier
-recorder can be converted only through explicit delivery options, each recorded in the report policy:
+**Missing evidence.** The controller-to-glove transform, the joint basis and per-joint validity
+(`left_hand_joint_valid`, `right_hand_joint_valid`) are never defaulted. When one was not supplied, the take
+still converts: the camera-space hand geometry of the affected hands is declared unavailable for that episode
+(stored as nulls), each missing input is reported as `evidence.unavailable`, and every other check runs. Evidence
+that is supplied but unusable still blocks the take as `evidence.missing`. The original glove samples of such an
+episode are kept in the `native_glove` shard extension (`isaac_capture_extensions.native_glove`, version 1, rows in
+`extensions/native_glove/v1/samples.parquet`), verified against the source.
+
+**Writer validation.** `shard.validation` selects the writer's level: `audit` (default), `capture`, `integrity`
+or `none`, which runs no writer rule. The converter's own verification is not affected.
+
+**Per-take publication.** Each take is written and verified on its own; a take that fails is reported and left
+out, and the delivery holds every take that passed. Nothing is published when none pass.
+
+**Historical takes.** Takes from the earlier recorder can be converted only through explicit delivery options,
+each recorded in the report policy:
 
 ```yaml
 tracking: {validity: legacy_zero_matrix}   # an all-zero native matrix is a known failure; any other rigid pose is
