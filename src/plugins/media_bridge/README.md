@@ -64,7 +64,8 @@ cameras:
     transport: tcp
     url: tcp://CLIENT_IP:17600/host-camera
     publisher: client-camera
-    tracks: head/left,head/right
+    camera: head
+    streams: left,right
 ```
 
 Run on the respective machines, from the repository root:
@@ -87,3 +88,8 @@ TCP carries unencrypted video and requires direct network reachability; allow
 inbound TCP port 17600 on the client only for intended hosts. Source capture times
 are preserved in each image's `device_time_ns`; they are not qualified to the
 receiver's clock, so the receiver leaves `capture_ns` unknown.
+
+Receiver `publisher` is required and must match the sender participant identity.
+`camera` names the source camera; `streams` lists its unqualified stream names.
+The local camera id may differ. Explicit streams are required because the transport
+contract does not provide stream discovery.

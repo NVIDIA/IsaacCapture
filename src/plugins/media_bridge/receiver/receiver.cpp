@@ -11,7 +11,9 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <fstream>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -71,7 +73,14 @@ public:
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
         while (std::chrono::steady_clock::now() < deadline)
         {
-            if (!receive(nullptr))
+            for (std::size_t i = 0; i < streams_.size(); ++i)
+            {
+                if (!streams_[i].image)
+                {
+                    receive_stream(i, nullptr);
+                }
+            }
+            if (!pair(nullptr))
             {
                 continue;
             }
@@ -112,22 +121,66 @@ public:
         worker_ = std::jthread(
             [this, &output](std::stop_token stop)
             {
+                std::vector<std::jthread> receivers;
                 try
                 {
-                    while (!stop.stop_requested())
+                    for (std::size_t i = 0; i < streams_.size(); ++i)
                     {
-                        if (receive(&output))
+                        receivers.emplace_back(
+                            [this, i, &output](std::stop_token token)
+                            {
+                                try
+                                {
+                                    while (!token.stop_requested() && !lost_.load())
+                                    {
+                                        {
+                                            std::unique_lock lock(mutex_);
+                                            changed_.wait(
+                                                lock, token, [&] { return !streams_[i].image || lost_.load(); });
+                                            if (token.stop_requested() || lost_.load())
+                                            {
+                                                break;
+                                            }
+                                        }
+                                        receive_stream(i, &output);
+                                    }
+                                }
+                                catch (const std::exception& error)
+                                {
+                                    fail(error);
+                                }
+                            });
+                    }
+                    std::unique_lock lock(mutex_);
+                    while (!stop.stop_requested() && !lost_.load())
+                    {
+                        changed_.wait(lock, stop,
+                                      [&]
+                                      {
+                                          return lost_.load() || std::all_of(streams_.begin(), streams_.end(),
+                                                                             [](const auto& stream)
+                                                                             { return stream.image.has_value(); });
+                                      });
+                        if (stop.stop_requested() || lost_.load())
+                        {
+                            break;
+                        }
+                        if (pair(&output))
                         {
                             publish(output);
                         }
+                        changed_.notify_all();
                     }
                 }
                 catch (const std::exception& error)
                 {
-                    isaaccapture::Logger::get("isaaccapture.media_bridge.receiver")
-                        ->warn("Camera {} disconnected: {}", description_.id, error.what());
-                    lost_.store(true);
+                    fail(error);
                 }
+                for (auto& receiver : receivers)
+                {
+                    receiver.request_stop();
+                }
+                receivers.clear(); // Finish decoder writes before returning slots or destroying output.
                 release(output);
             });
     }
@@ -142,59 +195,73 @@ public:
     }
 
 private:
-    bool receive(camera::FrameOutput* output)
+    void fail(const std::exception& error)
     {
-        for (std::size_t i = 0; i < streams_.size(); ++i)
+        isaaccapture::Logger::get("isaaccapture.media_bridge.receiver")
+            ->warn("Camera {} disconnected: {}", description_.id, error.what());
         {
-            auto& stream = streams_[i];
-            if (stream.image)
-            {
-                continue;
-            }
-            auto& frame = stream.encoded;
-            if (!stream.subscriber->next(frame, std::chrono::milliseconds(100)))
-            {
-                // An open connection can outlive its sender's capture loop.
-                if (std::chrono::steady_clock::now() - stream.last_frame >= std::chrono::seconds(5))
-                {
-                    throw std::runtime_error("No video frames for five seconds: " + stream.subscriber->config().track);
-                }
-                continue;
-            }
-            stream.last_frame = std::chrono::steady_clock::now();
-            mc::Packet packet{ frame.data, frame.capture_ns, frame.sequence, frame.keyframe };
-            stream.decoder->decode(packet,
-                                   [&](const mc::Image& image) -> mc::Decoder::Destination
-                                   {
-                                       if (!output)
-                                       {
-                                           stream.image = image;
-                                           stream.generation = frame.generation;
-                                           return {};
-                                       }
-                                       const auto& expected = description_.streams[i];
-                                       if (image.stream.width != expected.width ||
-                                           image.stream.height != expected.height ||
-                                           image.stream.slot_bytes != expected.slot_bytes ||
-                                           image.stream.color_range != expected.color_range ||
-                                           image.stream.color_matrix != expected.color_matrix)
-                                       {
-                                           throw std::runtime_error("Remote stream format changed; reconnecting camera");
-                                       }
-                                       stream.slot = output->acquire(i);
-                                       if (!stream.slot)
-                                       {
-                                           return {};
-                                       }
-                                       stream.image = image;
-                                       stream.generation = frame.generation;
-                                       return { stream.slot->cuda, expected.slot_bytes };
-                                   });
-            if (packet.needs_keyframe)
-            {
-                stream.subscriber->request_keyframe();
-            }
+            std::lock_guard lock(mutex_);
+            lost_.store(true);
         }
+        changed_.notify_all();
+    }
+
+    void receive_stream(std::size_t i, camera::FrameOutput* output)
+    {
+        auto& stream = streams_[i];
+        auto& frame = stream.encoded;
+        if (!stream.subscriber->next(frame, std::chrono::milliseconds(100)))
+        {
+            if (std::chrono::steady_clock::now() - stream.last_frame >= std::chrono::seconds(5))
+            {
+                throw std::runtime_error("No video frames for five seconds: " + stream.subscriber->config().track);
+            }
+            return;
+        }
+        stream.last_frame = std::chrono::steady_clock::now();
+        std::optional<mc::Image> decoded;
+        mc::Packet packet{ frame.data, frame.capture_ns, frame.sequence, frame.keyframe };
+        stream.decoder->decode(packet,
+                               [&](const mc::Image& image) -> mc::Decoder::Destination
+                               {
+                                   if (!output)
+                                   {
+                                       decoded = image;
+                                       return {};
+                                   }
+                                   const auto& expected = description_.streams[i];
+                                   if (image.stream.width != expected.width || image.stream.height != expected.height ||
+                                       image.stream.slot_bytes != expected.slot_bytes ||
+                                       image.stream.color_range != expected.color_range ||
+                                       image.stream.color_matrix != expected.color_matrix)
+                                   {
+                                       throw std::runtime_error("Remote stream format changed; reconnecting camera");
+                                   }
+                                   // FrameOutput is a capture-thread interface; serialize its calls, not decoder work.
+                                   std::lock_guard lock(mutex_);
+                                   stream.slot = output->acquire(i);
+                                   if (!stream.slot)
+                                   {
+                                       return {};
+                                   }
+                                   decoded = image;
+                                   return { stream.slot->cuda, expected.slot_bytes };
+                               });
+        if (packet.needs_keyframe)
+        {
+            stream.subscriber->request_keyframe();
+        }
+        {
+            std::lock_guard lock(mutex_);
+            // The decoder has completed GPU writes before making this slot available to pairing.
+            stream.image = decoded;
+            stream.generation = frame.generation;
+        }
+        changed_.notify_all();
+    }
+
+    bool pair(camera::FrameOutput* output)
+    {
         if (std::any_of(streams_.begin(), streams_.end(), [](const auto& stream) { return !stream.image; }))
         {
             return false;
@@ -270,67 +337,87 @@ private:
     camera::GroupDescription description_;
     std::vector<Stream> streams_;
     std::atomic<bool> lost_ = false;
+    std::mutex mutex_;
+    std::condition_variable_any changed_;
     std::jthread worker_;
 };
 }
 
 camera::Backend receiver_backend()
 {
-    return { "media-bridge", "remote video published as local cameras",
-             [](std::span<const camera::CameraConfig> configs)
-             {
-                 std::vector<camera::OpenedCamera> opened;
-                 for (const auto& config : configs)
-                 {
-                     camera::OptionReader options(config);
-                     const auto backend = options.text("transport", "tcp");
-                     mt::Connection connection;
-                     connection.url = options.text("url", "");
-                     const auto token_file = options.text("token_file", "");
-                     const auto publisher = options.text("publisher", "client-camera");
-                     const auto selected = options.text("tracks", "");
-                     options.finish();
-                     if (connection.url.empty() || selected.empty())
-                     {
-                         options.fail("url and comma-separated tracks are required");
-                     }
-                     std::vector<std::string> tracks;
-                     std::set<std::string> names;
-                     std::istringstream list(selected);
-                     for (std::string track; std::getline(list, track, ',');)
-                     {
-                         const auto begin = track.find_first_not_of(" \t");
-                         const auto end = track.find_last_not_of(" \t");
-                         if (begin == std::string::npos)
-                             options.fail("empty track");
-                         track = track.substr(begin, end - begin + 1);
-                         const auto slash = track.find('/');
-                         if (slash == std::string::npos || slash == 0 || slash + 1 == track.size() ||
-                             !names.insert(track.substr(slash)).second)
-                             options.fail("tracks must have distinct group/stream names");
-                         tracks.push_back(std::move(track));
-                     }
-                     if (tracks.empty() || selected.back() == ',')
-                         options.fail("tracks must not be empty or end with a comma");
-                     if (!token_file.empty())
-                     {
-                         std::ifstream file(token_file);
-                         if (!std::getline(file, connection.token) || connection.token.empty())
-                             options.fail("cannot read token_file");
-                     }
-                     auto transport = std::shared_ptr<mt::Transport>(mt::make_transport(backend));
-                     try
-                     {
-                         opened.push_back({ std::make_unique<RemoteCamera>(
-                                                config.id, connection, publisher, tracks, std::move(transport)),
-                                            {} });
-                     }
-                     catch (const std::exception& error)
-                     {
-                         opened.push_back({ {}, error.what() });
-                     }
-                 }
-                 return opened;
-             } };
+    return {
+        "media-bridge", "remote video published as local cameras",
+        [](std::span<const camera::CameraConfig> configs)
+        {
+            std::vector<camera::OpenedCamera> opened;
+            for (const auto& config : configs)
+            {
+                camera::OptionReader options(config);
+                const auto backend = options.text("transport", "tcp");
+                mt::Connection connection;
+                connection.url = options.text("url", "");
+                const auto token_file = options.text("token_file", "");
+                const auto publisher = options.text("publisher", "");
+                const auto source_camera = options.text("camera", "");
+                const auto selected = options.text("streams", "");
+                options.finish();
+                if (publisher.empty())
+                {
+                    options.fail("publisher is required and must match the sender participant identity");
+                }
+                if (connection.url.empty() || source_camera.empty() || selected.empty())
+                {
+                    options.fail(
+                        "url, camera and comma-separated streams are required; transport stream discovery is not available");
+                }
+                if (source_camera.find('/') != std::string::npos)
+                {
+                    options.fail("camera must be an unqualified camera id");
+                }
+                std::vector<std::string> tracks;
+                std::set<std::string> names;
+                std::istringstream list(selected);
+                for (std::string track; std::getline(list, track, ',');)
+                {
+                    const auto begin = track.find_first_not_of(" \t");
+                    const auto end = track.find_last_not_of(" \t");
+                    if (begin == std::string::npos)
+                    {
+                        options.fail("empty stream");
+                    }
+                    track = track.substr(begin, end - begin + 1);
+                    if (track.find('/') != std::string::npos || !names.insert(track).second)
+                    {
+                        options.fail("streams must have distinct unqualified names");
+                    }
+                    tracks.push_back(source_camera + "/" + track);
+                }
+                if (tracks.empty() || selected.back() == ',')
+                {
+                    options.fail("streams must not be empty or end with a comma");
+                }
+                if (!token_file.empty())
+                {
+                    std::ifstream file(token_file);
+                    if (!std::getline(file, connection.token) || connection.token.empty())
+                    {
+                        options.fail("cannot read token_file");
+                    }
+                }
+                auto transport = std::shared_ptr<mt::Transport>(mt::make_transport(backend));
+                try
+                {
+                    opened.push_back(
+                        { std::make_unique<RemoteCamera>(config.id, connection, publisher, tracks, std::move(transport)),
+                          {} });
+                }
+                catch (const std::exception& error)
+                {
+                    opened.push_back({ {}, error.what() });
+                }
+            }
+            return opened;
+        }
+    };
 }
 }

@@ -14,3 +14,5 @@ SPDX-License-Identifier: Apache-2.0
 
 - Receiver lifecycle belongs to `run_camera_plugin`; decode directly into acquired camera slots, publishing or abandoning each slot before releasing the output.
 - Parallel stream workers must all finish before releasing their shared camera frame, including error and shutdown paths.
+
+- Receiver stream workers serialize FrameOutput calls and expose a slot to pairing only after decoder writes finish; join all workers before releasing slots.
