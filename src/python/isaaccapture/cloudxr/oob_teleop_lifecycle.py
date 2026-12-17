@@ -617,6 +617,8 @@ class OobLifecycle:
             # Keep the process and its private files owned until exit is confirmed.
             if self.coturn.poll() is None:
                 raise adb.OobAdbError("coturn could not be stopped for recovery")
+            # The relay may exit just after stop gave up, before this poll.
+            self.coturn.cleanup_files()
         launch = asyncio.create_task(
             asyncio.to_thread(
                 adb.start_coturn, self.turn_port, USB_TURN_USER, USB_TURN_CREDENTIAL

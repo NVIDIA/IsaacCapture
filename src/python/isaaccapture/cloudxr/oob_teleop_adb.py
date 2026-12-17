@@ -1023,13 +1023,35 @@ class _CoturnDirectory:
     """Keep relay files until explicit cleanup, including after launcher exit."""
 
     def __init__(self) -> None:
-        self.name = mkdtemp(prefix="cloudxr-coturn-")
+        if os.name != "posix":
+            raise OSError("coturn requires a protected POSIX temporary root")
+        # Coturn reopens paths; an inherited writable temp root can expose their names.
+        root = Path("/tmp").resolve(strict=True)
+        for parent in (*reversed(root.parents), root):
+            info = parent.lstat()
+            # Sticky protects entries only when the directory owner is trusted.
+            if (
+                not stat.S_ISDIR(info.st_mode)
+                or info.st_uid not in (0, os.geteuid())
+                or (
+                    info.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
+                    and not info.st_mode & stat.S_ISVTX
+                )
+            ):
+                raise OSError(f"unsafe coturn temporary-root ancestor: {parent}")
+        self.name = mkdtemp(prefix="cloudxr-coturn-", dir=root)
 
     def cleanup(self) -> None:
         try:
             shutil.rmtree(self.name)
         except FileNotFoundError:
             return
+        except OSError as exc:
+            log.warning(
+                "coturn: could not remove private directory %s; retained for manual cleanup: %s",
+                self.name,
+                exc,
+            )
 
 
 class _CoturnProcess(subprocess.Popen):

@@ -9,8 +9,10 @@ import json
 import os
 import secrets
 import signal
+import shutil
 import stat
 import subprocess
+import tempfile
 import sys
 import threading
 import time
@@ -41,7 +43,9 @@ def relay(tmp_path, monkeypatch):
         "if mode == 'early': sys.exit(7)\n"
         "if mode == 'ignore-term': signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
         "config.with_name('ready').touch()\n"
-        "while True: time.sleep(1)\n"
+        "stop = Path(__file__).with_name('stop')\n"
+        "deadline = time.monotonic() + 30\n"
+        "while not stop.exists() and time.monotonic() < deadline: time.sleep(0.01)\n"
     )
     binary.chmod(0o700)
     directories = []
@@ -49,7 +53,8 @@ def relay(tmp_path, monkeypatch):
     mkdtemp = adb.mkdtemp
 
     def directory(**kwargs):
-        owned = mkdtemp(dir=tmp_path, **kwargs)
+        kwargs["dir"] = tmp_path
+        owned = mkdtemp(**kwargs)
         directories.append(Path(owned))
         return owned
 
@@ -57,12 +62,14 @@ def relay(tmp_path, monkeypatch):
     monkeypatch.setattr(adb, "coturn_binary_path", lambda: str(binary))
     credential = secrets.token_urlsafe(24)
     processes = []
+    child_pids = []
     start = adb.start_coturn
 
     def launch(port=3478, user="test-user", secret=None):
         proc = start(port, user, credential if secret is None else secret)
         if proc is not None:
             processes.append(proc)
+            child_pids.append(proc.pid)
             deadline = time.monotonic() + 5
             while not (Path(proc.directory.name) / "ready").exists():
                 assert proc.poll() is None, "stand-in exited before becoming ready"
@@ -71,8 +78,15 @@ def relay(tmp_path, monkeypatch):
         return proc
 
     yield launch, processes, directories, mode, credential
+    # A failing ownership assertion may drop the only retained Popen handle.
+    binary.with_name("stop").touch()
     for proc in processes:
         adb.stop_coturn(proc)
+    for pid in child_pids:
+        try:
+            os.waitpid(pid, 0)
+        except ChildProcessError:
+            pass
 
 
 def test_private_files_live_until_the_owned_process_stops(relay, caplog):
@@ -412,9 +426,10 @@ async def test_recovery_retains_a_relay_that_cannot_be_stopped(relay, monkeypatc
                 assert not starts
                 assert not lifecycle._turn_listener_ready
     finally:
-        lifecycle.coturn.terminate()
-        lifecycle.coturn.wait(timeout=5)
-        adb.stop_coturn(lifecycle.coturn)
+        if lifecycle.coturn is not None:
+            lifecycle.coturn.terminate()
+            lifecycle.coturn.wait(timeout=5)
+            adb.stop_coturn(lifecycle.coturn)
     assert not directories[0].exists()
 
 
@@ -540,3 +555,172 @@ gc.collect()
             while not (tmp_path / "exited").exists():
                 assert time.monotonic() < deadline
                 time.sleep(0.01)
+
+
+@pytest.mark.parametrize("unsafe_system_root", [False, True])
+def test_directory_uses_protected_system_root_instead_of_tmpdir(
+    tmp_path, monkeypatch, unsafe_system_root
+):
+    inherited = tmp_path / "inherited"
+    inherited.mkdir(mode=0o777)
+    inherited.chmod(0o777)
+    parent = tmp_path / "system-parent"
+    parent.mkdir()
+    root = parent / "system-temp"
+    root.mkdir(mode=0o700)
+    if unsafe_system_root:
+        parent.chmod(0o777)
+    monkeypatch.setenv("TMPDIR", str(inherited))
+    monkeypatch.setattr(tempfile, "tempdir", str(inherited))
+    resolve = Path.resolve
+    monkeypatch.setattr(
+        Path,
+        "resolve",
+        lambda path, *args, **kwargs: (
+            root if path == Path("/tmp") else resolve(path, *args, **kwargs)
+        ),
+    )
+    directory = None
+    try:
+        if unsafe_system_root:
+            with pytest.raises(OSError, match="temporary-root ancestor"):
+                directory = adb._CoturnDirectory()
+            assert not list(root.iterdir())
+        else:
+            directory = adb._CoturnDirectory()
+            assert Path(directory.name).parent == root
+        assert not list(inherited.iterdir())
+    finally:
+        if directory is not None:
+            directory.cleanup()
+
+
+@pytest.mark.parametrize("consumer", ["stop", "watch", "recovery"])
+async def test_failed_removal_reports_retained_files_without_blocking_recovery(
+    relay, monkeypatch, caplog, consumer
+):
+    if os.geteuid() == 0:
+        pytest.skip("root bypasses owner directory permissions")
+    launch, _, directories, _, credential = relay
+    first = launch()
+    first.terminate()
+    first.wait(timeout=5)
+    directory = directories[0]
+    directory.chmod(0o500)
+    task = None
+    try:
+        if consumer == "stop":
+            adb.stop_coturn(first)
+        elif consumer == "watch":
+            proc_box = [first]
+            monkeypatch.setattr(adb, "start_coturn", launch)
+            task = asyncio.create_task(
+                adb.watch_coturn(
+                    proc_box,
+                    turn_port=3478,
+                    user="test-user",
+                    credential=credential,
+                    poll_seconds=0.001,
+                )
+            )
+            deadline = time.monotonic() + 5
+            while proc_box[0] is first:
+                assert not task.done(), task.exception()
+                assert time.monotonic() < deadline
+                await asyncio.sleep(0.01)
+            assert proc_box[0] is not None
+        else:
+            lifecycle = OobLifecycle(
+                hub=None,
+                resolved_port=48322,
+                usb_local=True,
+                host_client=False,
+                config=RecoveryConfig(60, 5),
+                turn_port=3478,
+            )
+            lifecycle.coturn = first
+            monkeypatch.setattr(adb, "start_coturn", launch)
+            monkeypatch.setattr(adb, "verify_coturn_listening", lambda _port: True)
+            assert await lifecycle._ensure_coturn()
+            assert lifecycle.coturn is not first
+        assert directory.exists()
+        assert "retained for manual cleanup" in caplog.text
+        assert str(directory) in caplog.text
+        assert first.log_tail(10) is None
+        caplog.clear()
+        adb.stop_coturn(first)
+        assert "could not remove" not in caplog.text
+    finally:
+        if task is not None:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        directory.chmod(0o700)
+        shutil.rmtree(directory)
+
+
+@pytest.mark.parametrize("failure", ["config", "spawn"])
+def test_start_failure_keeps_original_result_when_directory_removal_fails(
+    relay, monkeypatch, caplog, failure
+):
+    if os.geteuid() == 0:
+        pytest.skip("root bypasses owner directory permissions")
+    launch, _, directories, _, _ = relay
+
+    def fail(*args, **kwargs):
+        directory = directories[0]
+        (directory / "retained").touch()
+        directory.chmod(0o500)
+        raise OSError("original startup failure")
+
+    monkeypatch.setattr(
+        adb, "_open_private" if failure == "config" else "_CoturnProcess", fail
+    )
+    try:
+        assert launch() is None
+        assert "original startup failure" in caplog.text
+        assert "retained for manual cleanup" in caplog.text
+        assert str(directories[0]) in caplog.text
+    finally:
+        directories[0].chmod(0o700)
+        shutil.rmtree(directories[0])
+
+
+async def test_recovery_retires_files_when_the_relay_exits_after_failed_stop(
+    relay, monkeypatch
+):
+    launch, _, directories, _, _ = relay
+    first = launch()
+    lifecycle = OobLifecycle(
+        hub=None,
+        resolved_port=48322,
+        usb_local=True,
+        host_client=False,
+        config=RecoveryConfig(60, 5),
+        turn_port=3478,
+    )
+    lifecycle.coturn = first
+    stop = adb.stop_coturn
+    probes = iter([False, True])
+
+    def stop_then_exit(proc):
+        def refuse_stop():
+            raise OSError("injected failed stop")
+
+        with monkeypatch.context() as stopping:
+            stopping.setattr(proc, "terminate", refuse_stop)
+            stopping.setattr(proc, "kill", refuse_stop)
+            stop(proc)
+        assert directories[0].exists()
+        proc.terminate()
+        proc.wait(timeout=5)
+
+    def replacement(*args):
+        assert not directories[0].exists()
+        return launch(*args)
+
+    with monkeypatch.context() as recovery:
+        recovery.setattr(adb, "stop_coturn", stop_then_exit)
+        recovery.setattr(adb, "start_coturn", replacement)
+        recovery.setattr(adb, "verify_coturn_listening", lambda _port: next(probes))
+        assert await lifecycle._ensure_coturn()
+    assert lifecycle.coturn is not first
