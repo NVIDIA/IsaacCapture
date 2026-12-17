@@ -81,6 +81,8 @@ def main():
     parser.add_argument("--feedback-url", default="http://127.0.0.1:8765/state")
     parser.add_argument("--observation-dir", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--startup-timeout", type=float, default=300)
+    parser.add_argument("--ack-timeout", type=float, default=30)
     args = parser.parse_args()
     run = args.output / ("stack-logic-" + str(time.time_ns()))
     with FrankaTaskSession(
@@ -88,6 +90,8 @@ def main():
         output=run,
         cdp_url=args.cdp_url,
         feedback_url=args.feedback_url,
+        startup_timeout=args.startup_timeout,
+        ack_timeout=args.ack_timeout,
     ) as session:
         if transfer(session, "cube_2", "cube_1", args.stop_after) and transfer(
             session, "cube_3", "cube_2", args.stop_after

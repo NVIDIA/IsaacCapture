@@ -70,6 +70,15 @@ Optional context index: [`src/core/AGENTS.md`](src/core/AGENTS.md) (also on the 
 - Source hosting does not authorize wheel inclusion. Keep package discovery explicit
   and verify license metadata/notices in each artifact before shipping a new component.
 
+## End-user skills
+
+For headset-free Franka recording, use
+[`skills/record-synthetic-xr/SKILL.md`](skills/record-synthetic-xr/SKILL.md).
+Keep instructions canonical in `skills/`; `.agents/skills/` and `.claude/skills/`
+provide discovery. Skills should invoke the example launcher rather than duplicate
+its setup, readiness, verification and cleanup. Keep SDK/Lab compatibility failures
+visible; do not patch Lab or substitute an SDK to turn a failed recording into PASS.
+
 ## CMake & include structure
 
 When you create or edit a `CMakeLists.txt`, add or move a target, place a header,

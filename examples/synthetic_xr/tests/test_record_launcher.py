@@ -1,0 +1,429 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""Check argument boundaries, native-result validation and resource ownership."""
+
+import contextlib
+import importlib.util
+import io
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+import h5py
+import numpy as np
+
+from isaaccapture_examples.synthetic_xr.franka import record
+from isaaccapture_examples.synthetic_xr.franka import xr_controller_bridge as bridge
+
+spec = importlib.util.spec_from_file_location(
+    "record_bootstrap", Path(__file__).parents[1] / "run.py"
+)
+bootstrap = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(bootstrap)
+
+
+class ArgumentTests(unittest.TestCase):
+    def test_explicit_browser_fallback_keeps_default_renderer_unchanged(self):
+        # The native app starts paused: decoder watchdogs must not tear down idle XR.
+        self.assertEqual(
+            record.browser_options("default"),
+            ([], "&warmupBeginTimeoutMs=0&warmupEndTimeoutMs=0"),
+        )
+        flags, query = record.browser_options("swiftshader")
+        self.assertIn("--use-angle=swiftshader", flags)
+        self.assertIn("--enable-unsafe-swiftshader", flags)
+        self.assertEqual(query, "&perEyeWidth=512&perEyeHeight=448")
+        args = bootstrap.arguments(
+            ["--browser-renderer", "swiftshader", "--ack-timeout", "45"]
+        )
+        self.assertEqual((args.browser_renderer, args.ack_timeout), ("swiftshader", 45))
+
+    def test_initial_native_render_uses_bounded_startup_budget(self):
+        for timeout, succeeds in ((20, False), (30, True)):
+            clock = [0]
+            client = Mock()
+            client.state.side_effect = lambda clock=clock: {
+                "steps": 3 if clock[0] >= 25 else 0
+            }
+
+            def sleep(_, clock=clock):
+                clock[0] += 1
+
+            with (
+                self.subTest(timeout=timeout),
+                patch.object(
+                    bridge.time, "monotonic", side_effect=lambda clock=clock: clock[0]
+                ),
+                patch.object(bridge.time, "sleep", side_effect=sleep),
+            ):
+                if succeeds:
+                    self.assertEqual(
+                        bridge.play(client=client, timeout=timeout)["steps"], 3
+                    )
+                else:
+                    with self.assertRaises(TimeoutError):
+                        bridge.play(client=client, timeout=timeout)
+            self.assertLessEqual(clock[0], timeout)
+
+    def test_scene_creation_is_not_xr_feedback_readiness(self):
+        scene = {
+            "run_id": "this-run",
+            "timestamp": 100,
+            "ee_positions_world": [[[0, 0, 0]]],
+            "cubes": {"cube_1": {}},
+        }
+        with patch.object(record.time, "time", return_value=101):
+            self.assertTrue(record.scene_has_simulator_feedback(scene, "this-run"))
+            self.assertFalse(record.scene_has_xr_feedback(scene, "this-run"))
+            scene.update(
+                base_T_world=None,
+                world_T_anchor=np.eye(4).tolist(),
+                control={"is_active": None},
+            )
+            self.assertFalse(record.scene_has_xr_feedback(scene, "this-run"))
+            scene["control"]["is_active"] = False
+            self.assertTrue(record.scene_has_xr_feedback(scene, "this-run"))
+            self.assertFalse(record.scene_has_xr_feedback(scene, "another-run"))
+        with patch.object(record.time, "time", return_value=106):
+            self.assertFalse(record.scene_has_xr_feedback(scene, "this-run"))
+
+    def test_lab_environment_override_does_not_reach_sdk_build(self):
+        with TemporaryDirectory() as tmp:
+            capture = Path(tmp) / "Capture"
+            example = capture / "examples/synthetic_xr"
+            (example / "python").mkdir(parents=True)
+            module = example / "python/example.py"
+            module.write_text("flag = 0\n")
+            (example / "README.md").write_text("Example")
+            (example / "pyproject.toml").write_text("[project]\nname='example'\n")
+            args = bootstrap.arguments(
+                ["--lab-root", tmp + "/Lab", "--cache-dir", tmp + "/cache"]
+            )
+            calls = []
+
+            def command(argv, cwd, env, log):
+                calls.append((log.stem, list(argv), dict(env)))
+                if log.stem == "web-build":
+                    build = capture / "deps/cloudxr/webxr_client/build"
+                    build.mkdir(parents=True, exist_ok=True)
+                    (build / "index.html").write_text("built client")
+                if log.stem == "sdk-install":
+                    wheels = log.parent / "install/wheels"
+                    wheels.mkdir(parents=True)
+                    (
+                        wheels / "isaaccapture-1.8+local-cp312-cp312-linux_x86_64.whl"
+                    ).touch()
+
+            with (
+                patch.object(bootstrap, "ROOT", capture),
+                patch.object(
+                    bootstrap, "identity", side_effect=lambda p, **kw: {"path": str(p)}
+                ),
+                patch.object(bootstrap, "lab_check"),
+                patch.object(bootstrap, "tool", return_value="uv"),
+                patch.object(bootstrap, "command", side_effect=command),
+                patch.dict(
+                    bootstrap.os.environ,
+                    {"UV_PROJECT_ENVIRONMENT": "/existing/user/env"},
+                ),
+            ):
+                bootstrap.prepare(args)
+                lab = next(c for c in calls if c[0] == "lab-install")
+                self.assertTrue(lab[2]["UV_PROJECT_ENVIRONMENT"].endswith("/venv"))
+                for name, _, env in calls:
+                    if name != "lab-install":
+                        self.assertNotIn("UV_PROJECT_ENVIRONMENT", env, name)
+                install = next(c for c in calls if c[0] == "sdk-python")
+                self.assertTrue(any("@ file://" in str(v) for v in install[1]))
+                calls.clear()
+                bootstrap.prepare(args)
+                self.assertEqual([c[0] for c in calls], ["imports"])
+                calls.clear()
+                module.write_text("flag = 1\n")
+                bootstrap.prepare(args)
+                self.assertEqual([c[0] for c in calls], ["example-install", "imports"])
+                calls.clear()
+                client_stamp = (
+                    capture / "deps/cloudxr/webxr_client/build/.synthetic-xr-source"
+                )
+                client_stamp.write_text("another SDK cache overwrote the client")
+                bootstrap.prepare(args)
+                self.assertEqual(
+                    [c[0] for c in calls],
+                    ["web-sdk", "web-install", "web-build", "imports"],
+                )
+
+    def test_lab_flags_and_seed(self):
+        a = bootstrap.arguments(
+            [
+                "--lab-root",
+                "/tmp/lab with spaces",
+                "--dataset_file",
+                "one.hdf5",
+                "--num_demos",
+                "1",
+                "env.seed=7",
+            ]
+        )
+        self.assertEqual(a.lab_root, Path("/tmp/lab with spaces"))
+        self.assertEqual(a.seed, 7)
+
+    def test_unsupported_modes_rejected_before_setup(self):
+        for args in (
+            ["--task", "Another-Task"],
+            ["--num_demos", "2"],
+            ["physics=ovphysx"],
+            ["env.seed=bad"],
+            ["--startup-timeout", "nan"],
+            ["--startup-timeout", "1000"],
+            ["--startup-timeout", "301", "--session-timeout", "1000"],
+            ["--ack-timeout", "nan"],
+            ["--ack-timeout", "0"],
+            ["--ack-timeout", "301"],
+            ["--browser-renderer", "unknown"],
+            ["--dataset_file", "file.txt"],
+        ):
+            with (
+                self.subTest(args=args),
+                contextlib.redirect_stderr(io.StringIO()),
+                self.assertRaises(SystemExit),
+            ):
+                bootstrap.arguments(args)
+
+    def test_noninteractive_consent_does_not_start_setup(self):
+        with (
+            patch.object(bootstrap.sys.stdin, "isatty", return_value=False),
+            self.assertRaisesRegex(RuntimeError, "not accepted"),
+        ):
+            bootstrap.consent(False, "License")
+
+    def test_existing_dataset_never_overwritten(self):
+        with TemporaryDirectory() as tmp:
+            dataset = Path(tmp) / "one.hdf5"
+            dataset.write_bytes(b"existing user data")
+            with (
+                patch.object(bootstrap, "preflight"),
+                patch.object(bootstrap, "prepare") as prepare,
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                self.assertEqual(bootstrap.main(["--dataset_file", str(dataset)]), 1)
+            prepare.assert_not_called()
+            self.assertEqual(dataset.read_bytes(), b"existing user data")
+
+    def test_previous_failed_run_is_preserved(self):
+        with TemporaryDirectory() as tmp:
+            dataset = Path(tmp) / "one.hdf5"
+            dataset.with_suffix(".run").mkdir()
+            with (
+                patch.object(bootstrap, "preflight"),
+                patch.object(bootstrap, "prepare") as prepare,
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                self.assertEqual(bootstrap.main(["--dataset_file", str(dataset)]), 1)
+            prepare.assert_not_called()
+            self.assertTrue(dataset.with_suffix(".run").is_dir())
+
+    def test_namespace_mismatch_fails_without_modifying_lab(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in [
+                "uv.lock",
+                "scripts/tools/record_demos.py",
+                "source/isaaclab_teleop/isaaclab_teleop/cloudxrjs-cloudxr.env",
+            ]:
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("")
+            processor = (
+                root
+                / "source/isaaclab_teleop/isaaclab_teleop/teleop_message_processor.py"
+            )
+            processor.write_text("from isaacteleop import retargeters\n")
+            with (
+                patch.object(bootstrap, "ROOT", root),
+                self.assertRaisesRegex(RuntimeError, "removed that alias"),
+            ):
+                bootstrap.lab_check(root)
+            self.assertEqual(
+                processor.read_text(), "from isaacteleop import retargeters\n"
+            )
+
+
+class NativeVerificationTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        (self.root / "observations").mkdir()
+        (self.root / "logic/stack-logic-1").mkdir(parents=True)
+        state = {
+            "run_id": "run-one",
+            "phase": "completed",
+            "native_environment_closed": True,
+            "worker_returncode": 0,
+            "completion_error": None,
+            "exported_successful_episodes": 1,
+            "joints": [[0, 0.04, 0.04]],
+            "cubes": {
+                f"cube_{i + 1}": {"position_world": [[0.4, 0, 0.02 + i * 0.0468]]}
+                for i in range(3)
+            },
+        }
+        record.snapshot(self.root / "observations/sim-state.json", state)
+        record.snapshot(self.root / "observations/exported-episode-1.json", state)
+        record.snapshot(
+            self.root / "observations/supervisor.json", {"run_id": "run-one"}
+        )
+        record.snapshot(
+            self.root / "observations/worker-exit.json",
+            {
+                "run_id": "run-one",
+                "returncode": 0,
+                "interrupted": False,
+                "shutdown_signals": [],
+            },
+        )
+        record.snapshot(
+            self.root / "logic/stack-logic-1/result.json",
+            {"run_id": "run-one", "status": "PASS"},
+        )
+        self.dataset = self.root / "one.hdf5"
+        self.processes = {
+            n: SimpleNamespace(returncode=0) for n in ["driver", "observer"]
+        }
+        with h5py.File(self.dataset, "w") as h:
+            d = h.create_group("data")
+            d.attrs["env_args"] = json.dumps({"env_name": bootstrap.TASK})
+            demo = d.create_group("demo_0")
+            demo.attrs["success"] = True
+            demo.create_dataset("actions", data=np.zeros((3, 8)))
+            states = demo.create_group("states")
+            states.create_dataset("joints", data=np.zeros((4, 9)))
+
+    def check_result(self):
+        return record.verify(self.dataset, self.root, self.processes)
+
+    def test_complete_native_receipts_and_finite_dataset_pass(self):
+        self.assertEqual(self.check_result()["status"], "PASS")
+
+    def test_driver_failure_cannot_be_hidden_by_native_export(self):
+        self.processes["driver"].returncode = 1
+        self.assertIn("driver_pass", self.check_result()["failed_checks"])
+
+    def test_mismatched_run_rejected(self):
+        path = self.root / "observations/exported-episode-1.json"
+        state = record.read_json(path)
+        state["run_id"] = "old-run"
+        record.snapshot(path, state)
+        self.assertIn("matching_run_ids", self.check_result()["failed_checks"])
+
+    def test_empty_hdf5_cannot_pass(self):
+        with h5py.File(self.dataset, "a") as h:
+            del h["data/demo_0"]
+        self.assertIn("one_hdf5_episode", self.check_result()["failed_checks"])
+
+    def test_nonfinite_action_and_state_rejected(self):
+        with h5py.File(self.dataset, "a") as h:
+            h["data/demo_0/actions"][0, 0] = np.nan
+            h["data/demo_0/states/joints"][0, 0] = np.inf
+        self.assertEqual(
+            set(self.check_result()["failed_checks"]),
+            {"actions", "finite_native_states"},
+        )
+
+    def test_interrupted_worker_rejected(self):
+        record.snapshot(
+            self.root / "observations/worker-exit.json",
+            {
+                "run_id": "run-one",
+                "returncode": 0,
+                "interrupted": True,
+                "shutdown_signals": ["SIGINT"],
+            },
+        )
+        self.assertIn("no_forced_shutdown", self.check_result()["failed_checks"])
+
+    def test_missing_export_receipt_rejected(self):
+        (self.root / "observations/exported-episode-1.json").unlink()
+        with self.assertRaises(FileNotFoundError):
+            self.check_result()
+
+
+class OwnershipTests(unittest.TestCase):
+    def test_busy_default_port_selects_another_without_taking_over(self):
+        with record.socket.socket() as occupied:
+            occupied.bind(("127.0.0.1", 0))
+            occupied.listen()
+            port = occupied.getsockname()[1]
+            self.assertNotEqual(record.service_port(port, explicit=False), port)
+            with self.assertRaisesRegex(
+                RuntimeError, "existing services were left unchanged"
+            ):
+                record.service_port(port, explicit=True)
+
+    def test_long_dataset_path_does_not_extend_cloudxr_socket_path(self):
+        with TemporaryDirectory() as tmp:
+            parent = Path(tmp) / ("nested-" * 20)
+            parent.mkdir()
+            args = SimpleNamespace(
+                dataset_file=parent / "episode.hdf5",
+                capture_root=Path(tmp),
+                startup_timeout=1,
+                session_timeout=2,
+            )
+            r = record.Recording(args)
+            runtime = r.cloudxr
+            self.assertLess(len(str(runtime)), 40)
+            (runtime / "retained.log").write_text("native log")
+            r.cleanup()
+            self.assertFalse(runtime.exists())
+            self.assertEqual((r.run / "cloudxr/retained.log").read_text(), "native log")
+            self.assertEqual(r.result["cleanup_errors"], [])
+
+    def test_process_cleanup_failure_does_not_skip_certificate_removal(self):
+        with TemporaryDirectory() as tmp:
+            args = SimpleNamespace(
+                dataset_file=Path(tmp) / "one.hdf5",
+                capture_root=Path(tmp),
+                startup_timeout=1,
+                session_timeout=2,
+            )
+            r = record.Recording(args)
+            r.trusted = True
+            r.processes = {"browser": Mock(pid=12345)}
+            r.processes["browser"].poll.return_value = None
+            with (
+                patch.object(
+                    record.os, "killpg", side_effect=PermissionError("cannot signal")
+                ),
+                patch.object(record.subprocess, "call", return_value=0) as call,
+            ):
+                r.cleanup()
+            call.assert_called_once()
+            self.assertTrue(r.result["certificate_trust_removed"])
+            self.assertEqual(r.result["status"], "FAIL")
+
+    def test_cleanup_only_signals_owned_processes_and_removes_own_cert(self):
+        with TemporaryDirectory() as tmp:
+            args = SimpleNamespace(
+                dataset_file=Path(tmp) / "one.hdf5",
+                capture_root=Path(tmp),
+                startup_timeout=1,
+                session_timeout=2,
+            )
+            r = record.Recording(args)
+            r.trusted = True
+            r.processes = {"browser": Mock(pid=12345)}
+            r.processes["browser"].poll.side_effect = [None, 0]
+            with (
+                patch.object(record.os, "killpg") as kill,
+                patch.object(record.subprocess, "call", return_value=0) as call,
+            ):
+                r.cleanup()
+            kill.assert_called_once_with(12345, record.signal.SIGTERM)
+            self.assertIn(r.nickname, call.call_args.args[0])
+            self.assertEqual(r.result["cleanup_errors"], [])
