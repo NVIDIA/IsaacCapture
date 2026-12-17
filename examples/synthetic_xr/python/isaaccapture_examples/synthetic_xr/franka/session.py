@@ -13,7 +13,7 @@ from urllib.error import URLError
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from .browser_command import BrowserClient
+from .browser_command import BrowserClient, StaleObservation
 from .xr_controller_bridge import EpisodeCompleted, XRControllerBridge, play, wait_steps
 
 TOOL_OFFSET = np.array([0.0, 0.0, 0.1034])
@@ -93,7 +93,13 @@ class FrankaTaskSession:
         cdp_url="http://127.0.0.1:9222",
         feedback_url="http://127.0.0.1:8765/state",
         stop_observer=True,
+        startup_timeout=300,
+        ack_timeout=30,
     ):
+        check_timeout(startup_timeout)
+        check_timeout(ack_timeout)
+        self.startup_timeout = startup_timeout
+        self.ack_timeout = ack_timeout
         self.observation_dir = Path(observation_dir).resolve()
         self.output = Path(output).resolve()
         self.client = BrowserClient(cdp_url, feedback_url)
@@ -105,20 +111,34 @@ class FrankaTaskSession:
         self.episode_id = None
         self._last_step = None
         self._starting = False
+        self._startup_deadline = None
         self._terminal = False
         self._episode_error = None
 
     def state(self, max_age=5):
         if self._episode_error is not None:
             raise RuntimeError(self._episode_error)
-        try:
-            value = self.client.state(max_age)
-        except (URLError, OSError):
-            value = json.loads((self.observation_dir / "sim-state.json").read_text())
-            # Retry only until the supervisor publishes a terminal snapshot.
-            if value.get("phase") != "completed":
+        while True:
+            try:
+                value = self.client.state(max_age)
+                break
+            except (URLError, OSError, StaleObservation):
+                value = json.loads(
+                    (self.observation_dir / "sim-state.json").read_text()
+                )
+                if value.get("phase") == "completed":
+                    break
+                # Initial Kit reset can pause feedback; never reuse stale state for motion.
+                if (
+                    self._starting
+                    and self._startup_deadline is not None
+                    and time.monotonic() < self._startup_deadline
+                ):
+                    self._heartbeat()
+                    time.sleep(0.05)
+                    continue
                 raise ObserverUnavailable(
-                    "Observer disconnected before orderly completion"
+                    "Observer feedback unavailable before orderly completion"
                 ) from None
         # A failed worker may exit before publishing a complete observation schema.
         if value.get("phase") == "completed" and value.get("completion_error"):
@@ -191,15 +211,21 @@ class FrankaTaskSession:
                 json.dump({"run_id": observation["run_id"], "pid": os.getpid()}, owner)
             self.run_id = observation["run_id"]
             self._starting = True
+            self._startup_deadline = time.monotonic() + self.startup_timeout
             self.command("inspect")
             self.command(
                 "head", quaternion=Rotation.from_euler("x", -0.55).as_quat().tolist()
             )
             self.controller = XRControllerBridge(
-                client=self, acknowledgement_path=self.output / "controller-acks.jsonl"
+                client=self,
+                acknowledgement_path=self.output / "controller-acks.jsonl",
+                ack_timeout=self.ack_timeout,
             )
             if not observation.get("control", {}).get("is_active"):
-                play(client=self)
+                remaining = self._startup_deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("Native XR startup deadline exceeded")
+                play(client=self, timeout=remaining)
             self._starting = False
             self.state()
             self.controller.target_base(
@@ -333,7 +359,9 @@ class FrankaTaskSession:
                     "Observer completed without a native successful episode"
                 )
             time.sleep(0.05)
-        raise TimeoutError("Native success condition did not export an episode")
+        raise TimeoutError(
+            "Native successful export and orderly observer completion were not confirmed before timeout"
+        )
 
     def __exit__(self, error_type, error, traceback):
         cleanup_error = None

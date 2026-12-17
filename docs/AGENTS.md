@@ -153,3 +153,6 @@ manual controller and recording walkthroughs rather than adding reference pages.
 
 Keep input-reuse explanations under “Bring your own task logic” brief. Put
 adapter contracts in the source example, retaining stacking as the main tutorial.
+
+Keep launcher-backed setup on the tutorial page. Link example source with
+`:code-file:`; avoid downloadable copies of setup or validation notes.
