@@ -727,6 +727,45 @@ TEST_CASE("a callback at the age check is published on the next pump", "[unit][o
     CHECK(pushed.back().time == now);
 }
 
+TEST_CASE("a frame that expires during collection creation is discarded", "[unit][omniglove]")
+{
+    pushed.clear();
+    collections.clear();
+    device_token = "test-token";
+    int64_t now = core::os_monotonic_now_ns();
+    bool delay_creation = true;
+    TactileSource source(config(), true, "/test/left", collection_creation_mutex,
+                         [&]
+                         {
+                             if (delay_creation && collections.size() == 2)
+                             {
+                                 now += 200'000'000;
+                                 delay_creation = false;
+                             }
+                             return now;
+                         });
+    const auto xr_handles = handles();
+    Sample input;
+    auto& sample = input.sample;
+    sample.sample_monotonic_ns = static_cast<uint64_t>(now);
+    source.on_sample(sample);
+    source.pump(xr_handles, device());
+    CHECK_FALSE(source.active());
+    CHECK(pushed.empty());
+    CHECK(collections.empty());
+    REQUIRE_FALSE(delay_creation);
+
+    ++sample.source_sequence;
+    sample.sample_monotonic_ns = static_cast<uint64_t>(now);
+    source.on_sample(sample);
+    source.pump(xr_handles, device());
+    REQUIRE(source.active());
+    REQUIRE(pushed.size() == 2);
+    CHECK(pushed[0].collection == "/test/left/metadata");
+    CHECK(pushed[1].collection == "/test/left");
+    CHECK(pushed[1].time == now);
+}
+
 TEST_CASE("a tactile worker retries SDK configuration and startup independently", "[unit][omniglove]")
 {
     using namespace std::chrono_literals;
@@ -944,6 +983,11 @@ TEST_CASE("failed tactile withdrawal retains the handle until cleanup succeeds",
 
     failing_destroy_id.clear();
     now += 2'000'000'000;
+    source.pump(xr_handles, device());
+    CHECK(collections.empty());
+    CHECK(source.state() == TactileSource::State::NoCurrentData);
+    REQUIRE(pushed.size() == 2);
+
     ++sample.source_sequence;
     sample.sample_monotonic_ns = static_cast<uint64_t>(now);
     source.on_sample(sample);

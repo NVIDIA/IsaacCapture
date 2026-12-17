@@ -8,9 +8,12 @@
 #include <chrono>
 #include <csignal>
 #include <exception>
+#include <iostream>
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
+#include <vector>
 
 namespace
 {
@@ -35,37 +38,48 @@ try
     std::string plugin_root_id = "omniglove";
     std::string left_tactile_config;
     std::string right_tactile_config;
-    bool checked = false;
-    constexpr std::string_view root_option = "--plugin-root-id=";
-    constexpr std::string_view left_option = "--left-tactile-config=";
-    constexpr std::string_view right_option = "--right-tactile-config=";
-    constexpr std::string_view check_left_option = "--check-tactile-left=";
-    constexpr std::string_view check_right_option = "--check-tactile-right=";
+    std::vector<std::pair<std::string_view, bool>> configs_to_check;
+    constexpr std::string_view root_option = "--plugin-root-id";
+    constexpr std::string_view left_option = "--left-tactile-config";
+    constexpr std::string_view right_option = "--right-tactile-config";
+    constexpr std::string_view check_left_option = "--check-tactile-left";
+    constexpr std::string_view check_right_option = "--check-tactile-right";
     for (int index = 1; index < argc; ++index)
     {
-        const std::string argument = argv[index];
-        if (argument.starts_with(root_option))
+        const std::string_view argument = argv[index];
+        const auto equals = argument.find('=');
+        const auto option = argument.substr(0, equals);
+        const auto value = equals == std::string_view::npos ? std::string_view{} : argument.substr(equals + 1);
+        const bool check_config = option == check_left_option || option == check_right_option;
+        if (option != root_option && option != left_option && option != right_option && !check_config)
         {
-            plugin_root_id = argument.substr(root_option.size());
+            std::cerr << "Usage error: unknown argument '" << argument << "'\n";
+            return 2;
         }
-        else if (argument.starts_with(left_option))
+        if (value.empty())
         {
-            left_tactile_config = argument.substr(left_option.size());
+            std::cerr << "Usage error: expected " << option << (option == root_option ? "=<id>\n" : "=<path>\n");
+            return 2;
         }
-        else if (argument.starts_with(right_option))
+        if (option == root_option)
         {
-            right_tactile_config = argument.substr(right_option.size());
+            plugin_root_id = value;
         }
-        else if (argument.starts_with(check_left_option) || argument.starts_with(check_right_option))
+        else if (check_config)
         {
-            const bool is_left = argument.starts_with(check_left_option);
-            const auto option = is_left ? check_left_option : check_right_option;
-            plugins::omniglove::TactileConfig::load(argument.substr(option.size()), is_left);
-            checked = true;
+            configs_to_check.emplace_back(value, option == check_left_option);
+        }
+        else
+        {
+            (option == left_option ? left_tactile_config : right_tactile_config) = value;
         }
     }
-    if (checked)
+    if (!configs_to_check.empty())
     {
+        for (const auto& [path, is_left] : configs_to_check)
+        {
+            plugins::omniglove::TactileConfig::load(std::string(path), is_left);
+        }
         return 0;
     }
     std::signal(SIGINT, signal_handler);

@@ -70,7 +70,8 @@ require ``--allow-estimated-layout``. Without a matching complete raw BONE v4
 snapshot, ``--allow-unverified-calibration`` must be explicit. With a snapshot,
 startup and connection-generation changes compare its bytes against the
 device. This checks bone geometry, not force calibration or the full IK/sensor
-calibration. Stop and re-export after changing calibration.
+calibration. Re-export the layout and configuration after changing calibration.
+See :ref:`omniglove-layout-changes` before applying the new files.
 
 Run and consume
 ---------------
@@ -104,6 +105,18 @@ writer, and replays without a runtime:
    python -m isaaccapture_examples.tactile.printer \
      --collection-id /glove/omniglove_left --duration 30 --output /path/to/take.mcap
    python -m isaaccapture_examples.tactile.printer --replay /path/to/take.mcap
+
+.. _omniglove-layout-changes:
+
+Changing the tactile layout
+---------------------------
+
+Each ``TactileTracker`` binds to the first layout it accepts and rejects changes
+to that layout within its session. If the exported ``metadata.bin`` changes,
+stop the current recording and close the tracker session before starting the
+plugin with the new configuration. Start a fresh tracker session and use a new
+MCAP file for the updated layout. If ``TeleopSession`` launches the plugin, pass
+the updated configuration paths when creating the new session.
 
 Timing and troubleshooting
 --------------------------
@@ -140,7 +153,7 @@ pauses that side's tactile output while the plugin retries. A device or BONE
 mismatch, or an OpenXR collection creation or write error, suspends that
 side's tactile output until it can revalidate and publish. Check the device
 status and plugin log. If the layout belongs to another device or calibration,
-rebuild the config for the current glove and restart the plugin.
+rebuild the config for the current glove and follow :ref:`omniglove-layout-changes`.
 Estimated force axes and nominal geometry remain experimental. Verify taxel
 order, geometry, outward normals and tangents on the current glove. Use a
 known reference load to assess force accuracy. See

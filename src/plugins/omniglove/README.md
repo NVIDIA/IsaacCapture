@@ -46,7 +46,9 @@ Use `--geometry-verified --axes-verified` for a measured layout instead of the
 estimated-layout flag. Without a complete raw BONE snapshot, explicit
 `--allow-unverified-calibration` is required. BONE comparison checks bone
 configuration, not all personal calibration parameters or factory force accuracy.
-Re-export after calibration changes.
+Re-export after calibration changes. If `metadata.bin` changes, stop the
+recording and close the tracker session before starting the plugin with the
+new config. Use a fresh tracker session and MCAP file for the updated layout.
 
 The exporter requires Isaac Capture's Python schema and NumPy. It writes the
 `omniglove-openxr-v2` joint convention, including PR #1445's thumb roll; old v1

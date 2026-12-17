@@ -506,6 +506,7 @@ void TactileSource::run(std::stop_token stop_token,
 
 bool TactileSource::stop()
 {
+    const bool retrying_withdrawal = m_withdraw_pending;
     if (active())
     {
         m_state.store(State::NoCurrentData, std::memory_order_release);
@@ -535,6 +536,10 @@ bool TactileSource::stop()
     {
         m_state.store(State::Error, std::memory_order_release);
         m_next_retry_ns = m_clock() + kRetryNs;
+    }
+    else if (retrying_withdrawal)
+    {
+        m_state.store(State::NoCurrentData, std::memory_order_release);
     }
     m_last_metadata_ns = 0;
     return !m_withdraw_pending;
@@ -589,10 +594,12 @@ void TactileSource::pump(const core::OpenXRSessionHandles& handles, omniglove_de
             return;
         }
     }
+    const auto is_current = [&now_ns](const TactileFrame& frame)
+    { return frame.sample_ns <= now_ns && now_ns - frame.sample_ns < kStaleNs; };
     for (size_t i = 0; i < count; ++i)
     {
         const auto& frame = frames[i];
-        if (frame.sample_ns > now_ns || now_ns - frame.sample_ns >= kStaleNs)
+        if (!is_current(frame))
         {
             continue;
         }
@@ -628,7 +635,7 @@ void TactileSource::pump(const core::OpenXRSessionHandles& handles, omniglove_de
                 continue;
             }
         }
-        if (frame.sample_ns > now_ns || now_ns - frame.sample_ns >= kStaleNs ||
+        if (!is_current(frame) ||
             (m_last_sample_ns && (frame.sample_ns <= m_last_sample_ns || frame.sequence <= m_last_sequence)))
         {
             continue;
@@ -651,8 +658,14 @@ void TactileSource::pump(const core::OpenXRSessionHandles& handles, omniglove_de
                                                        .tensor_identifier = "tactile",
                                                        .localized_name = "OmniGlove tactile forces" });
             }
-            logger->info(
-                "{} active: generation {}, calibration {}", m_collection_id, m_generation, m_config.calibration_id);
+            logger->info("{} created tactile collections: generation {}, calibration {}", m_collection_id, m_generation,
+                         m_config.calibration_id);
+            // Waiting for collection creation can use up the frame's remaining age budget.
+            now_ns = m_clock();
+            if (!is_current(frame))
+            {
+                continue;
+            }
         }
         if (!m_last_metadata_ns || now_ns - m_last_metadata_ns >= kMetadataPeriodNs)
         {
@@ -669,6 +682,11 @@ void TactileSource::pump(const core::OpenXRSessionHandles& handles, omniglove_de
         m_last_sample_ns = frame.sample_ns;
         m_last_sequence = frame.sequence;
         m_state.store(State::Publishing, std::memory_order_release);
+    }
+    // Withdraw an empty pair when no frame survived the post-creation age check.
+    if (m_data_pusher && !m_last_metadata_ns)
+    {
+        stop();
     }
 }
 
