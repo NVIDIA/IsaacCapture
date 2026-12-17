@@ -5,6 +5,7 @@
 
 import asyncio
 import gc
+import json
 import os
 import secrets
 import signal
@@ -45,12 +46,14 @@ def relay(tmp_path, monkeypatch):
     binary.chmod(0o700)
     directories = []
 
+    mkdtemp = adb.mkdtemp
+
     def directory(**kwargs):
-        owned = TemporaryDirectory(dir=tmp_path, **kwargs)
-        directories.append(Path(owned.name))
+        owned = mkdtemp(dir=tmp_path, **kwargs)
+        directories.append(Path(owned))
         return owned
 
-    monkeypatch.setattr(adb, "TemporaryDirectory", directory)
+    monkeypatch.setattr(adb, "mkdtemp", directory)
     monkeypatch.setattr(adb, "coturn_binary_path", lambda: str(binary))
     credential = secrets.token_urlsafe(24)
     processes = []
@@ -105,7 +108,7 @@ def test_start_failure_removes_its_private_files(relay, monkeypatch, failure):
         raise OSError("injected startup failure")
 
     target = {
-        "directory": "TemporaryDirectory",
+        "directory": "mkdtemp",
         "config": "_open_private",
         "spawn": "_CoturnProcess",
     }[failure]
@@ -182,6 +185,93 @@ def test_repeated_stop_leaves_a_replacement_at_the_old_path_alone(relay, caplog)
 
     assert replacement.read_text() == "replacement must not be read or deleted"
     assert "replacement must not be read or deleted" not in caplog.text
+
+
+@pytest.mark.parametrize("reader", ["stop", "watch"])
+def test_concurrent_log_reader_does_not_read_a_retired_path(
+    tmp_path, monkeypatch, caplog, reader
+):
+    directory = TemporaryDirectory(dir=tmp_path)
+    path = Path(directory.name)
+    (path / "coturn.log").write_text("owned log")
+    proc = adb._CoturnProcess([sys.executable, "-c", "pass"], directory)
+    proc.wait(timeout=5)
+    cleanup = directory.cleanup
+    tail = adb._tail_file
+    cleanup_entered = threading.Event()
+    reader_waiting = threading.Event()
+    release = threading.Event()
+    replacement_ready = threading.Event()
+    lock = threading.Lock()
+    failures = []
+    replacement_text = "retired pathname must not be read"
+
+    class ObservedLock:
+        def __enter__(self):
+            if not lock.acquire(blocking=False):
+                reader_waiting.set()
+                assert lock.acquire(timeout=5)
+
+        def __exit__(self, *args):
+            lock.release()
+
+    def retire_and_replace():
+        cleanup_entered.set()
+        assert release.wait(5)
+        cleanup()
+        path.mkdir()
+        (path / "coturn.log").write_text(replacement_text)
+        replacement_ready.set()
+
+    def delayed_tail(filename, lines):
+        # An unlocked reader reaches the old pathname instead of waiting for cleanup.
+        reader_waiting.set()
+        assert replacement_ready.wait(5)
+        return tail(filename, lines)
+
+    def read():
+        if reader == "stop":
+            adb.stop_coturn(proc)
+        else:
+            asyncio.run(
+                adb.watch_coturn(
+                    [proc],
+                    turn_port=3478,
+                    user="test-user",
+                    credential="",
+                    poll_seconds=0,
+                )
+            )
+
+    def checked(action):
+        try:
+            action()
+        except Exception as exc:
+            failures.append(exc)
+
+    monkeypatch.setattr(proc, "_cleanup_lock", ObservedLock())
+    monkeypatch.setattr(directory, "cleanup", retire_and_replace)
+    monkeypatch.setattr(adb, "_tail_file", delayed_tail)
+    monkeypatch.setattr(adb, "start_coturn", lambda *args: None)
+    cleanup_thread = threading.Thread(target=checked, args=(proc.cleanup_files,))
+    reader_thread = threading.Thread(target=checked, args=(read,))
+    started = []
+    try:
+        cleanup_thread.start()
+        started.append(cleanup_thread)
+        assert cleanup_entered.wait(5)
+        reader_thread.start()
+        started.append(reader_thread)
+        assert reader_waiting.wait(5)
+    finally:
+        release.set()
+        for thread in started:
+            thread.join(timeout=5)
+            assert not thread.is_alive()
+
+    assert not failures
+    assert (path / "coturn.log").read_text() == replacement_text
+    assert replacement_text not in caplog.text
 
 
 async def test_concurrent_cleanup_leaves_a_replacement_at_the_old_path_alone(
@@ -326,3 +416,127 @@ async def test_recovery_retains_a_relay_that_cannot_be_stopped(relay, monkeypatc
         lifecycle.coturn.wait(timeout=5)
         adb.stop_coturn(lifecycle.coturn)
     assert not directories[0].exists()
+
+
+async def test_cancelled_launch_keeps_the_result_owned_until_shutdown(
+    relay, monkeypatch
+):
+    launch, processes, directories, _, _ = relay
+    lifecycle = OobLifecycle(
+        hub=None,
+        resolved_port=48322,
+        usb_local=True,
+        host_client=False,
+        config=RecoveryConfig(60, 5),
+        turn_port=3478,
+    )
+    entered = threading.Event()
+    release = threading.Event()
+    finished = threading.Event()
+
+    def delayed_launch(*args):
+        entered.set()
+        try:
+            assert release.wait(5)
+            return launch()
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(adb, "start_coturn", delayed_launch)
+    task = asyncio.create_task(lifecycle._ensure_coturn())
+    try:
+        assert await asyncio.to_thread(entered.wait, 5)
+        for _ in range(2):
+            task.cancel()
+            await asyncio.sleep(0)
+        assert not task.done()
+    finally:
+        release.set()
+        assert await asyncio.to_thread(finished.wait, 5)
+        await asyncio.gather(task, return_exceptions=True)
+
+    assert task.cancelled()
+    assert lifecycle.coturn is processes[0]
+    assert lifecycle.coturn.poll() is None
+    assert directories[0].is_dir()
+    adb.stop_coturn(lifecycle.coturn)
+    assert not directories[0].exists()
+
+
+def test_failed_stop_keeps_live_relay_files_after_launcher_exit(tmp_path):
+    binary = tmp_path / "turnserver"
+    # A created marker can still be empty; publish the response by rename.
+    binary.write_text(
+        f"#!{sys.executable}\n"
+        "import pathlib, sys, time\n"
+        "root = pathlib.Path(__file__).parent\n"
+        "config = pathlib.Path(sys.argv[2])\n"
+        "values = dict(line.split('=', 1) for line in config.read_text().splitlines() if '=' in line)\n"
+        "log = pathlib.Path(values['log-file'])\n"
+        "log.write_text('relay ready')\n"
+        "(root / 'ready').touch()\n"
+        "deadline = time.monotonic() + 15\n"
+        "while not (root / 'stop').exists() and time.monotonic() < deadline:\n"
+        " if (root / 'check').exists() and not (root / 'after-exit').exists():\n"
+        "  response = root / 'after-exit.tmp'\n"
+        "  response.write_text(str(config.is_file() and log.is_file()))\n"
+        "  response.replace(root / 'after-exit')\n"
+        " time.sleep(.01)\n"
+        "(root / 'exited').touch()\n"
+    )
+    binary.chmod(0o700)
+    owner = """
+import gc, json, pathlib, subprocess, sys, types
+package = types.ModuleType('isaaccapture')
+package.__path__ = [sys.argv[1]]
+package.__version__ = '0+unknown'
+sys.modules['isaaccapture'] = package
+from isaaccapture.cloudxr import oob_teleop_adb as adb
+root = pathlib.Path(sys.argv[2])
+adb.coturn_binary_path = lambda: str(root / 'turnserver')
+proc = adb.start_coturn(3478, 'test-user', '')
+assert proc is not None and proc.poll() is None
+def fail():
+    raise OSError('injected signal failure')
+proc.terminate = proc.kill = fail
+adb.stop_coturn(proc)
+assert proc.poll() is None
+path, pid = pathlib.Path(proc.directory.name), proc.pid
+del proc
+gc.collect()
+(root / 'owner.json').write_text(json.dumps({
+    'path': str(path),
+    'gc_retained': path.is_dir() and any(p.pid == pid for p in subprocess._active),
+}))
+"""
+    try:
+        subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                owner,
+                str(Path(adb.__file__).parent.parent),
+                str(tmp_path),
+            ],
+            env={**os.environ, "TMPDIR": str(tmp_path)},
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=10,
+        )
+        metadata = json.loads((tmp_path / "owner.json").read_text())
+        assert metadata["gc_retained"]
+        (tmp_path / "check").touch()
+        deadline = time.monotonic() + 5
+        while not (tmp_path / "after-exit").exists():
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        assert (tmp_path / "after-exit").read_text() == "True"
+        assert (Path(metadata["path"]) / "turnserver.conf").is_file()
+    finally:
+        (tmp_path / "stop").touch()
+        if (tmp_path / "ready").exists():
+            deadline = time.monotonic() + 5
+            while not (tmp_path / "exited").exists():
+                assert time.monotonic() < deadline
+                time.sleep(0.01)

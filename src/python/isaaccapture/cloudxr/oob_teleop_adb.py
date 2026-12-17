@@ -40,7 +40,7 @@ from inspect import isawaitable
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import mkdtemp
 from .oob_teleop_env import (
     default_web_client_origin,
     parse_env_port,
@@ -1019,10 +1019,23 @@ def require_turn_port_free(port: int) -> None:
     )
 
 
-class _CoturnProcess(subprocess.Popen):
-    """Own private relay files until cleanup or launcher shutdown."""
+class _CoturnDirectory:
+    """Keep relay files until explicit cleanup, including after launcher exit."""
 
-    def __init__(self, command: list[str], directory: TemporaryDirectory[str]):
+    def __init__(self) -> None:
+        self.name = mkdtemp(prefix="cloudxr-coturn-")
+
+    def cleanup(self) -> None:
+        try:
+            shutil.rmtree(self.name)
+        except FileNotFoundError:
+            return
+
+
+class _CoturnProcess(subprocess.Popen):
+    """Own private relay files until confirmed-exit cleanup."""
+
+    def __init__(self, command: list[str], directory: _CoturnDirectory):
         self.directory = directory
         self._files_cleaned = False
         self._cleanup_lock = threading.Lock()
@@ -1031,6 +1044,14 @@ class _CoturnProcess(subprocess.Popen):
     @property
     def log_path(self) -> str:
         return str(Path(self.directory.name) / "coturn.log")
+
+    def log_tail(self, lines: int) -> str | None:
+        """Return diagnostics, or None after this handle has retired its files."""
+        # Cleanup releases the pathname for reuse; hold its lock through the read.
+        with self._cleanup_lock:
+            if self._files_cleaned:
+                return None
+            return _tail_file(self.log_path, lines)
 
     def cleanup_files(self) -> None:
         # Retire the pathname once when cancelled recovery overlaps final teardown.
@@ -1076,7 +1097,7 @@ def start_coturn(turn_port: int, user: str, credential: str) -> _CoturnProcess |
     # Write a config file — easier to maintain than a long arg list and avoids
     # shell quoting issues with special characters in credentials.
     try:
-        directory = TemporaryDirectory(prefix="cloudxr-coturn-")
+        directory = _CoturnDirectory()
     except OSError as exc:
         log.warning("coturn: failed to create private directory: %s", exc)
         return None
@@ -1130,7 +1151,7 @@ simple-log
             "coturn exited immediately (exit code %d). Tail of %s:\n%s",
             proc.returncode,
             log_path,
-            _tail_file(log_path, 10),
+            proc.log_tail(10) or "",
         )
         proc.cleanup_files()
         return None
@@ -1210,7 +1231,7 @@ async def watch_coturn(
             "coturn died (rc=%d). Tail of %s:\n%s",
             rc,
             log_path,
-            _tail_file(log_path, 20),
+            proc.log_tail(20) or "",
         )
         proc.cleanup_files()
         if restarted:
@@ -1231,13 +1252,15 @@ def stop_coturn(proc: _CoturnProcess | None) -> None:
     """Terminate the coturn process started by :func:`start_coturn`."""
     if proc is None:
         return
-    if proc.poll() is not None and not proc._files_cleaned:
-        log.warning(
-            "coturn exited before shutdown (exit code %d). Tail of %s:\n%s",
-            proc.returncode,
-            proc.log_path,
-            _tail_file(proc.log_path, 20),
-        )
+    if proc.poll() is not None:
+        tail = proc.log_tail(20)
+        if tail is not None:
+            log.warning(
+                "coturn exited before shutdown (exit code %d). Tail of %s:\n%s",
+                proc.returncode,
+                proc.log_path,
+                tail,
+            )
     try:
         proc.terminate()
         proc.wait(timeout=5)
