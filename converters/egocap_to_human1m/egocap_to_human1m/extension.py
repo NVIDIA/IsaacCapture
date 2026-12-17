@@ -175,20 +175,23 @@ def verify(shard_dir: Path, group: Sequence[Prepared] | None, report: Any) -> No
         )
         return
     try:
-        table = pq.read_table(path)
+        file = pq.ParquetFile(path)
+        keyed = None
+        if file.schema_arrow == _schema():
+            keyed = pq.read_table(path, columns=["episode_index", "sample_index", "source"])
     except Exception as error:  # noqa: BLE001 - an unreadable file is the finding
         report.add("verify.native_glove", f"{RELATIVE_PATH} cannot be read: {error}", shard=shard_dir.name)
         return
-    if table.schema != _schema():
+    if keyed is None:
         report.add(
             "verify.native_glove", f"{RELATIVE_PATH} does not have the version {VERSION} schema", shard=shard_dir.name
         )
         return
-    sources = table["source"].to_pylist()
+    sources = keyed["source"].to_pylist()
     if any(not isinstance(name, str) or not name for name in sources):
         report.add("verify.native_glove", "a row names no source stream", shard=shard_dir.name)
         return
-    keys = list(zip(table["episode_index"].to_pylist(), table["sample_index"].to_pylist(), strict=True))
+    keys = list(zip(keyed["episode_index"].to_pylist(), keyed["sample_index"].to_pylist(), strict=True))
     if keys != sorted(keys) or len(set(keys)) != len(keys):
         report.add(
             "verify.native_glove",
@@ -202,17 +205,31 @@ def verify(shard_dir: Path, group: Sequence[Prepared] | None, report: Any) -> No
     if keys != expected:
         report.add("verify.native_glove", "the rows differ from the source's glove samples", shard=shard_dir.name)
         return
+    segments = []  # (first stored row, episode, item) per wanted episode
     position = 0
     for episode, item in wanted:
-        rows = item.take.rows(item.glove)
-        stored = table.slice(position, rows)
-        position += rows
-        source = _sample_columns(item, 0, rows, episode)
-        for name, column in source.items():
-            if not _same(stored[name].combine_chunks(), column):
-                report.add(
-                    "verify.native_glove",
-                    f"{name} differs from the source glove stream",
-                    shard=shard_dir.name,
-                    episode=episode,
-                )
+        segments.append((position, episode, item))
+        position += item.take.rows(item.glove)
+    reported: set[tuple[int, str]] = set()
+    row = 0
+    try:
+        for batch in file.iter_batches(batch_size=_BATCH):
+            stop = row + batch.num_rows
+            for first, episode, item in segments:
+                lo, hi = max(row, first), min(stop, first + item.take.rows(item.glove))
+                if lo >= hi:
+                    continue
+                source = _sample_columns(item, lo - first, hi - first, episode)
+                for name, column in source.items():
+                    stored = batch.column(name).slice(lo - row, hi - lo)
+                    if (episode, name) not in reported and not _same(stored, column):
+                        reported.add((episode, name))
+                        report.add(
+                            "verify.native_glove",
+                            f"{name} differs from the source glove stream",
+                            shard=shard_dir.name,
+                            episode=episode,
+                        )
+            row = stop
+    except Exception as error:  # noqa: BLE001 - an unreadable file is the finding
+        report.add("verify.native_glove", f"{RELATIVE_PATH} cannot be read: {error}", shard=shard_dir.name)

@@ -377,3 +377,48 @@ def test_a_real_difference_next_to_nan_is_still_reported(avatar_take, delivery, 
     synth.set_writable(out_dir)
     pq.write_table(pa.table(columns, schema=table.schema), path)
     assert "verify.native_glove" in synth.codes(converter.validate(out_dir, source=avatar_take))
+
+
+def _stored_rows(written):
+    return pq.read_table(written / "shard-0000" / PATH)
+
+
+def test_a_difference_in_a_later_batch_is_reported(avatar_take, delivery, out_dir, monkeypatch):
+    from egocap_to_human1m import extension
+
+    assert _convert(avatar_take, out_dir, _delivery(delivery)).ok
+    path = out_dir / "shard-0000" / PATH
+    table = _stored_rows(out_dir)
+    assert table.num_rows > 4
+    columns = {n: table[n] for n in table.column_names}
+    times = table["capture_time"].to_numpy().copy()
+    times[-1] += 1.0
+    columns["capture_time"] = pa.array(times)
+    synth.set_writable(out_dir)
+    pq.write_table(pa.table(columns, schema=table.schema), path)
+    monkeypatch.setattr(extension, "_BATCH", 2)
+    assert "verify.native_glove" in synth.codes(converter.validate(out_dir, source=avatar_take))
+    monkeypatch.undo()
+    assert "verify.native_glove" in synth.codes(converter.validate(out_dir, source=avatar_take))
+
+
+def test_matching_rows_verify_with_a_small_batch(avatar_take, delivery, out_dir, monkeypatch):
+    from egocap_to_human1m import extension
+
+    assert _convert(avatar_take, out_dir, _delivery(delivery)).ok
+    monkeypatch.setattr(extension, "_BATCH", 3)
+    assert "verify.native_glove" not in synth.codes(converter.validate(out_dir, source=avatar_take))
+
+
+def test_a_key_order_problem_across_a_batch_boundary_is_reported(avatar_take, delivery, out_dir, monkeypatch):
+    from egocap_to_human1m import extension
+
+    assert _convert(avatar_take, out_dir, _delivery(delivery)).ok
+    path = out_dir / "shard-0000" / PATH
+    table = _stored_rows(out_dir)
+    order = list(range(table.num_rows))
+    order[1], order[2] = order[2], order[1]
+    synth.set_writable(out_dir)
+    pq.write_table(table.take(order), path)
+    monkeypatch.setattr(extension, "_BATCH", 2)
+    assert "verify.native_glove" in synth.codes(converter.validate(out_dir))
