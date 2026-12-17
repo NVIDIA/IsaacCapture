@@ -248,3 +248,50 @@ def test_gate_batch_path_with_two_episodes(tmp_path):
     for ref in dataset.episodes:
         result = asyncio.run(dataset.get_gate(GATE_ID).run(episode_id=ref.episode_id))
         assert result["verdict"] == "Ready" and result["episode_id"] == ref.episode_id
+
+
+def test_members_computed_under_different_robot_files_are_not_mixed(tmp_path):
+    """Members computed before and after a robot-file edit at one path make the gate raise, never a verdict."""
+    session = tmp_path / "s"
+    ep = write_world(session)
+    dataset = sdk.open_dataset(ep, make_profile(session))
+    ref = dataset.episodes[0]
+
+    def member(cid):
+        """The member's result under the robot file as it is now."""
+        return evaluate_criterion(*CRITERIA[cid], ref, dataset.profile)
+
+    members = {"command_smoothness": member("command_smoothness")}
+    robot = session / "robot.yaml"
+    robot.write_text(robot.read_text() + "\nvelocity_limit_rad_s: 0.01\n")
+    members.update({c: member(c) for c in ALL if c != "command_smoothness"})
+    assert members["command_smoothness"]["score"] == pytest.approx(1.0)
+    assert member("command_smoothness")["score"] < 0.5
+    with pytest.raises(sdk.ValidationError, match="different conversions"):
+        score(dataset, members)
+    members["command_smoothness"] = member("command_smoothness")
+    assert score(dataset, members)["status"] == "completed"
+
+
+def test_published_commands_with_an_uneven_interval_make_the_gate_incomplete(tmp_path, clean_art, monkeypatch):
+    """A take with one 53.3 ms interval at 30 Hz cannot be exported, so its members are unavailable, not errors."""
+    pytest.importorskip("pyarrow")
+    from data_quality_toolkit.sdk.criteria import joint_quality as jq
+
+    session = tmp_path / "s"
+    ep = write_world(session)
+    profile = sdk.Profile(
+        profile_id="t/v1",
+        joint_quality=joint_settings(
+            session, commands="published", export_dir=str(tmp_path / "export"), optional_members=[HAND]
+        ),
+    )
+    dataset = sdk.open_dataset(ep, profile)
+    clean_art.targets.times[40:] += 0.02  # one 33.3 ms interval becomes 53.3 ms
+    monkeypatch.setattr(jq, "artifacts_for", lambda *_: clean_art)
+    members = {c: evaluate_criterion(*CRITERIA[c], dataset.episodes[0], dataset.profile) for c in ALL}
+    for cid, member in members.items():
+        assert member["status"] == "unavailable", (cid, member["diagnostic"])
+    assert all("uniformly sampled" in m["diagnostic"]["reason"] for m in members.values())
+    result = score(dataset, members)
+    assert result["verdict"] == "Incomplete" and result["status"] != "error"

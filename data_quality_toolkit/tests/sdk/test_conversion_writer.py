@@ -21,6 +21,7 @@ from data_quality_toolkit.sdk.conversion.robot import (
     STATE_WIDTH,
 )
 from data_quality_toolkit.sdk.conversion.targets import pose_9d
+from data_quality_toolkit.sdk.errors import UnevenCadenceError, ValidationError
 from joint_world import SIDES
 
 
@@ -280,3 +281,30 @@ def test_non_uniform_cadence_is_rejected_not_resampled(clean_art, tmp_path, pq):
     with pytest.raises(sdk.ValidationError, match="not uniformly sampled"):
         writer.write_dataset(clean_art, tmp_path / "out")
     assert not (tmp_path / "out").exists()
+
+
+def test_uneven_cadence_is_a_validation_error_and_a_subclass_of_it(clean_art, tmp_path, pq):
+    """The public writer keeps raising ValidationError; the refusal has its own narrower type."""
+    clean_art.targets.times[40:] += 0.02
+    with pytest.raises(sdk.ValidationError) as caught:
+        writer.write_dataset(clean_art, tmp_path / "out")
+    assert isinstance(caught.value, UnevenCadenceError)
+
+
+def test_published_evaluation_reports_uneven_cadence_as_unavailable(clean_art, tmp_path, pq):
+    """The cadence refusal is missing evidence for scoring, with its reason kept."""
+    clean_art.targets.times[40:] += 0.02
+    with pytest.raises(sdk.EvidenceUnavailable, match="not uniformly sampled"):
+        writer.published_evaluation(clean_art, {"export_dir": str(tmp_path)})
+
+
+@pytest.mark.parametrize("failure", [ValidationError("bad export"), OSError("disk full")])
+def test_other_writer_failures_are_not_masked_as_unavailable(clean_art, tmp_path, pq, monkeypatch, failure):
+    """Only the cadence refusal becomes unavailable; any other writer failure still propagates."""
+
+    def failing(art, root, *args, **kwargs):
+        raise failure
+
+    monkeypatch.setattr(writer, "write_dataset", failing)
+    with pytest.raises(type(failure)):
+        writer.published_evaluation(clean_art, {"export_dir": str(tmp_path)})

@@ -17,5 +17,9 @@ class ValidationError(SdkError, ValueError):
     """
 
 
+class UnevenCadenceError(ValidationError):
+    """A take is not sampled at its declared rate, so a fixed-rate export cannot represent it."""
+
+
 class EvidenceUnavailable(SdkError):
     """The episode lacks evidence a criterion requires; the result is ``unavailable``, not an error."""

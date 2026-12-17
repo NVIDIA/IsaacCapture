@@ -11,6 +11,7 @@ from typing import Any
 from ..criteria import CRITERIA
 from ..criteria.joint_quality import MEMBERS
 from ..descriptors import GateDescriptor
+from ..errors import ValidationError
 from ..profile import Profile
 from ..results import gate_result
 from .readiness import readiness
@@ -43,7 +44,15 @@ def _optional(profile: Profile) -> set[str]:
 
 
 def score(members: Mapping[str, dict[str, Any]], profile: Profile) -> dict[str, Any]:
-    """The gate result from its member results."""
+    """The gate result from its member results.
+
+    Raises ``ValidationError`` when members were judged on different converted artifacts, such as before and
+    after an edit to the robot files."""
+    conversions = {m["evidence"]["conversion"] for m in members.values() if "conversion" in (m["evidence"] or {})}
+    if len(conversions) > 1:
+        raise ValidationError(
+            "the members were judged on different conversions of the episode; evaluate them again"
+        )
     result = gate_result(DESCRIPTOR, members, profile)
     result["advisories"] = [a for m in members.values() for a in m["advisories"]]
     optional = _optional(profile)
