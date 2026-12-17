@@ -391,6 +391,9 @@
 <li class="toctree-l1"><a class="reference internal" href="references/device_provider_monitoring.html">Device provider monitoring</a></li>
 <li class="toctree-l1"><a class="reference internal" href="references/televiz.html">Televiz</a></li>
 <li class="toctree-l1"><a class="reference internal" href="references/camera_streaming.html">Camera Streaming</a></li>
+<li class="toctree-l1"><a class="reference internal" href="references/human1m_user_guide.html">Writing a Human-1M dataset in Python</a></li>
+<li class="toctree-l1"><a class="reference internal" href="references/human1m_validation.html">Human-1M writer validation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="references/human1m_writer.html">Human-1M shard writer</a></li>
 <li class="toctree-l1"><a class="reference internal" href="references/pose_provider.html">Pose Provider</a></li>
 <li class="toctree-l1"><a class="reference internal" href="references/mcap_record_replay.html">MCAP Recording &amp; Replay</a></li>
 <li class="toctree-l1"><a class="reference internal" href="references/cloudxr.html">CloudXR Service</a></li>
@@ -472,8 +475,8 @@ headset setup, and your first session. Existing users can consult
 <li class="toctree-l1"><a class="reference internal" href="teleop/synthetic_xr.html">Synthetic XR Teleoperation</a><ul>
 <li class="toctree-l2"><a class="reference internal" href="teleop/synthetic_xr.html#franka-simulation-example">Franka simulation example</a></li>
 <li class="toctree-l2"><a class="reference internal" href="teleop/synthetic_xr.html#one-shared-robot-control-path">One shared robot-control path</a></li>
+<li class="toctree-l2"><a class="reference internal" href="teleop/synthetic_xr.html#record-one-episode">Record one episode</a></li>
 <li class="toctree-l2"><a class="reference internal" href="teleop/synthetic_xr.html#run-with-a-coding-agent">Run with a coding agent</a></li>
-<li class="toctree-l2"><a class="reference internal" href="teleop/synthetic_xr.html#try-the-example">Try the example</a></li>
 <li class="toctree-l2"><a class="reference internal" href="teleop/synthetic_xr.html#bring-your-own-task-logic">Bring your own task logic</a></li>
 </ul>
 </li>
@@ -682,6 +685,33 @@ headset setup, and your first session. Existing users can consult
 <li class="toctree-l2"><a class="reference internal" href="references/camera_streaming.html#split-mode-robot-workstation-over-rtp">Split mode — robot → workstation over RTP</a></li>
 </ul>
 </li>
+<li class="toctree-l1"><a class="reference internal" href="references/human1m_user_guide.html">Writing a Human-1M dataset in Python</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="references/human1m_user_guide.html#open-a-shard">Open a shard</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/human1m_user_guide.html#describe-one-episode">Describe one episode</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/human1m_user_guide.html#write-an-observation">Write an observation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/human1m_user_guide.html#declare-an-unavailable-field">Declare an unavailable field</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/human1m_user_guide.html#close-the-video-and-publish">Close the video and publish</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/human1m_user_guide.html#handle-a-recording-problem">Handle a recording problem</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/human1m_user_guide.html#choose-how-much-to-validate">Choose how much to validate</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/human1m_user_guide.html#a-complete-caller">A complete caller</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="references/human1m_validation.html">Human-1M writer validation</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="references/human1m_validation.html#choose-a-validation-level">Choose a validation level</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/human1m_validation.html#errors-and-refused-data">Errors and refused data</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/human1m_validation.html#the-callback-and-its-finding">The callback and its finding</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/human1m_validation.html#camera-size-and-codec">Camera size and codec</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/human1m_validation.html#timing-evidence">Timing evidence</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/human1m_validation.html#worked-examples">Worked examples</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/human1m_validation.html#rules">Rules</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/human1m_validation.html#capture-policy-thresholds">Capture policy thresholds</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="references/human1m_writer.html">Human-1M shard writer</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="references/human1m_writer.html#call-sequence">Call sequence</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/human1m_writer.html#reference">Reference</a></li>
+</ul>
+</li>
 <li class="toctree-l1"><a class="reference internal" href="references/pose_provider.html">Pose Provider</a><ul>
 <li class="toctree-l2"><a class="reference internal" href="references/pose_provider.html#how-it-fits-together">How it fits together</a></li>
 <li class="toctree-l2"><a class="reference internal" href="references/pose_provider.html#requirements">Requirements</a></li>
@@ -884,7 +914,7 @@ headset setup, and your first session. Existing users can consult
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 15, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 17, 2026.
       <br/>
     
   </p>

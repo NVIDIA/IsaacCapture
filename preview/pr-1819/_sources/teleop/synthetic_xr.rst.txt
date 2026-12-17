@@ -54,62 +54,53 @@ world and XR coordinates and the controller/gripper offsets. Native retargeting
 maps the resulting controller poses back to robot targets; IK acts inside Lab.
 Trigger values close or open the gripper, just as a physical trigger would.
 
+.. _try-the-example:
+
+Record one episode
+------------------
+
+Use a graphical Linux x86-64 host with a supported NVIDIA GPU/driver, Chrome,
+Git LFS, uv, Node.js 20+, npm and ``libnss3-tools``. Install the
+:doc:`source-build prerequisites <../development/build_from_source/index>`, then
+run from a desktop terminal in the repository root:
+
+.. code-block:: bash
+
+   ./examples/synthetic_xr/run.sh \
+     --task IsaacContrib-Stack-Cube-Franka-IK-Abs \
+     --dataset_file ./recordings/franka.hdf5
+
+The launcher selects the latest stable Isaac Lab release and checks its
+compatibility with this checkout before building the SDK/client. It then
+connects the browser, records one seed-42 stacking episode, verifies native
+export and cleans up. This is the currently supported task.
+Add ``--lab-root /absolute/path/to/IsaacLab`` to use an existing checkout.
+Accept the NVIDIA license and temporary certificate-trust prompts, or pass
+``--accept-eula --trust-localhost`` for unattended runs.
+
+If Lab still imports ``isaacteleop`` and this checkout no longer provides that
+alias, recording is blocked until Lab migrates.
+
+Success prints ``PASS`` and saves the native ``franka.hdf5`` dataset plus
+``franka.run/verification.json`` and logs. Use a new filename for every run;
+an exported file alone is not success. See the
+:download:`setup and troubleshooting guide <../../../examples/synthetic_xr/README.md>`
+for prerequisites, browser options and detailed result checks.
+
 Run with a coding agent
 -----------------------
 
-Install the `latest stable Isaac Lab release
-<https://github.com/isaac-sim/IsaacLab/releases/latest>`_ on the simulation host
-using that release's installation instructions. Then run this prompt in a
-terminal-capable coding agent opened in this repository checkout on the
-simulation host:
+Run this prompt in a terminal-capable coding agent opened in this repository
+checkout on the simulation host:
 
 .. code-block:: text
 
    Use skills/record-synthetic-xr/SKILL.md to record one Franka
    stacking episode. Return the native HDF5 dataset and verification result.
 
-The :code-file:`record-synthetic-xr skill <skills/record-synthetic-xr/SKILL.md>`
-guides the agent through checking prerequisites, preparing the matched SDK/Lab
-and browser environment, connecting WebXR, running the shipped task, checking
-native export and driver completion, and stopping its processes. It defaults
-to one seed-42 episode. Add an output path or request a video in your prompt
-when needed. License acceptance, certificate trust and administrator actions
-may still need your decision.
-
-Codex and Claude Code can discover the repository skill through their
-``.agents/skills/`` and ``.claude/skills/`` entries. In Codex, you can also start
-with ``Use $record-synthetic-xr to record one Franka stacking episode.`` Other
-agents can read the same ``SKILL.md`` directly; they need terminal access and a
-way to control the local browser through its debugging interface.
-
-The commands below remain available for manual setup and troubleshooting.
-
-Try the example
----------------
-
-Use the fresh-install recipe linked below, this branch's built WebXR client
-and the example's optional Franka dependencies. A headset and ADB are not needed;
-CloudXR's GPU, network and certificate requirements still apply.
-
-Follow the :download:`Franka setup and run commands <../../../examples/synthetic_xr/README.md>`:
-
-#. Start the CloudXR service and Lab recording task with the read-only observer.
-#. Connect the desktop WebXR client with ``syntheticXR=1`` enabled.
-#. Run ``stack_logic``. It drives the synthetic controller through the browser
-   API, including task start, movement and gripping.
-
-The Synthetic XR panel lets you see the input being applied. **You do not need
-to select Left/Right or operate its movement buttons for this example.**
-
-The session interface was validated with one successful seed-42 stacking
-episode on a fresh Lab environment with the Isaac Capture 1.7 SDK and
-CloudXR 6.3. The browser uses normal sandboxing
-and a trusted localhost certificate. A separate customer-application acceptance check also verifies a custom
-success callback and native dataset export. The earlier preview recording above
-shows three randomized stacking episodes; it is not a reliability measurement
-of the new interface. See the
-:download:`validation scope <../../../examples/synthetic_xr/VALIDATION.txt>` for
-component identities and evidence limits.
+The :code-file:`skill <skills/record-synthetic-xr/SKILL.md>` uses the same
+launcher. License or certificate-trust decisions may still need your input.
+Request a video or specify an output path in the prompt when needed.
 
 Bring your own task logic
 -------------------------

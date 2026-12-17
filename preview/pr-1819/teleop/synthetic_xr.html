@@ -392,6 +392,9 @@
 <li class="toctree-l1"><a class="reference internal" href="../references/device_provider_monitoring.html">Device provider monitoring</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../references/televiz.html">Televiz</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../references/camera_streaming.html">Camera Streaming</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../references/human1m_user_guide.html">Writing a Human-1M dataset in Python</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../references/human1m_validation.html">Human-1M writer validation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../references/human1m_writer.html">Human-1M shard writer</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../references/pose_provider.html">Pose Provider</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../references/mcap_record_replay.html">MCAP Recording &amp; Replay</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../references/cloudxr.html">CloudXR Service</a></li>
@@ -494,53 +497,43 @@ world and XR coordinates and the controller/gripper offsets. Native retargeting
 maps the resulting controller poses back to robot targets; IK acts inside Lab.
 Trigger values close or open the gripper, just as a physical trigger would.</p>
 </section>
+<section id="record-one-episode">
+<span id="try-the-example"></span><h2>Record one episode<a class="headerlink" href="#record-one-episode" title="Link to this heading">#</a></h2>
+<p>Use a graphical Linux x86-64 host with a supported NVIDIA GPU/driver, Chrome,
+Git LFS, uv, Node.js 20+, npm and <code class="docutils literal notranslate"><span class="pre">libnss3-tools</span></code>. Install the
+<a class="reference internal" href="../development/build_from_source/index.html"><span class="doc">source-build prerequisites</span></a>, then
+run from a desktop terminal in the repository root:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>./examples/synthetic_xr/run.sh<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--task<span class="w"> </span>IsaacContrib-Stack-Cube-Franka-IK-Abs<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--dataset_file<span class="w"> </span>./recordings/franka.hdf5
+</pre></div>
+</div>
+<p>The launcher selects the latest stable Isaac Lab release and checks its
+compatibility with this checkout before building the SDK/client. It then
+connects the browser, records one seed-42 stacking episode, verifies native
+export and cleans up. This is the currently supported task.
+Add <code class="docutils literal notranslate"><span class="pre">--lab-root</span> <span class="pre">/absolute/path/to/IsaacLab</span></code> to use an existing checkout.
+Accept the NVIDIA license and temporary certificate-trust prompts, or pass
+<code class="docutils literal notranslate"><span class="pre">--accept-eula</span> <span class="pre">--trust-localhost</span></code> for unattended runs.</p>
+<p>If Lab still imports <code class="docutils literal notranslate"><span class="pre">isaacteleop</span></code> and this checkout no longer provides that
+alias, recording is blocked until Lab migrates.</p>
+<p>Success prints <code class="docutils literal notranslate"><span class="pre">PASS</span></code> and saves the native <code class="docutils literal notranslate"><span class="pre">franka.hdf5</span></code> dataset plus
+<code class="docutils literal notranslate"><span class="pre">franka.run/verification.json</span></code> and logs. Use a new filename for every run;
+an exported file alone is not success. See the
+<a class="reference download internal" download="" href="../_downloads/5fd5cecaf218f6785f3190fa875d8af4/README.md"><code class="xref download docutils literal notranslate"><span class="pre">setup</span> <span class="pre">and</span> <span class="pre">troubleshooting</span> <span class="pre">guide</span></code></a>
+for prerequisites, browser options and detailed result checks.</p>
+</section>
 <section id="run-with-a-coding-agent">
 <h2>Run with a coding agent<a class="headerlink" href="#run-with-a-coding-agent" title="Link to this heading">#</a></h2>
-<p>Install the <a class="reference external" href="https://github.com/isaac-sim/IsaacLab/releases/latest" rel="noopener noreferrer" target="_blank">latest stable Isaac Lab release</a> on the simulation host
-using that release’s installation instructions. Then run this prompt in a
-terminal-capable coding agent opened in this repository checkout on the
-simulation host:</p>
+<p>Run this prompt in a terminal-capable coding agent opened in this repository
+checkout on the simulation host:</p>
 <div class="highlight-text notranslate"><div class="highlight"><pre><span></span>Use skills/record-synthetic-xr/SKILL.md to record one Franka
 stacking episode. Return the native HDF5 dataset and verification result.
 </pre></div>
 </div>
-<p>The <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/skills/record-synthetic-xr/SKILL.md" rel="noopener noreferrer" target="_blank">record-synthetic-xr skill</a>
-guides the agent through checking prerequisites, preparing the matched SDK/Lab
-and browser environment, connecting WebXR, running the shipped task, checking
-native export and driver completion, and stopping its processes. It defaults
-to one seed-42 episode. Add an output path or request a video in your prompt
-when needed. License acceptance, certificate trust and administrator actions
-may still need your decision.</p>
-<p>Codex and Claude Code can discover the repository skill through their
-<code class="docutils literal notranslate"><span class="pre">.agents/skills/</span></code> and <code class="docutils literal notranslate"><span class="pre">.claude/skills/</span></code> entries. In Codex, you can also start
-with <code class="docutils literal notranslate"><span class="pre">Use</span> <span class="pre">$record-synthetic-xr</span> <span class="pre">to</span> <span class="pre">record</span> <span class="pre">one</span> <span class="pre">Franka</span> <span class="pre">stacking</span> <span class="pre">episode.</span></code> Other
-agents can read the same <code class="docutils literal notranslate"><span class="pre">SKILL.md</span></code> directly; they need terminal access and a
-way to control the local browser through its debugging interface.</p>
-<p>The commands below remain available for manual setup and troubleshooting.</p>
-</section>
-<section id="try-the-example">
-<h2>Try the example<a class="headerlink" href="#try-the-example" title="Link to this heading">#</a></h2>
-<p>Use the fresh-install recipe linked below, this branch’s built WebXR client
-and the example’s optional Franka dependencies. A headset and ADB are not needed;
-CloudXR’s GPU, network and certificate requirements still apply.</p>
-<p>Follow the <a class="reference download internal" download="" href="../_downloads/5fd5cecaf218f6785f3190fa875d8af4/README.md"><code class="xref download docutils literal notranslate"><span class="pre">Franka</span> <span class="pre">setup</span> <span class="pre">and</span> <span class="pre">run</span> <span class="pre">commands</span></code></a>:</p>
-<ol class="arabic simple">
-<li><p>Start the CloudXR service and Lab recording task with the read-only observer.</p></li>
-<li><p>Connect the desktop WebXR client with <code class="docutils literal notranslate"><span class="pre">syntheticXR=1</span></code> enabled.</p></li>
-<li><p>Run <code class="docutils literal notranslate"><span class="pre">stack_logic</span></code>. It drives the synthetic controller through the browser
-API, including task start, movement and gripping.</p></li>
-</ol>
-<p>The Synthetic XR panel lets you see the input being applied. <strong>You do not need
-to select Left/Right or operate its movement buttons for this example.</strong></p>
-<p>The session interface was validated with one successful seed-42 stacking
-episode on a fresh Lab environment with the Isaac Capture 1.7 SDK and
-CloudXR 6.3. The browser uses normal sandboxing
-and a trusted localhost certificate. A separate customer-application acceptance check also verifies a custom
-success callback and native dataset export. The earlier preview recording above
-shows three randomized stacking episodes; it is not a reliability measurement
-of the new interface. See the
-<a class="reference download internal" download="" href="../_downloads/61e3831cb784f2681a864254ad4e079b/VALIDATION.txt"><code class="xref download docutils literal notranslate"><span class="pre">validation</span> <span class="pre">scope</span></code></a> for
-component identities and evidence limits.</p>
+<p>The <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/skills/record-synthetic-xr/SKILL.md" rel="noopener noreferrer" target="_blank">skill</a> uses the same
+launcher. License or certificate-trust decisions may still need your input.
+Request a video or specify an output path in the prompt when needed.</p>
 </section>
 <section id="bring-your-own-task-logic">
 <h2>Bring your own task logic<a class="headerlink" href="#bring-your-own-task-logic" title="Link to this heading">#</a></h2>
@@ -655,8 +648,8 @@ and application-specific correctness remain the application’s responsibility.<
     <ul class="pst-show_toc_level nav section-nav flex-column">
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#franka-simulation-example">Franka simulation example</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#one-shared-robot-control-path">One shared robot-control path</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#record-one-episode">Record one episode</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#run-with-a-coding-agent">Run with a coding agent</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#try-the-example">Try the example</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#bring-your-own-task-logic">Bring your own task logic</a></li>
 </ul>
   </nav></div>
@@ -740,7 +733,7 @@ and application-specific correctness remain the application’s responsibility.<
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 15, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 17, 2026.
       <br/>
     
   </p>

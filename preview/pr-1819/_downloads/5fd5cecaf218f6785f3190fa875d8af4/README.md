@@ -7,24 +7,49 @@ SPDX-License-Identifier: Apache-2.0
 
 Run Franka stacking through virtual XR controllers and the native WebXR → CloudXR → retargeting → Lab IK path. Start with the [illustrated tutorial](../../docs/source/teleop/synthetic_xr.rst). The browser shows streamed simulation; task logic does not animate the robot locally.
 
+## Record one episode
+
+From a desktop terminal in the repository root:
+
+```bash
+./examples/synthetic_xr/run.sh \
+  --task IsaacContrib-Stack-Cube-Franka-IK-Abs \
+  --dataset_file ./recordings/franka.hdf5
+```
+
+The launcher prepares a dedicated environment, builds this checkout's SDK/client,
+connects Chrome, records, verifies and cleans up its processes and temporary
+certificate trust. It selects the latest stable Lab release unless you pass
+`--lab-root /absolute/path/to/IsaacLab` and checks SDK/Lab compatibility before
+building. An existing Lab environment is unchanged.
+Install the source-build prerequisites below, Chrome and `libnss3-tools` first.
+Accept the NVIDIA license and temporary certificate-trust prompts, or pass
+`--accept-eula --trust-localhost` for unattended runs.
+
+If Lab still imports `isaacteleop` and this checkout no longer provides that
+alias, recording is blocked until Lab migrates.
+
+The supported task is Franka stacking, one episode, seed 42. Use a new dataset
+filename for each run. Require exit zero and `PASS` in the adjacent
+`franka.run/verification.json`; an HDF5 file alone is not success. The run directory
+retains logs, observations and command receipts. Ctrl+C requests shutdown.
+`--browser /path/to/chrome` selects a browser; `--browser-renderer swiftshader`
+selects the documented software-rendering fallback. Normal rendering is the default.
+`--check` checks prerequisites and `--setup-only` prepares dependencies.
+
 ## Run with a coding agent
 
-Install the [latest stable Isaac Lab release](https://github.com/isaac-sim/IsaacLab/releases/latest)
-on the simulation host using that release's installation instructions. Then run
-this prompt in a terminal-capable coding agent opened in this repository checkout
-on the simulation host:
+Run this prompt in a terminal-capable coding agent opened in this checkout on
+the simulation host:
 
 ```text
 Use skills/record-synthetic-xr/SKILL.md to record one Franka
 stacking episode. Return the native HDF5 dataset and verification result.
 ```
 
-The [skill](../../skills/record-synthetic-xr/SKILL.md) covers setup, browser
-connection, execution, export verification and cleanup using the commands below.
-It defaults to one seed-42 episode; specify an output path or request video when
-needed. Codex users can invoke `$record-synthetic-xr`; Claude Code discovers the
-same skill in `.claude/skills/`. Other agents can read the skill file directly.
-License, certificate-trust or administrator decisions may still require input.
+The [skill](../../skills/record-synthetic-xr/SKILL.md) uses the same launcher.
+Specify an output path or request video when needed. Manual commands below are
+available for diagnosis and custom application integration.
 
 ## Supported setup
 
