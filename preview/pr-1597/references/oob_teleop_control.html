@@ -1283,7 +1283,9 @@ loopback).</p>
 (and may conflict — stop the system <code class="docutils literal notranslate"><span class="pre">coturn.service</span></code> if enabled).</p>
 <p>Use the coturn log path reported at startup while the relay runs. On startup
 failure or restart, inspect the log tail in the launcher output; private coturn
-files are removed after the owned process exits.</p>
+files are removed after the owned process exits. If shutdown cannot stop the
+relay, its private files remain; stop that relay before removing its reported
+directory or reusing the port.</p>
 </section>
 <section id="tab-not-found-within-timeout">
 <h3>Tab not found within timeout<a class="headerlink" href="#tab-not-found-within-timeout" title="Link to this heading">#</a></h3>
