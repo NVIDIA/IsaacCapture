@@ -14,6 +14,8 @@ browser pages — a live capture/recording view (React) and an optional recordin
 hardware exposure time, and are not frame-exact synchronized across sensors. Commands below run
 from this example's own `egocap/` directory inside an IsaacCapture checkout.
 
+To get a station running on real cameras (Argus or SIPL), start with [`QUICKSTART.md`](QUICKSTART.md).
+
 `egocap/` is this example's own Python project (one `pyproject.toml`, one `uv.lock`, one `.venv`)
 plus two independent Vite/TypeScript frontends:
 
