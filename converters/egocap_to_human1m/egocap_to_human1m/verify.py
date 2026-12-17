@@ -62,7 +62,7 @@ class _Expected:
         for e, item in enumerate(group):
             try:
                 for start, fields in rows.iter_fields(item.take, delivery, item.plan, item.inputs, batch=BATCH):
-                    count = next(iter(fields.values())).shape[0]
+                    count = min(BATCH, item.plan.frames - start)
                     yield {
                         **fields,
                         "timestamp": item.plan.times[start : start + count],

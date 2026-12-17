@@ -417,10 +417,10 @@ The default level checks every input and stored result the writer needs to produ
 
 #### validation.skipped
 
-- **Failure condition:** An episode declares a field unavailable, or a clock mapping states no uncertainty, so a check that needs it is not evaluated. Reported once per episode, side and check, or per video; checks whose inputs are present still run.
+- **Failure condition:** An episode declares a field unavailable, or a clock mapping states no uncertainty, so a check that needs it is not evaluated. Reported once per episode and check (per side for a hand), or per video; checks whose inputs are present still run.
 - **Inputs:** ``unavailable_fields`` of ``begin_episode``, and the clock mappings and image counts of submitted videos.
 - **Policy:** None.
-- **Callback parameters:** `code` `validation.skipped`; severity `info`; `rule_version` 1; phase / effect `declaration` / `continues`; `episode_close` / `continues`. Location: Episode; ``field`` is the unavailable input, ``source_id`` the hand (or ``video_id`` the video) and ``expected`` the code of the rule whose check was not evaluated.
+- **Callback parameters:** `code` `validation.skipped`; severity `info`; `rule_version` 1; phase / effect `declaration` / `continues`; `episode_close` / `continues`. Location: Episode; ``field`` is the unavailable input, ``source_id`` the hand or ``camera`` (or ``video_id`` the video) and ``expected`` the code of the rule whose check was not evaluated.
 - **Example evidence:** field left_hand_confidence; source_id left_hand; expected observation.invalid.
 
 ## Capture

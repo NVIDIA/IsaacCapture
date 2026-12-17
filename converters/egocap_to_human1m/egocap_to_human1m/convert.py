@@ -333,7 +333,7 @@ def _write_take(shard: Any, item: Prepared, delivery: meta.Delivery, encoders: d
             )
             readers[camera] = video.Selection(take.video_path(camera), plan.index[camera])
         for start, fields in rows.iter_fields(take, delivery, plan, item.inputs, batch=_IMAGE_BATCH):
-            count = next(iter(fields.values())).shape[0]
+            count = min(_IMAGE_BATCH, plan.frames - start)
             images = {camera: readers[camera].take(count) for camera in item.cameras}  # one decoded image at a time
             for n in range(count):
                 _write_row(episode, start + n, float(plan.times[start + n]), {k: v[n] for k, v in fields.items()})

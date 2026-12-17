@@ -70,12 +70,14 @@ class Plan:
 class Inputs:
     """What the row math needs beyond the samples: qualified transforms and independent hand labels."""
 
-    head_T_camera: np.ndarray
+    head_T_camera: np.ndarray | None
     controller_T_glove: Mapping[str, np.ndarray] | None
     joint_basis: np.ndarray | None
     labels: Mapping[str, np.ndarray] | None  # None when the delivery declares the hand labels unavailable
     #: Hands whose geometry is delivered; the others are declared unavailable and their sources are not read.
     sides: tuple[str, ...] = SIDES
+    #: False when the camera pose is unavailable; the pico stream is then not read and no hand is delivered.
+    pose: bool = True
 
 
 def _clock(take: Take, source: str, delivery: Delivery) -> np.ndarray:
@@ -133,13 +135,21 @@ def _check_continuity(take: Take, delivery: Delivery, sources: list[str], plan: 
 
 
 def plan_take(
-    take: Take, delivery: Delivery, reference: str, cameras: list[str], sides: tuple[str, ...] = SIDES
+    take: Take,
+    delivery: Delivery,
+    reference: str,
+    cameras: list[str],
+    sides: tuple[str, ...] = SIDES,
+    pose: bool = True,
 ) -> Plan:
-    """Align the take; ``Plan.problems`` lists blocking reasons as ``(code, message, detail)``."""
+    """Align the take; ``Plan.problems`` lists blocking reasons as ``(code, message, detail)``.
+
+    The tracking streams that are aligned are the pico stream when the camera ``pose`` is delivered and the glove
+    stream when some hand is; with neither, only the cameras are aligned."""
     omissions: list[dict[str, Any]] = []
     empty = Plan(reference, {}, np.zeros(0), 0, {}, omissions)
     problems = empty.problems
-    tracking_names = [delivery.pico, delivery.glove] if sides else [delivery.pico]
+    tracking_names = [*([delivery.pico] if pose else []), *([delivery.glove] if sides else [])]
     for name in [*cameras, *tracking_names]:
         if not timing_qualified(take, name, delivery) and name not in delivery.accept_unqualified:
             problems.append(
@@ -177,8 +187,10 @@ def plan_take(
         return empty
     rate = 1.0 / float(np.median(np.diff(ref_t)))
     tracking = {name: clocks[name] for name in tracking_names}
-    lo, hi = max(t[0] for t in tracking.values()), min(t[-1] for t in tracking.values())
-    keep = (ref_t >= lo - EXACT_S) & (ref_t <= hi + EXACT_S)
+    keep = np.ones(ref_t.shape, bool)
+    if tracking:
+        lo, hi = max(t[0] for t in tracking.values()), min(t[-1] for t in tracking.values())
+        keep = (ref_t >= lo - EXACT_S) & (ref_t <= hi + EXACT_S)
     chosen: dict[str, np.ndarray] = {reference: np.flatnonzero(keep)}
     tolerance = 0.5 / rate
     for camera in cameras:
@@ -440,16 +452,16 @@ def iter_fields(
     its mask preserved; a tracking failure also forces the delivered confidence to zero (``stats`` counts it).
     Raises :class:`MissingEvidence` naming the row when the evidence for a row is absent or unqualified."""
     stats = stats if stats is not None else {}
-    sides = inputs.sides
-    tracking = _Tracking(take, delivery, sides)
-    pico_b = plan.brackets[delivery.pico]
+    sides = inputs.sides if inputs.pose else ()
+    tracking = _Tracking(take, delivery, sides) if inputs.pose else None
+    pico_b = plan.brackets[delivery.pico] if inputs.pose else None
     glove_b = plan.brackets.get(delivery.glove)
     for start in range(0, plan.frames, batch):
         count = min(batch, plan.frames - start)
-        out = {
-            "observation.state.camera_position": np.zeros((count, 3), np.float32),
-            "observation.state.camera_rotation": np.zeros((count, 4), np.float32),
-        }
+        out: dict[str, np.ndarray] = {}
+        if inputs.pose:
+            out["observation.state.camera_position"] = np.zeros((count, 3), np.float32)
+            out["observation.state.camera_rotation"] = np.zeros((count, 4), np.float32)
         for side in SIDES:
             if side in sides:
                 out[f"observation.state.hand_{side}_cam"] = np.zeros((count, 21, 3), np.float32)
@@ -459,7 +471,7 @@ def iter_fields(
                 out[f"{side}_hand_confidence"] = inputs.labels[f"{side}_confidence"][start : start + count].astype(
                     np.float32
                 )
-        for n in range(count):
+        for n in range(count if inputs.pose else 0):
             k = start + n
             try:
                 head = _pose(tracking.pico["head_pose"], pico_b, k, "head_pose")

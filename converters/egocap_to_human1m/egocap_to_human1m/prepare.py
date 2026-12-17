@@ -124,7 +124,9 @@ def _hand_sides(
         if not have:
             (why if isinstance(reason, meta.Absent) or reason is None else unusable)[what] = reason or "absent"
     sides = [] if why or unusable else list(meta.SIDES)
-    if delivery.glove in take.groups and delivery.validity != meta.LEGACY_VALIDITY:
+    if delivery.glove not in take.numeric:
+        why, sides = {delivery.glove: "the take has no such stream"}, []
+    elif delivery.glove in take.groups and delivery.validity != meta.LEGACY_VALIDITY:
         for side in meta.SIDES:
             if not take.has(delivery.glove, f"{side}_hand_joint_valid"):
                 if side in sides:
@@ -168,6 +170,12 @@ def prepare_take(
         report.add("source.quarantined", "the take was marked bad or quarantined by capture checks")
     if take.mock:
         report.add("source.mock_data", "the take was recorded with mock data; its shard is marked as such", "warning")
+    if not take.groups:
+        report.add(
+            "source.no_streams",
+            "the take records no stream arrays and so no sample times; nothing can be aligned or delivered",
+        )
+        return report, None
     cameras, reference, problems = meta.expected_cameras(delivery, take)
     for problem in problems:
         report.add("evidence.missing", problem)
@@ -188,19 +196,29 @@ def prepare_take(
     unexpected = [c for c in take.cameras if c not in cameras]
     if unexpected:
         report.add("source.camera_unexpected", f"recorded cameras {unexpected} are not delivered", "warning")
-    for name in (delivery.pico, delivery.glove):
-        if name not in take.numeric:
-            report.add("source.missing", f"the take has no {name} stream", source=name)
+    pose_why: dict[str, str] = {}
+    if delivery.pico not in take.numeric:
+        pose_why[delivery.pico] = "the take has no such stream"
+    others = [n for n in take.numeric if n not in (delivery.pico, delivery.glove)]
+    if others:
+        report.add("source.not_delivered", f"recorded streams {others} are not delivered", "warning", sources=others)
     glove, glove_why = meta.controller_T_glove(delivery, take)
     basis, basis_why = meta.joint_basis(delivery)
+    head, head_source, why = meta.head_T_camera(delivery, take)
+    if head is None and isinstance(why, meta.Absent):
+        pose_why["head_camera_extrinsics"] = why
+    pose = not pose_why
     sides, unavailable_why, unusable_why = _hand_sides(
         delivery, take, glove is not None, glove_why, basis is not None, basis_why
     )
+    if not pose:
+        sides = ()
     # One definition of the arrays each source must hold and the per-row shape of each.
     required: dict[tuple[str, str], tuple[int, ...]] = {(c, "capture_time"): () for c in cameras if c in take.cameras}
-    required[(delivery.pico, "capture_time")] = ()
+    if pose:
+        required[(delivery.pico, "capture_time")] = ()
+        required.update({(delivery.pico, f"{n}_pose"): (4, 4) for n in ("head", *sides)})
     required[(delivery.glove, "capture_time")] = ()
-    required.update({(delivery.pico, f"{n}_pose"): (4, 4) for n in ("head", *sides)})
     required.update({(delivery.glove, f"{s}_hand_pose"): (25, 4, 4) for s in meta.SIDES})
     # Validity may be absent (legacy takes, reported below) but must be well formed when present.
     optional = {(delivery.glove, f"{s}_hand_joint_valid"): (25,) for s in meta.SIDES}
@@ -243,8 +261,7 @@ def prepare_take(
                 f"{camera}.mp4 has {count} frames but {take.rows(camera)} recorded rows",
                 camera=camera,
             )
-    head, head_source, why = meta.head_T_camera(delivery, take)
-    if head is None:
+    if head is None and not isinstance(why, meta.Absent):
         report.add(
             "evidence.missing",
             f"required evidence is missing or invalid: head_camera_extrinsics: {why}",
@@ -254,6 +271,14 @@ def prepare_take(
         report.add(
             "evidence.missing", f"required evidence is invalid: {what}: {reason}", evidence=what
         )  # supplied but unusable: never treated as absent
+    for what, reason in pose_why.items():
+        report.add(
+            "evidence.unavailable",
+            f"{what} is unavailable for this take ({reason}); the camera pose and every hand pose expressed in the "
+            "camera frame are delivered as unavailable and every other check runs normally",
+            "warning",
+            evidence=what,
+        )
     for what, reason in unavailable_why.items():
         report.add(
             "evidence.unavailable",
@@ -280,7 +305,7 @@ def prepare_take(
             report.add("backfill.metadata", f"{key} is not supplied; delivered as null", "warning", key=key)
     if not report.ok:
         return report, None
-    plan = rows.plan_take(take, delivery, reference, cameras, sides)
+    plan = rows.plan_take(take, delivery, reference, cameras, sides, pose)
     for code, message, detail in plan.problems:
         report.add(code, message, **detail)
     for code, message, detail in plan.warnings:
@@ -338,15 +363,17 @@ def prepare_take(
         report.add("subtask.invalid", problem)
     if not report.ok:
         return report, None
-    report.streams["head_camera_extrinsics"] = head_source
+    report.streams["head_camera_extrinsics"] = head_source if head is not None else "unavailable"
     report.streams["subtasks"] = {"tier": "T1_T2" if occurrences else "T1", "occurrences": len(occurrences)}
-    inputs = rows.Inputs(head, glove, basis, label_arrays, sides)  # type: ignore[arg-type]
+    inputs = rows.Inputs(head, glove, basis, label_arrays, sides, pose)  # type: ignore[arg-type]
     prepared = Prepared(
         take, report, episode_id, reference, cameras, views, plan, inputs, metadata, calibration, features, extrinsics, sizes,
         occurrences, columns,
     )  # fmt: skip
-    prepared.unavailable = meta.unavailable_fields(delivery) | meta.geometry_fields(
-        side for side in meta.SIDES if side not in sides
+    prepared.unavailable = (
+        meta.unavailable_fields(delivery)
+        | meta.geometry_fields(side for side in meta.SIDES if side not in sides)
+        | (frozenset() if pose else meta.CAMERA_FIELDS)
     )
     if prepared.unavailable:
         report.add(

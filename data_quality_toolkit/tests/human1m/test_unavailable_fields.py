@@ -169,7 +169,8 @@ def test_writing_a_declared_field_raises(tmp_path):
     "bad",
     [
         ["left_hand_bogus"],
-        ["observation.state.camera_position"],
+        ["observation.state.camera_position_x"],
+        ["observation.state.hand_left_cam_bogus"],
         ["frame_index"],
         [LEFT_MASK, "timestamp"],
         "left_hand_confidence",

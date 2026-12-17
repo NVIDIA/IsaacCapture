@@ -89,10 +89,12 @@ def test_inspect_flags_quarantined_attr(make_take, delivery):
     assert "source.quarantined" in synth.blocking_codes(converter.inspect(take, metadata=delivery))
 
 
-def test_inspect_missing_stream_reported(make_take, delivery):
+def test_inspect_missing_glove_stream_is_reported_as_unavailable_not_blocking(make_take, delivery):
     take = make_take(synth.Spec(streams=("pico_controller",)))
     report = converter.inspect(take, metadata=delivery)
-    assert "source.missing" in synth.blocking_codes(report)
+    assert not synth.blocking_codes(report)
+    assert "source.missing" not in synth.codes(report)
+    assert "evidence.unavailable" in synth.codes(report)
 
 
 def test_inspect_empty_directory(tmp_path):

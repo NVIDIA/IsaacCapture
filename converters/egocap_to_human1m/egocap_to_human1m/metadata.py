@@ -351,7 +351,7 @@ def head_T_camera(delivery: Delivery, take: Take) -> tuple[np.ndarray | None, st
         legacy = delivery.convention == LEGACY_CONVENTION
         raw = data.get("T_headset_camera" if legacy else "T_headset_camera_openxr")
         matrix = rigid(raw)
-        why = None if matrix is not None else ("absent" if raw is None else "not a rigid 4x4 transform")
+        why = None if matrix is not None else (Absent("absent") if raw is None else "not a rigid 4x4 transform")
         return matrix, "session:head_camera_extrinsics.json", why
     matrix = rigid(value)
     why = None
@@ -373,8 +373,12 @@ def geometry_fields(sides: Iterable[str]) -> frozenset[str]:
     return frozenset(f"observation.state.hand_{side}_cam{tail}" for side in sides for tail in ("", "_rotation"))
 
 
+#: The camera pose fields; they need the head pose and the head-to-camera transform.
+CAMERA_FIELDS = frozenset(["observation.state.camera_position", "observation.state.camera_rotation"])
+
 OMITTABLE_FIELDS = frozenset(
-    [f"{side}_hand_{kind}" for side in ("left", "right") for kind in ("mask", "confidence")]
+    sorted(CAMERA_FIELDS)
+    + [f"{side}_hand_{kind}" for side in ("left", "right") for kind in ("mask", "confidence")]
     + sorted(geometry_fields(("left", "right")))
 )
 
