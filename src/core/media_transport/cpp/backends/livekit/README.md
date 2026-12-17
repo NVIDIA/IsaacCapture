@@ -32,7 +32,8 @@ cameras:
     url: wss://HOST_IP:8443
     token_file: /absolute/path/to/host/video.token
     publisher: client-camera
-    tracks: head/left,head/right
+    camera: head
+    streams: left,right
 ```
 
 `publisher` is the remote LiveKit participant identity, not the local camera ID.
