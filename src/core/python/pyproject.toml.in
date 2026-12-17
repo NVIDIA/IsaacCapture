@@ -41,7 +41,6 @@ optional-dependencies.cloudxr = {file = ["requirements-cloudxr.txt"]}
 
 [tool.setuptools]
 include-package-data = false
-py-modules = ["isaacteleop"]  # TODO(1.9): drop the compatibility module.
 
 # Packages are discovered from the staged tree: this file is generated into
 # python_package/<config>/, whose isaaccapture/ subtree CMake has already
@@ -73,6 +72,7 @@ isaaccapture = ["*.so", "*.pyd", "*.pyi", "py.typed", "plugins/*/*"]
 # CHROMIUM_LICENSE: the notice for the key table compiled into _deviceio_trackers.
 "isaaccapture.deviceio_trackers" = ["*.so", "*.pyd", "*.pyi", "CHROMIUM_LICENSE"]
 "isaaccapture.deviceio_session" = ["*.so", "*.pyd", "*.pyi"]
+"isaaccapture.camera" = ["*.so", "*.pyd", "*.pyi"]
 "isaaccapture.mcap" = ["*.so", "*.pyd", "*.pyi"]
 "isaaccapture.oxr" = ["*.so", "*.pyd", "*.pyi"]
 "isaaccapture.plugin_manager" = ["*.so", "*.pyd", "*.pyi"]

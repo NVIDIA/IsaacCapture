@@ -133,7 +133,7 @@ PYBIND11_MODULE(_robot_twin, m)
     viz::mujoco::load();
     viz::install_mujoco_handlers();
 
-    m.doc() = "MuJoCo's OpenGL renderer, read back into CUDA for Isaac Teleop's Televiz ProjectionLayer.";
+    m.doc() = "MuJoCo's OpenGL renderer, read back into CUDA for Isaac Teleop's ProjectionLayer.";
 
     m.def(
         "mujoco_version", []() { return std::string(viz::mujoco::mj_versionString()); },

@@ -24,11 +24,10 @@
  * react-three-fiber renderer (CloudXRComponent.tsx passes `useThree().gl` through as
  * `SessionOptions.gl`). A second `THREE.WebGLRenderer` wrapping that same context keeps its own
  * independent JS-side state cache, which drifts out of sync with r3f's cache as soon as either
- * one changes real GL state - CloudXRComponent's onWebGLStateChangeBegin/End save/restore
- * (WebGLStateBinding.ts) only reconciles actual GL state, not a second renderer's private
- * bookkeeping. Plain `gl.*` calls have no such cache, so they compose cleanly with that
- * save/restore (WebGLStateBinding monkey-patches state-mutating methods directly on the `gl`
- * object passed in, so any caller touching that same object - including us - gets tracked).
+ * one changes real GL state - CloudXRComponent's onWebGLStateChangeBegin/End handoff
+ * (rendererHandoff.ts) only resets the app renderer's own cache, not a second renderer's private
+ * bookkeeping. Plain `gl.*` calls have no such cache, so the app renderer's `resetState()` is
+ * all that is needed after them.
  */
 
 /** Column-major 4x4 matrix, matching WebXR's `XRRigidTransform.matrix`/`XRView.projectionMatrix`. */

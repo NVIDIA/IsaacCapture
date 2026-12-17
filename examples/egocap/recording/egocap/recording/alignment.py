@@ -8,6 +8,9 @@ The recorded sources are resampled onto one camera's frame times (the index sour
 aligned dataset format and are implemented exactly as stated, because consumers read the result by array name and
 expect these values:
 
+* a camera's picture can be older than its recorded time says by a measured lag; the lag comes off every
+  camera's times first, so a picture is paired with the tracking of the moment it shows, and a camera's times
+  in the rules below are its times with the lag taken off;
 * the valid range runs from the latest first time to the earliest last time over all sources; an index frame is
   kept when it is in that range and on the downsampling stride (``valid_indices``, ``valid_timestamps``);
 * a camera other than the index source contributes the position of its frame nearest each kept time
@@ -16,10 +19,13 @@ expect these values:
 * the index source's own fields are only filtered by ``valid_indices``; every other source's fields are
   interpolated at the kept times by their declared rule, written as ``<field>_interp``: ``pose`` (4x4
   transforms: linear position, slerp rotation), ``linear`` (element-wise, also used for a 4x4 field with extra
-  leading dimensions) or ``nearest`` (the value at the nearest sample); ``raw`` fields are not resampled.
+  leading dimensions), ``present`` (``linear``, but the nearest sample where one neighbour is all zero, the
+  mark of a sample that was not reported), ``quaternion`` (``[w, x, y, z]`` quaternions: each along the shorter
+  arc at unit length, and the nearest sample's where one neighbour is zero) or ``nearest`` (the value at the
+  nearest sample); ``raw`` fields are not resampled.
 
-There is no file access here. The times passed in are the ones to align on: each source's recorded capture time,
-used exactly as given and never adjusted here.
+There is no file access here. The times passed in are each source's recorded capture time; the only adjustment
+made to them is the camera lag the caller passes, which is zero unless the caller knows one.
 """
 
 from __future__ import annotations
@@ -48,7 +54,9 @@ __all__ = [
 ]
 
 #: How one field is resampled onto the kept times.
-FieldRule = Literal["pose", "linear", "nearest", "raw"]
+FieldRule = Literal["pose", "linear", "present", "quaternion", "nearest", "raw"]
+#: The ``[w, x, y, z]`` quaternion of no rotation.
+_IDENTITY = np.array([1.0, 0.0, 0.0, 0.0])
 
 
 class AlignmentError(ValueError):
@@ -163,6 +171,66 @@ def _linear(times: np.ndarray, values: np.ndarray, targets: np.ndarray) -> np.nd
     return interpolate.interp1d(times, values, kind="linear", axis=0)(targets)
 
 
+def _reported(values: np.ndarray) -> np.ndarray:
+    """Which entries along the last axis hold a value: a recorder writes exact zeros for what was not reported,
+    so anything else is one."""
+    return values.any(axis=-1)
+
+
+def _present(times: np.ndarray, values: np.ndarray, targets: np.ndarray) -> np.ndarray:
+    """Element-wise linear between two samples that are both reported or both all zero (absent); where only
+    one is reported, the nearest sample, since a blend of an absent sample and a reported one is neither."""
+    times, values = _clean(times, values)
+    out = interpolate.interp1d(times, values, kind="linear", axis=0)(targets)
+    reported = _reported(values.reshape(len(values), -1))
+    after = np.clip(np.searchsorted(times, targets), 1, len(times) - 1)
+    mixed = reported[after - 1] != reported[after]
+    out[mixed] = values[find_nearest_timestamp_indices(times, targets)][mixed]
+    return out
+
+
+def _slerp_unit(first: np.ndarray, second: np.ndarray, weight: np.ndarray) -> np.ndarray:
+    """Unit quaternions ``weight`` of the way from ``first`` to ``second`` along the shorter arc; both are unit
+    quaternions along the last axis."""
+    # q and -q are one rotation, and a glove reports either: the nearer of the two is the shorter arc.
+    second = np.where((first * second).sum(axis=-1, keepdims=True) < 0.0, -second, second)
+    angle = np.arccos(np.clip((first * second).sum(axis=-1, keepdims=True), -1.0, 1.0))
+    # Too small an angle to divide by its sine: the chord is the arc there.
+    small = np.sin(angle) < 1e-9
+    sine = np.where(small, 1.0, np.sin(angle))
+    out = (
+        np.where(small, 1.0 - weight, np.sin((1.0 - weight) * angle) / sine) * first
+        + np.where(small, weight, np.sin(weight * angle) / sine) * second
+    )
+    return out / np.linalg.norm(out, axis=-1, keepdims=True)
+
+
+def _quaternion(times: np.ndarray, values: np.ndarray, targets: np.ndarray) -> np.ndarray:
+    """Rows of ``[w, x, y, z]`` quaternions, flat or stacked: each turns along the shorter arc between its two
+    neighbours and has unit length. Where either neighbour is zero (not reported) it is the nearest sample's.
+    Targets outside the sample range are an error."""
+    times, values = _clean(times, values)
+    targets = np.asarray(targets, dtype=np.float64)
+    if np.any((targets < times[0]) | (targets > times[-1])):
+        raise ValueError("a target time lies outside the range of the samples")
+    stack = np.asarray(values, dtype=np.float64).reshape(len(values), -1, 4)
+    reported = _reported(stack)[..., None]
+    # Scaled by the largest element first, so that no length under- or overflows on its way to one. An
+    # unreported quaternion stands in as the identity, which keeps the blend finite until it is replaced.
+    unit = np.where(
+        reported, stack / np.where(reported, np.abs(stack).max(axis=-1, keepdims=True), 1.0), _IDENTITY
+    )
+    unit /= np.linalg.norm(unit, axis=-1, keepdims=True)
+    # The two samples either side of each target, and how far between them it lies.
+    after = np.clip(np.searchsorted(times, targets), 1, len(times) - 1)
+    weight = ((targets - times[after - 1]) / (times[after] - times[after - 1]))[:, None, None]
+    out = _slerp_unit(unit[after - 1], unit[after], weight)
+    # A blend of a sensor that reported and one that did not is neither: such a slot is copied, as recorded.
+    mixed = ~(reported[after - 1] & reported[after])[..., 0]
+    out[mixed] = stack[find_nearest_timestamp_indices(times, targets)][mixed]
+    return out.reshape(len(targets), *values.shape[1:])
+
+
 def _pose(times: np.ndarray, values: np.ndarray, targets: np.ndarray) -> np.ndarray:
     """Rigid transforms ``(N, 4, 4)``: linear position and slerp rotation, with a bottom row of [0, 0, 0, 1]."""
     times, values = _clean(times, values)
@@ -191,6 +259,10 @@ def interpolate_field(
         return _pose(times, values, targets)
     if rule in ("pose", "linear"):
         return _linear(times, values, targets)
+    if rule == "present":
+        return _present(times, values, targets)
+    if rule == "quaternion":
+        return _quaternion(times, values, targets)
     raise AlignmentError(f"unknown field rule {rule!r}")
 
 
@@ -211,16 +283,22 @@ class AlignedEpisode:
     index_source: str
     #: Boolean mask over the index source's frames: in the valid range and on the downsampling stride.
     valid_indices: np.ndarray
-    #: The index source's times at the kept frames.
+    #: The index source's times at the kept frames, less the camera lag when the index source is a camera.
     valid_timestamps: np.ndarray
     #: The valid range that was used, as (first, last).
     valid_range: tuple[float, float]
     sources: dict[str, AlignedSource]
+    #: Seconds taken off every camera's recorded times before anything was paired.
+    camera_lag_s: float = 0.0
+    #: Seconds taken off single cameras' recorded times beyond that, by camera; a camera not named had none.
+    camera_offsets_s: dict[str, float] = field(default_factory=dict)
 
 
 #: How each field of a frame type is resampled when an episode is time aligned. A session's config.yaml names the
-#: frame type of each source. Head and controller poses are rigid transforms (slerp); the glove's joint transforms
-#: are interpolated element-wise, so their shape never selects slerp; triggers and sensor values are continuous;
+#: frame type of each source. Head and controller poses are rigid transforms (slerp); the glove's transform stacks
+#: are interpolated element-wise, so their shape never selects slerp, and neither a hand's stack nor a sensor
+#: stack is ever blended with an unreported (all-zero) one, whether it is recorded as transforms, as positions
+#: or as quaternions; triggers and sensor values are continuous;
 #: a count is the nearest sample's; buttons and flags are not resampled, so they are absent here (raw).
 FRAME_FIELD_RULES: dict[str, dict[str, FieldRule]] = {
     "RGBCameraFrame": {"pose": "pose"},
@@ -233,12 +311,13 @@ FRAME_FIELD_RULES: dict[str, dict[str, FieldRule]] = {
         "right_trigger": "linear",
     },
     "ManusFrame": {
-        **{f"{side}_hand_pose": "linear" for side in ("left", "right")},
         **{
-            f"{side}_sensor_{kind}": "linear"
+            f"{side}_{kind}": "present"
             for side in ("left", "right")
-            for kind in ("position", "orientation", "rotation")
+            for kind in ("hand_pose", "sensor_pose", "sensor_position")
         },
+        **{f"{side}_sensor_orientation": "quaternion" for side in ("left", "right")},
+        **{f"{side}_sensor_rotation": "linear" for side in ("left", "right")},
         **{f"{side}_sensor_count": "nearest" for side in ("left", "right")},
     },
 }
@@ -274,12 +353,22 @@ def source_rules(config: Mapping[str, object]) -> dict[str, dict[str, FieldRule]
     return rules
 
 
-def _check_inputs(index_source: str, times: Mapping[str, np.ndarray], downsample: int) -> None:
-    """Refuse input that cannot be aligned: a missing index source, a bad stride, or unusable times."""
+def _check_inputs(
+    index_source: str,
+    times: Mapping[str, np.ndarray],
+    downsample: int,
+    camera_lag_s: float,
+    camera_offsets_s: Mapping[str, float],
+) -> None:
+    """Refuse input that cannot be aligned: a missing index source, a bad stride, a lag or an offset that is
+    no number of seconds, or unusable times."""
     if index_source not in times:
         raise AlignmentError(f"the index source {index_source!r} has no times")
     if downsample < 1:
         raise AlignmentError("downsample must be at least 1")
+    # A lag that is not finite would turn every camera time into one no range contains.
+    if not np.isfinite(camera_lag_s) or not all(np.isfinite(offset) for offset in camera_offsets_s.values()):
+        raise AlignmentError("the camera lag must be a finite number of seconds")
     for name, source_times in times.items():
         arr = np.asarray(source_times)
         # The forward walk and the range logic assume sorted, finite times.
@@ -297,16 +386,31 @@ def align_episode(
     rules: Mapping[str, Mapping[str, FieldRule]],
     *,
     downsample: int = 1,
+    camera_lag_s: float = 0.0,
+    camera_offsets_s: Mapping[str, float] | None = None,
 ) -> AlignedEpisode:
     """Align every source in ``times`` onto ``index_source``.
 
-    ``times`` maps each source to the times to align on (sorted, finite); ``cameras`` names the sources that are
+    ``times`` maps each source to its recorded times (sorted, finite); ``cameras`` names the sources that are
     cameras; ``fields[source][name]`` are a source's arrays and ``rules[source][name]`` how each is resampled (a
-    field with no rule is not resampled). Raises ``AlignmentError`` if the index source has no frame in the valid
-    range, so an alignment is never an empty success.
+    field with no rule is not resampled). ``camera_lag_s`` is how much older every camera's picture is than
+    its recorded time says, against the other sources' times: it is taken off the cameras' times before
+    anything is paired, so ``valid_timestamps`` of a camera index are its recorded times less the lag.
+    ``camera_offsets_s`` names cameras whose pictures are older by that many seconds more (fewer, when
+    negative) than the other cameras'; it is taken off those cameras' times as well. Raises
+    ``AlignmentError`` if the index source has no frame in the valid range, so an alignment is never an empty
+    success.
     """
-    _check_inputs(index_source, times, downsample)
-    index_times = np.asarray(times[index_source], dtype=np.float64)
+    # Only a camera of the episode has an offset; one named for anything else changes nothing.
+    offsets = {name: float(offset) for name, offset in (camera_offsets_s or {}).items() if name in cameras}
+    _check_inputs(index_source, times, downsample, camera_lag_s, offsets)
+    # Taking off a lag of zero leaves a time as it is to the last bit, so an episode with no lag is untouched.
+    times = {
+        name: np.asarray(recorded, dtype=np.float64)
+        - ((camera_lag_s + offsets.get(name, 0.0)) if name in cameras else 0.0)
+        for name, recorded in times.items()
+    }
+    index_times = times[index_source]
 
     # The valid range: every source has data on both sides of a kept time.
     lo = max(float(np.min(t)) for t in times.values())
@@ -322,7 +426,6 @@ def align_episode(
 
     sources: dict[str, AlignedSource] = {}
     for name, source_times in times.items():
-        source_times = np.asarray(source_times, dtype=np.float64)
         interpolated: dict[str, np.ndarray] = {}
         for field_name, rule in rules.get(name, {}).items():
             # A rule for a field that was not recorded, or a raw field, adds nothing.
@@ -342,4 +445,4 @@ def align_episode(
                 else find_nearest_timestamp_indices(source_times, kept)
             )
         sources[name] = AlignedSource(frames, interpolated)
-    return AlignedEpisode(index_source, valid, kept, (lo, hi), sources)
+    return AlignedEpisode(index_source, valid, kept, (lo, hi), sources, float(camera_lag_s), offsets)

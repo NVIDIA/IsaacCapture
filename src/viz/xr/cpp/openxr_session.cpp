@@ -166,7 +166,7 @@ void OpenXrSession::create_instance(const std::string& app_name, const std::vect
     XrInstanceCreateInfo info{ XR_TYPE_INSTANCE_CREATE_INFO };
     info.applicationInfo.apiVersion = XR_CURRENT_API_VERSION;
     std::strncpy(info.applicationInfo.applicationName, app_name.c_str(), XR_MAX_APPLICATION_NAME_SIZE - 1);
-    std::strncpy(info.applicationInfo.engineName, "Televiz", XR_MAX_ENGINE_NAME_SIZE - 1);
+    std::strncpy(info.applicationInfo.engineName, "IsaacCaptureViz", XR_MAX_ENGINE_NAME_SIZE - 1);
     info.enabledExtensionCount = static_cast<uint32_t>(exts.size());
     info.enabledExtensionNames = exts.data();
 

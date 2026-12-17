@@ -5,6 +5,7 @@
 # ruff: noqa: BLE001
 """RGB video writer backends and their factory."""
 
+import contextlib
 import logging
 import queue
 import subprocess
@@ -84,6 +85,10 @@ _FORCE_STOP_TERMINATE_TIMEOUT_S = 5.0
 _WRITER_JOIN_TIMEOUT_S = 30.0
 _WRITER_JOIN_AFTER_FORCE_STOP_TIMEOUT_S = 10.0
 _PROC_WAIT_TIMEOUT_S = 30.0
+# How long an encoder whose output is being thrown away is given at each step of being stopped (asked by closing
+# its input, told to terminate, killed), and how long its threads are then given to end. Short: nothing it would
+# still write is wanted, and the operator is waiting for a discard.
+_ABANDON_STEP_TIMEOUT_S = 2.0
 
 
 class VideoEncodingFailed(RuntimeError):
@@ -178,6 +183,16 @@ class VideoWriterBackend(ABC):
     def release(self) -> None:
         """Finish and close the file. Idempotent."""
 
+    @abstractmethod
+    def abandon(self) -> bool:
+        """Stop encoding with no regard for the file, and say whether anything of the encoder is left.
+
+        For a take whose data is being removed and for nothing else: the file is left as it is, complete or
+        not, and how the encoder ended does not matter. True once nothing is left of it: no process, no thread
+        of this writer, no open pipe or file. False when that cannot be confirmed; calling again tries again.
+        A file that is to be kept is finished with :meth:`release`, whose failure this never forgives.
+        """
+
 
 class OpenCVBackend(VideoWriterBackend):
     """Write video using OpenCV VideoWriter (MPEG-4 Part 2 / mp4v)."""
@@ -212,6 +227,11 @@ class OpenCVBackend(VideoWriterBackend):
         if self._writer is not None:
             self._writer.release()
             self._writer = None
+
+    def abandon(self) -> bool:
+        """Close the file. OpenCV encodes in this process, so nothing outlives the close."""
+        self.release()
+        return True
 
 
 class FFmpegPipeBackend(VideoWriterBackend):
@@ -256,6 +276,12 @@ class FFmpegPipeBackend(VideoWriterBackend):
     @property
     def output_path(self) -> str:
         return self._path
+
+    @property
+    def encoder_pid(self) -> int | None:
+        """The id of the FFmpeg process while this writer holds one, for a caller that schedules it; None once
+        the writer is released."""
+        return None if self._proc is None else self._proc.pid
 
     def _start(self) -> None:
         # Bound both filter pools and codec pools. Input/output -threads are
@@ -483,10 +509,68 @@ class FFmpegPipeBackend(VideoWriterBackend):
                 f"Video encoding failed before finalize: {self._path}\n{detail}"
             ) from self._writer_error
 
+        self._forget_encoder()
+
+    def _forget_encoder(self) -> None:
+        """Let go of the process, the threads and the queue once nothing of them is left."""
         self._thread = None
         self._proc = None
         self._queue = None
         self._stderr_thread = None
+
+    def _end_input(self) -> None:
+        """Tell the writer thread that no frame follows, dropping the frames it has not written yet."""
+        while True:
+            try:
+                self._queue.put_nowait(None)
+            except queue.Full:
+                with contextlib.suppress(queue.Empty):
+                    self._queue.get_nowait()
+            else:
+                return
+
+    def _exited(self) -> bool:
+        """Whether the FFmpeg process has ended, waiting one step's time for it; an ended process is reaped."""
+        try:
+            self._proc.wait(timeout=_ABANDON_STEP_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            return False
+        return True
+
+    def abandon(self) -> bool:
+        """Stop FFmpeg whatever it is doing: ask, then terminate, then kill, each with a bounded wait.
+
+        A process that has already ended, however it ended, needs none of that. It is asked by ending its
+        input, as :meth:`release` does, with the frames still queued dropped. Once the process is gone its
+        writer thread ends (at the end of its input, or at a write the closed pipe refuses) and closes the
+        input pipe; the error pipe is closed here once its reader saw its end. Blocks for a few steps' time at
+        most, so it is called off the event loop.
+        """
+        self._released = True
+        if self._proc is None:
+            # Finished by release(), or abandoned before.
+            return True
+        self._end_input()
+        if not self._exited():
+            log.warning("terminating ffmpeg of a take that is not kept (path=%s)", self._path)
+            self._proc.terminate()
+            if not self._exited():
+                log.warning("killing ffmpeg of a take that is not kept (path=%s)", self._path)
+                self._proc.kill()
+                if not self._exited():
+                    log.error("ffmpeg is still running after a kill (pid=%s, path=%s)", self._proc.pid, self._path)
+                    return False
+        threads = [thread for thread in (self._thread, self._stderr_thread) if thread is not None]
+        for thread in threads:
+            thread.join(timeout=_ABANDON_STEP_TIMEOUT_S)
+        if any(thread.is_alive() for thread in threads):
+            # Its process is gone, yet a thread still holds one of its pipes: not confirmed to be over.
+            log.error("an ffmpeg thread did not end after its process did (path=%s)", self._path)
+            return False
+        if self._proc.stderr is not None:
+            self._proc.stderr.close()
+        self._forget_encoder()
+        return True
 
 
 class FFmpegH264Backend(FFmpegPipeBackend):
