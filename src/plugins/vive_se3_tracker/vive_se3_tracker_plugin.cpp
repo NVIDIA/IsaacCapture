@@ -41,26 +41,28 @@ int64_t env_int(const char* name, int64_t fallback)
     return std::strtoll(v, nullptr, 10);
 }
 
-// Resolve where to write the collection-id advertisement file, securely:
-//   1. VIVE_SE3_COLLECTIONS_FILE, if set, wins verbatim (caller's responsibility).
-//   2. else $XDG_RUNTIME_DIR (systemd gives a per-user, mode-0700 dir).
-//   3. else a private /tmp/vive_se3_tracker-<uid> we create 0700 and verify we own.
-// Disables the advertisement if the private directory cannot be secured.
-// Keep in sync with record_se3_vive.py.
+// Keep automatic discovery independent of XDG permission changes. Its raw bytes
+// name the private temporary namespace; match record_se3_vive.py exactly.
 std::optional<std::string> resolve_collections_file()
 {
     const char* env_cf = std::getenv("VIVE_SE3_COLLECTIONS_FILE");
     if (env_cf && *env_cf)
         return env_cf;
 
+    std::string name = "vive_se3_tracker-" + std::to_string(::geteuid());
     const char* xdg = std::getenv("XDG_RUNTIME_DIR");
-    if (xdg && *xdg && isaaccapture::is_secure_directory(xdg))
-        return std::string(xdg) + "/" + kCollectionsFileName;
-
+    if (xdg && *xdg)
+    {
+        uint64_t hash = UINT64_C(0xcbf29ce484222325);
+        for (const unsigned char* p = reinterpret_cast<const unsigned char*>(xdg); *p; ++p)
+            hash = (hash ^ *p) * UINT64_C(0x100000001b3);
+        char suffix[18];
+        std::snprintf(suffix, sizeof(suffix), "-%016llx", static_cast<unsigned long long>(hash));
+        name += suffix;
+    }
     std::error_code root_error;
     const auto root = std::filesystem::canonical("/tmp", root_error);
-    const std::string dir =
-        ((root_error ? std::filesystem::path("/tmp") : root) / ("vive_se3_tracker-" + std::to_string(::geteuid()))).string();
+    const std::string dir = ((root_error ? std::filesystem::path("/tmp") : root) / name).string();
     std::string reason;
     if (isaaccapture::ensure_secure_directory(dir, &reason))
         return dir + "/" + kCollectionsFileName;

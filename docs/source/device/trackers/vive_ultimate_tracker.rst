@@ -265,10 +265,22 @@ application.
 Collection auto-discovery
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
-While the plugin runs, it writes its live collection ids, one per line, to
-``$XDG_RUNTIME_DIR/vive_se3_collections.txt``. If ``XDG_RUNTIME_DIR`` is not set, it uses a
-private per-user folder instead: ``/tmp/vive_se3_tracker-<uid>/vive_se3_collections.txt``. The file is updated as trackers appear and removed when the plugin
-exits. Readers such as ``record_se3_vive`` use it to find collections without being told the ids.
+While the plugin runs, it writes its live collection ids, one per line, to a
+private directory under the canonical system temporary root:
+``/tmp/vive_se3_tracker-<euid>[-<namespace>]/vive_se3_collections.txt``. A nonempty
+``XDG_RUNTIME_DIR`` adds a namespace: the 16-digit lowercase hexadecimal
+FNV-1a-64 hash of its exact environment bytes. Automatic discovery does not
+access that XDG directory, so changing its permissions does not move the
+advertisement. The file is updated as trackers appear and removed when the
+plugin exits; startup clears a stale file in the selected namespace.
+
+Readers such as ``record_se3_vive`` use the same namespace without creating it.
+Run one publisher per namespace. For multiple publishers with the same XDG
+value, set a separate ``VIVE_SE3_COLLECTIONS_FILE`` for each publisher and its
+reader. Automatic discovery requires matching updated versions. For an older
+publisher or reader, set the same explicit private path in both processes, or
+pass collection ids explicitly to the reader. Explicit paths remain the
+operator's responsibility.
 
 To read the poses in your own code, create one ``Se3Tracker`` per collection id. See
 :doc:`/device/trackers/index`.
@@ -318,7 +330,7 @@ The plugin is configured with environment variables:
      - ``250``
      - Time in ms (1 to 3600000) after which a tracker without new samples is pushed as invalid.
    * - ``VIVE_SE3_COLLECTIONS_FILE``
-     - ``$XDG_RUNTIME_DIR/vive_se3_collections.txt``
+     - Private namespace under ``/tmp`` (see above)
      - Where live collection ids are advertised.
    * - ``VIVE_SE3_SYNTHETIC``
      - (unset)

@@ -32,7 +32,7 @@ from pathlib import Path
 
 
 def _collections_file() -> str | None:
-    """Match the publisher's trusted existing discovery directories."""
+    """Match the publisher's stable private discovery namespace."""
     return os.environ.get("VIVE_SE3_COLLECTIONS_FILE") or _automatic_collections_file()
 
 
@@ -41,10 +41,16 @@ def _automatic_collections_file() -> str | None:
         return None
     from isaaccapture.logging_config._core import default_temp_root, is_private_dir
 
+    name = f"vive_se3_tracker-{os.geteuid()}"
     xdg = os.environ.get("XDG_RUNTIME_DIR")
-    if xdg and is_private_dir(Path(xdg)):
-        return str(Path(xdg) / "vive_se3_collections.txt")
-    base = default_temp_root() / f"vive_se3_tracker-{os.geteuid()}"
+    if xdg:
+        # FNV-1a over raw environment bytes matches the publisher, without
+        # resolving XDG or changing namespaces when its permissions change.
+        namespace = 0xCBF29CE484222325
+        for value in os.fsencode(xdg):
+            namespace = ((namespace ^ value) * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
+        name += f"-{namespace:016x}"
+    base = default_temp_root() / name
     # Only the publisher creates its directory; discovery validates existing paths.
     if is_private_dir(base):
         return str(base / "vive_se3_collections.txt")

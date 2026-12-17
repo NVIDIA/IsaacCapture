@@ -33,13 +33,9 @@ constexpr const char* kCollectionPrefix = "vive_tracker_";
 // Default VIVEHub VUT daemon socket (README: /tmp/vut.sock, per-user).
 constexpr const char* kDefaultVutSocket = "/tmp/vut.sock";
 
-// Basename of the file the plugin advertises its live collection ids in (one per
-// line) so readers (e.g. record_se3_vive.py) can auto-discover them. It lives in
-// $XDG_RUNTIME_DIR (per-user, mode-0700) when set; otherwise in a private
-// per-user dir created under /tmp (see resolve_collections_file) — never a fixed
-// world-writable /tmp path, which would be open to symlink pre-planting.
-// Overridable wholesale via VIVE_SE3_COLLECTIONS_FILE. Rewritten on each new
-// collection, removed on exit. Keep the resolution in sync with record_se3_vive.py.
+// Collection-id advertisement in a private temporary namespace shared with
+// record_se3_vive.py. VIVE_SE3_COLLECTIONS_FILE overrides the whole path.
+// Rewritten on each new collection and removed on exit.
 constexpr const char* kCollectionsFileName = "vive_se3_collections.txt";
 
 // A tracker pose older than this (vs the pose's own monotonic timestamp) is
