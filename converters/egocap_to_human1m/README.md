@@ -17,7 +17,7 @@ a pip-installable package yet. Until it is, the converter runs from a checkout; 
 
 ```sh
 python -m venv .venv && . .venv/bin/activate
-pip install ./converters/egocap_to_human1m          # numpy, scipy, zarr, pyyaml, jsonschema, pyarrow, opencv
+pip install "./converters/egocap_to_human1m[timed]"   # numpy, scipy, zarr, pyyaml, jsonschema, pyarrow, opencv; [timed] adds PyAV, required by alignment.missing_view: omit
 export PYTHONPATH="$PWD"                           # repository root, for data_quality_toolkit
 egocap-to-human1m --help
 ```
