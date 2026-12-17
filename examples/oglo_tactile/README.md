@@ -10,13 +10,13 @@ End-to-end demo on a Linux host:
 - **MetaQuest** connects over the same WiFi via **CloudXR** → streams hand + head pose.
 - **OGLO gloves** (2) connect over **BLE** → 80 taxels + 6-axis IMU per hand at 100 Hz.
 - One **time-synced MCAP** records Quest hand/head + both gloves.
-- A live **tactile heatmap** is composited into the operator's Quest view (TeleViz).
+- A live **tactile heatmap** is composited into the operator's Quest view (`isaaccapture.viz`).
 
 ```
  MetaQuest ──CloudXR/WiFi──► laptop OpenXR runtime ──► HandTracker/HeadTracker ─┐
  OGLO L/R  ──BLE──► oglo_tactile plugins ──SchemaPusher──► OgloTactileTracker ──┤
                                                                                 ├─► MCAP (synced)
-   oglo_heatmap ──► QuadLayer ──► TeleViz compositor ──CloudXR──► Quest screen ─┘
+   oglo_heatmap ──► QuadLayer ──► the viz compositor ──CloudXR──► Quest screen ─┘
 ```
 
 `oglo_teleop_record.py` orchestrates everything (launches the plugins, runs the

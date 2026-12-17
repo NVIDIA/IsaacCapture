@@ -5,13 +5,12 @@
 # Per-station recording configuration. EGOCAP_STATION_CONFIG (see
 # backend/egocap_web/station_config.py) reads the FIRST station entry under "stations" and
 # consumes meta.egocap_station_name, meta.operator_name, meta.auto_fill_operator_name,
-# meta.task_description, recording.data_dir, and each video_sources entry's name/type (as the
-# cameras requested from CaptureServer) and the alignment section. numeric_sources and the rest of each
-# video_sources entry (frame_type, latency, params) are reference data for other tooling, not consumed here --
-# CaptureServer owns actually opening the selected cameras/devices. Each video_sources name MUST
-# match one of the names the running CaptureServer instance actually knows about (its own
-# --camera list, mock or real) -- an unknown name rejects the whole capture session, not just
-# that one camera.
+# meta.task_description, recording.data_dir, recording.video_encoder and recording.video_encoder_options (the
+# writer every camera is recorded with; they share names with keys of the recorder CLI's data_recording/config.yaml
+# but are consumed here), the alignment section and the data_check section. video_sources must be empty or absent: a
+# station's cameras are the LiveKit streams it records, not CaptureServer devices, and a non-empty list is refused.
+# numeric_sources is reference data for other tooling, not consumed here -- CaptureServer owns actually
+# opening the selected devices.
 # The loader's "stations" schema can hold more than one entry (see
 # backend/egocap_web/station_config.py's own tests), but only the first is ever read -- there is
 # no selector. This template ships exactly one, deliberately: a second entry here would silently
@@ -26,6 +25,10 @@ stations:
       data_dir: ~/egocap_data/recordings
       record_fps: 60
       stream_fps: 60
+      # Final encoder for every camera: ffmpeg_h264 (default), ffmpeg_h264_nvenc or opencv_mp4v. On an NVIDIA
+      # machine the NVENC writer takes the same crf/preset keys; availability is reported when a take starts.
+      # video_encoder: ffmpeg_h264_nvenc
+      # video_encoder_options: {crf: 12, preset: p4}
       verbose: false
       video_frame_type: RGBCameraFrame
       numeric_frame_type: TrackingFrame
@@ -39,50 +42,31 @@ stations:
       # operator" before any recording command is accepted.
       auto_fill_operator_name: false
     # Each kept episode is time-aligned in the background on index_source's frames; with no index_source nothing
-    # is aligned, and enabled: false also turns it off. Alignment needs every recorded camera, the index
-    # included, to have a sensor capture time (a LiveKit stream with timestamp_basis capture_monotonic_us); the
-    # plain CaptureServer cameras of the mock do not, so episodes recorded with them are not aligned.
+    # is aligned, and enabled: false also turns it off. index_source is the id of a bridged stream, and alignment
+    # needs every recorded camera, the index included, to have a sensor capture time (a LiveKit stream with
+    # timestamp_basis capture_monotonic_us); the launcher's --mock sender stamps frame-ready time instead, so
+    # episodes recorded with it are not aligned.
     alignment:
       enabled: true
-      index_source: head_human_camera
+      index_source: head
       # Estimated device-to-host delay in seconds for each tracking source; it is taken off that source's host
       # poll time when recorded, and a source not listed is not time-aligned. Measure it on the station and
-      # uncomment; no value is assumed.
+      # uncomment; no value is assumed. While a source the station records is not listed, no data take is
+      # aligned (each reads "Not needed"): the Devices checklist, the backend's start and End of day say so.
       # tracking_latency_s: {pico_controller: <measured>, manus_glove: <measured>}
-    video_sources:
-    - type: oak_camera
-      name: head_human_camera
-      frame_type: RGBCameraFrame
-      latency: 0.0875
-      params:
-        camera_resolution:
-        - 640
-        - 480
-        fps: 60
-        enable_color: true
-        enable_mono_cameras: false
-    - type: oak_camera
-      name: wrist_human_camera_left
-      frame_type: RGBCameraFrame
-      latency: 0.0875
-      params:
-        camera_resolution:
-        - 640
-        - 480
-        fps: 60
-        enable_color: true
-        enable_mono_cameras: false
-    - type: oak_camera
-      name: wrist_human_camera_right
-      frame_type: RGBCameraFrame
-      latency: 0.0875
-      params:
-        camera_resolution:
-        - 640
-        - 480
-        fps: 60
-        enable_color: true
-        enable_mono_cameras: false
+    # This station's changes to the capture-QC thresholds: any subset of the keys documented in
+    # recording/egocap/config/data_check/data_check_config.yaml, in the same shape. A key that is unknown, of the
+    # wrong type or out of range blocks recording until it is fixed. Uncomment what the station needs.
+    # This section can switch the camera rate rule off or weaken it (guardrails.enabled or
+    # camera_min_fps_enabled set to false, a low camera_min_fps_ratio, a low camera_expected_fps): a take whose
+    # camera lost frames is then kept and counted as saved. The settings view lists it under the quality checks'
+    # notices; nothing else on the page shows it.
+    # data_check:
+    #   guardrails:
+    #     gloves_expected: true                           # gloves are recorded here: judged and required
+    #     quarantine: false                               # keep a take marked bad with its session, flagged
+    #     camera_expected_fps: {head: 60}    # a camera's rate, where the declared one is wrong
+    video_sources: []
     numeric_sources:
     - type: pico
       name: pico_controller

@@ -211,6 +211,29 @@ describe("useLiveKitPreview", () => {
     expect(result.current.tiles[0].track).toBeNull();
   });
 
+  it("fills each of four tiles from the track its own descriptor names, and from no other", async () => {
+    stubFetch(ok());
+    // Tracks named for stream ids, one of them an id that is spelt as a camera role is.
+    const offered = ["head_left", "head_right", "wrist_left", "wrist_right"].map((name, index) => ({
+      ...STREAMS[0],
+      stream_id: 16 + index,
+      name,
+      track: `sensing-${name}`,
+    }));
+    const { result } = renderHook(() => useLiveKitPreview(offered));
+    await flush();
+    const room = FakeRoom.instances[0];
+    const tracks = offered.map(() => fakeTrack());
+    // A track under a name no descriptor states, as the role-named tracks of an older start were, is nobody's.
+    act(() => room.emit("TrackSubscribed", fakeTrack(), publication("sensing-wrist-left"), { identity: "orin" }));
+    expect(result.current.tiles.map((tile) => tile.track)).toEqual([null, null, null, null]);
+    offered.forEach((stream, index) =>
+      act(() => room.emit("TrackSubscribed", tracks[index], publication(stream.track), { identity: "orin" })),
+    );
+    expect(result.current.tiles.map((tile) => tile.name)).toEqual(offered.map((stream) => stream.name));
+    expect(result.current.tiles.map((tile) => tile.track)).toEqual(tracks);
+  });
+
   it("ignores a correctly named track from a different participant", async () => {
     stubFetch(ok());
     const { result } = await mounted();

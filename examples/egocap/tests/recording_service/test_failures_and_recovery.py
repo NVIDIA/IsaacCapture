@@ -189,25 +189,61 @@ class _FailingRelease:
         self._real.release()
         raise RuntimeError("encoder exited abnormally")
 
+    def abandon(self):
+        """However the encoder ended, it has ended: the real writer says whether anything is left."""
+        return self._real.abandon()
 
-async def test_encoder_release_failure_blocks_finalize_delete_and_clean_close(tmp_path, monkeypatch, own):
-    """An unconfirmed encoder release is never treated as success: no final data, no deletion, no lock release."""
+
+class _SurvivesTheKill(_FailingRelease):
+    """An encoder reported as still there after it was asked, terminated and killed. The real one is stopped
+    all the same, so the test leaves no process behind."""
+
+    def abandon(self):
+        self._real.abandon()
+        return False
+
+
+async def _stopped_with_a_failed_release(tmp_path, monkeypatch, own, **owned):
+    """A take that was stopped, to be kept, while its encoder's release failed: (config, service, session,
+    episode, result)."""
     real_create = store_module.create_video_writer
     monkeypatch.setattr(store_module, "create_video_writer", lambda *a, **k: _FailingRelease(real_create(*a, **k)))
     config = make_config(tmp_path / "out", close_deadline_seconds=1.0)
-    service = own(RecordingService(config), may_stay_open=True)
+    service = own(RecordingService(config), **owned)
     session = await service.open_session()
     episode = await service.start_episode("t")
     await submit_all(service, episode.episode_id, samples(10))
     result = await service.stop_episode(episode.episode_id)
     assert result.disposition is Disposition.RECOVERY_REQUIRED and any("unconfirmed" in i for i in result.issues)
     assert not (session.session_path / "episode_0").exists() and result.pending_path.is_dir()
-    again = await service.discard_pending(episode.episode_id)
-    assert again.disposition is Disposition.RECOVERY_REQUIRED and result.pending_path.is_dir()
+    return config, service, session, episode, result
+
+
+async def test_encoder_release_failure_blocks_finalize_recovery_and_clean_close(tmp_path, monkeypatch, own):
+    """An unconfirmed encoder release is never treated as success for a take that was to be kept: no final
+    data, no recovery, no lock release."""
+    config, service, session, episode, result = await _stopped_with_a_failed_release(
+        tmp_path, monkeypatch, own, may_stay_open=True
+    )
+    with pytest.raises(StateError, match="WRITING"):
+        await service.recover_episode(episode.episode_id)
+    assert result.pending_path.is_dir()
     closed = await service.close()
     assert not closed.released and closed.unfinished_episode_ids == (episode.episode_id,)
     with pytest.raises(StateError, match="another recorder"):
         await RecordingService(config).open_session(session.session_id)
+
+
+async def test_a_discard_removes_the_take_whose_encoder_release_failed_and_the_session_closes(
+    tmp_path, monkeypatch, own
+):
+    """The operator's discard does not ask how the encoder ended: it has ended, the data goes, and nothing is
+    left held."""
+    _config, service, _session, episode, result = await _stopped_with_a_failed_release(tmp_path, monkeypatch, own)
+    discarded = await service.discard_pending(episode.episode_id)
+    assert discarded.disposition is Disposition.DISCARDED and not result.pending_path.exists()
+    assert service.snapshot().phase is RecordingPhase.IDLE and service.pending_episodes() == ()
+    assert (await service.close()).released
 
 
 def test_store_seal_failure_is_permanent_and_appends_are_rejected_after_sealing(tmp_path, monkeypatch):
@@ -302,29 +338,55 @@ async def test_final_directory_owned_by_another_episode_is_never_accepted_on_rec
     await service.close()
 
 
-async def test_partially_started_multi_camera_take_stays_owned_when_cleanup_is_unconfirmed(
-    tmp_path, monkeypatch, own
-):
-    """A later camera failing to open, with the first encoder's release unconfirmed, keeps the session locked."""
+async def _second_camera_fails_to_open(tmp_path, monkeypatch, own, first_encoder, **owned):
+    """A take whose second camera fails to open after the first camera's encoder, a ``first_encoder`` around
+    the real one, was started: (config, service, session, the take that waits)."""
     real_create, calls = store_module.create_video_writer, {"n": 0}
 
     def first_ok_second_fails(*args, **kwargs):
         calls["n"] += 1
         if calls["n"] == 2:
             raise OSError("second camera failed")
-        return _FailingRelease(real_create(*args, **kwargs))
+        return first_encoder(real_create(*args, **kwargs))
 
     monkeypatch.setattr(store_module, "create_video_writer", first_ok_second_fails)
     base = make_config(tmp_path / "out", close_deadline_seconds=1.0)
     second_camera = reader().video_spec("wrist_human_camera_left")
     config = type(base)(**{**base.__dict__, "video_sources": (*base.video_sources, second_camera)})
-    service = own(RecordingService(config), may_stay_open=True)
+    service = own(RecordingService(config), **owned)
     session = await service.open_session()
     with pytest.raises(RuntimeError, match="second camera failed"):
         await service.start_episode("t")
     assert service.snapshot().phase is RecordingPhase.RECOVERY_REQUIRED
     (pending,) = service.pending_episodes()
-    assert any("unconfirmed" in i for i in pending.issues)
+    return config, service, session, pending
+
+
+async def test_partially_started_multi_camera_take_is_cleaned_up_and_discarded_like_any_other(
+    tmp_path, monkeypatch, own
+):
+    """A later camera failing to open stops the first camera's encoder, however that one ends: nothing of the
+    take is kept. The take waits with a result of its own, and its discard leaves nothing held."""
+    _config, service, _session, pending = await _second_camera_fails_to_open(
+        tmp_path, monkeypatch, own, _FailingRelease
+    )
+    assert pending.issues[0].startswith("start failed") and not any("unconfirmed" in i for i in pending.issues)
+    last = service.snapshot().last_result
+    assert (last.episode_id, last.disposition) == (pending.episode_id, Disposition.RECOVERY_REQUIRED)
+    discarded = await service.discard_pending(pending.episode_id)
+    assert discarded.disposition is Disposition.DISCARDED and not pending.pending_path.exists()
+    assert (await service.close()).released
+
+
+async def test_partially_started_multi_camera_take_stays_owned_when_an_encoder_survives_a_kill(
+    tmp_path, monkeypatch, own
+):
+    """A later camera failing to open, with the first encoder still there after a kill, keeps the data and the
+    session's lock: the one case a discard cannot end."""
+    config, service, session, pending = await _second_camera_fails_to_open(
+        tmp_path, monkeypatch, own, _SurvivesTheKill, may_stay_open=True
+    )
+    assert any("encoder still running after it was killed" in i for i in pending.issues)
     again = await service.discard_pending(pending.episode_id)
     assert again.disposition is Disposition.RECOVERY_REQUIRED and pending.pending_path.is_dir()
     closed = await service.close()

@@ -190,7 +190,7 @@ Collect Teleop Data
       It runs two interactive steps — hold the arm at mid-range and press ENTER (homing), then
       sweep every joint through its full range and press ENTER — and writes the calibration file.
       Pass a path ending in ``.json`` to write LeRobot's format instead; an **existing LeRobot
-      calibration** (``~/.cache/huggingface/lerobot/calibration/teleoperators/so101_leader/<id>.json``)
+      calibration** (``~/.cache/huggingface/lerobot/calibration/teleoperators/so_leader/<id>.json``)
       can be handed to the plugin as-is. See :ref:`so101-leader-plugin` and the
       :code-file:`plugin README <src/plugins/so101_leader/README.md>` for the file format and the
       LeRobot interoperability details.
@@ -289,7 +289,7 @@ Convert to LeRobot Dataset
 
 ..
    References
-.. _Isaac Lab installation guide: https://isaac-sim.github.io/IsaacLab/develop/source/setup/installation/index.html#isaaclab-installation-root
+.. _Isaac Lab installation guide: https://isaac-sim.github.io/IsaacLab/develop/source/isaaclab/installation.html
 .. _CloudXR teleoperation in Isaac Lab: https://isaac-sim.github.io/IsaacLab/develop/source/how-to/cloudxr_teleoperation.html
 .. _convert_dataset.py: https://github.com/isaac-sim/IsaacLab/blob/develop/scripts/imitation_learning/locomanipulation_sdg/gr00t/convert_dataset.py
 .. _SO-101 support in LeRobot: https://huggingface.co/docs/lerobot/en/so101

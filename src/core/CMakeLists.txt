@@ -25,11 +25,21 @@ add_subdirectory(oxr_utils)
 # Build Plugin Manager
 add_subdirectory(plugin_manager)
 
+# Camera interface: Linux only, for its shared memory and the socket between processes
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_subdirectory(camera)
+endif()
+
 # Build OXR library (depends on oxr_utils for types)
 add_subdirectory(oxr)
 
 # Build PusherIO library (depends on oxr for session management)
 add_subdirectory(pusherio)
+
+# TCP byte-stream sockets (Linux sockets API)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_subdirectory(transport/tcp)
+endif()
 
 #   4. deviceio_session        — DeviceIOSession (wires trackers to live factory)
 include(${CMAKE_SOURCE_DIR}/cmake/GenerateTrackers.cmake)

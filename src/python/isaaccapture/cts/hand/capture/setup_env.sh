@@ -25,8 +25,7 @@ fi
 if [[ ! -x .venv/bin/python ]]; then
   uv venv --python 3.12 .venv
 fi
-# Resolve the wheel's isaacteleop dependency from the same directory.
-uv pip install --python .venv/bin/python --find-links "$(dirname "$WHEEL")" "$WHEEL" \
+uv pip install --python .venv/bin/python "$WHEEL" \
   -r requirements.txt
 
 SITE_PACKAGES=$(.venv/bin/python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')

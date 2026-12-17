@@ -12,19 +12,26 @@ paths/addresses.
 
 from __future__ import annotations
 
+import logging
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from capture_server import protocol as p
 
+_logger = logging.getLogger("isaaccapture.egocap.backend.config")
+
+#: What the backend asks the Manus plugin for, always: the hand skeleton and each glove's raw fingertip sensors,
+#: which CaptureServer sends only on request. Nothing a station is started with takes one of them away.
+MANUS_DATASETS: tuple[p.ManusDataset, ...] = (p.ManusDataset.HUMAN, p.ManusDataset.SENSORS)
+
 
 @dataclass(frozen=True)
 class CaptureStatusConfig:
     """One fixed CaptureServer attempt's configuration, with defaults that work against a local
-    mock CaptureServer for development. station_label and cameras are overridden by the station
+    mock CaptureServer for development. station_label is overridden by the station
     YAML when configured (see app.py's lifespan); the rest is fixed except for the CaptureServer
-    URL. No cameras are requested until a station YAML configures them."""
+    URL."""
 
     capture_server_url: str = "ws://127.0.0.1:8082"
     station_label: str = "Station 01"
@@ -34,8 +41,12 @@ class CaptureStatusConfig:
         p.SourceType.CONTROLLERS,
         p.SourceType.HANDS,
     )
-    cameras: tuple[p.CameraSelection, ...] = field(default_factory=tuple)
     plugins: tuple[p.PluginType, ...] = field(default_factory=tuple)
+
+    @property
+    def manus_plugin(self) -> bool:
+        """Whether this session runs the Manus plugin, and so records the gloves' raw fingertip sensors."""
+        return p.PluginType.MANUS in self.plugins
 
 
 class PluginConfigError(ValueError):
@@ -125,6 +136,12 @@ def config_from_env() -> CaptureStatusConfig:
     sources = _parse_sources(os.environ.get("EGOCAP_CAPTURE_SOURCES"))
     if sources is not None:
         overrides["sources"] = sources
+    # The variable selects nothing, so its value is not read: one warning, whatever it says.
+    if os.environ.get("EGOCAP_MANUS_DATASETS", "").strip():
+        _logger.warning(
+            "EGOCAP_MANUS_DATASETS is ignored and can be removed: with the manus plugin the hand skeleton and "
+            "the raw fingertip sensors are always requested and recorded."
+        )
     return CaptureStatusConfig(
         capture_server_url=os.environ.get("EGOCAP_CAPTURE_SERVER_URL", "ws://127.0.0.1:8082"),
         plugins=_parse_plugins(os.environ.get("EGOCAP_CAPTURE_PLUGINS")),

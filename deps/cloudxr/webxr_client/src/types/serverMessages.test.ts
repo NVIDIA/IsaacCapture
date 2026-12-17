@@ -140,13 +140,13 @@ describe('formatSystemNoticeBody', () => {
     expect(formatSystemNotice(notice)).toBe(`${notice.title}\n${formatSystemNoticeBody(notice)}`);
   });
 
-  it('uses ASCII bullets so the MSDF font atlas can render them', () => {
+  it('uses ASCII bullets so the panel font can render them', () => {
     expect(formatSystemNoticeBody(validNotice())).not.toMatch(/[\u2022\u00b7\u25aa]/);
   });
 
-  it('separates every line with a newline for pre-line rendering', () => {
-    // uikit collapses whitespace unless whiteSpace="pre-line"; the body relies
-    // on those newlines surviving to stay readable in the headset.
+  it('separates every line with a newline for the notice text block', () => {
+    // The headset notice lays out explicit line breaks; the body relies on those newlines
+    // to stay readable.
     const lines = formatSystemNoticeBody(validNotice()).split('\n');
     expect(lines.length).toBeGreaterThanOrEqual(4); // summary + item + detail + doc_url
   });

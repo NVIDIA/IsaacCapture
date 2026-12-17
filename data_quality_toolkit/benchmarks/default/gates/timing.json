@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "streams": {},
+  "camera_streams": null,
+  "minimum_rate_threshold": 0.86,
+  "minimum_levels": {}
+}

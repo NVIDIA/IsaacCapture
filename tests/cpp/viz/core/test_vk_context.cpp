@@ -176,7 +176,7 @@ TEST_CASE("VkContext init with explicit physical_device_index = 0 succeeds", "[g
     REQUIRE_FALSE(devices.empty());
     if (!devices[0].meets_requirements)
     {
-        SKIP("Device at index 0 does not meet Televiz requirements");
+        SKIP("Device at index 0 does not meet the viz module's requirements");
     }
 
     VkContext::Config cfg{};

@@ -16,6 +16,8 @@ import { latencySample, summarizeLatency } from "./displayLatency";
 import type { LatencySample } from "./displayLatency";
 import { MONOTONIC_TIMESTAMP_BASES } from "./captureProtocol";
 import type { LiveKitClockSync } from "./liveKitClockSync";
+import type { LiveKitSight } from "./livekitSightings";
+import { CorrectionMark } from "./streamCorrection";
 import type { LiveKitPhase } from "./useLiveKitPreview";
 
 /** No decoded frame for this long means the picture is frozen. */
@@ -46,6 +48,18 @@ function placeholderFor(phase: LiveKitPhase, track: RemoteTrack | null, hasFrame
   return stale ? "No video frames" : null;
 }
 
+/**
+ * What the tile sees of its stream, for the report to the backend; null while there is nothing to say yet (the
+ * room is still connecting, or a track has only just been subscribed and its first frame may still come).
+ */
+export function sightOf(phase: LiveKitPhase, track: RemoteTrack | null, hasFrame: boolean, stale: boolean, waitedOut: boolean): LiveKitSight | null {
+  if (phase === "error") return "not_connected";
+  if (phase !== "connected") return null;
+  if (track === null) return "no_track";
+  if (hasFrame && !stale) return "receiving";
+  return stale || waitedOut ? "silent" : null;
+}
+
 /** A named live tile. It makes no claim about recording: whether a stream is saved is the recorder's state. */
 export function LiveKitCameraTile({
   name,
@@ -54,6 +68,8 @@ export function LiveKitCameraTile({
   primary,
   clock = null,
   basis = 0,
+  onSight,
+  corrected = null,
 }: {
   name: string;
   track: RemoteTrack | null;
@@ -63,6 +79,10 @@ export function LiveKitCameraTile({
   clock?: LiveKitClockSync | null;
   /** What the stream's frame timestamp means; only a basis on the publisher's monotonic clock (frame-ready or sensor capture) gives a latency. */
   basis?: number;
+  /** Called with what the tile sees of its stream whenever that changes, and with null when the tile goes away. */
+  onSight?: (sight: LiveKitSight | null) => void;
+  /** Whether this run corrects the camera's picture before it is shown and recorded; null when the run does not say. */
+  corrected?: boolean | null;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   // The frame effect runs once per track, but the clock arrives (and the basis can change) after the track does, so
@@ -83,6 +103,8 @@ export function LiveKitCameraTile({
   const [fpsLabel, setFpsLabel] = useState<string | null>(null);
   const [hasFrame, setHasFrame] = useState(false);
   const [stale, setStale] = useState(false);
+  // A subscribed track whose first frame did not come within the time a frozen picture is given.
+  const [waitedOut, setWaitedOut] = useState(false);
 
   // Attach the subscribed track to the element, and detach it when the track changes or the tile goes away.
   useEffect(() => {
@@ -96,6 +118,7 @@ export function LiveKitCameraTile({
     setFpsLabel(null);
     setHasFrame(false);
     setStale(false);
+    setWaitedOut(false);
     if (element === null || track === null) return;
     track.attach(element);
     return () => {
@@ -109,10 +132,12 @@ export function LiveKitCameraTile({
     if (element === null || track === null) return;
     let stopped = false;
     let callbackId: number | null = null;
+    const watchedSince = performance.now();
     const markFrame = (): void => {
       lastFrameAtRef.current = performance.now();
       setHasFrame(true);
       setStale(false);
+      setWaitedOut(false);
     };
     const watchFrames = (): void => {
       if (stopped) return;
@@ -143,6 +168,8 @@ export function LiveKitCameraTile({
       const last = lastFrameAtRef.current;
       const isStale = last !== null && now - last > FRAME_STALE_AFTER_MS;
       if (isStale) setStale(true);
+      // A track that never sent a frame is as silent as one that stopped, once it has had the same time.
+      if (last === null && now - watchedSince > FRAME_STALE_AFTER_MS) setWaitedOut(true);
       // Displayed rate: the change in the browser's own presented-frame count over the window, not a callback tally.
       const latest = presentedRef.current;
       // The window's latency samples are summarized once and cleared; only those made under the clock mapping's
@@ -194,6 +221,17 @@ export function LiveKitCameraTile({
     };
   }, [track]);
 
+  // What the tile sees is handed up when it changes. The callback is read through a ref, so a parent that passes
+  // a new function on every render does not have the same sight reported again.
+  const onSightRef = useRef(onSight);
+  onSightRef.current = onSight;
+  const sight = sightOf(phase, track, hasFrame, stale, waitedOut);
+  useEffect(() => {
+    onSightRef.current?.(sight);
+  }, [sight]);
+  // A tile that goes away sees nothing any more.
+  useEffect(() => () => onSightRef.current?.(null), []);
+
   const placeholder = placeholderFor(phase, track, hasFrame, stale);
   return (
     <figure className={`camera-tile${primary ? " camera-tile--primary" : ""}${stale ? " tone-warning" : ""}`}>
@@ -202,6 +240,7 @@ export function LiveKitCameraTile({
       {placeholder !== null && <div className="camera-placeholder">{placeholder}</div>}
       <figcaption>
         {name}
+        <CorrectionMark corrected={corrected} />
         {fpsLabel !== null && <span className="camera-stats">{fpsLabel}</span>}
         {fpsLabel !== null && (
           <span
