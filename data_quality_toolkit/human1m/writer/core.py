@@ -291,10 +291,11 @@ class ShardWriter:
         An ``error`` defaults to ``input_rejected``; a ``warning`` or ``info`` to ``continues``;
         ``publication_blocked`` also marks the shard (and the episode) as not publishable."""
         rule = RULES.get(code)
-        if rule is not None and rule.rank > self._rank:
+        if self._rank < 0:
+            if code not in OPERATIONAL_CODES:
+                return  # level "none" mutes validation findings; failures to store or publish still count
+        elif rule is not None and rule.rank > self._rank:
             return
-        if self._rank < 0 and code not in OPERATIONAL_CODES:
-            return  # level "none" mutes validation findings; failures to store or publish still count
         if effect is None:
             effect = "continues" if severity in ("info", "warning") else "input_rejected"
         where.setdefault("rule_version", 1 if rule is None else rule.version)
