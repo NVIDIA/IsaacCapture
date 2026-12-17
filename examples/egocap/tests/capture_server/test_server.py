@@ -755,6 +755,8 @@ async def test_blocked_source_entry_still_lets_stop_end_the_session(unused_tcp_p
     release_entry = threading.Event()
 
     class _BlockedEntryTracking:
+        mock_sources = frozenset[p.SourceType]()
+
         def __init__(self) -> None:
             # Shrink the release-confirmation bound so this test stays fast.
             self._runner = ThreadRunner(release_timeout_s=0.5)
@@ -920,6 +922,7 @@ async def test_new_owner_cannot_replay_or_stop_a_stale_owners_session(unused_tcp
 
         def __init__(self, inner: Any) -> None:
             self._inner = inner
+            self.mock_sources = inner.mock_sources
 
         async def enter(self) -> None:
             await self._inner.enter()
@@ -1073,6 +1076,8 @@ async def test_terminal_reply_preserves_status_observed_before_a_pre_begun_failu
     observed native status from the terminal reply entirely."""
 
     class _FailsFirstTrackingStepTracking:
+        mock_sources = frozenset[p.SourceType]()
+
         async def enter(self) -> None:
             pass
 
@@ -1552,6 +1557,8 @@ async def test_source_failure_with_empty_exception_message_still_sends_terminal(
     entirely (``on_stopped`` would simply never fire)."""
 
     class _EmptyMessageFailureTracking:
+        mock_sources = frozenset[p.SourceType]()
+
         async def enter(self) -> None:
             pass
 

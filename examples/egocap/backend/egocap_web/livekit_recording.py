@@ -766,6 +766,10 @@ class LiveKitRecordingSource:
         )
         self._feed.start()
 
+    def mock_source_names(self) -> frozenset[str]:
+        """The recording sources whose camera the producer declared mock. Read before ``stop()``."""
+        return frozenset(s.name for s in self._streams if s.mock)
+
     def loss(self) -> dict[str, dict[str, int]] | None:
         """What the receiver lost on the way to the take in progress, or None when no take is feeding.
 

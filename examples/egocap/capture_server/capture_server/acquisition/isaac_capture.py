@@ -224,6 +224,7 @@ class IsaacCaptureAdapter:
         rate_hz: float,
         clock: Clock | None = None,
         synthetic: Any = None,
+        mock_sources: frozenset[p.SourceType] = frozenset(),
     ) -> None:
         # ``selection`` is what the one real session serves, or None when every requested device is synthetic;
         # ``synthetic`` serves the rest. launch.py partitions the request once.
@@ -231,6 +232,7 @@ class IsaacCaptureAdapter:
         self._session_factory = session_factory
         self._selection = selection
         self._synthetic = synthetic
+        self._mock_sources = mock_sources
         self._interval = 1.0 / rate_hz
         self._clock = clock or MonotonicClock()
         self._runner = ThreadRunner()
@@ -249,9 +251,9 @@ class IsaacCaptureAdapter:
         self._deadline: float | None = None
 
     @property
-    def has_synthetic(self) -> bool:
-        """Whether a synthetic device serves part of this session."""
-        return self._synthetic is not None
+    def mock_sources(self) -> frozenset[p.SourceType]:
+        """The output groups this session generates: the synthetic selection, or every group of a replay."""
+        return self._mock_sources
 
     def _build_config(self) -> Any:
         """Matches the real construction pattern -- examples/

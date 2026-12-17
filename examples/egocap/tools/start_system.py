@@ -280,8 +280,11 @@ def streams_yaml(
     fps: int,
     basis: str,
     network_check: bool = False,
+    mock_names: Sequence[str] = (),
 ) -> str:
     """The CaptureServer ``--livekit-streams`` file: one (name, width, height) per stream the bridge publishes.
+
+    A stream in ``mock_names`` is declared mock, the one thing that tells it from a real stream.
 
     The size is the one the bridge publishes the stream at; ``fps`` is the one rate it runs every stream at.
     """
@@ -293,7 +296,14 @@ def streams_yaml(
             "publisher": publisher,
             "timestamp_basis": basis,
             "streams": [
-                {"name": name, "track": stream_track(name), "width": width, "height": height, "fps": fps}
+                {
+                    "name": name,
+                    "track": stream_track(name),
+                    "width": width,
+                    "height": height,
+                    "fps": fps,
+                    **({"mock": True} if name in mock_names else {}),
+                }
                 for name, width, height in streams
             ],
         }
@@ -2455,7 +2465,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         ]
         (workdir / "streams.yaml").write_text(
             streams_yaml(
-                livekit_url, room, publisher, declared, sender.fps, basis, network_check=args.network_check
+                livekit_url,
+                room,
+                publisher,
+                declared,
+                sender.fps,
+                basis,
+                network_check=args.network_check,
+                mock_names=mock_cameras,
             )
         )
         (workdir / "receiver.yaml").write_text(

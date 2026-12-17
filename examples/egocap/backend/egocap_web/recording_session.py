@@ -85,6 +85,7 @@ from egocap_web.recording_adapter import (
     RecordingIngress,
     TrackingSkipLog,
     convert_raw_item,
+    mock_tracking_sources,
     validate_tracking_descriptor,
 )
 from recording_service import (
@@ -369,7 +370,6 @@ class RecordingSessionCoordinator:
         station_names: Callable[[], Collection[str]] | None = None,
         watch_seconds: float | None = None,
         capture_facts: Callable[[], dict[str, Any] | None] | None = None,
-        capture_is_synthetic: Callable[[], bool | None] | None = None,
         practice_marker: Path | None = None,
         network_gate: Callable[[], str | None] | None = None,
         manus_plugin: bool = False,
@@ -389,11 +389,6 @@ class RecordingSessionCoordinator:
         # Why CaptureServer's camera delivery check does not allow a take, or None. Asked at admission and again
         # after storage opens, because the verdict can change while storage opens; never during a take.
         self._network_gate = network_gate
-        # Whether what the capture side serves now is synthetic (a mock, a replay), by its own report; None
-        # while that is not known. Injected like the readiness check and for the same reason. It is asked when
-        # a take starts and written into that take's record: no command carries it, so the page can neither
-        # set nor clear it. Without it a take's record says nothing about its source.
-        self._capture_is_synthetic = capture_is_synthetic
         # Every name the station in use has had, so that what it left under an earlier name is still listed.
         # It may read files, so it is asked in the worker thread that reads the output. Without it the scanning
         # configuration's own station name is the only one.
@@ -430,6 +425,10 @@ class RecordingSessionCoordinator:
         self._room_leave: asyncio.Task[None] | None = None
         #: The clock-mapping evidence of the take in progress, gathered when its video source stops.
         self._timing_evidence: dict[str, Any] | None = None
+        # Generated sources of the take in progress; see _start_episode.
+        self._take_video_mock: frozenset[str] = frozenset()
+        self._take_tracking_mock: frozenset[str] | None = None
+        self._take_tracking_description: Any = None
         #: Per-stage counters of the take in progress (receiver loss, ingress queue), gathered when it stops.
         self._pipeline_evidence: dict[str, Any] | None = None
         # Hand ticks the take's conversion omitted on purpose; fresh for every take.
@@ -827,6 +826,11 @@ class RecordingSessionCoordinator:
         # pending stop can still need the evidence cleared here.
         self._timing_evidence = None
         self._pipeline_evidence = None
+        # Which sources are generated is bound once per take: video when its feed starts, tracking from the first
+        # validated descriptor that reaches the take.
+        self._take_video_mock = frozenset()
+        self._take_tracking_mock = None
+        self._take_tracking_description = None
         self._skip_log = TrackingSkipLog()
         if self._livekit_source is None:
             return await self._start_episode_with_storage(frozen_context)
@@ -888,6 +892,7 @@ class RecordingSessionCoordinator:
         try:
             self._begin_take(ingress)
             if self._livekit_source is not None:
+                self._take_video_mock = self._livekit_source.mock_source_names()
                 self._livekit_source.start(ingress, video_failed, self._check_ready_after_video_frame)
             return await self._open_take(frozen_context, ingress, episode_of, feed_failures)
         except BaseException:
@@ -939,11 +944,6 @@ class RecordingSessionCoordinator:
                     frozen_context.operator,
                     task_details=frozen_context.task_details,
                     exempt_from_capture_checks=frozen_context.exempt_from_capture_checks,
-                    # Asked now, after the readiness recheck above: the capture session that take's frames come
-                    # from.
-                    synthetic_capture=(
-                        self._capture_is_synthetic() if self._capture_is_synthetic is not None else None
-                    ),
                     # What the batch was started as: it cannot change while this session is open.
                     practice=self._practice,
                 )
@@ -1222,6 +1222,8 @@ class RecordingSessionCoordinator:
         partial, since the take ended before its sources did. Whatever cannot be read or written is logged and left
         out, so a missing block means unavailable and never changes the take's disposition.
         """
+        # Provenance is not a diagnostic: a failed handoff fails the stop, and never seals the take as real.
+        service.set_episode_mock_sources(episode_id, self._take_video_mock | (self._take_tracking_mock or frozenset()))
         timing, self._timing_evidence = self._timing_evidence, None
         if timing is not None:
             try:
@@ -1833,6 +1835,15 @@ class RecordingSessionCoordinator:
                 self._last_issue = f"tracking descriptor unsupported for recording: {exc}"
         if not self._tracking_supported:
             return
+        if description is not self._take_tracking_description:
+            mock = mock_tracking_sources(description)
+            if self._take_tracking_mock is None:
+                self._take_tracking_mock = mock
+            elif mock != self._take_tracking_mock:
+                # A source that changed from generated to real (or back) mid-take cannot be labelled once.
+                self.on_capture_lost("a tracking source changed between generated and real during the take")
+                return
+            self._take_tracking_description = description
         self._current_ingress.offer(frame)
 
     def _check_ready_after_video_frame(self) -> None:

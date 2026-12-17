@@ -229,44 +229,52 @@ HEAD, HANDS = p.SourceType.HEAD, p.SourceType.HANDS
 
 def test_all_synthetic_request_loads_no_sdk_and_is_synthetic(monkeypatch):
     acq, loads = _split(monkeypatch, BOTH, (HEAD, HANDS))
-    assert loads == [] and acq.synthetic is True
-    assert acq.tracking._selection is None and acq.tracking.has_synthetic
+    assert loads == [] and acq.mock_sources == {HEAD, HANDS}
+    assert acq.tracking._selection is None and acq.tracking._synthetic is not None
 
 
 def _groups(selection):
     return (selection.head, selection.hand_left, selection.manus_enabled)
 
 
-# (mocked devices, manus plugin requested) -> (real head/hands/manus, synthetic head/hands/manus)
+# (mocked devices, manus plugin requested) -> (real head/hands/manus, synthetic head/hands/manus, mock sources)
 @pytest.mark.parametrize(
-    ("mocked", "manus", "real", "synthetic"),
+    ("mocked", "manus", "real", "synthetic", "mock_sources"),
     [
-        ({"pico"}, True, (False, True, True), (True, False, False)),  # mock pico, real gloves
-        ({"manus"}, True, (True, False, False), (False, True, True)),  # mock gloves, real pico
-        ({"pico"}, False, None, (True, True, False)),  # no glove plugin: hands are the headset's
-        ({"manus"}, False, (True, True, False), None),  # a mock glove the request does not use
+        ({"pico"}, True, (False, True, True), (True, False, False), {HEAD}),  # mock pico, real gloves
+        ({"manus"}, True, (True, False, False), (False, True, True), {HANDS}),  # mock gloves, real pico
+        ({"pico"}, False, None, (True, True, False), {HEAD, HANDS}),  # no glove plugin: hands are the headset's
+        ({"manus"}, False, (True, True, False), None, set()),  # a mock glove the request does not use
+        (set(), True, (True, True, True), None, set()),  # nothing mocked: nothing is marked
     ],
 )
-def test_mixed_request_loads_the_sdk_for_the_real_device_only(monkeypatch, mocked, manus, real, synthetic):
+def test_mixed_request_loads_the_sdk_for_the_real_device_only(monkeypatch, mocked, manus, real, synthetic, mock_sources):
     acq, loads = _split(monkeypatch, mocked, (HEAD, HANDS), manus=manus)
     tracking = acq.tracking
-    assert loads == ([1] if real else []) and acq.synthetic is (synthetic is not None)
+    assert loads == ([1] if real else [])
     assert (None if tracking._selection is None else _groups(tracking._selection)) == real
     assert (None if tracking._synthetic is None else _groups(tracking._synthetic.selection)) == synthetic
+    assert acq.mock_sources == frozenset(mock_sources) == tracking.mock_sources
+
+
+def test_a_mock_headset_marks_the_controllers_it_serves(monkeypatch):
+    sources = (HEAD, p.SourceType.CONTROLLERS, HANDS)
+    acq, _ = _split(monkeypatch, {"pico"}, sources, manus=True)
+    assert acq.mock_sources == {HEAD, p.SourceType.CONTROLLERS}
 
 
 def test_headset_only_request_with_mock_manus_stays_real(monkeypatch):
     acq, loads = _split(monkeypatch, {"manus"}, (HEAD,))
-    assert loads == [1] and acq.synthetic is False and acq.tracking._synthetic is None
+    assert loads == [1] and not acq.mock_sources and acq.tracking._synthetic is None
 
 
 def test_a_configured_mock_the_request_does_not_use_leaves_the_session_real(monkeypatch):
     acq, loads = _split(monkeypatch, {"pico"}, (HANDS,), manus=True)
-    assert loads == [1] and acq.synthetic is False and not acq.tracking.has_synthetic
+    assert loads == [1] and not acq.mock_sources and acq.tracking._synthetic is None
 
 
 def test_a_plugin_only_real_request_beside_a_synthetic_pico(monkeypatch):
     acq, loads = _split(monkeypatch, {"pico"}, (HEAD,), manus=True)
     real = acq.tracking._selection
-    assert loads == [1] and acq.synthetic is True
+    assert loads == [1] and bool(acq.mock_sources)
     assert real.manus_enabled and not (real.head or real.hand_left or real.controller_left)

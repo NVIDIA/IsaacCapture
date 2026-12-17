@@ -961,8 +961,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         initial_context=initial_context,
         livekit_source=livekit_source,
         tracking_latency=resolved_station.latency if resolved_station is not None else None,
-        # Written into each take's record when it starts: a take recorded from the mock is never uploaded.
-        capture_is_synthetic=lambda: _capture_is_synthetic(monitor),
         manus_plugin=config.manus_plugin,
         human1m_inputs=station_inputs(
             calibration_dir,
