@@ -375,13 +375,14 @@ def prepare_take(
         | meta.geometry_fields(side for side in meta.SIDES if side not in sides)
         | (frozenset() if pose else meta.CAMERA_FIELDS)
     )
-    if prepared.unavailable:
+    labels_unavailable = prepared.unavailable & meta.unavailable_fields(delivery)
+    if labels_unavailable:
         report.add(
             "hand.tracking_quality_unknown",
             "hand visibility and confidence are not recorded and are delivered as unavailable; the glove's "
             "tracking quality is unknown for every row",
             "warning",
-            unavailable=sorted(prepared.unavailable),
+            unavailable=sorted(labels_unavailable),
         )
     prepared.geometry = (
         plan.fps,
