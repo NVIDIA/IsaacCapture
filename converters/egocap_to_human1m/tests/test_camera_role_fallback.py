@@ -111,3 +111,27 @@ def test_only_the_unbound_roles_get_a_finding(make_take, delivery):
     report = converter.inspect(take, metadata=_no_views(delivery))
     found = [f.detail["role"] for f in report.takes[0].findings if f.code == "camera_roles.fallback"]
     assert found == ["wrist_left"]
+
+
+def test_a_view_declared_for_the_stream_by_the_delivery_blocks_the_fallback(make_take, delivery):
+    take = _take(make_take, (HEAD, WRIST_L))
+    delivery["cameras"] = {"views": {HEAD: "wrist_right", WRIST_L: "main"}}
+    assert _roles(delivery, take)[0] == {}
+
+
+def test_a_view_that_agrees_with_the_inferred_role_keeps_the_fallback(make_take, delivery):
+    take = _take(make_take, (HEAD, WRIST_L))
+    delivery["cameras"] = {"views": {HEAD: "observation.images.main", WRIST_L: "wrist_left"}}
+    assert _roles(delivery, take)[0] == {"ego": HEAD, "wrist_left": WRIST_L}
+
+
+def test_a_different_reference_camera_blocks_only_the_ego_fallback(make_take, delivery):
+    take = _take(make_take, (HEAD, WRIST_L, "other_cam"))
+    delivery["cameras"] = {"reference": "other_cam"}
+    assert _roles(delivery, take)[0] == {"wrist_left": WRIST_L}
+
+
+def test_the_same_reference_camera_keeps_the_ego_fallback(make_take, delivery):
+    take = _take(make_take, (HEAD, WRIST_L))
+    delivery["cameras"] = {"reference": HEAD}
+    assert _roles(delivery, take)[0]["ego"] == HEAD

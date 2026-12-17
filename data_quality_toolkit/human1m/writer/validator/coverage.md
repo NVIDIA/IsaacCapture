@@ -567,6 +567,9 @@ Section: Stored.
 - `data_quality_toolkit/tests/human1m/validator/test_validator_rules_structure.py::test_audit_damaged_subtask_table_is_located[infinite_end]`
 - `data_quality_toolkit/tests/human1m/validator/test_validator_rules_structure.py::test_audit_damaged_subtask_table_is_located[start_after_end]`
 - `data_quality_toolkit/tests/human1m/validator/test_validator_rules_structure.py::test_audit_damaged_subtask_table_is_located[start_equals_end]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_structure.py::test_audit_damaged_subtask_table_is_located[text_start]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_structure.py::test_audit_damaged_subtask_table_is_located[text_end]`
+- `data_quality_toolkit/tests/human1m/validator/test_validator_rules_structure.py::test_audit_damaged_subtask_table_is_located[unknown_episode]`
 
 ### `calibration.inconsistent` (minimum level `integrity`)
 
