@@ -264,24 +264,31 @@ def camera_roles(
         else:
             roles[role] = camera
     if fallback:
-        roles.update(role_fallbacks(take, roles))
+        roles.update(role_fallbacks(delivery, take, roles))
     by_camera = {c: r for r, c in roles.items()}
     if len(by_camera) != len(roles):
         problems.append("cameras.roles: one camera is bound to two roles")
     return roles, by_camera, problems
 
 
-def role_fallbacks(take: Take, roles: dict[str, str]) -> dict[str, str]:
+def role_fallbacks(delivery: Delivery, take: Take, roles: dict[str, str]) -> dict[str, str]:
     """``{role: camera}`` inferred from the stream names for roles ``roles`` leaves unbound.
 
-    Only an unambiguous name is used: the stream must exist in the take and not already serve another role.
-    Anything the session or the delivery states wins, and a role with no such stream stays unknown."""
+    Only an unambiguous name is used: the stream must exist in the take, not already serve another role, and
+    not contradict the delivery (a declared view other than the role's view, or a declared reference other than
+    this ego camera). Anything stated explicitly wins, and a role with no such stream stays unknown."""
     taken = set(roles.values())
-    return {
-        role: camera
-        for role, camera in FALLBACK_CAMERAS.items()
-        if role not in roles and camera in take.cameras and camera not in taken
-    }
+    out: dict[str, str] = {}
+    for role, camera in FALLBACK_CAMERAS.items():
+        if role in roles or camera not in take.cameras or camera in taken:
+            continue
+        view = delivery.views.get(camera)
+        if view is not None and full_id(view) != full_id(ROLE_VIEWS[role]):
+            continue
+        if role == "ego" and delivery.reference and delivery.reference != camera:
+            continue
+        out[role] = camera
+    return out
 
 
 def expected_cameras(delivery: Delivery, take: Take) -> tuple[list[str], str | None, list[str]]:

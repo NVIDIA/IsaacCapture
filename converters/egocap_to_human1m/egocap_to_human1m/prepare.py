@@ -143,7 +143,7 @@ def prepare_take(
     for problem in problems:
         report.add("evidence.missing", problem)
     stated, _, _ = meta.camera_roles(delivery, take, fallback=False)
-    for role, camera in meta.role_fallbacks(take, stated).items():
+    for role, camera in meta.role_fallbacks(delivery, take, stated).items():
         report.add(
             "camera_roles.fallback",
             f"the session does not record a {role} camera; stream {camera!r} is taken as {role} by name",
