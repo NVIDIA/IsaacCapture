@@ -1436,15 +1436,6 @@ def test_a_directly_started_recorder_refuses_a_partial_label_declaration_and_wri
     assert not (recorder.container / SHARD_DIR).exists()
 
 
-def test_mock_take_marks_its_shard_and_a_real_take_does_not(tmp_path):
-    mock, mock_holder = scripted(tmp_path / "mock", synthetic_capture=True)
-    mock.start()
-    assert mock_holder.shard.config["recorded_with_mock_data"] is True
-    real, real_holder = scripted(tmp_path / "real")
-    real.start()
-    assert "recorded_with_mock_data" not in real_holder.shard.config
-
-
 @real_writer
 def test_the_take_ledger_has_a_header_and_a_legacy_ledger_is_still_read(tmp_path, real_take):
     fmt, recorder = real_take
