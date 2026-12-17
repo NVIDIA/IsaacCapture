@@ -789,7 +789,7 @@ def staged(tmp_path, monkeypatch):
     (pending / "delivery.json").write_text("{}")
     (pending / "left_over").mkdir()
     (pending / "left_over" / "f").write_text("y")
-    monkeypatch.setattr(rec, "_shard_identity", lambda shard: EPISODE_ID)
+    monkeypatch.setattr(rec, "shard_identity", lambda shard: EPISODE_ID)
     return tmp_path, pending
 
 
@@ -885,7 +885,7 @@ def test_finalize_after_the_rename_refuses_a_foreign_container(staged):
 def test_finalize_after_the_rename_keeps_the_container_if_the_shard_is_not_the_takes(staged, monkeypatch):
     session, pending = staged
     (pending / SHARD_DIR).rename(session / "episode_0")
-    monkeypatch.setattr(rec, "_shard_identity", lambda shard: None)
+    monkeypatch.setattr(rec, "shard_identity", lambda shard: None)
     with pytest.raises(FileNotFoundError):
         fmt().finalize(session, manifest())
     assert (pending / "delivery.json").exists()
@@ -901,7 +901,7 @@ def test_finalize_refuses_when_the_final_directory_appears(staged):
 
 def test_finalize_refuses_a_shard_of_another_episode(staged, monkeypatch):
     session, pending = staged
-    monkeypatch.setattr(rec, "_shard_identity", lambda shard: "other")
+    monkeypatch.setattr(rec, "shard_identity", lambda shard: "other")
     with pytest.raises(PermissionError):
         fmt().finalize(session, manifest())
     assert (pending / SHARD_DIR).exists()
