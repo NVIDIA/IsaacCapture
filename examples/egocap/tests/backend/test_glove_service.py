@@ -33,7 +33,6 @@ from capture_server import mcal_catalog
 from capture_server import protocol as p
 from capture_server.calibration import CalibrationConfig
 from capture_server.client import CaptureClient, CaptureStatus, CaptureStatusType
-from capture_server.launch import build_mock_source_factory
 from capture_server.server import ServerConfig
 from egocap_web import capture_status
 from egocap_web import glove_pairs as pairs
@@ -43,6 +42,7 @@ from egocap_web.setup_checks import FAIL, PASS, WARN, CaptureFacts, GloveFact, c
 from tests.backend.glove_rig import Rig, write_pair
 from tests.capture_server.calibration_helpers import Station, install_fake_worker, start_station, stop_station
 from tests.support.capture_server import poll_until, start_capture_server
+from tests.support.fake_isaac_capture import build_mock_source_factory
 
 #: What the recorder says while a take forbids a change of capture: one being recorded, one that waits.
 TAKE = "finish the take being recorded first"

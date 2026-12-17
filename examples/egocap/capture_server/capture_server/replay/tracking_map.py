@@ -40,16 +40,15 @@ import math
 
 import numpy as np
 
+# SDK-shaped container and nominal joint radii: reproductions of the SDK's public shapes, kept in
+# capture_server.acquisition.sdk_shape.
+from capture_server.acquisition.sdk_shape import HAND_JOINT_RADII, OptionalTensorGroup
 from capture_server.acquisition.tensor_indices import (
     ControllerInputIndex,
     HandInputIndex,
     HandJointIndex,
     HeadInputIndex,
 )
-
-# SDK-shaped container and nominal joint radii: faithful reproductions of the SDK's public shapes kept in
-# the mock module; none of the mock's scenario or fault machinery is used here.
-from capture_server.mock.mock_isaac_capture import HAND_JOINT_RADII, OptionalTensorGroup
 
 __all__ = [
     "MANUS_NODE_COUNT",
