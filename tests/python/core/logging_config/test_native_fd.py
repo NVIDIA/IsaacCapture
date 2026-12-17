@@ -11,6 +11,9 @@ would move them out from under it.
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -244,22 +247,19 @@ def test_sink_failure_clears_an_inherited_capture_path(tmp_path, retry_after_war
     old_capture = tmp_path / "old-session.native.log"
     old_capture.write_text("old session\n", encoding="utf-8")
     old_capture.chmod(0o600)
-    result = run_python(
-        """
-import json, os, sys
-from isaaccapture.logging_config import _native_fd
-if sys.argv[1] == "retry":
-    assert _native_fd._sink_warned
-    os.environ[_native_fd.CAPTURE_FILE_ENV] = sys.argv[2]
-    _native_fd.ensure_sink()
-print(json.dumps({
-    "capture": os.environ.get(_native_fd.CAPTURE_FILE_ENV),
-    "path": _native_fd.capture_path(),
-}))
-""",
-        clean_env(log_dir, ISAACCAPTURE_NATIVE_CAPTURE_FILE=str(old_capture)),
-        "retry" if retry_after_warning else "initial",
-        str(old_capture),
+    # Startup needs a fresh interpreter; a source file keeps the probe linted.
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(Path(__file__).with_name("native_capture_failure.py")),
+            "retry" if retry_after_warning else "initial",
+            str(old_capture),
+        ],
+        env=clean_env(log_dir, ISAACCAPTURE_NATIVE_CAPTURE_FILE=str(old_capture)),
+        capture_output=True,
+        text=True,
+        timeout=180,
+        check=False,
     )
 
     assert result.returncode == 0, result.stderr
