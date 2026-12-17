@@ -95,7 +95,10 @@ class _Collector:
 def convert(
     source: str | Path | Sequence[str | Path], output: str | Path, *, metadata: str | Path | Mapping[str, Any]
 ) -> Report:
-    """Run inspection, alignment, writing and verification, then publish a complete verified delivery."""
+    """Run inspection, alignment, writing and verification, then publish the takes that passed.
+
+    Each take is written and verified on its own merits: a take that fails is reported with its findings and left
+    out, and the delivery holds every take that passed. Nothing is published when no take passes."""
     from . import verify
 
     if metadata is None:
@@ -125,7 +128,8 @@ def convert(
             for each in (item, seen[item.episode_id]):
                 each.report.add("episode_id.duplicate", f"episode ID {item.episode_id} occurs in more than one take")
         seen.setdefault(item.episode_id, item)
-    if not report.ok:
+    ready = [item for item in prepared if item.report.ok]
+    if any(f.blocking for f in report.findings) or not ready:
         return report
     staging = output.parent / f".{output.name}.partial"
     if staging.exists():
@@ -133,16 +137,10 @@ def convert(
     staging.mkdir()
     published = False
     try:
-        written = []
-        for number, group in enumerate(_group(prepared, delivery.max_episodes_per_shard)):
-            shard_dir = staging / f"shard-{number:04d}"
-            _write_shard(group, shard_dir, delivery, report)
-            if not report.ok:
-                return report
-            written.append((shard_dir, group))
-        for shard_dir, group in written:
-            verify.verify_shard(shard_dir, group, delivery, report)
-        if not report.ok:
+        written: list[tuple[Path, list[Prepared]]] = []
+        for group in _group(ready, delivery.max_episodes_per_shard):
+            _publish_group(group, staging, written, delivery, report, verify)
+        if not written:
             return report
         _write_delivery_record(staging, report, delivery, written)
         os.rename(staging, output)
@@ -152,6 +150,41 @@ def convert(
     finally:
         if not published:
             shutil.rmtree(staging, ignore_errors=True)
+
+
+def _publish_group(
+    group: list[Prepared],
+    staging: Path,
+    written: list[tuple[Path, list[Prepared]]],
+    delivery: meta.Delivery,
+    report: Report,
+    verify: Any,
+) -> None:
+    """Write and verify ``group`` as one shard. A failed multi-take shard is discarded and each of its takes is
+    retried alone, so one take's failure never costs another its delivery; a failed single take keeps its findings
+    and publishes nothing."""
+    shard_dir = staging / f"shard-{len(written):04d}"
+    marks = [len(item.report.findings) for item in group]
+    scratch = Report("convert")
+    try:
+        _write_shard(group, shard_dir, delivery, scratch)
+        if scratch.ok and all(item.report.ok for item in group):
+            verify.verify_shard(shard_dir, group, delivery, scratch)
+    except Exception as error:  # noqa: BLE001 - one take's failure must not stop the others
+        scratch.add("convert.failed", f"{type(error).__name__}: {error}")
+    if scratch.ok and all(item.report.ok for item in group):
+        report.findings.extend(scratch.findings)
+        written.append((shard_dir, group))
+        return
+    shutil.rmtree(shard_dir, ignore_errors=True)
+    shutil.rmtree(f"{shard_dir}.partial", ignore_errors=True)
+    if len(group) > 1:
+        for item, mark in zip(group, marks, strict=True):
+            del item.report.findings[mark:]
+        for item in group:
+            _publish_group([item], staging, written, delivery, report, verify)
+        return
+    group[0].report.findings.extend(scratch.findings)
 
 
 def _write_delivery_record(staging: Path, report: Report, delivery: meta.Delivery, written: list) -> None:
