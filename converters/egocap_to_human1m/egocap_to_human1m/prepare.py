@@ -239,7 +239,11 @@ def prepare_take(
     optional = {(delivery.glove, f"{s}_hand_joint_valid"): (25,) for s in meta.SIDES}
     if delivery.glove == meta.AVATAR_GLOVE:
         optional.update(
-            {(delivery.glove, f"{s}_hand_joints_{c}"): (22,) for s in meta.SIDES for c in meta.AVATAR_CHANNELS}
+            {
+                (delivery.glove, f"{s}_hand_joints_{c}"): (meta.CHANNEL_JOINTS,)
+                for s in meta.SIDES
+                for c in meta.AVATAR_CHANNELS
+            }
         )
     for (source, array), tail in {**required, **optional}.items():
         if source not in take.groups:

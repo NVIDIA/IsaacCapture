@@ -39,6 +39,7 @@ DEFAULT_GLOVE = "manus_glove"
 POSE_ARRAYS = {AVATAR_GLOVE: "{side}_hand_keypoints"}
 #: Extra per-side 22-value joint channels the Avatar stream records beside its keypoints.
 AVATAR_CHANNELS = ("raw", "robot")
+CHANNEL_JOINTS = 22
 
 
 def pose_array(glove: str, side: str) -> str:
