@@ -102,10 +102,10 @@ joints from the SDK's own landmark indices through a mapping that is not the ide
 pose. So no camera-space hand geometry is derived: the hand fields are declared unavailable and reported as
 `evidence.unavailable` naming `avatar_glove_keypoint_layout`, whatever the delivery supplies, and the glove stream
 is then not aligned, so it needs no continuity or qualified timing. Every sample is still kept in the
-`native_glove` extension, version 2 (`extensions/native_glove/v2/samples.parquet`), which adds a `source` column
-and, per side, the recorded 22-value `raw` and `robot` joint channels (null when absent), with per-joint validity
-null because the stream records none. Takes with a Manus stream keep writing version 1; a shard with any other
-stream is written as version 2, and the verifier reads both.
+`native_glove` extension, which adds a `source` column and,
+per side, the recorded 22-value `raw` and `robot` joint channels (null when the stream has none), with per-joint
+validity null because the stream records none. The extension has one schema for every glove stream, so a shard may
+mix Manus and Avatar episodes.
 
 **Missing streams and head extrinsics.** A session without `head_camera_extrinsics.json` (and none supplied in the
 delivery file), or a take without the pico stream, still converts: `observation.state.camera_position` and
