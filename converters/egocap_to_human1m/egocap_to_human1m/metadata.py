@@ -97,6 +97,8 @@ class Delivery:
     accept_missing_continuity: list[str] = field(default_factory=list)
     fps: int | None = None
     max_episodes_per_shard: int | None = None
+    #: The writer's validation level for the delivered shards: ``none``, ``integrity``, ``capture`` or ``audit``.
+    validation_level: str = "audit"
     max_bracket_s: float = 0.25
     #: ``None`` (strict): an exposure inside the recording without a one-to-one match in every view blocks the
     #: take. ``omit``: only matched exposures are retained, gaps preserved in the timestamps and accounted.
@@ -124,6 +126,7 @@ class Delivery:
             "accepted_unqualified_timing": self.accept_unqualified,
             "accepted_missing_continuity": self.accept_missing_continuity,
             "fps_override": self.fps,
+            "writer_validation": self.validation_level,
             "max_bracket_s": self.max_bracket_s,
             "alignment_missing_view": self.missing_view,
             "clock_latency": self.latency,
@@ -173,8 +176,11 @@ def load(path: str | Path | Mapping[str, Any] | None) -> Delivery:
         accept_missing_continuity=list(clock.get("accept_missing_continuity") or []),
         fps=overrides.get("fps"),
         max_episodes_per_shard=shard.get("max_episodes"),
+        validation_level=shard.get("validation", "audit"),
         base=None if isinstance(path, Mapping) else Path(path).resolve().parent,
     )
+    if delivery.validation_level not in ("none", "integrity", "capture", "audit"):
+        raise ValueError("shard.validation must be one of none, integrity, capture, audit")
     alignment = raw.get("alignment") if isinstance(raw.get("alignment"), Mapping) else {}
     if alignment.get("missing_view") not in (None, "omit"):
         raise ValueError("alignment.missing_view must be omitted or 'omit'")

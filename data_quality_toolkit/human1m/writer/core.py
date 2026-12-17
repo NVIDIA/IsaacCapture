@@ -110,8 +110,10 @@ def begin_shard(
         Layout (``collection`` or ``packaging``), nominal ``fps``, the delivered ``views`` (camera names; each
         camera's size and codec come from its first usable file) and optional ``vendor_id``,
         ``subtask_columns`` and ``calibration_features``. A mapping uses the same keys.
-    validation_level : {"integrity", "capture", "audit"}, optional
-        Fixed for the shard's life and cumulative. ``integrity`` (default) keeps the input, media and
+    validation_level : {"none", "integrity", "capture", "audit"}, optional
+        Fixed for the shard's life. ``none`` runs no rule: no finding is delivered and nothing blocks publication,
+        though an input that cannot be stored at all (wrong shape or type) is still refused. The others are
+        cumulative. ``integrity`` (default) keeps the input, media and
         publication checks; ``capture`` adds recording-health rules; ``audit`` adds readback of the stored
         tables. See ``validator/README.md``.
     on_validation : callable, optional
@@ -289,8 +291,8 @@ class ShardWriter:
         An ``error`` defaults to ``input_rejected``; a ``warning`` or ``info`` to ``continues``;
         ``publication_blocked`` also marks the shard (and the episode) as not publishable."""
         rule = RULES.get(code)
-        if rule is not None and rule.rank > self._rank:
-            return
+        if self._rank < 0 or (rule is not None and rule.rank > self._rank):
+            return  # level "none" delivers no finding and blocks nothing
         if effect is None:
             effect = "continues" if severity in ("info", "warning") else "input_rejected"
         where.setdefault("rule_version", 1 if rule is None else rule.version)

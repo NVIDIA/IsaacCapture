@@ -13,6 +13,8 @@ from dataclasses import dataclass
 
 LEVELS = ("integrity", "capture", "audit")
 DEFAULT_LEVEL = "integrity"
+#: Runs no rule and emits no finding; a shard is published whatever it holds. Not part of the cumulative ``LEVELS``.
+NONE_LEVEL = "none"
 
 _PHASES = {
     "decl": "declaration",
@@ -49,8 +51,10 @@ class Rule:
 
 def level_rank(level: str) -> int:
     """The position of ``level`` in the cumulative order; ``ValueError`` for anything unsupported."""
+    if level == NONE_LEVEL:
+        return -1
     if not isinstance(level, str) or level not in LEVELS:
-        raise ValueError(f"validation_level must be one of {LEVELS}, got {level!r}")
+        raise ValueError(f"validation_level must be one of {(NONE_LEVEL, *LEVELS)}, got {level!r}")
     return LEVELS.index(level)
 
 
