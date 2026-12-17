@@ -53,17 +53,20 @@ def discover_shards(
     directory and holds at least one shard; it is resolved once, here). ``.partial`` staging directories are
     skipped. A problem with the path or version raises ``ReaderError`` at the call, not on first iteration.
     A directory that cannot be listed raises ``OSError`` during iteration, unless ``on_error`` is given: it is then
-    called with the directory and the error, that subtree is skipped and the other shards are still found."""
+    called with the directory and the error, that subtree is skipped and the other shards are still found. With
+    ``"latest_complete"`` candidate versions are probed silently: ``on_error`` hears only of the selected one."""
     root = Path(delivery_path)
     if not root.is_dir() or root.name.endswith(".partial"):
         raise ReaderError("the delivery path is not a directory, or is a .partial staging directory", path=root)
     if version is not None:
         if version == "latest_complete":
+            # Probing candidate versions is silent; only the selected version reports to ``on_error``.
+            probe = None if on_error is None else lambda *_: None
             candidates = sorted(
                 (
                     p
                     for p in root.iterdir()
-                    if p.is_dir() and not p.name.endswith(".partial") and any(_search(p, MAX_DEPTH, on_error))
+                    if p.is_dir() and not p.name.endswith(".partial") and any(_search(p, MAX_DEPTH, probe))
                 ),
                 key=lambda p: _version_key(p.name),
             )

@@ -47,7 +47,7 @@ with reader.open_shard(shard_path) as shard:  # or: for path in reader.discover_
 - **Reference portability.** A reference holds the shard's resolved absolute path and a revision derived from file
   modification times, so it is valid only for the same location and unmodified files; copying or moving the shard
   makes it raise `StaleReferenceError`.
-- **Revision scope.** A reference's `revision` covers `info.json` and the size and modification time of the metadata tables, dictionaries, data files and video files (stat only; no content is hashed or opened), so it detects a changed or replaced shard, not a same-size edit with an unchanged time.
+- **Revision scope.** A reference's `revision` covers `info.json` and the size and modification time of the metadata tables, dictionaries, data files and video files (stat only; no content is hashed or opened), so it detects a changed or replaced shard, not a same-size edit with an unchanged time. The revision is captured when a `Shard` opens, so the shard's files must not change while it is in use: a file replaced after opening is not detected, and a fresh `Shard` rejects the old reference.
 - **Videos.** `episode.videos` maps each full feature key to an immutable `VideoRef` (`name`, `filename`, `start_s`,
   `end_s`, `frame_count`, `width`, `height`, `fps`, `codec`). Frame k of every view is the k-th presented image of
   that view's own `[start_s, end_s)` segment; nothing is inferred from frame rate and no frame is decoded.
