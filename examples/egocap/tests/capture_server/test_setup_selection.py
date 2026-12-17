@@ -248,7 +248,9 @@ def _groups(selection):
         (set(), True, (True, True, True), None, set()),  # nothing mocked: nothing is marked
     ],
 )
-def test_mixed_request_loads_the_sdk_for_the_real_device_only(monkeypatch, mocked, manus, real, synthetic, mock_sources):
+def test_mixed_request_loads_the_sdk_for_the_real_device_only(
+    monkeypatch, mocked, manus, real, synthetic, mock_sources
+):
     acq, loads = _split(monkeypatch, mocked, (HEAD, HANDS), manus=manus)
     tracking = acq.tracking
     assert loads == ([1] if real else [])

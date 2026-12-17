@@ -157,5 +157,7 @@ def test_the_gate_adds_exactly_one_check_and_changes_nothing_else():
 
 
 def test_a_measured_camera_failure_still_outranks_the_synthetic_flag():
-    camera_bad = QualityReport(Outcome.FAILED, ("x",), (), (CheckResult("camera_min_fps:cam", Outcome.FAILED, ("x",)),))
+    camera_bad = QualityReport(
+        Outcome.FAILED, ("x",), (), (CheckResult("camera_min_fps:cam", Outcome.FAILED, ("x",)),)
+    )
     assert capture_qc.decide(capture_qc.with_synthetic_gate(camera_bad, True)) is QcDecision.REJECTED_CAMERA

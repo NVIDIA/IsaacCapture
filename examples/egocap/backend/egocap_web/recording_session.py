@@ -1223,7 +1223,9 @@ class RecordingSessionCoordinator:
         out, so a missing block means unavailable and never changes the take's disposition.
         """
         # Provenance is not a diagnostic: a failed handoff fails the stop, and never seals the take as real.
-        service.set_episode_mock_sources(episode_id, self._take_video_mock | (self._take_tracking_mock or frozenset()))
+        service.set_episode_mock_sources(
+            episode_id, self._take_video_mock | (self._take_tracking_mock or frozenset())
+        )
         timing, self._timing_evidence = self._timing_evidence, None
         if timing is not None:
             try:

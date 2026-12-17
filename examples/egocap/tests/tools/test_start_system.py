@@ -131,7 +131,11 @@ def test_streams_yaml_marks_only_the_named_mock_cameras(tmp_path: Path):
     assert all("mock" not in s for s in yaml.safe_load(ss.streams_yaml(*args))["livekit"]["streams"])
     path = tmp_path / "streams.yaml"
     path.write_text(ss.streams_yaml(*args, mock_names=["head"]))
-    assert {s.name: s.mock for s in load_livekit_offer(path).streams} == {"head": True, "left": False, "right": False}
+    assert {s.name: s.mock for s in load_livekit_offer(path).streams} == {
+        "head": True,
+        "left": False,
+        "right": False,
+    }
 
 
 def test_control_token_found_or_absent(tmp_path: Path):
