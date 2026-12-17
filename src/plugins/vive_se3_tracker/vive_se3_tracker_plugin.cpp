@@ -268,7 +268,9 @@ void ViveSe3TrackerPlugin::write_collections_file() const
     // Write to a temp then rename so a concurrent reader never sees a partial file.
     // Reserve 0600 before writing, even under a permissive umask. Automatic paths
     // have a validated parent protecting the subsequent stream reopen.
-    std::string tmp = *collections_file_ + ".tmp.XXXXXX";
+    // A fixed staging basename preserves the destination's filename-length budget.
+    const auto parent = std::filesystem::path(*collections_file_).parent_path();
+    std::string tmp = (parent / ".vive-XXXXXX").string();
     const int fd = ::mkstemp(tmp.data());
     if (fd < 0)
     {
