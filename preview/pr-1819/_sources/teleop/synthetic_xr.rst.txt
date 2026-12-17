@@ -83,9 +83,7 @@ alias, recording is blocked until Lab migrates.
 
 Success prints ``PASS`` and saves the native ``franka.hdf5`` dataset plus
 ``franka.run/verification.json`` and logs. Use a new filename for every run;
-an exported file alone is not success. See the
-:download:`setup and troubleshooting guide <../../../examples/synthetic_xr/README.md>`
-for prerequisites, browser options and detailed result checks.
+an exported file alone is not success.
 
 Run with a coding agent
 -----------------------
@@ -111,10 +109,10 @@ region instead of another cube as the placement target.
 
 **Reuse task logic across input sources.** Keep approach, grasp, transfer and
 release decisions separate from input generation. The example's
-:download:`shared task logic <../../../examples/synthetic_xr/python/isaaccapture_examples/synthetic_xr/franka/task_plan.py>`
+:code-file:`shared task logic <examples/synthetic_xr/python/isaaccapture_examples/synthetic_xr/franka/task_plan.py>`
 uses input-specific adapters for XR controller poses, keyboard events or gamepad
 values. XR uses the WebXR/CloudXR path; the keyboard/gamepad adapters target
-Lab's native input path. See the example README for integration contracts.
+Lab's native input path.
 
 .. code-block:: text
 
@@ -129,7 +127,7 @@ Lab's native input path. See the example README for integration contracts.
          v
    Shared WebXR -> CloudXR -> retargeting -> IK -> robot simulation
 
-Start with the shipped :download:`stacking implementation <../../../examples/synthetic_xr/python/isaaccapture_examples/synthetic_xr/franka/stack_logic.py>`.
+Start with the shipped :code-file:`stacking implementation <examples/synthetic_xr/python/isaaccapture_examples/synthetic_xr/franka/stack_logic.py>`.
 It uses ``FrankaTaskSession`` to observe the scene, move the tool and operate the
 gripper. Replace its task decisions while keeping the session interface:
 
@@ -162,9 +160,7 @@ consecutive-success requirement and performs the native episode export.
 forces a successful result. Without a callback, the original stacking success
 criterion remains in effect.
 
-The :download:`setup and interface contract <../../../examples/synthetic_xr/README.md>`
-contains the exact launch sequence, observation fields, callback contract and
-shutdown instructions. The session retains command receipts, native-action
+The session retains command receipts, native-action
 acknowledgements and named observations so you can inspect an unexpected result.
 Another robot needs its own supported pose adapter and task configuration.
 This interface supplies controller input; task planning, collision avoidance

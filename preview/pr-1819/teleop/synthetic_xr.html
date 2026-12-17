@@ -519,9 +519,7 @@ Accept the NVIDIA license and temporary certificate-trust prompts, or pass
 alias, recording is blocked until Lab migrates.</p>
 <p>Success prints <code class="docutils literal notranslate"><span class="pre">PASS</span></code> and saves the native <code class="docutils literal notranslate"><span class="pre">franka.hdf5</span></code> dataset plus
 <code class="docutils literal notranslate"><span class="pre">franka.run/verification.json</span></code> and logs. Use a new filename for every run;
-an exported file alone is not success. See the
-<a class="reference download internal" download="" href="../_downloads/5fd5cecaf218f6785f3190fa875d8af4/README.md"><code class="xref download docutils literal notranslate"><span class="pre">setup</span> <span class="pre">and</span> <span class="pre">troubleshooting</span> <span class="pre">guide</span></code></a>
-for prerequisites, browser options and detailed result checks.</p>
+an exported file alone is not success.</p>
 </section>
 <section id="run-with-a-coding-agent">
 <h2>Run with a coding agent<a class="headerlink" href="#run-with-a-coding-agent" title="Link to this heading">#</a></h2>
@@ -542,10 +540,10 @@ drive them. For example, a pick-and-place script could choose a destination
 region instead of another cube as the placement target.</p>
 <p><strong>Reuse task logic across input sources.</strong> Keep approach, grasp, transfer and
 release decisions separate from input generation. The example’s
-<a class="reference download internal" download="" href="../_downloads/1cda1e5930b2cc921ea8b6143646c282/task_plan.py"><code class="xref download docutils literal notranslate"><span class="pre">shared</span> <span class="pre">task</span> <span class="pre">logic</span></code></a>
+<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/synthetic_xr/python/isaaccapture_examples/synthetic_xr/franka/task_plan.py" rel="noopener noreferrer" target="_blank">shared task logic</a>
 uses input-specific adapters for XR controller poses, keyboard events or gamepad
 values. XR uses the WebXR/CloudXR path; the keyboard/gamepad adapters target
-Lab’s native input path. See the example README for integration contracts.</p>
+Lab’s native input path.</p>
 <div class="highlight-text notranslate"><div class="highlight"><pre><span></span>Your task logic
   observe object and gripper poses
   choose approach -&gt; grasp -&gt; lift -&gt; destination -&gt; release
@@ -558,7 +556,7 @@ Robot-specific pose bridge -&gt; browser API / IWER
 Shared WebXR -&gt; CloudXR -&gt; retargeting -&gt; IK -&gt; robot simulation
 </pre></div>
 </div>
-<p>Start with the shipped <a class="reference download internal" download="" href="../_downloads/56701fff770c6f15b32b2e85600ece18/stack_logic.py"><code class="xref download docutils literal notranslate"><span class="pre">stacking</span> <span class="pre">implementation</span></code></a>.
+<p>Start with the shipped <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/synthetic_xr/python/isaaccapture_examples/synthetic_xr/franka/stack_logic.py" rel="noopener noreferrer" target="_blank">stacking implementation</a>.
 It uses <code class="docutils literal notranslate"><span class="pre">FrankaTaskSession</span></code> to observe the scene, move the tool and operate the
 gripper. Replace its task decisions while keeping the session interface:</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">isaaccapture_examples.synthetic_xr.franka.session</span><span class="w"> </span><span class="kn">import</span> <span class="n">FrankaTaskSession</span>
@@ -587,9 +585,7 @@ consecutive-success requirement and performs the native episode export.
 <code class="docutils literal notranslate"><span class="pre">wait_for_export</span></code> confirms export and orderly observer completion; it never
 forces a successful result. Without a callback, the original stacking success
 criterion remains in effect.</p>
-<p>The <a class="reference download internal" download="" href="../_downloads/5fd5cecaf218f6785f3190fa875d8af4/README.md"><code class="xref download docutils literal notranslate"><span class="pre">setup</span> <span class="pre">and</span> <span class="pre">interface</span> <span class="pre">contract</span></code></a>
-contains the exact launch sequence, observation fields, callback contract and
-shutdown instructions. The session retains command receipts, native-action
+<p>The session retains command receipts, native-action
 acknowledgements and named observations so you can inspect an unexpected result.
 Another robot needs its own supported pose adapter and task configuration.
 This interface supplies controller input; task planning, collision avoidance
