@@ -12,7 +12,6 @@ import json
 import shutil
 
 import pytest
-from synthetic import take_samples  # noqa: F401 -- keeps the helper module on the path like its siblings
 from test_human1m_live_end_to_end import (
     PICO,
     World,
