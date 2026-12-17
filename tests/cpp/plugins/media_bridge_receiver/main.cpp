@@ -64,6 +64,8 @@ TEST_CASE("TCP receiver owns published CUDA slots", "[gpu][media_bridge]")
     int devices = 0;
     if (cudaGetDeviceCount(&devices) != cudaSuccess || !devices)
         SKIP("CUDA device unavailable");
+    const bool delay_right = GENERATE(false, true);
+    CAPTURE(delay_right);
     try
     {
         auto transport = mt::make_transport("tcp");
@@ -94,8 +96,13 @@ TEST_CASE("TCP receiver owns published CUDA slots", "[gpu][media_bridge]")
                 {
                     for (std::uint64_t sequence = 0; !stop.stop_requested(); ++sequence)
                     {
-                        for (auto& publisher : publishers)
+                        for (std::size_t eye = 0; eye < publishers.size(); ++eye)
                         {
+                            if (delay_right && eye == 1 && sequence % 50 >= 20 && sequence % 50 < 35)
+                            {
+                                continue;
+                            }
+                            auto& publisher = publishers[eye];
                             publisher->feedback();
                             mt::EncodedFrame frame;
                             frame.data.assign(fixture, std::end(fixture) - 1);
@@ -118,7 +125,9 @@ TEST_CASE("TCP receiver owns published CUDA slots", "[gpu][media_bridge]")
         config.backend = "media-bridge";
         config.options = { { "transport", "tcp" },
                            { "url", "tcp://127.0.0.1:" + std::to_string(port) + "/receiver" },
-                           { "tracks", "head/left,head/right" } };
+                           { "publisher", "client-camera" },
+                           { "camera", "head" },
+                           { "streams", "left,right" } };
         auto backend = plugins::media_bridge::receiver_backend();
         auto opened = backend.open(std::span(&config, 1));
         if (!opened[0].source)
@@ -127,7 +136,8 @@ TEST_CASE("TCP receiver owns published CUDA slots", "[gpu][media_bridge]")
         camera::CameraHost host(path);
         host.add_camera(std::move(opened[0].source));
         host.start();
-        auto reader = camera::CameraReader::open("remote-head", {}, { path, {} });
+        // Keep the shutdown-lifetime frame while reading subsequent pairs.
+        auto reader = camera::CameraReader::open("remote-head", { .window = 2 }, { path, {} });
         auto held = reader.next(2s);
         if (!held || held->image_count() != 2)
             throw std::runtime_error("No paired frame through CameraReader");
@@ -143,7 +153,13 @@ TEST_CASE("TCP receiver owns published CUDA slots", "[gpu][media_bridge]")
                 value < 120 || value > 135)
                 throw std::runtime_error("Decoded camera pixel mismatch");
         }
-        std::this_thread::sleep_for(200ms);
+        for (unsigned sample = 0; sample < 60; ++sample)
+        {
+            auto next = reader.next(2s);
+            REQUIRE(next);
+            REQUIRE(next->image_count() == 2);
+            REQUIRE(next->image(0).info.device_frame_id == next->image(1).info.device_frame_id);
+        }
         host.stop();
         unsigned char value = 0;
         if (cudaMemcpy(&value, reinterpret_cast<void*>(held->image(0).cuda_plane(0)), 1, cudaMemcpyDeviceToHost) !=
@@ -243,7 +259,7 @@ TEST_CASE("Synthetic GPU stereo survives actual sender and receiver", "[gpu][med
     const auto receiver_config = runtime.path + "/receiver.yaml";
     std::ofstream(receiver_config)
         << "cameras:\n  remote-head:\n    backend: media-bridge\n    transport: tcp\n    url: tcp://127.0.0.1:" << port
-        << "/receiver\n    publisher: client-camera\n    tracks: head/left,head/right\n";
+        << "/receiver\n    publisher: client-camera\n    camera: head\n    streams: left,right\n";
     const auto endpoint = runtime.path + "/receiver.sock";
     PluginProcess receiver(MEDIA_BRIDGE_RECEIVER_EXECUTABLE, { "--config=" + receiver_config, "--endpoint=" + endpoint });
     auto output = open_when_ready(endpoint, "remote-head");
