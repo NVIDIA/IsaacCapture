@@ -52,7 +52,7 @@ The sender captures through one of two backends, and an Orin supports the one it
 | | Argus | SIPL |
 | --- | --- | --- |
 | JetPack | 6.2 | 7.2.1 (L4T R39.2.1) |
-| On the Orin | The Jetson Multimedia API | The SIPL API (`/usr/src/jetson_sipl_api`), the vendor's SIPL drivers and the three system files below |
+| On the Orin | The Jetson Multimedia API | The Jetson Multimedia API (every sender build needs it), the SIPL API (`/usr/src/jetson_sipl_api`), the vendor's SIPL drivers and the three system files below |
 | `nvargus-daemon` | Left running; Argus capture goes through it | Stopped by the launcher before the sender starts, and not restarted |
 | Sender profile | `capture_backend: argus` | `capture_backend: sipl` |
 
@@ -73,7 +73,8 @@ packages*. With it missing, use Argus.
 A SIPL Orin needs three system files: `/usr/lib/nvsipl_drv/libnvuddf_shw5g_cameramodule_library.so`,
 `/usr/lib/nvsipl_drv/libnvsipl_qry_vb1940.so` and `/var/nvidia/nvcam/settings/sipl/SHW5G.nito`. With `--with-sipl`,
 which the launcher passes for the SIPL backend, `deploy_sender.py` checks them after it has configured, built and
-tested the sender, and stops naming the one that is missing. The platform file the sender profile points at
+tested the sender, and stops naming the one that is missing. It also requires `nvsipl_query` on the Orin to accept the
+shipped `SHW5G_2` platform file. The platform file the sender profile points at
 (`sipl.platform_config_json` in [`configs/default-camera-settings.yaml`](configs/default-camera-settings.yaml), by
 default `/opt/isaaccapture/camera-platform.json`) must also exist on the Orin; the deploy does not create it, and
 [`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md) says where it comes from.
@@ -167,11 +168,12 @@ uv run python tools/start_system.py --orin user@192.0.2.10 --open \
 ```
 
 Drop `EGOCAP_CAPTURE_PLUGINS=manus` for a station without gloves. `--orin` takes `user@IPv4`; a hostname is rejected
-because the bridge finds the sender's chrony by address. The launcher deploys and builds the sender on the Orin from
-the committed source (the deploy refuses a checkout with uncommitted changes to `argus_sender`) under the release
-name `egocap-start`, and the deploy refuses a release directory that already exists. **Run it with `--skip-deploy` the
-second time** to reuse that release, or pass a new `--release NAME` to deploy again. Under SIPL it then stops
-`nvargus-daemon` (under Argus it is left running), starts each service in order, prints the page address and the
+because the bridge finds the sender's chrony by address. The launcher first stops any earlier sender and, under SIPL, `nvargus-daemon` (under Argus it is left running), then
+deploys and builds the sender on the Orin from the committed source (the deploy refuses a checkout with uncommitted
+changes to `argus_sender`) under the release name `egocap-start`; the deploy also refuses a release directory that
+already exists, and a refused deploy leaves the daemon stopped until `reset` or a reboot. **Run it with
+`--skip-deploy` the second time** to reuse that release, or pass a new `--release NAME` to deploy again. It then
+starts each service in order, prints the page address and the
 recording control token (and opens the page with `--open`), and sets up time sync. `--deploy-script` names the deploy
 tool; this launcher has no default for it (or set `EGOCAP_DEPLOY_SCRIPT`). By default the page is at `http://127.0.0.1:8010/`. `--seconds` (default one hour)
 limits how long the sender runs; when it ends, the whole stack stops.
@@ -183,7 +185,8 @@ accepted. The sender's settings (60 fps and 4 Mbit/s HEVC by default) are in
 
 ### First start: tell the cameras apart, then calibrate
 
-At a station's first start every stream is published as received and has no role. Open Settings, Station on the page and
+At a station's first start no role is assigned, so each stream is published as received; the one exception is a
+profile with a single stream, which is the head camera. Open Settings, Station on the page and
 assign the head and wrist cameras to their roles, by port label or by identifying one camera at a time; the launcher
 reads that assignment at every start, and takes no role from a stream's id or its place in the profile
 ([Which camera is which](CAMERA_SETTINGS.md#which-camera-is-which)). The camera tiles should then show live video and the
