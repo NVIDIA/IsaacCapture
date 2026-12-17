@@ -31,6 +31,7 @@ import socket
 import stat
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 from contextvars import ContextVar
@@ -1024,6 +1025,7 @@ class _CoturnProcess(subprocess.Popen):
     def __init__(self, command: list[str], directory: TemporaryDirectory[str]):
         self.directory = directory
         self._files_cleaned = False
+        self._cleanup_lock = threading.Lock()
         super().__init__(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     @property
@@ -1031,11 +1033,11 @@ class _CoturnProcess(subprocess.Popen):
         return str(Path(self.directory.name) / "coturn.log")
 
     def cleanup_files(self) -> None:
-        # A repeated TemporaryDirectory.cleanup() can remove a recreated path.
-        # This handle no longer owns that pathname after its first cleanup.
-        if not self._files_cleaned:
-            self.directory.cleanup()
-            self._files_cleaned = True
+        # Retire the pathname once when cancelled recovery overlaps final teardown.
+        with self._cleanup_lock:
+            if not self._files_cleaned:
+                self.directory.cleanup()
+                self._files_cleaned = True
 
 
 def _open_private(path: str) -> int:

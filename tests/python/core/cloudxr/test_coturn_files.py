@@ -11,6 +11,7 @@ import signal
 import stat
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -181,6 +182,61 @@ def test_repeated_stop_leaves_a_replacement_at_the_old_path_alone(relay, caplog)
 
     assert replacement.read_text() == "replacement must not be read or deleted"
     assert "replacement must not be read or deleted" not in caplog.text
+
+
+async def test_concurrent_cleanup_leaves_a_replacement_at_the_old_path_alone(
+    tmp_path, monkeypatch
+):
+    directory = TemporaryDirectory(dir=tmp_path)
+    path = Path(directory.name)
+    proc = adb._CoturnProcess([sys.executable, "-c", "pass"], directory)
+    proc.wait(timeout=5)
+    cleanup = directory.cleanup
+    entered = threading.Event()
+    contended = threading.Event()
+    release = threading.Event()
+    replacement_ready = threading.Event()
+    lock = threading.Lock()
+    calls = 0
+
+    class ObservedLock:
+        def __enter__(self):
+            if not lock.acquire(blocking=False):
+                contended.set()
+                assert lock.acquire(timeout=5)
+
+        def __exit__(self, *args):
+            lock.release()
+
+    def interleaved_cleanup():
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            entered.set()
+            assert release.wait(5)
+            cleanup()
+            path.mkdir()
+            (path / "unrelated.txt").write_text("preserve")
+            replacement_ready.set()
+        else:
+            # Unserialized cleanup reaches the directory instead of contending.
+            contended.set()
+            assert replacement_ready.wait(5)
+            cleanup()
+
+    monkeypatch.setattr(proc, "_cleanup_lock", ObservedLock(), raising=False)
+    monkeypatch.setattr(directory, "cleanup", interleaved_cleanup)
+    tasks = [asyncio.create_task(asyncio.to_thread(proc.cleanup_files))]
+    try:
+        assert await asyncio.to_thread(entered.wait, 5)
+        tasks.append(asyncio.create_task(asyncio.to_thread(proc.cleanup_files)))
+        assert await asyncio.to_thread(contended.wait, 5)
+    finally:
+        release.set()
+        await asyncio.gather(*tasks)
+
+    assert calls == 1
+    assert (path / "unrelated.txt").read_text() == "preserve"
 
 
 async def test_restart_uses_new_files_and_cleans_both_dead_processes(
