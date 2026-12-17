@@ -721,21 +721,17 @@ application.</p>
 </section>
 <section id="collection-auto-discovery">
 <h3><a class="toc-backref" href="#id18" role="doc-backlink">Collection auto-discovery</a><a class="headerlink" href="#collection-auto-discovery" title="Link to this heading">#</a></h3>
-<p>While the plugin runs, it writes its live collection ids, one per line, to a
-private directory under the canonical system temporary root:
-<code class="docutils literal notranslate"><span class="pre">/tmp/vive_se3_tracker-&lt;euid&gt;[-&lt;namespace&gt;]/vive_se3_collections.txt</span></code>. A nonempty
-<code class="docutils literal notranslate"><span class="pre">XDG_RUNTIME_DIR</span></code> adds a namespace: the 16-digit lowercase hexadecimal
-FNV-1a-64 hash of its exact environment bytes. Automatic discovery does not
-access that XDG directory, so changing its permissions does not move the
-advertisement. The file is updated as trackers appear and removed when the
-plugin exits; startup clears a stale file in the selected namespace.</p>
-<p>Readers such as <code class="docutils literal notranslate"><span class="pre">record_se3_vive</span></code> use the same namespace without creating it.
-Run one publisher per namespace. For multiple publishers with the same XDG
-value, set a separate <code class="docutils literal notranslate"><span class="pre">VIVE_</span><wbr><span class="pre">SE3_</span><wbr><span class="pre">COLLECTIONS_</span><wbr><span class="pre">FILE</span></code> for each publisher and its
-reader. Automatic discovery requires matching updated versions. For an older
-publisher or reader, set the same explicit private path in both processes, or
-pass collection ids explicitly to the reader. Explicit paths remain the
-operator’s responsibility.</p>
+<p>The plugin advertises live collection ids in
+<code class="docutils literal notranslate"><span class="pre">$XDG_RUNTIME_DIR/vive_se3_collections.txt</span></code> when the configured directory is
+trusted. Missing or unsafe configured XDG disables advertisement with a warning;
+it is never created and does not fall back elsewhere. When XDG is unset, the
+plugin uses <code class="docutils literal notranslate"><span class="pre">/tmp/vive_se3_tracker-&lt;euid&gt;/vive_se3_collections.txt</span></code> in a private
+per-user directory. The file is updated as trackers appear, cleared at startup
+and removed on exit.</p>
+<p>After repairing XDG, restart the publisher before starting a reader; a stale file
+does not establish liveness. Use separate <code class="docutils literal notranslate"><span class="pre">VIVE_</span><wbr><span class="pre">SE3_</span><wbr><span class="pre">COLLECTIONS_</span><wbr><span class="pre">FILE</span></code> paths for
+concurrent publishers. An explicit private path in both processes, or explicit
+collection ids in the reader, also works when automatic discovery is unavailable.</p>
 <p>To read the poses in your own code, create one <code class="docutils literal notranslate"><span class="pre">Se3Tracker</span></code> per collection id. See
 <a class="reference internal" href="index.html"><span class="doc">Spatial Trackers and Device Data</span></a>.</p>
 </section>
@@ -792,7 +788,7 @@ tracker:</p>
 <td><p>Time in ms (1 to 3600000) after which a tracker without new samples is pushed as invalid.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">VIVE_</span><wbr><span class="pre">SE3_</span><wbr><span class="pre">COLLECTIONS_</span><wbr><span class="pre">FILE</span></code></p></td>
-<td><p>Private namespace under <code class="docutils literal notranslate"><span class="pre">/tmp</span></code> (see above)</p></td>
+<td><p>Trusted <code class="docutils literal notranslate"><span class="pre">$XDG_RUNTIME_DIR</span></code> (else private <code class="docutils literal notranslate"><span class="pre">/tmp</span></code> if unset)</p></td>
 <td><p>Where live collection ids are advertised.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">VIVE_SE3_SYNTHETIC</span></code></p></td>
