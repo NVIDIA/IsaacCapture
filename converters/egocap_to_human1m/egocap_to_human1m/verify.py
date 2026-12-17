@@ -13,7 +13,7 @@ from typing import Any
 import numpy as np
 from data_quality_toolkit.human1m import schema
 
-from . import hands, rows, video
+from . import extension, hands, rows, video
 from . import metadata as meta
 from .native import discover, sha256_file
 from .prepare import Prepared, prepare_take
@@ -332,6 +332,7 @@ def verify_shard(shard: Path, group: Sequence[Prepared] | None, delivery: meta.D
     if sum(lengths) != info["total_frames"] or len(lengths) != info.get("total_episodes"):
         report.add("verify.rows", "info.json totals differ from the episode table", shard=shard.name)
     _verify_videos(shard, info, table, lengths, report, group, delivery, scanned.stamps)
+    extension.verify(shard, group, delivery.glove if delivery else None, report)
     if group is None or delivery is None:
         return
     if len(group) != len(lengths) or [g.episode_id for g in group] != ids:

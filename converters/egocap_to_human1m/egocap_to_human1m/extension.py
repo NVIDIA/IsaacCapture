@@ -1,0 +1,166 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""The converter-owned ``native_glove`` shard extension: every original glove sample of an episode whose canonical
+hand geometry is unavailable, so the recording is not lost with the camera-space joints it could not produce.
+
+One row per recorded glove sample, keyed by ``(episode_index, sample_index)``. Poses are the recorded 25 x 4 x 4
+matrices flattened row-major in recorded order and frame; times are the recorded seconds; per-joint validity is a
+list of 25 booleans, or null as a whole when the take never recorded it. Nothing is aligned, repaired or inferred,
+and no camera-space position may be derived from these rows."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Sequence
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+
+from .metadata import SIDES, geometry_fields
+
+if TYPE_CHECKING:
+    from .prepare import Prepared
+
+KEY = "native_glove"
+VERSION = 1
+RELATIVE_PATH = "extensions/native_glove/v1/samples.parquet"
+EXTENSION_KEY = "isaac_capture_extensions"
+JOINTS = 25
+_BATCH = 4096
+
+
+def needed(item: Prepared) -> bool:
+    """Whether the episode's canonical hand output is unavailable, so the raw glove stream is preserved."""
+    return bool(item.unavailable & geometry_fields(SIDES))
+
+
+def _schema() -> Any:
+    import pyarrow as pa
+
+    fields = [
+        pa.field("episode_index", pa.int64()),
+        pa.field("sample_index", pa.int64()),
+        pa.field("capture_time", pa.float64()),
+        pa.field("receive_time", pa.float64()),
+    ]
+    for side in SIDES:
+        fields.append(pa.field(f"{side}_hand_pose", pa.list_(pa.float64(), JOINTS * 16)))
+        fields.append(pa.field(f"{side}_hand_joint_valid", pa.list_(pa.bool_())))
+    return pa.schema(fields)
+
+
+def _slice(item: Prepared, glove: str, name: str, start: int, stop: int) -> np.ndarray:
+    """Rows ``[start, stop)`` of one recorded array, read from the file without loading the rest."""
+    return np.asarray(item.take.group[glove][name][start:stop])
+
+
+def _sample_columns(item: Prepared, glove: str, start: int, stop: int, episode: int) -> dict[str, Any]:
+    """The columns of samples ``[start, stop)`` of one episode as Arrow arrays, straight from the recorded arrays."""
+    import pyarrow as pa
+
+    take = item.take
+    count = stop - start
+    out: dict[str, Any] = {
+        "episode_index": pa.array(np.full(count, episode, np.int64)),
+        "sample_index": pa.array(np.arange(start, stop, dtype=np.int64)),
+        "capture_time": pa.array(_slice(item, glove, "capture_time", start, stop).astype(np.float64)),
+    }
+    out["receive_time"] = (
+        pa.array(_slice(item, glove, "receive_time", start, stop).astype(np.float64))
+        if take.has(glove, "receive_time")
+        else pa.nulls(count, pa.float64())
+    )
+    for side in SIDES:
+        poses = _slice(item, glove, f"{side}_hand_pose", start, stop).astype(np.float64).reshape(count, -1)
+        out[f"{side}_hand_pose"] = pa.FixedSizeListArray.from_arrays(pa.array(poses.reshape(-1)), JOINTS * 16)
+        name = f"{side}_hand_joint_valid"
+        if take.has(glove, name):
+            valid = _slice(item, glove, name, start, stop).astype(bool).reshape(count, JOINTS)
+            out[name] = pa.ListArray.from_arrays(
+                pa.array(np.arange(0, (count + 1) * JOINTS, JOINTS, dtype=np.int32)), pa.array(valid.reshape(-1))
+            )
+        else:
+            out[name] = pa.nulls(count, pa.list_(pa.bool_()))
+    return out
+
+
+def write(shard_dir: Path, group: Sequence[Prepared], glove: str) -> bool:
+    """Write the extension for the episodes of ``group`` that need it; returns whether anything was written."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    chosen = [(e, item) for e, item in enumerate(group) if needed(item)]
+    if not chosen:
+        return False
+    target = shard_dir / RELATIVE_PATH
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with pq.ParquetWriter(target, _schema()) as writer:
+        for episode, item in chosen:
+            rows = item.take.rows(glove)
+            for start in range(0, rows, _BATCH):
+                columns = _sample_columns(item, glove, start, min(start + _BATCH, rows), episode)
+                writer.write_table(pa.table(columns, schema=_schema()))
+    info_path = shard_dir / "meta" / "info.json"
+    info = json.loads(info_path.read_text())
+    info.setdefault(EXTENSION_KEY, {})[KEY] = VERSION
+    info_path.write_text(json.dumps(info, indent=4))
+    return True
+
+
+def verify(shard_dir: Path, group: Sequence[Prepared] | None, glove: str | None, report: Any) -> None:
+    """Check the extension is declared exactly when written and, given the source, equals it row for row."""
+    import pyarrow.parquet as pq
+
+    info = json.loads((shard_dir / "meta" / "info.json").read_text())
+    declared = (info.get(EXTENSION_KEY) or {}).get(KEY)
+    path = shard_dir / RELATIVE_PATH
+    wanted = [(e, i) for e, i in enumerate(group or []) if needed(i)] if group is not None else None
+    if declared is None and not path.exists() and not wanted:
+        return
+    if declared != VERSION or not path.is_file():
+        report.add(
+            "verify.native_glove",
+            f"{KEY} must be declared as version {VERSION} exactly when {RELATIVE_PATH} exists",
+            shard=shard_dir.name,
+        )
+        return
+    try:
+        table = pq.read_table(path)
+    except Exception as error:  # noqa: BLE001 - an unreadable file is the finding
+        report.add("verify.native_glove", f"{RELATIVE_PATH} cannot be read: {error}", shard=shard_dir.name)
+        return
+    if table.schema != _schema():
+        report.add(
+            "verify.native_glove", f"{RELATIVE_PATH} does not have the version {VERSION} schema", shard=shard_dir.name
+        )
+        return
+    keys = list(zip(table["episode_index"].to_pylist(), table["sample_index"].to_pylist(), strict=True))
+    if keys != sorted(keys) or len(set(keys)) != len(keys):
+        report.add(
+            "verify.native_glove",
+            "rows are not ordered and unique by (episode_index, sample_index)",
+            shard=shard_dir.name,
+        )
+        return
+    if wanted is None or glove is None:
+        return
+    expected = [(e, n) for e, item in wanted for n in range(item.take.rows(glove))]
+    if keys != expected:
+        report.add("verify.native_glove", "the rows differ from the source's glove samples", shard=shard_dir.name)
+        return
+    position = 0
+    for episode, item in wanted:
+        rows = item.take.rows(glove)
+        stored = table.slice(position, rows)
+        position += rows
+        source = _sample_columns(item, glove, 0, rows, episode)
+        for name, column in source.items():
+            if not stored[name].combine_chunks().equals(column):
+                report.add(
+                    "verify.native_glove",
+                    f"{name} differs from the source glove stream",
+                    shard=shard_dir.name,
+                    episode=episode,
+                )

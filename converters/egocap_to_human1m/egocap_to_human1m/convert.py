@@ -14,7 +14,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from . import hands, rows, video
+from . import extension, hands, rows, video
 from . import metadata as meta
 from .native import discover, sha256_file
 from .prepare import Prepared, prepare_take
@@ -169,6 +169,7 @@ def _publish_group(
     try:
         _write_shard(group, shard_dir, delivery, scratch)
         if scratch.ok and all(item.report.ok for item in group):
+            extension.write(shard_dir, group, delivery.glove)
             verify.verify_shard(shard_dir, group, delivery, scratch)
     except Exception as error:  # noqa: BLE001 - one take's failure must not stop the others
         scratch.add("convert.failed", f"{type(error).__name__}: {error}")
