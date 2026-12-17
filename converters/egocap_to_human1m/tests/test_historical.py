@@ -148,6 +148,18 @@ def test_without_omit_mode_a_missing_view_match_blocks(make_take, out_dir, deliv
     assert not out_dir.exists()
 
 
+HAND_GEOMETRY = (
+    "observation.state.hand_left_cam",
+    "observation.state.hand_left_cam_rotation",
+    "observation.state.hand_right_cam",
+    "observation.state.hand_right_cam_rotation",
+)
+
+
+def _unavailable_evidence(report):
+    return {f.detail["evidence"] for f in report.takes[0].findings if f.code == "evidence.unavailable"}
+
+
 # --- tracking.validity: legacy_zero_matrix ---------------------------------------------------------------------------
 def test_legacy_zero_matrix_validity_converts_a_take_without_recorded_validity(make_take, out_dir, delivery):
     take = make_take(synth.Spec(frames=12, legacy_glove=True))
@@ -157,10 +169,15 @@ def test_legacy_zero_matrix_validity_converts_a_take_without_recorded_validity(m
     assert synth.read_data(out_dir / "shard-0000").num_rows == 12
 
 
-def test_a_legacy_take_without_the_option_is_blocked(make_take, out_dir, delivery):
+def test_a_legacy_take_without_the_option_delivers_its_hand_geometry_as_unavailable(make_take, out_dir, delivery):
     take = make_take(synth.Spec(frames=12, legacy_glove=True))
     report = _convert(take, out_dir, delivery)
-    assert not report.ok and "source.legacy_glove" in synth.blocking_codes(report)
+    assert report.ok, _why(report)
+    assert "source.legacy_glove" not in synth.codes(report)
+    unavailable = {f.detail["evidence"] for f in report.takes[0].findings if f.code == "evidence.unavailable"}
+    assert unavailable == {"left_hand_joint_valid", "right_hand_joint_valid"}
+    declared = synth.read_episodes(out_dir / "shard-0000").column("unavailable_fields").to_pylist()
+    assert declared == [sorted(HAND_GEOMETRY)]
 
 
 # --- transforms.convention: legacy_umi --------------------------------------------------------------------------------
@@ -192,18 +209,18 @@ def test_controller_T_glove_from_session_reads_the_recorded_wrist_offsets(make_t
     assert "hand.geometry_unverified" in synth.codes(report)
 
 
-def test_controller_T_glove_from_session_blocks_without_the_stated_joint_frame(make_take, out_dir, delivery):
+def test_controller_T_glove_from_session_without_the_stated_joint_frame_is_unavailable(make_take, out_dir, delivery):
     take = make_take(synth.Spec(frames=12, legacy_extrinsics=True, legacy_wrist_offsets=True))
     report = _convert(take, out_dir, _from_session(delivery, frame=None))
-    assert not report.ok and "evidence.missing" in synth.blocking_codes(report)
-    assert not out_dir.exists()
+    assert report.ok, _why(report)
+    assert _unavailable_evidence(report) == {"controller_to_glove_offsets"}
 
 
-def test_controller_T_glove_from_session_blocks_without_the_offsets_file(make_take, out_dir, delivery):
+def test_controller_T_glove_from_session_without_the_offsets_file_is_unavailable(make_take, out_dir, delivery):
     take = make_take(synth.Spec(frames=12, legacy_extrinsics=True))
     report = _convert(take, out_dir, _from_session(delivery))
-    assert not report.ok and "evidence.missing" in synth.blocking_codes(report)
-    assert not out_dir.exists()
+    assert report.ok, _why(report)
+    assert _unavailable_evidence(report) == {"controller_to_glove_offsets"}
 
 
 # --- clock.latency: click_reference ----------------------------------------------------------------------------------
