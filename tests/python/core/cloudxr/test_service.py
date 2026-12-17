@@ -443,6 +443,89 @@ class TestServiceStop:
                 mocks["proc"].poll.return_value = 0
                 service.stop()
 
+    @pytest.mark.parametrize("reentrant", [False, True])
+    def test_shutdown_status_does_not_claim_runtime_liveness(self, tmp_path, reentrant):
+        with mock_service_deps(tmp_path) as mocks:
+            service = CloudXRService()
+            service._stopping = True
+            service._runtime_query.active = reentrant
+            try:
+                assert not service._is_runtime_alive()
+                detail = service._collect_startup_failure_detail(tmp_path)
+                assert "Process is still running" not in detail
+                mocks["proc"].poll.assert_not_called()
+            finally:
+                service._stopping = False
+                service._runtime_query.active = False
+                service.stop()
+
+    def test_health_rejects_an_unchecked_snapshot_after_stop_fails(self, tmp_path):
+        with mock_service_deps(tmp_path) as mocks:
+            service = CloudXRService()
+            proc = mocks["proc"]
+            proc.poll.return_value = 19
+            proc.returncode = None
+            service._wss_thread = MagicMock()
+            service._wss_thread.is_alive.return_value = True
+            runtime_lock = service._runtime_lock
+            querying = threading.Event()
+            stopping = threading.Event()
+            snapshot = threading.Event()
+            stopped = threading.Event()
+            stop_errors = []
+
+            class InterleavedLock:
+                def __enter__(self):
+                    querying.set()
+                    assert stopping.wait(5)
+                    runtime_lock.acquire()
+
+                def __exit__(self, *_args):
+                    runtime_lock.release()
+                    snapshot.set()
+                    assert stopped.wait(5)
+
+            def fail_proxy_stop():
+                stopping.set()
+                assert snapshot.wait(5)
+                raise RuntimeError("injected proxy stop failure")
+
+            def stop():
+                try:
+                    assert querying.wait(5)
+                    service.stop()
+                except Exception as exc:
+                    stop_errors.append(exc)
+                finally:
+                    stopped.set()
+
+            stopper = threading.Thread(target=stop, daemon=True)
+            service._runtime_lock = InterleavedLock()
+            try:
+                with patch.object(
+                    service, "_stop_wss_proxy", side_effect=fail_proxy_stop
+                ):
+                    stopper.start()
+                    with pytest.raises(RuntimeError, match="not running"):
+                        service.health_check()
+                    stopper.join(timeout=5)
+                assert not stopper.is_alive()
+                assert len(stop_errors) == 1
+                assert str(stop_errors[0]) == "injected proxy stop failure"
+                assert not service._stopping
+                assert service._runtime_proc is proc
+                proc.poll.assert_not_called()
+            finally:
+                stopping.set()
+                snapshot.set()
+                stopped.set()
+                if stopper.ident is not None:
+                    stopper.join(timeout=5)
+                service._runtime_lock = runtime_lock
+                service._wss_thread = None
+                proc.poll.return_value = 0
+                service.stop()
+
     def test_health_rejects_a_snapshot_whose_owner_was_cleared(self, tmp_path):
         with mock_service_deps(tmp_path) as mocks:
             service = CloudXRService()

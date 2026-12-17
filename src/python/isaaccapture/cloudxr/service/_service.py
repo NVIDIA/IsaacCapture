@@ -764,9 +764,9 @@ class CloudXRService:
         return result
 
     def _runtime_status(self) -> tuple[subprocess.Popen | None, int | None]:
-        """Poll under ownership; use recorded status during shutdown or reentry."""
+        """Poll under ownership; withhold unchecked shutdown snapshots."""
         if getattr(self._runtime_query, "active", False):
-            proc = self._runtime_proc
+            proc = None if self._stopping else self._runtime_proc
             return proc, proc.returncode if proc is not None else None
         # Cover lock entry and exit too: a signal callback may run at either boundary.
         try:
@@ -776,7 +776,8 @@ class CloudXRService:
                 if proc is None:
                     return None, None
                 if self._stopping:
-                    return proc, proc.returncode
+                    # A failed stop can clear its flag before this snapshot is consumed.
+                    return None, None
                 return proc, proc.poll()
         finally:
             self._runtime_query.active = False
