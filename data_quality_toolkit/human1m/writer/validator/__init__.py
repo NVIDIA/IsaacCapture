@@ -62,7 +62,7 @@ class Validator:
     def enabled(self, code: str) -> bool:
         """True when ``code`` runs at this shard's level. Unregistered codes are integrity rules."""
         rule = RULES.get(code)
-        return rule is None or rule.rank <= self.rank
+        return self.rank >= 0 and (rule is None or rule.rank <= self.rank)
 
     def start(self) -> None:
         if self.capture:
