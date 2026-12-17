@@ -86,6 +86,7 @@ def relay(tmp_path, monkeypatch):
         try:
             os.waitpid(pid, 0)
         except ChildProcessError:
+            # stop_coturn or Popen may already have reaped this child.
             pass
 
 

@@ -836,6 +836,12 @@ after confirmed exit; a removal failure reports the retained directory for manua
 cleanup. If shutdown cannot stop the relay, stop it before removing its reported
 directory or reusing the port.
 
+Coturn requires a protected POSIX system temporary root: canonical ``/tmp`` and
+its ancestors must be owned by root or the effective user; group- or world-writable
+components require the sticky bit. Restore that layout if startup refuses it;
+``TMPDIR`` is ignored. Cancelled startup waits for the in-flight launch result to retain
+process ownership, so blocked filesystem I/O or process startup can delay teardown.
+
 Tab not found within timeout
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
