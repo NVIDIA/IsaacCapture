@@ -51,7 +51,7 @@ The sender captures through one of two backends, and an Orin supports the one it
 
 | | Argus | SIPL |
 | --- | --- | --- |
-| JetPack | 6.2 | 7.2.1 (L4T R39.2.1) |
+| JetPack (tested) | 6.2; Argus also runs on 7.x | 7.2.1 (L4T R39.2.1), with the camera vendor's SIPL drivers for that release |
 | On the Orin | The Jetson Multimedia API | The Jetson Multimedia API (every sender build needs it), the SIPL API (`/usr/src/jetson_sipl_api`), the vendor's SIPL drivers and the three system files below |
 | `nvargus-daemon` | Left running; Argus capture goes through it | Stopped by the launcher before the sender starts, and not restarted |
 | Sender profile | `capture_backend: argus` | `capture_backend: sipl` |
@@ -76,8 +76,9 @@ which the launcher passes for the SIPL backend, `deploy_sender.py` checks them a
 tested the sender, and stops naming the one that is missing. It also requires `nvsipl_query` on the Orin to accept the
 shipped `SHW5G_2` platform file. The platform file the sender profile points at
 (`sipl.platform_config_json` in [`configs/default-camera-settings.yaml`](configs/default-camera-settings.yaml), by
-default `/opt/isaaccapture/camera-platform.json`) must also exist on the Orin; the deploy does not create it, and
-[`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md) says where it comes from.
+default `/opt/isaaccapture/camera-platform.json`) must also exist on the Orin. Nothing in the release installs it and the deploy does not create it: place it there
+yourself. The release ships the SHW5G platform file the deploy checks, `shw5g_csi_cd.json`, under
+`examples/camera_streamer/argus_sender/configs/`.
 
 ## 2. Build once on the PC
 
@@ -87,6 +88,9 @@ uv sync --extra dev                                   # Python environment, from
 cmake -S ../camera_livekit_bridge -B ../camera_livekit_bridge/build \
   && cmake --build ../camera_livekit_bridge/build -j  # the bridge; needs the CUDA toolkit and network at configure time
 ```
+
+On Ubuntu 22.04 add `-DLIVEKIT_SDK_UBUNTU=22.04` to the configure command: the default is the LiveKit SDK build for
+24.04, which needs a newer glibc.
 
 The bridge binary is `camera_livekit_bridge/build/bridge/camera_livekit_bridge`. The camera receiver sets up its own
 Python environment and decoder the first time the launcher needs it
@@ -217,7 +221,7 @@ Ctrl-C stops everything, last started first. If a camera is stuck, `deploy_sende
 | To | Read |
 | --- | --- |
 | Understand the design | [`DESIGN.md`](DESIGN.md) |
-| Change camera, rate or bitrate settings; install the SIPL platform file | [`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md) |
+| Change camera, rate or bitrate settings | [`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md) |
 | Calibrate the station, rectify, measure camera latency | [`CALIBRATION_TOOLS.md`](CALIBRATION_TOOLS.md) |
 | Run the sender, receiver or bridge on their own | [`camera_streamer/README.md`](../camera_streamer/README.md), [`camera_livekit_bridge/README.md`](../camera_livekit_bridge/README.md) |
 | Preview or record LiveKit cameras without the launcher | [`LIVEKIT_PREVIEW.md`](LIVEKIT_PREVIEW.md) |
