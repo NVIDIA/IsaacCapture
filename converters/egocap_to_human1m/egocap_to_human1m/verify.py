@@ -132,7 +132,7 @@ def _scan_data(
     last: dict[int, float] = {}
     parts: dict[int, list[np.ndarray]] = {}
     expected = _Expected(group, delivery) if group is not None and delivery is not None else None
-    omitted = meta.unavailable_fields(delivery) if delivery is not None else frozenset()
+    omitted = frozenset(group[0].unavailable) if group else frozenset()  # one declaration per shard
     compared = [n for n in rows_fields() if n not in omitted] if expected else []
     needed = ["episode_index", "timestamp", *compared, *omitted, *(["subtask_index"] if expected else [])]
     bad: set[str] = set()
@@ -235,7 +235,7 @@ def _verify_availability(
     info: dict[str, Any],
     table: Any,
     lengths: list[int],
-    delivery: meta.Delivery | None,
+    group: Sequence[Prepared] | None,
     report: Report,
     scan: _Scan,
 ) -> None:
@@ -264,8 +264,10 @@ def _verify_availability(
     if any(not d <= meta.OMITTABLE_FIELDS for d in declared):
         report.add("verify.availability", "an episode declares a field that cannot be unavailable", shard=shard.name)
         return
-    if delivery is not None and any(d != set(meta.unavailable_fields(delivery)) for d in declared):
-        report.add("verify.availability", "the declared fields differ from the delivery file", shard=shard.name)
+    if group is not None and (
+        len(group) != len(declared) or any(d != set(p.unavailable) for d, p in zip(declared, group, strict=True))
+    ):
+        report.add("verify.availability", "the declared fields differ from the prepared source takes", shard=shard.name)
     if scan.absent:
         report.add("verify.availability", f"the data table lacks columns {scan.absent}", shard=shard.name)
         return
@@ -322,7 +324,7 @@ def verify_shard(shard: Path, group: Sequence[Prepared] | None, delivery: meta.D
     if scanned is None:
         return
     counts, assigned = scanned.counts, scanned.assigned
-    _verify_availability(shard, info, table, lengths, delivery, report, scanned)
+    _verify_availability(shard, info, table, lengths, group, report, scanned)
     if counts != lengths:
         report.add(
             "verify.rows", f"data rows per episode {counts} differ from episode lengths {lengths}", shard=shard.name
