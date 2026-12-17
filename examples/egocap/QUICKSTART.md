@@ -1,0 +1,222 @@
+<!--
+SPDX-FileCopyrightText: 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+
+SPDX-License-Identifier: Apache-2.0
+-->
+
+# Ego Capture quick start
+
+The shortest route from a clean checkout to a recorded take. It names the steps in order and says where each is
+documented; [`README.md`](README.md) is the reference. Commands run from this directory (`examples/egocap/`) unless
+stated. Steps marked **not verified on hardware** are written from the code and have not been run on a rig.
+
+## What runs where
+
+```text
+Jetson Orin (SENSING cameras)          PC
+ camera_streamer/argus_sender  ──TCP──▶ camera_receiver ──▶ camera_livekit_bridge ──▶ LiveKit server
+                                        CaptureServer (tracking) ──▶ backend ──▶ web page + recorder
+```
+
+`tools/start_system.py` starts everything on the PC, deploys and starts the sender on the Orin, sets up time sync,
+and stops it all on Ctrl-C. You normally run only that one command.
+
+## 1. Prerequisites
+
+| Where | Needs |
+| --- | --- |
+| PC | Ubuntu 22.04 or 24.04; NVIDIA GPU with HEVC NVDEC, NVENC and CUDA IPC, a matching driver and the CUDA 12 toolkit with `nvcc`; CMake and a C++17 compiler; `uv` (the project pins Python 3.12); Node and npm; `ffmpeg`; Git LFS; `chrony` (the launcher may install it, with sudo). Details: [`camera_streamer/README.md`](../camera_streamer/README.md#environment). |
+| Orin | An AGX Orin whose camera driver works, shown first with the vendor's own sample; SSH key login; and passwordless `sudo` (the deploy stops `nvargus-daemon` with `sudo -n` under SIPL, and time sync's `configure-remote` needs it too). The JetPack release and drivers depend on the capture backend, below. |
+| Binaries | A `livekit-server` binary from the LiveKit project (the launcher starts it with `--dev`), and the camera bridge you build in step 2 (needs CMake 3.24 or newer and `nlohmann_json`). |
+| Tracking | The real rig always runs real tracking, so it needs the headset, the gloves for a glove station and a running CloudXR service; see [Real tracking](#real-tracking-needed-before-the-real-rig). |
+
+### The rig
+
+A full station (the head and both wrist cameras, tracking and calibration) is:
+
+| Part | What |
+| --- | --- |
+| Cameras | One SHW5G head camera and two SHF3L wrist cameras, on the Orin's GMSL inputs |
+| Orin | AGX Orin with the SG8A-AGON-G2Y-A1 camera board |
+| Tracking | PICO headset and controllers; Manus gloves with a licence for a glove station |
+| Mounts | PICO head-camera mount, controller-glove mounts, wrist-camera holders |
+| Calibration | A printed ChArUco board |
+
+A station that has only the head camera can run the default profile below; the tests that need the wrist cameras need
+the full rig.
+
+### Capture backend: Argus or SIPL
+
+The sender captures through one of two backends, and an Orin supports the one its software provides:
+
+| | Argus | SIPL |
+| --- | --- | --- |
+| JetPack | 6.2 | 7.2.1 (L4T R39.2.1) |
+| On the Orin | The Jetson Multimedia API | The SIPL API (`/usr/src/jetson_sipl_api`), the vendor's SIPL drivers and the three system files below |
+| `nvargus-daemon` | Left running; Argus capture goes through it | Stopped by the launcher before the sender starts, and not restarted |
+| Sender profile | `capture_backend: argus` | `capture_backend: sipl` |
+
+A station can use either where its Orin supports it; if only one can be tested, test Argus first, which is the simpler
+to set up. `deploy_sender.py` is the launcher's deploy tool; from this directory, with the Orin as `user@IPv4`, these
+two read the Orin and change nothing:
+
+```bash
+python3 ../camera_streamer/argus_sender/deploy/deploy_sender.py user@192.0.2.10 check      # SIPL API: present or missing
+python3 ../camera_streamer/argus_sender/deploy/deploy_sender.py user@192.0.2.10 discover   # SIPL platform and tuning files
+```
+
+`check` prints `present: /usr/src/jetson_sipl_api` or `missing: /usr/src/jetson_sipl_api` under *SIPL and multimedia
+packages*. With it missing, use Argus.
+
+### SIPL system files
+
+A SIPL Orin needs three system files: `/usr/lib/nvsipl_drv/libnvuddf_shw5g_cameramodule_library.so`,
+`/usr/lib/nvsipl_drv/libnvsipl_qry_vb1940.so` and `/var/nvidia/nvcam/settings/sipl/SHW5G.nito`. With `--with-sipl`,
+which the launcher passes for the SIPL backend, `deploy_sender.py` checks them after it has configured, built and
+tested the sender, and stops naming the one that is missing. The platform file the sender profile points at
+(`sipl.platform_config_json` in [`configs/default-camera-settings.yaml`](configs/default-camera-settings.yaml), by
+default `/opt/isaaccapture/camera-platform.json`) must also exist on the Orin; the deploy does not create it, and
+[`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md) says where it comes from.
+
+## 2. Build once on the PC
+
+```bash
+uv sync --extra dev                                   # Python environment, from this directory
+(cd frontend && npm install && npm run build)         # the launcher refuses to start without frontend/dist
+cmake -S ../camera_livekit_bridge -B ../camera_livekit_bridge/build \
+  && cmake --build ../camera_livekit_bridge/build -j  # the bridge; needs the CUDA toolkit and network at configure time
+```
+
+The bridge binary is `camera_livekit_bridge/build/bridge/camera_livekit_bridge`. The camera receiver sets up its own
+Python environment and decoder the first time the launcher needs it
+(`camera_streamer/camera_receiver/setup.sh`; the first build downloads the NVIDIA Video Codec SDK).
+
+## 3. Try it with no hardware
+
+```bash
+uv run python tools/start_system.py --mock --open \
+  --bridge ../camera_livekit_bridge/build/bridge/camera_livekit_bridge \
+  --livekit-server /path/to/livekit-server \
+  --mock-sender ../camera_streamer/mock_sender/mock_sender.py
+```
+
+CaptureServer gives synthetic tracking, and a local mock sender stands in for the Orin; the mock video goes
+through the same receiver, bridge and page. The mock sender needs `ffmpeg` built with `libx265` and `drawtext`.
+Everything recorded in this mode is synthetic. Without `--bridge`, `--livekit-server` and `--mock-sender` the launcher
+starts only CaptureServer and the backend; for that three-terminal route see
+[Quickstart](README.md#quickstart-mock-data-no-hardware) in the README.
+
+## 4. Start the real rig
+
+### Real tracking: needed before the real rig
+
+`--mock` is refused together with `--orin`, so the real-rig command always runs real capture. That needs the
+IsaacCapture Python bindings built from this checkout for Python 3.12 (`ISAAC_ROOT` is the checkout root; configure
+with `-DISAAC_TELEOP_PYTHON_VERSION=3.12`), the tracking hardware (headset, and gloves for a glove station) and the
+CloudXR service running before the backend starts; see
+[`capture_server/README.md`](capture_server/README.md#setup-real) for the exact commands and validated versions. A
+station with gloves also needs `EGOCAP_CAPTURE_PLUGINS=manus` set for the launcher; the station file only lists the
+glove.
+
+### The sender profile
+
+The launcher uploads one sender profile to the Orin. Pick the one that matches the backend and the cameras:
+
+- **SIPL, one SHW5G head camera on the tested wiring:** nothing to edit, once the platform file the profile names
+  (`/opt/isaaccapture/camera-platform.json`) exists on the Orin. [`configs/default-camera-settings.yaml`](configs/default-camera-settings.yaml)
+  is the launcher's default.
+- **SIPL, head and two wrist cameras, or another platform:** copy
+  [`configs/three-camera-settings.example.yaml`](configs/three-camera-settings.example.yaml) outside the repository and
+  replace every `PLACEHOLDER_...`; each comment says where the value comes from, and `discover` lists the platform files.
+- **Argus:** copy [`configs/three-camera-settings.argus.example.yaml`](configs/three-camera-settings.argus.example.yaml) the
+  same way. Each camera's `device` and `mode` come from a built release on the Orin, and `output.width` and
+  `output.height` must be that sensor mode's own size:
+
+  ```bash
+  python3 ../camera_streamer/argus_sender/deploy/deploy_sender.py user@192.0.2.10 deploy --name modes
+  ssh user@192.0.2.10 '~/camera-streamer/releases/modes/build/argus_sender --list-modes'
+  ```
+
+Pass a copy with `--sender-config` in the command below. The launcher refuses a profile that still holds a placeholder
+and names it. [`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md#which-example-a-station-uses) compares the two backends and
+describes every key.
+
+### The station file and the command
+
+The SENSING cameras come from the Orin through LiveKit and the station file lists no `video_sources`: copy
+[`recording/egocap/stations/ego_stations.bridged.example.yaml`](recording/egocap/stations/ego_stations.bridged.example.yaml)
+outside the repository and edit the copy.
+
+```bash
+cp recording/egocap/stations/ego_stations.bridged.example.yaml ~/egocap_station.yaml
+```
+
+In the copy, set the station label, task text and `recording.data_dir`; change `alignment.index_source` if you change
+the sender profile's stream ids (it is `head` by default); and uncomment `alignment.tracking_latency_s` and give each
+tracking source its measured delay. Without `tracking_latency_s` takes are recorded but none is time-aligned, and the
+backend warns that alignment is "Not needed". See [`CALIBRATION_TOOLS.md`](CALIBRATION_TOOLS.md) for the camera
+latency tool. One command then deploys the sender to the Orin and runs everything:
+
+```bash
+EGOCAP_CAPTURE_PLUGINS=manus \
+uv run python tools/start_system.py --orin user@192.0.2.10 --open \
+  --deploy-script ../camera_streamer/argus_sender/deploy/deploy_sender.py \
+  --bridge ../camera_livekit_bridge/build/bridge/camera_livekit_bridge \
+  --livekit-server /path/to/livekit-server \
+  --station-config ~/egocap_station.yaml    # add --sender-config YOUR_PROFILE for any profile but the default
+```
+
+Drop `EGOCAP_CAPTURE_PLUGINS=manus` for a station without gloves. `--orin` takes `user@IPv4`; a hostname is rejected
+because the bridge finds the sender's chrony by address. The launcher deploys and builds the sender on the Orin from
+the committed source (the deploy refuses a checkout with uncommitted changes to `argus_sender`) under the release
+name `egocap-start`, and the deploy refuses a release directory that already exists. **Run it with `--skip-deploy` the
+second time** to reuse that release, or pass a new `--release NAME` to deploy again. Under SIPL it then stops
+`nvargus-daemon` (under Argus it is left running), starts each service in order, prints the page address and the
+recording control token (and opens the page with `--open`), and sets up time sync. `--deploy-script` names the deploy
+tool; this launcher has no default for it (or set `EGOCAP_DEPLOY_SCRIPT`). By default the page is at `http://127.0.0.1:8010/`. `--seconds` (default one hour)
+limits how long the sender runs; when it ends, the whole stack stops.
+
+Open the page, enter an operator name, and paste the control token; both are required before a recording command is
+accepted. The sender's settings (60 fps and 4 Mbit/s HEVC by default) are in
+[`configs/default-camera-settings.yaml`](configs/default-camera-settings.yaml);
+[`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md) lists every key. **Not verified on hardware.**
+
+### First start: tell the cameras apart, then calibrate
+
+At a station's first start every stream is published as received and has no role. Open Settings, Station on the page and
+assign the head and wrist cameras to their roles, by port label or by identifying one camera at a time; the launcher
+reads that assignment at every start, and takes no role from a stream's id or its place in the profile
+([Which camera is which](CAMERA_SETTINGS.md#which-camera-is-which)). The camera tiles should then show live video and the
+Devices checklist should list each camera. Camera calibration (ChArUco intrinsics and extrinsics) and the glove offset
+tools are in [`CALIBRATION_TOOLS.md`](CALIBRATION_TOOLS.md).
+
+A launcher that exits at once names what it refused (a placeholder, a port already taken, a missing binary), and
+`launcher.log` in its run directory holds everything it and its helpers printed.
+
+## 5. Record and find the take
+
+Recording is controlled from the page (see [`frontend/README.md`](frontend/README.md) for the controls). A kept take is
+written under `recording.data_dir` from the station file (`~/egocap_data/recordings` in the template); the on-disk
+layout is in [`recording/recording_service/README.md`](recording/recording_service/README.md). Time alignment of a
+kept take needs cameras published through LiveKit with a sensor capture time; the mock cameras do not have one, so
+mock takes are kept but not aligned.
+
+To check a take, set `EGOCAP_RECORDINGS_ENABLED=1` for the backend to browse recordings from the page
+([`recordings_frontend/README.md`](recordings_frontend/README.md)). The session's `errors.jsonl` and version record are
+described in [`recording/README.md`](recording/README.md); [`UPLOAD.md`](UPLOAD.md) covers uploading finished
+recordings.
+
+## 6. Stop, and where to go next
+
+Ctrl-C stops everything, last started first. If a camera is stuck, `deploy_sender.py user@orin reset` restarts
+`nvargus-daemon` (it needs passwordless `sudo` there).
+
+| To | Read |
+| --- | --- |
+| Understand the design | [`DESIGN.md`](DESIGN.md) |
+| Change camera, rate or bitrate settings; install the SIPL platform file | [`CAMERA_SETTINGS.md`](CAMERA_SETTINGS.md) |
+| Calibrate the station, rectify, measure camera latency | [`CALIBRATION_TOOLS.md`](CALIBRATION_TOOLS.md) |
+| Run the sender, receiver or bridge on their own | [`camera_streamer/README.md`](../camera_streamer/README.md), [`camera_livekit_bridge/README.md`](../camera_livekit_bridge/README.md) |
+| Preview or record LiveKit cameras without the launcher | [`LIVEKIT_PREVIEW.md`](LIVEKIT_PREVIEW.md) |
+| Configure the backend and station file | [`backend/README.md`](backend/README.md) |
+| Time sync | [`src/core/timesync/README.md`](../../src/core/timesync/README.md) |
