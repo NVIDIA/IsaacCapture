@@ -5,8 +5,8 @@ SPDX-License-Identifier: Apache-2.0
 
 # CloudXR process status
 
-- Probe process existence through `background.process_exists`: reject booleans,
-  nonpositive IDs, and out-of-range values. POSIX signal zero is a liveness check;
+- Probe process status through `background.process_is_probeable`: reject booleans,
+  nonpositive IDs, and out-of-range values. Use POSIX signal zero;
   Windows `os.kill` would terminate the process instead.
-- A liveness probe does not establish process ownership. Preserve the separate
+- A successful probe does not establish process ownership. Preserve the separate
   identity checks before stopping a service or signaling its process group.

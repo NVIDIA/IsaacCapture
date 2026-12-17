@@ -971,7 +971,9 @@ class CloudXRLauncher:
             ):
                 return status
             return None
-        if not all(background.process_exists(pid) for pid in (writer_pid, runtime_pid)):
+        if not all(
+            background.process_is_probeable(pid) for pid in (writer_pid, runtime_pid)
+        ):
             return None
         if isinstance(session_id, str) and session_id:
             self._observed_oob_session = identity

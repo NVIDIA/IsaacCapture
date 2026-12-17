@@ -488,7 +488,9 @@ def _cmd_status(args: argparse.Namespace) -> int:
     if oob:
         writer_pid = oob.get("writerPid")
         runtime_pid = oob.get("runtimePid")
-        if not all(background.process_exists(pid) for pid in (writer_pid, runtime_pid)):
+        if not all(
+            background.process_is_probeable(pid) for pid in (writer_pid, runtime_pid)
+        ):
             print("CloudXR OOB:       status unavailable (stale writer)")
         else:
             print(

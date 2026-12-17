@@ -57,8 +57,11 @@ class AlreadyServingError(RuntimeError):
     """
 
 
-def process_exists(pid: object) -> bool:
-    """Probe a positive POSIX process ID without sending a signal."""
+def process_is_probeable(pid: object) -> bool:
+    """Whether a positive POSIX PID can be checked by this process.
+
+    Permission denial means status is unavailable, not that the PID is absent.
+    """
     if os.name != "posix" or type(pid) is not int or pid <= 0:
         return False
     try:
