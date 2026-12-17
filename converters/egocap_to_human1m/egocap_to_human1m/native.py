@@ -144,7 +144,7 @@ class Take:
         return self.attrs.get("synthetic_capture") is True
 
     def episode_id(self) -> str | None:
-        """The recorded episode ID, or None; the converter never invents one."""
+        """The recorded episode ID, or None. The ID a delivery uses is resolved in ``prepare.resolve_episode_id``."""
         recorded = self.attrs.get("recording_episode_id")
         return recorded if isinstance(recorded, str) and recorded else None
 

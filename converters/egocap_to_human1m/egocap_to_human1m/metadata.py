@@ -83,6 +83,9 @@ class Delivery:
     calibration: Any = "from_session"
     extrinsics: dict[str, Any] = field(default_factory=dict)
     subtasks: dict[str, Any] = field(default_factory=dict)
+    #: Episode IDs for takes that record none, keyed by take path (relative to the delivery file, or a trailing part
+    #: of it that names one take).
+    episode_ids: dict[str, str] = field(default_factory=dict)
     offsets: dict[str, float] = field(default_factory=dict)
     accept_unqualified: list[str] = field(default_factory=list)
     accept_missing_continuity: list[str] = field(default_factory=list)
@@ -123,6 +126,7 @@ class Delivery:
                 if self.latency_by_type
                 else None
             ),
+            "supplied_episode_ids": len(self.episode_ids),
             "calibration": "explicit" if isinstance(self.calibration, Mapping) else self.calibration,
             "convention": self.convention,
         }
@@ -157,6 +161,7 @@ def load(path: str | Path | Mapping[str, Any] | None) -> Delivery:
         calibration=raw.get("calibration", "from_session"),
         extrinsics=dict(raw.get("extrinsics") or {}),
         subtasks=dict(raw.get("subtasks") or {}),
+        episode_ids=_episode_ids(raw.get("episode_ids")),
         offsets={str(k): float(v) for k, v in (clock.get("offsets") or {}).items()},
         accept_unqualified=list(clock.get("accept_unqualified") or []),
         accept_missing_continuity=list(clock.get("accept_missing_continuity") or []),
@@ -175,6 +180,18 @@ def load(path: str | Path | Mapping[str, Any] | None) -> Delivery:
     if "max_bracket_s" in clock:
         delivery.max_bracket_s = float(clock["max_bracket_s"])
     return delivery
+
+
+def _episode_ids(spec: Any) -> dict[str, str]:
+    """``episode_ids``: a mapping of take path to a nonempty episode ID."""
+    if spec is None:
+        return {}
+    if not isinstance(spec, Mapping):
+        raise ValueError("episode_ids must be a mapping of take path to episode ID")  # noqa: TRY004
+    for key, value in spec.items():
+        if not isinstance(key, str) or not key or not isinstance(value, str) or not value:
+            raise ValueError(f"episode_ids[{key!r}] must map a nonempty take path to a nonempty episode ID")
+    return {str(k): str(v) for k, v in spec.items()}
 
 
 def _load_latency_overrides(delivery: Delivery, spec: Any) -> None:
