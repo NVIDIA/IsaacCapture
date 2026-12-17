@@ -13,6 +13,7 @@ import logging
 import math
 import sys
 import time
+from pathlib import Path
 
 import numpy as np
 
@@ -24,6 +25,7 @@ from isaaccapture.schema import (
     TRACKER_METADATA_MAX_SIZE,
     TRACKER_METADATA_TENSOR_IDENTIFIER,
     TactileDataArray,
+    TactileLayoutMetadata,
     TactileMetadata,
     HandJoint,
     HandSkeletonRef,
@@ -137,12 +139,17 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--collection-id", default=DEFAULT_COLLECTION_ID)
     parser.add_argument("--joints", type=int, default=DEFAULT_NUM_JOINTS)
     parser.add_argument("--taxels", type=int, default=DEFAULT_NUM_TAXELS)
+    parser.add_argument(
+        "--layout-metadata",
+        type=Path,
+        help="Publish a TactileLayoutMetadata FlatBuffer",
+    )
     parser.add_argument("--rate", type=float, default=60.0, help="Frames per second")
     parser.add_argument(
         "--metadata-interval",
         type=float,
         default=1.0,
-        help="Seconds between pushes of the TactileMetadata",
+        help="Seconds between pushes of the static metadata",
     )
     parser.add_argument(
         "--duration",
@@ -152,26 +159,40 @@ def main(argv: list[str]) -> int:
     )
     CloudXRLauncher.add_launcher_arguments(parser)
     args = parser.parse_args(argv[1:])
-    if not MIN_NUM_JOINTS <= args.joints <= MAX_NUM_JOINTS:
-        parser.error(f"--joints must be between {MIN_NUM_JOINTS} and {MAX_NUM_JOINTS}")
-    if args.taxels <= 0:
-        parser.error("--taxels must be positive")
     if not math.isfinite(args.rate) or args.rate <= 0:
         parser.error("--rate must be finite and positive")
     if not math.isfinite(args.metadata_interval) or args.metadata_interval <= 0:
         parser.error("--metadata-interval must be finite and positive")
 
-    joint_ids = [HandJoint(i) for i in range(args.joints)]
-    metadata_bytes = mock_metadata(joint_ids, args.taxels).to_bytes()
+    if args.layout_metadata is None:
+        if not MIN_NUM_JOINTS <= args.joints <= MAX_NUM_JOINTS:
+            parser.error(
+                f"--joints must be between {MIN_NUM_JOINTS} and {MAX_NUM_JOINTS}"
+            )
+        if args.taxels <= 0:
+            parser.error("--taxels must be positive")
+        metadata = mock_metadata(
+            [HandJoint(i) for i in range(args.joints)], args.taxels
+        )
+        num_taxels = args.taxels
+    else:
+        try:
+            metadata = TactileLayoutMetadata.from_bytes(
+                args.layout_metadata.read_bytes()
+            )
+        except (OSError, ValueError) as error:
+            parser.error(f"{args.layout_metadata}: {error}")
+        num_taxels = metadata.taxel_count
+
+    metadata_bytes = metadata.to_bytes()
     if len(metadata_bytes) > TRACKER_METADATA_MAX_SIZE:
         parser.error(
-            f"{args.joints} joints and {args.taxels} taxels make a {len(metadata_bytes)} B TactileMetadata; "
+            f"the metadata is {len(metadata_bytes)} B and "
             f"a tracker accepts at most {TRACKER_METADATA_MAX_SIZE} B"
         )
     logger.info(
-        "Publishing %d joints and %d taxels on '%s'; TactileMetadata is %d B",
-        args.joints,
-        args.taxels,
+        "Publishing %d taxels on '%s' with %d B of static metadata",
+        num_taxels,
         args.collection_id,
         len(metadata_bytes),
     )
@@ -203,7 +224,7 @@ def main(argv: list[str]) -> int:
                 session.update()
                 t = time.monotonic() - start
                 data_tracker.push(
-                    session, TactileDataArray(mock_forces(args.taxels, t)).to_bytes()
+                    session, TactileDataArray(mock_forces(num_taxels, t)).to_bytes()
                 )
                 if t - last_metadata_push >= args.metadata_interval:
                     metadata_tracker.push(session, metadata_bytes)

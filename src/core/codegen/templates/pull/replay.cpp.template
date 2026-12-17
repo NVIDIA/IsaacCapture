@@ -10,6 +10,7 @@
 #endif
 #include <schema/@SCHEMA@_bfbs_generated.h>
 
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -29,6 +30,11 @@ Serialized<@METADATA@> @REPLAY_IMPL@::read_metadata(std::unique_ptr<mcap::McapRe
     // MCAP verifies structure; apply the same schema semantics as live ingestion.
     if (metadata)
     {
+        if (const auto* identifier = metadata_file_identifier<@METADATA@>();
+            identifier != nullptr && !flatbuffers::BufferHasIdentifier(metadata.buffer().data(), identifier))
+        {
+            throw std::runtime_error(std::string(base_name) + ": invalid metadata file identifier");
+        }
         verify_metadata(*metadata, base_name);
     }
     return metadata;

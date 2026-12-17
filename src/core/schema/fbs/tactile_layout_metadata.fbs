@@ -1,0 +1,30 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+include "tactile_mesh_binding.fbs";
+
+namespace core;
+
+table MeshTactileLayout {
+  asset: MeshAssetRef (id: 0, required);
+  binding: MeshBarycentric (id: 1, required);
+}
+
+union TactileLayout {
+  MeshTactileLayout = 1,
+}
+
+table TactileLayoutEntry {
+  // A nonempty identifier unique within this force stream's metadata.
+  layout_id: string (id: 0, required);
+  layout: TactileLayout (id: 2, required);
+}
+
+table TactileLayoutMetadata {
+  // One immutable snapshot per force stream. Each alternative covers all of that
+  // stream's taxels in TactileDataArray order and uses the same calibrated force axes.
+  layouts: [TactileLayoutEntry] (id: 0, required);
+}
+
+root_type TactileLayoutMetadata;
+file_identifier "TLAY";

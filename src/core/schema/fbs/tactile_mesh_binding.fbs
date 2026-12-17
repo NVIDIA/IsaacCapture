@@ -1,0 +1,46 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+namespace core;
+
+struct Sha256Digest {
+  bytes: [ubyte:32];
+}
+
+table MeshAssetRef {
+  // SHA-256 of the exact model manifest bytes.
+  model_manifest_sha256: Sha256Digest (id: 0, required);
+  // SHA-256 of the ordered, loaded mesh topology.
+  topology_sha256: Sha256Digest (id: 1, required);
+  model_manifest_uri: string (id: 2);
+}
+
+struct MeshTaxelBinding {
+  // Row of the ordered mesh face array. The face corners are (A, B, C).
+  triangle_index: uint;
+  // The weights of A, B and C are (1-u-v, u, v).
+  barycentric_uv: [float:2];
+  // Unit coefficient pair (a,b), with +X = normalize(a*(B-A) + b*(C-A)).
+  // +Z follows outward face winding and +Y = +Z cross +X.
+  tangent_coefficients: [float:2];
+}
+
+table RectangleFootprint {
+  // Centered on the taxel and aligned to its +X and +Y axes. Dimensions are in meters.
+  width_m: float (id: 0);
+  height_m: float (id: 1);
+}
+
+union FootprintShape {
+  RectangleFootprint = 1,
+}
+
+table TaxelFootprint {
+  shape: FootprintShape (id: 1, required);
+}
+
+table MeshBarycentric {
+  // Row i in both vectors corresponds to TactileDataArray.taxel_forces[i].
+  taxels: [MeshTaxelBinding] (id: 0, required);
+  footprints: [TaxelFootprint] (id: 1, required);
+}
