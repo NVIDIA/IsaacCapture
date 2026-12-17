@@ -12,6 +12,10 @@ the CSS — where it moves when the code moves.
 Keep small API-option updates to purpose, prerequisites, and usage; avoid
 example wrappers and lifecycle walkthroughs unless needed to use the option.
 
+Verify controller-mapping descriptions against current output indices and final
+mirroring, including zero inputs; reports from older releases may describe
+different printed channels.
+
 ## Build the way CI does
 
 `make current-docs` wipes `build/current` and runs `sphinx-build -W --keep-going`, which
@@ -67,6 +71,10 @@ the device table's Details rows are one `<details>` per row sharing a `name`, an
 ties an open disclosure to its panel. Two rules generalize from that. An affordance that
 would need a script does not go on the page. And where the CSS feature behind one is not
 universal, the fallback reveals content rather than hiding it.
+
+One exception: the page that keeps the URL of a guide split into several pages may carry an
+inline script that sends a link to a section of the old page on to that section's new page,
+and does nothing else. `references/televiz.rst` has one.
 
 When docutils has no node for an element you need, give `eco_block` an `html_tag` and
 `html_attributes` rather than emitting a `nodes.raw` blob, so the contents stay real nodes

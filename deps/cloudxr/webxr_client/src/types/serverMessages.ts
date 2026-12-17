@@ -109,8 +109,8 @@ export function isSystemNoticeMessage(value: unknown): value is SystemNoticeMess
  * stops the two surfaces from drifting -- the in-headset banner is the primary
  * display, so it must not be the one missing the actionable hint.
  *
- * Bullets are plain ASCII on purpose: the XR text is rendered from an MSDF
- * font atlas with no guaranteed glyph coverage for characters like `•`.
+ * Bullets are plain ASCII on purpose: the XR text is rendered from a font
+ * atlas with no guaranteed glyph coverage for characters like `•`.
  */
 export function formatSystemNoticeBody(notice: SystemNotice): string {
   const lines = [notice.summary];

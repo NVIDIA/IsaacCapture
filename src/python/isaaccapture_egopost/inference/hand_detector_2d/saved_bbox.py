@@ -33,6 +33,7 @@ class SavedBBoxDetector:
     # passed to run(), so a run that rectified the pixel aspect ratio has to map
     # them forward.
     reports_in_source_frame = True
+    requires_full_clip = False
 
     # Read-only: run() never writes to output_paths_per_hand. Lets callers
     # (e.g. run_egohand_inference_pipeline.py's stale-JSON cleanup) skip touching
@@ -62,15 +63,19 @@ class SavedBBoxDetector:
                 f"{self._bbox_root}. Point it at the bbox detection output directory."
             )
         self._bbox_dir: Path | None = None
+        self._boxes: dict[str, dict] = {}
 
-    def _validate_clip_files(self, video_path, hands):
+    def input_paths(self, video_path, hands):
         stem = Path(video_path).stem
-        paths = [
+        return [
             self._bbox_root
             / stem
             / SAVED_BBOX_FILE_PATTERN.format(stem=stem, hand=hand)
             for hand in hands
         ]
+
+    def _validate_clip_files(self, video_path, hands):
+        paths = self.input_paths(video_path, hands)
         if not any(path.is_file() for path in paths):
             raise ValueError(
                 f"SavedBBoxDetector: no matching bbox files for {video_path}. "
@@ -88,10 +93,14 @@ class SavedBBoxDetector:
 
         Ignores ``K`` -- this backend needs only the video path.
         """
+        self._boxes.clear()
+        self._bbox_dir = None
         self._validate_clip_files(video_path, ("left", "right"))
         self._bbox_dir = self._bbox_root / Path(video_path).stem
 
     def run(self, image_ids, images_bgr, hands, output_paths_per_hand=None):
+        if self._bbox_dir is None:
+            raise ValueError("Call prepare_clip before reading saved boxes")
         bboxes = {image_id: {} for image_id in image_ids}
         stem = self._bbox_dir.name
 
@@ -99,14 +108,28 @@ class SavedBBoxDetector:
             json_path = self._bbox_dir / SAVED_BBOX_FILE_PATTERN.format(
                 stem=stem, hand=hand
             )
-            if not json_path.exists():
-                log.warning("[SavedBBoxDetector] not found: %s", json_path)
-                continue
-            data = json.loads(json_path.read_text())
+            # Streaming calls run() once per chunk; parse each hand's file just once.
+            if hand not in self._boxes:
+                if json_path.is_file():
+                    data = json.loads(json_path.read_text())
+                    if not isinstance(data, dict):
+                        raise ValueError(
+                            f"{json_path}: expected frame IDs mapped to boxes"
+                        )
+                    self._boxes[hand] = data
+                else:
+                    log.warning("[SavedBBoxDetector] not found: %s", json_path)
+                    self._boxes[hand] = {}
+            data = self._boxes[hand]
             loaded = 0
             for image_id in image_ids:
                 if image_id in data:
-                    bboxes[image_id][hand] = np.array(data[image_id], dtype=np.float32)
+                    box = np.asarray(data[image_id], dtype=np.float32)
+                    if box.shape != (3,) or not np.isfinite(box).all() or box[2] <= 0:
+                        raise ValueError(
+                            f"{json_path}: invalid [cx, cy, size] at {image_id}"
+                        )
+                    bboxes[image_id][hand] = box
                     loaded += 1
             log.info(
                 "[SavedBBoxDetector] %s: loaded %d/%d frames from %s",

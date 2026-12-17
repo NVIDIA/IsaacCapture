@@ -21,7 +21,7 @@ from .env_config import get_env_config
 
 
 _EULA_URL = (
-    "https://github.com/NVIDIA/IsaacTeleop/blob/main/deps/cloudxr/CLOUDXR_LICENSE"
+    "https://github.com/NVIDIA/IsaacCapture/blob/main/deps/cloudxr/CLOUDXR_LICENSE"
 )
 
 RUNTIME_STARTUP_TIMEOUT_SEC: float = 30
@@ -81,6 +81,15 @@ def _is_tegra_t234() -> bool:
             return True
 
     return "tegra234" in _read_text(_DEVICE_TREE_COMPATIBLE)
+
+
+def is_jetson_orin() -> bool:
+    """Return True on a Jetson Orin, also from inside a container.
+
+    For code outside this module that behaves differently there, such as an
+    example that picks the compositor the CloudXR runtime on an Orin can show.
+    """
+    return _is_tegra_t234()
 
 
 def _should_use_exp() -> bool:

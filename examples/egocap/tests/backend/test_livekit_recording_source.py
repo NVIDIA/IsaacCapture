@@ -9,6 +9,9 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+import logging
+import re
+import threading
 import time
 from collections import defaultdict
 from types import SimpleNamespace
@@ -17,9 +20,9 @@ import numpy as np
 import pytest
 
 from capture_server import protocol as p
+from capture_server.clock_exchange import ClockMapping
+from capture_server.livekit_receiver import ReceivedFrame, StreamCounters
 from egocap_web import livekit_recording as lrec
-from egocap_web.clock_exchange import ClockMapping
-from egocap_web.livekit_receiver import ReceivedFrame, StreamCounters
 from egocap_web.livekit_recording import LiveKitRecordingSource, recordable_livekit_streams
 
 CAPTURE = p.LiveKitTimestampBasis.SENSOR_CAPTURE_MONOTONIC_US
@@ -42,20 +45,9 @@ def livekit_stream(stream_id: int, *, basis=CAPTURE, width=6, height=4, fps=30.0
     )
 
 
-def jpeg_camera(stream_id: int = 1) -> p.CameraStream:
-    return p.CameraStream(
-        stream_id=stream_id,
-        kind=p.StreamKind.IMAGE,
-        name="jpeg",
-        type=p.CameraType.OAK_D_COLOR,
-        required=False,
-        width=6,
-        height=4,
-        fps=30.0,
-        codec=p.ImageCodec.JPEG,
-        jpeg_quality=80,
-        orientation=p.ImageOrientation(),
-    )
+def other_stream() -> SimpleNamespace:
+    """A registry entry that is not a LiveKit camera, as a tracking stream is."""
+    return SimpleNamespace(stream_id=1, name="tracking", width=6, height=4, fps=30.0)
 
 
 def frame(stream_id: int, *, width=6, height=4, stamped=True) -> ReceivedFrame:
@@ -88,7 +80,7 @@ def test_only_monotonic_streams_with_full_geometry_are_recordable():
         livekit_stream(19, width=None),
         livekit_stream(20, height=None),
         livekit_stream(21, fps=None),
-        jpeg_camera(),
+        other_stream(),
     ]
     assert recordable_livekit_streams(SimpleNamespace(streams=streams)) == (keep, frame_ready)
 
@@ -100,9 +92,16 @@ class FakeClockSync:
     """Identity mapping once ``ready``; ``mapping()`` is None before that, like a publisher not yet answering."""
 
     discontinuity = False
+    rejected = 0
 
     def __init__(self, ready: bool) -> None:
         self.ready = ready
+
+    @property
+    def estimator(self):
+        """What the timing evidence of a take reads: the accepted mappings, newest last."""
+        history = [] if not self.ready else [self.mapping()]
+        return SimpleNamespace(trimmed_mappings=0, history=history)
 
     def mapping(self):
         if not self.ready:
@@ -119,6 +118,8 @@ class FakeReceiver:
     start_gate: asyncio.Event | None = None
     stop_gate: asyncio.Event | None = None
     mapping_ready = True
+    tracks: dict[int, str] = {}
+    lost: set[int] = set()
 
     def __init__(self, streams, token, clock_sync=False):
         self.clock_sync_requested = clock_sync
@@ -128,7 +129,19 @@ class FakeReceiver:
         self.events: list[str] = []
         self.stops = 0
         self.counters = defaultdict(StreamCounters)
+        #: Set by the real receiver when its connection fails; a source that stands in the room watches it.
+        self.failed = threading.Event()
+        self.holding = False
         FakeReceiver.instances.append(self)
+
+    def hold(self, holding: bool) -> None:
+        self.holding = holding
+
+    def track_ids(self):
+        return dict(FakeReceiver.tracks)
+
+    def is_lost(self, stream_id):
+        return stream_id in FakeReceiver.lost
 
     async def start(self):
         self.events.append("start")
@@ -168,6 +181,8 @@ def fake_receiver(monkeypatch):
     FakeReceiver.start_error = None
     FakeReceiver.start_gate = FakeReceiver.stop_gate = None
     FakeReceiver.mapping_ready = True
+    FakeReceiver.tracks = {}
+    FakeReceiver.lost = set()
     monkeypatch.setattr(lrec, "LiveKitFrameReceiver", FakeReceiver)
 
 
@@ -217,6 +232,26 @@ async def test_prepare_joins_with_a_token_for_the_first_streams_room_and_takes_e
     await source.stop()
 
 
+@pytest.mark.parametrize(("slow_after", "level"), [(60.0, logging.INFO), (0.0, logging.WARNING)])
+async def test_getting_the_video_ready_says_where_its_time_went_and_warns_when_the_operator_waited(
+    caplog, monkeypatch, slow_after, level
+):
+    monkeypatch.setattr(lrec, "_SLOW_PREPARE_SECONDS", slow_after)
+    streams = [livekit_stream(16)]
+    source = make_source(streams)
+    with caplog.at_level(logging.INFO):
+        await prepare_with_frames(source, streams)
+    (ready,) = [record for record in caplog.records if record.getMessage().startswith("getting the take's video")]
+    assert ready.levelno == level
+    ms = r"\d+ ms"
+    assert re.fullmatch(
+        rf"getting the take's video ready took {ms} \(joining the room {ms}, first frame of every camera {ms}, "
+        rf"clock mapping {ms}, the rest {ms}\)",
+        ready.getMessage(),
+    )
+    await source.stop()
+
+
 async def test_a_wrong_sized_first_frame_fails_naming_the_stream_and_leaves_the_room():
     streams = [livekit_stream(16)]
     source = make_source(streams)
@@ -258,6 +293,38 @@ async def test_a_quiet_stream_times_out_and_leaves_the_room():
     with pytest.raises(RuntimeError, match="sent no frame"):
         await source.prepare()
     assert FakeReceiver.instances[0].stops == 1
+
+
+async def test_the_source_says_what_prepare_is_waiting_for_and_where_a_failed_one_stopped():
+    streams = [livekit_stream(16)]
+    FakeReceiver.start_gate = asyncio.Event()
+    FakeReceiver.mapping_ready = False
+    source = make_source(streams, timeout=0.05)
+    assert source.stage is None
+
+    async def turns() -> None:
+        for _ in range(5):
+            await asyncio.sleep(0)
+
+    task = asyncio.ensure_future(source.prepare())
+    await turns()
+    assert source.stage == lrec.JOINING
+    FakeReceiver.start_gate.set()
+    await turns()
+    assert source.stage == lrec.FIRST_FRAME
+    preload(streams)
+    await turns()
+    assert source.stage == lrec.CLOCK_MAPPING
+    with pytest.raises(RuntimeError, match="did not answer clock-sync requests"):
+        _ = await task
+    # A failed prepare still says how far it had come; the room has been left.
+    assert source.stage == lrec.CLOCK_MAPPING and FakeReceiver.instances[0].stops == 1
+    # One that succeeds is waiting for nothing, and the next begins from nothing.
+    FakeReceiver.start_gate, FakeReceiver.mapping_ready = None, True
+    FakeReceiver.instances.clear()
+    await prepare_with_frames(source, streams)
+    assert source.stage is None
+    await source.stop()
 
 
 async def test_no_clock_mapping_before_the_timeout_fails_naming_clock_sync_and_leaves_the_room():
@@ -365,6 +432,26 @@ async def test_stop_is_idempotent_and_safe_before_prepare():
     await prepare_with_frames(source, streams)
     source.start(FakeIngress(), lambda message: None)
     await source.stop()
+    await source.stop()
+    assert FakeReceiver.instances[0].stops == 1
+
+
+async def test_ending_the_feed_stops_the_take_s_video_at_once_and_keeps_the_room_until_stop():
+    source = make_source([livekit_stream(16)])
+    source.stop_feeding()  # nothing is fed before a take: a no-op
+    streams = [livekit_stream(16)]
+    await prepare_with_frames(source, streams)
+    ingress = FakeIngress()
+    source.start(ingress, lambda message: None)
+    await asyncio.sleep(0)
+    # A frame reaches the feed in the step in which the take is stopped.
+    preload(streams)
+    source.stop_feeding()
+    for _ in range(10):
+        await asyncio.sleep(0)
+    assert ingress.offered == []
+    # The room is still joined, and what the take lost can still be read, until the source is stopped.
+    assert FakeReceiver.instances[0].stops == 0 and source.loss() is not None
     await source.stop()
     assert FakeReceiver.instances[0].stops == 1
 
@@ -581,3 +668,85 @@ async def test_an_exchange_reported_again_with_more_uncertainty_is_listed_once_a
         (2, 100, 1_000),
         (1, 200, 1_000),
     ]
+
+
+# --- the tracks the server's network check measured ------------------------------
+
+
+async def test_a_camera_on_the_tested_track_prepares():
+    streams = [livekit_stream(16)]
+    FakeReceiver.tracks = {16: "t16"}
+    source = make_source(streams, tested_tracks=lambda: {16: "t16"})
+    await prepare_with_frames(source, streams)
+    assert FakeReceiver.instances[0].stops == 0
+    await source.stop()
+
+
+async def test_a_republished_camera_refuses_the_start_naming_it_and_leaves_the_room():
+    streams = [livekit_stream(16)]
+    FakeReceiver.tracks = {16: "t16-new"}
+    source = make_source(streams, tested_tracks=lambda: {16: "t16"})
+    with pytest.raises(
+        RuntimeError, match="cam16: the camera was republished since the network check; run it again"
+    ):
+        await prepare_with_frames(source, streams)
+    assert FakeReceiver.instances[0].stops == 1
+
+
+async def test_a_tested_camera_with_no_current_track_refuses_the_start():
+    streams = [livekit_stream(16)]
+    source = make_source(streams, tested_tracks=lambda: {16: "t16"})
+    with pytest.raises(RuntimeError, match="republished"):
+        await prepare_with_frames(source, streams)
+
+
+async def test_a_camera_the_check_did_not_measure_is_not_refused():
+    streams = [livekit_stream(16), livekit_stream(17)]
+    FakeReceiver.tracks = {16: "t16", 17: "anything"}
+    source = make_source(streams, tested_tracks=lambda: {16: "t16"})
+    await prepare_with_frames(source, streams)
+    await source.stop()
+
+
+async def test_no_reported_tested_tracks_means_no_refusal():
+    streams = [livekit_stream(16)]
+    FakeReceiver.tracks = {16: "whatever"}
+    source = make_source(streams, tested_tracks=lambda: {})
+    await prepare_with_frames(source, streams)
+    await source.stop()
+
+
+async def test_a_camera_republished_between_prepare_and_start_refuses_the_start_and_feeds_nothing():
+    streams = [livekit_stream(16)]
+    FakeReceiver.tracks = {16: "t16"}
+    source = make_source(streams, tested_tracks=lambda: {16: "t16"})
+    await prepare_with_frames(source, streams)
+    receiver = FakeReceiver.instances[0]
+    FakeReceiver.tracks = {16: "t16-new"}
+    ingress = FakeIngress()
+    with pytest.raises(RuntimeError, match="cam16: the camera was republished since the network check"):
+        source.start(ingress, lambda message: None)
+    receiver.queues[16].put_nowait(frame(16))
+    await asyncio.sleep(0.01)
+    assert "clear" not in receiver.events
+    assert ingress.offered == []
+    await source.stop()
+
+
+async def test_a_lost_track_refuses_the_start_even_with_a_frame_still_queued():
+    streams = [livekit_stream(16)]
+    FakeReceiver.tracks = {16: "t16"}
+    FakeReceiver.lost = {16}
+    source = make_source(streams, tested_tracks=lambda: {16: "t16"})
+    with pytest.raises(RuntimeError, match="cam16: the LiveKit track was lost before recording started"):
+        await prepare_with_frames(source, streams)
+    assert FakeReceiver.instances[0].stops == 1
+
+
+async def test_a_lost_track_is_reported_before_the_republished_message():
+    streams = [livekit_stream(16)]
+    FakeReceiver.tracks = {16: "t16-new"}
+    FakeReceiver.lost = {16}
+    source = make_source(streams, tested_tracks=lambda: {16: "t16"})
+    with pytest.raises(RuntimeError, match="was lost before recording started"):
+        await prepare_with_frames(source, streams)

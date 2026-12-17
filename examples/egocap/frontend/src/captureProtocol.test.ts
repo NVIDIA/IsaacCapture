@@ -30,7 +30,7 @@ function validSnapshot(overrides: Record<string, unknown> = {}): Record<string, 
       error_message: null,
       binary_generation: null,
     },
-    samples: { tracking: null, cameras: [] },
+    samples: { tracking: null },
     ...overrides,
   };
 }
@@ -54,10 +54,6 @@ function trackingStreamJson(overrides: Record<string, unknown> = {}): Record<str
     },
     ...overrides,
   };
-}
-
-function cameraStreamJson(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return { kind: 2, stream_id: 1, name: "head_camera", width: 640, height: 480, fps: 30, ...overrides };
 }
 
 function startedWith(streams: unknown[]): Record<string, unknown> {
@@ -102,7 +98,7 @@ describe("parseSnapshot LiveKit camera streams", () => {
   it("liveKitStreams returns only the LiveKit entries, in order", () => {
     const parsed = parseSnapshot(
       snapshotWithStarted(
-        startedWith([trackingStreamJson(), cameraStreamJson(), LIVEKIT_STREAM, { ...LIVEKIT_STREAM, stream_id: 17, name: "Head right", track: "right" }]),
+        startedWith([trackingStreamJson(), LIVEKIT_STREAM, { ...LIVEKIT_STREAM, stream_id: 17, name: "Head right", track: "right" }]),
       ),
     );
     expect(liveKitStreams(parsed.started).map((s) => s.name)).toEqual(["Head left", "Head right"]);
@@ -111,7 +107,7 @@ describe("parseSnapshot LiveKit camera streams", () => {
   it("liveKitStreams is empty when there is no session or no LiveKit entry", () => {
     expect(liveKitStreams(null)).toEqual([]);
     expect(liveKitStreams(undefined)).toEqual([]);
-    const parsed = parseSnapshot(snapshotWithStarted(startedWith([cameraStreamJson()])));
+    const parsed = parseSnapshot(snapshotWithStarted(startedWith([trackingStreamJson()])));
     expect(liveKitStreams(parsed.started)).toEqual([]);
   });
 
@@ -127,6 +123,11 @@ describe("parseSnapshot LiveKit camera streams", () => {
     expect(() => parseSnapshot(snapshotWithStarted(startedWith([entry])))).toThrow(CapturePreviewParseError);
   });
 
+  it("rejects reserved stream kind 2", () => {
+    const reservedKind = { kind: 2, stream_id: 1, name: "head_camera", width: 640, height: 480, fps: 30 };
+    expect(() => parseSnapshot(snapshotWithStarted(startedWith([reservedKind])))).toThrow(CapturePreviewParseError);
+  });
+
   it("still rejects an unknown stream kind", () => {
     expect(() => parseSnapshot(snapshotWithStarted(startedWith([{ ...LIVEKIT_STREAM, kind: 4 }])))).toThrow(
       CapturePreviewParseError,
@@ -139,14 +140,14 @@ describe("parseSnapshot", () => {
     const parsed = parseSnapshot(validSnapshot());
     expect(parsed.revision).toBe(1);
     expect(parsed.started).toBeNull();
-    expect(parsed.cameras).toEqual([]);
+    expect(parsed).not.toHaveProperty("cameras");
   });
 
-  it("accepts accepted metadata, tracking/camera descriptors and samples", () => {
+  it("accepts accepted metadata, tracking/LiveKit descriptors and samples", () => {
     const body = validSnapshot({
       capture: {
         connecting: false,
-        started: startedWith([trackingStreamJson(), cameraStreamJson()]),
+        started: startedWith([trackingStreamJson(), LIVEKIT_STREAM]),
         status: { session_id: "s1", type: 2, running: true, startup_stage: null, message: null, status: null },
         stopped: null,
         error_message: null,
@@ -154,9 +155,6 @@ describe("parseSnapshot", () => {
       },
       samples: {
         tracking: { sequence: "5", age_ms: 10, diagnostic: null },
-        cameras: [
-          { stream_id: 1, name: "head_camera", url: "/stream1?x=1", sequence: "7", age_ms: 20, diagnostic: null },
-        ],
       },
     });
     const parsed = parseSnapshot(body);
@@ -169,9 +167,8 @@ describe("parseSnapshot", () => {
       axes: 1,
       handJointOrder: 1,
     });
-    expect(parsed.started?.streams[1]).toMatchObject({ kind: "camera", name: "head_camera" });
+    expect(parsed.started?.streams[1]).toMatchObject({ kind: "livekit_camera", name: "Head left" });
     expect(parsed.tracking).toEqual({ sequence: "5", age_ms: 10, diagnostic: null });
-    expect(parsed.cameras[0].name).toBe("head_camera");
   });
 
   it("rejects an unsupported version", () => {
@@ -198,7 +195,7 @@ describe("parseSnapshot", () => {
   });
 
   it("rejects a non-decimal sequence string", () => {
-    const body = validSnapshot({ samples: { tracking: { sequence: "not-a-number", age_ms: 1 }, cameras: [] } });
+    const body = validSnapshot({ samples: { tracking: { sequence: "not-a-number", age_ms: 1 } } });
     expect(() => parseSnapshot(body)).toThrow(CapturePreviewParseError);
   });
 

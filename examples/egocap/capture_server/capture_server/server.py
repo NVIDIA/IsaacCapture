@@ -10,14 +10,14 @@ accounting.
 This is the ONE server implementation, not a separate "mock server". Every
 piece of session/transport logic here is data-source-agnostic: ``_Session``
 is constructed with an :class:`~capture_server.acquisition.Acquisition` --
-a fixed composition of one optional IsaacCapture adapter and zero or more
-DepthAI adapters (:mod:`capture_server.acquisition`), each owning its own
+a fixed composition of one optional IsaacCapture adapter
+(:mod:`capture_server.acquisition`), which owns its own
 acquisition cadence and native-to-protocol mapping. ``CaptureServer``'s
 ``source_factory`` constructor argument is this server's only wiring
-point for WHICH concrete adapters (and, for the mock ones, which
+point for WHICH concrete adapter (and, for the mock one, which
 scenario/seed/fault options) it is constructed with --
-:mod:`capture_server.launch` builds the mock or the real (IsaacCapture and
-OAK-D) one from ``ServerConfig.mock``, and either plugs into this same
+:mod:`capture_server.launch` builds the mock or the real IsaacCapture one from
+``ServerConfig.mock``, and either plugs into this same
 unchanged session/listener code -- only the acquisition source differs,
 not the serving machinery. This module itself never imports
 :mod:`capture_server.mock`.
@@ -29,7 +29,7 @@ methods, driven by a CLI that installs SIGINT/SIGTERM handlers calling
 Architecture: one owner WebSocket connection at a time (a second connection
 is rejected with close code 1013). One receiver reads client JSON; one
 sender drains a small control queue before round-robining the tracking
-queue and each camera queue (each bounded, drop-oldest). One ``_Session``
+queue (bounded, drop-oldest). One ``_Session``
 owns everything for one accepted Begin through its terminal SessionStopped,
 mirroring ``capture_server.client``'s single-supervisor-per-attempt design.
 """
@@ -43,6 +43,7 @@ import contextlib
 import dataclasses
 import json
 import logging
+import os
 import signal
 import sys
 import time
@@ -58,8 +59,10 @@ from websockets.server import ServerConnection
 
 from . import mcal_catalog
 from . import protocol as p
-from .acquisition import Acquisition, CameraSourceError, SourceExited
+from .acquisition import Acquisition, SourceExited
 from .calibration import CalibrationConfig, CalibrationSession, build_worker, find_worker
+from .livekit_token import API_KEY_ENV, API_SECRET_ENV, subscriber_token
+from .network_check import NetworkCheckPolicy, NetworkCheckService, require_secure_livekit_urls
 
 _LOG = logging.getLogger("isaaccapture.capture_server.server")
 
@@ -67,7 +70,7 @@ __all__ = ["CaptureServer", "ServerConfig", "main"]
 
 # Inbound (client -> server) messages are only ever small Begin/Stop JSON,
 # bounded by a 64 KiB control ceiling. The server is the one SENDING
-# the much larger camera-image frames, so there is no corresponding
+# the larger tracking frames, so there is no corresponding
 # outbound ceiling to declare here -- websockets.serve's max_size governs
 # what this server will ACCEPT from the client, not what it sends.
 _MAX_INBOUND_BYTES = 64 * 1024
@@ -112,33 +115,6 @@ def _diagnostic_text(exc: BaseException) -> str:
     return str(exc) or type(exc).__name__
 
 
-@dataclass(frozen=True)
-class StationCamera:
-    """Server-owned settings of one physical camera, keyed by the logical name clients request.
-
-    ``device_id`` is the camera's stable physical ID (an OAK-D's MXID), never an enumeration index.
-    """
-
-    device_id: str
-    width: int = 1280
-    height: int = 720
-    fps: float = 30.0
-    jpeg_quality: int = 80
-    required: bool = True
-    # Cap on the USB link speed the device is booted at (DepthAI UsbSpeed name, e.g. "HIGH" = USB2);
-    # None leaves the SDK default. Some host ports/cables cannot boot an OAK-D at SuperSpeed.
-    max_usb_speed: str | None = None
-
-    def __post_init__(self) -> None:
-        """Reject an empty device ID, non-positive/non-finite size or fps, or a JPEG quality outside 1..100."""
-        if not self.device_id:
-            raise ValueError("StationCamera.device_id must be a nonempty physical device ID")
-        if self.width <= 0 or self.height <= 0 or not 0 < self.fps < float("inf"):
-            raise ValueError(f"StationCamera size/fps must be positive, got {self.width}x{self.height}@{self.fps}")
-        if not 1 <= self.jpeg_quality <= 100:
-            raise ValueError(f"StationCamera.jpeg_quality must be in 1..100, got {self.jpeg_quality}")
-
-
 @dataclass
 class ServerConfig:
     """CLI-configured, process-wide server-local settings, independent of
@@ -157,19 +133,6 @@ class ServerConfig:
     host: str = "127.0.0.1"
     port: int = 8082
     connect_delay: float = 0.0
-    # Station acquisition policy -- whether a configured camera's terminal
-    # failure ends the whole session (the `required` camera policy).
-    # Independent of fault injection: a fault decides whether a camera
-    # actually fails this session; this decides the consequence if it does.
-    camera_required: bool = True
-    # Station's known logical camera names -- None accepts any name (the
-    # current permissive default, since this package has no real station
-    # registry yet); set to reject an unknown camera name as INVALID_CONFIG
-    # instead of inventing settings for it.
-    known_cameras: tuple[str, ...] | None = None
-    # Real acquisition: logical camera name -> its station settings. When set, only these names are
-    # accepted and each stream uses its entry; None keeps the mock's fixed 1280x720@30 defaults.
-    cameras: dict[str, StationCamera] | None = None
     # Operator-facing note appended to the startup banner, saying where the served data comes from. None
     # prints the mode's default (the mock's SYNTHETIC-data warning, nothing for live); replay sets it so
     # recorded data is never announced as synthetic.
@@ -184,9 +147,12 @@ class ServerConfig:
     # LiveKit video offered to clients in SessionInit. Video never passes through this server; the list only says
     # where each stream is published.
     livekit_streams: tuple[p.LiveKitCameraStream, ...] = ()
+    # The delivery check of those streams (see network_check.py). None runs no check and reports none: the
+    # limits are proposals that no healthy saved take has validated, so a station opts in by naming them.
+    network_check: NetworkCheckPolicy | None = None
 
     def __post_init__(self) -> None:
-        """Resolve the MCAL folder once, then reject duplicate physical cameras and unusable LiveKit streams."""
+        """Resolve the MCAL folder once, then reject unusable LiveKit streams."""
         # Resolved here, at construction, so no later request re-resolves it on the event loop.
         if self.manus_calibration_dir is not None:
             self.manus_calibration_dir = self.manus_calibration_dir.resolve()
@@ -196,20 +162,19 @@ class ServerConfig:
                 self.manus_calibration_dir = self.calibration.directory.resolve()
             elif self.calibration.directory.resolve() != self.manus_calibration_dir:
                 raise ValueError("calibration.directory and manus_calibration_dir must be the same folder")
-        if self.cameras is not None:
-            ids = [c.device_id for c in self.cameras.values()]
-            duplicates = sorted({i for i in ids if ids.count(i) > 1})
-            if duplicates:
-                raise ValueError(f"physical camera(s) assigned to more than one logical name: {duplicates}")
         # Fail at construction, not when a client first parses SessionInit.
         try:
             p.check_livekit_streams(self.livekit_streams)
         except p.ProtocolError as exc:
             raise ValueError(f"ServerConfig.livekit_streams: {exc}") from exc
-        jpeg_names = set(self.cameras or ()) | set(self.known_cameras or ())
-        clashes = sorted(jpeg_names & {s.name for s in self.livekit_streams})
-        if clashes:
-            raise ValueError(f"LiveKit stream name(s) equal to a camera name: {clashes}")
+        if self.network_check is not None and not self.livekit_streams:
+            raise ValueError("ServerConfig.network_check needs livekit_streams to check")
+        if self.network_check is not None:
+            require_secure_livekit_urls(self.livekit_streams)
+            # The check compares frames with the offered size and rate, so every stream must state them.
+            missing = sorted(s.name for s in self.livekit_streams if None in (s.width, s.height, s.fps))
+            if missing:
+                raise ValueError(f"network_check needs width, height and fps for every LiveKit stream: {missing}")
 
 
 @dataclass
@@ -259,6 +224,14 @@ def _now_ns() -> int:
     return time.monotonic_ns()
 
 
+def _viewer_token(room: str) -> str:
+    """A token for the delivery check to join ``room``, signed with the LiveKit credentials of this environment."""
+    api_key, signing_key = os.environ.get(API_KEY_ENV, ""), os.environ.get(API_SECRET_ENV, "")
+    if not api_key or not signing_key:
+        raise RuntimeError(f"{API_KEY_ENV} and {API_SECRET_ENV} must be set for the network check to join LiveKit")
+    return subscriber_token(api_key=api_key, signing_key=signing_key, room=room, now=int(time.time()))
+
+
 def _status_excluding_timestamp(status: p.StatusSnapshot) -> dict[str, Any]:
     """``StatusSnapshot.to_json()`` without ``updated_at_ns`` -- a changed
     timestamp alone must not trigger a SessionStatus."""
@@ -277,7 +250,7 @@ class _Outbox:
     including replays) are a bounded ordered FIFO always drained ahead of
     data; SessionStatus observations coalesce to the latest value only (an
     unsent one is superseded by a newer one, never queued as a backlog);
-    tracking/camera frames use the existing bounded drop-oldest per-stream
+    tracking frames use the existing bounded drop-oldest per-stream
     queues, round-robined one item per outer-loop pass. One deadline and
     one failure-close policy covers EVERY send without exception: a timed
     out or failed send closes the transport immediately and the writer
@@ -582,27 +555,28 @@ _BENIGN_STOP_REASONS = frozenset(
 
 class _Session:
     """Owns one accepted Begin through its terminal SessionStopped --
-    schema resolution, startup progress, tracking/camera production,
+    schema resolution, startup progress, tracking production,
     bounded queues and cleanup. One task (``run``) is the sole owner,
     mirroring ``capture_server.client``'s supervisor design. Takes an
     already-constructed :class:`~capture_server.acquisition.Acquisition`;
     knows nothing about where its data actually comes from. Each adapter
     inside it owns its own acquisition cadence (see
-    ``_produce_tracking``/``_produce_camera`` below)."""
+    ``_produce_tracking`` below)."""
 
     def __init__(
         self,
         begin: p.BeginRequest,
-        cameras: tuple[p.CameraStreamConfig, ...],
         source: Acquisition,
         connect_delay: float,
         mode: p.CaptureMode,
         outbox: _Outbox,
         owner_ws: ServerConnection,
         livekit_streams: tuple[p.LiveKitCameraStream, ...] = (),
+        network_check: NetworkCheckService | None = None,
     ) -> None:
         self.session_id = begin.session_id
         self._livekit_streams = livekit_streams
+        self._network_check = network_check
         self.begin = begin
         # Which owner connection started this session -- a NEW owner
         # connecting later (because the old one disconnected while this
@@ -612,7 +586,6 @@ class _Session:
         # reply; CaptureServer checks this identity before treating any
         # Begin/Stop as touching THIS session, not just the session_id.
         self.owner_ws = owner_ws
-        self._cameras = cameras
         self._source = source
         self._connect_delay = connect_delay
         self._mode = mode
@@ -633,13 +606,10 @@ class _Session:
         self._begun_event: p.SessionBegun | None = None
         self._last_starting_event: p.SessionStarting | None = None
         self._has_tracking = bool(begin.tracking.sources)
-        # Only an advertised stream gets a counter -- a camera-only session
-        # (no tracking.sources) must not report a phantom stream_id=0.
-        self._counters: dict[int, _StreamCounters] = {
-            **({0: _StreamCounters()} if self._has_tracking else {}),
-            **{c.stream_id: _StreamCounters() for c in cameras},
-        }
-        self._sequences: dict[int, int] = {0: 0, **{c.stream_id: 0 for c in cameras}}
+        # Only an advertised stream gets a counter -- a session with no tracking.sources
+        # must not report a phantom stream_id=0.
+        self._counters: dict[int, _StreamCounters] = {0: _StreamCounters()} if self._has_tracking else {}
+        self._sequences: dict[int, int] = {0: 0}
         # Authoritative only after done is set: whether _finalize's source
         # release genuinely succeeded. done.set() alone is not proof of
         # that -- CaptureServer only reopens admission when this is True.
@@ -655,6 +625,18 @@ class _Session:
         self._status_task: asyncio.Task | None = None
         self._last_sent_status: p.StatusSnapshot | None = None
         self._blocked = False  # flips True at the start of _finalize's quiesce step
+
+    @property
+    def last_status(self) -> p.StatusSnapshot | None:
+        """The status last observed by this session, for read-only queries."""
+        return self._last_sent_status
+
+    async def _read_status(self) -> p.StatusSnapshot:
+        """The source's status with the server's delivery check overlaid, so every status carries one verdict."""
+        status = await self._source.status(_now_ns())
+        if self._network_check is not None:
+            status = dataclasses.replace(status, network_check=self._network_check.snapshot())
+        return status
 
     def _tracking_stream(self) -> p.TrackingStream | None:
         if not self._has_tracking:
@@ -794,8 +776,6 @@ class _Session:
             pass  # a clean requested stop, not a failure -- _fatal_reason stays None
         except SourceExited as exc:
             self._record_failure(p.StopReason.IC_EXITED, _diagnostic_text(exc))
-        except CameraSourceError as exc:
-            self._record_failure(p.StopReason.CAMERA_ERROR, f"{exc.camera_name}: {_diagnostic_text(exc)}")
         except Exception as exc:  # noqa: BLE001 -- any other unexpected failure is still fatal, not REQUESTED
             self._record_failure(p.StopReason.IC_ERROR, _diagnostic_text(exc))
 
@@ -805,10 +785,9 @@ class _Session:
         itself -- ``_run_unprotected`` is the one place that converts an
         exception here into a recorded diagnostic."""
         tracking_stream = self._tracking_stream()
-        camera_streams = tuple(p.camera_stream_descriptor(c) for c in self._cameras)
-        streams: list[p.TrackingStream | p.CameraStream | p.LiveKitCameraStream] = list(camera_streams)
+        streams: list[p.TrackingStream | p.LiveKitCameraStream] = []
         if tracking_stream is not None:
-            streams.insert(0, tracking_stream)
+            streams.append(tracking_stream)
 
         # Offered LiveKit cameras ride in the same registry; this server never produces frames for them.
         streams.extend(self._livekit_streams)
@@ -853,7 +832,7 @@ class _Session:
         # and Begun (e.g. the first tracking step raises), _finalize's
         # terminal reply must still carry the last genuinely observed
         # status rather than losing it entirely.
-        self._last_sent_status = await self._race_stop(self._source.status(_now_ns()))
+        self._last_sent_status = await self._race_stop(self._read_status())
         starting = p.SessionStarting(
             session_id=self.session_id,
             stage=p.StartupStage.STARTING_SOURCES,
@@ -869,7 +848,10 @@ class _Session:
             # must both have succeeded for tracking requests.
             await self._race_stop(self._source.next_tracking_sample())
 
-        self._last_sent_status = await self._race_stop(self._source.status(_now_ns()))
+        # Sources are up: check the cameras' delivery for this session, so Begun already reports CHECKING.
+        if self._network_check is not None:
+            self._network_check.begin_session(self.session_id)
+        self._last_sent_status = await self._race_stop(self._read_status())
         begun_event = p.SessionBegun(session_id=self.session_id, status=self._last_sent_status)
         self._begun_event = begun_event  # cached verbatim for replay
         self._publish_control(begun_event.to_json())
@@ -877,7 +859,6 @@ class _Session:
         self._producer_tasks = (
             [asyncio.ensure_future(self._produce_tracking(tracking_stream))] if tracking_stream is not None else []
         )
-        self._producer_tasks += [asyncio.ensure_future(self._produce_camera(camera)) for camera in self._cameras]
         self._status_task = asyncio.ensure_future(self._poll_status())
 
         # Wait for Stop OR for any producer/status task to end on its own.
@@ -1028,7 +1009,7 @@ class _Session:
             if self.stop_requested.is_set():
                 return
             try:
-                current = await self._source.status(_now_ns())
+                current = await self._read_status()
             except Exception as exc:  # noqa: BLE001 -- an observed, not silently-vanishing, failure
                 self._record_failure(p.StopReason.IC_ERROR, f"status observation failed: {_diagnostic_text(exc)}")
                 self.request_stop()
@@ -1093,46 +1074,6 @@ class _Session:
             )
             self._publish_frame(0, p.encode_header(header, payload))
 
-    async def _produce_camera(self, camera: p.CameraStreamConfig) -> None:
-        """Repeatedly publish whatever the camera adapter produces --
-        pacing/deadline-skip discipline now lives entirely in
-        ``DepthAIAdapter.next_camera_jpeg``. ``None`` means an empty poll,
-        not a failure -- polling an empty queue must not manufacture a new
-        frame -- this loop just skips publishing that tick, same as before
-        for an optional camera's skipped frame."""
-        while not self.stop_requested.is_set():
-            try:
-                result = await self._source.next_camera_jpeg(camera.stream_id)
-            except CameraSourceError as exc:
-                if camera.required:
-                    self._record_failure(p.StopReason.CAMERA_ERROR, f"{exc.camera_name}: {_diagnostic_text(exc)}")
-                    self.request_stop()
-                    return
-                continue  # optional camera: skip this frame, keep going
-            except Exception as exc:  # noqa: BLE001 -- an unexpected encode/source failure
-                if camera.required:
-                    self._record_failure(p.StopReason.CAMERA_ERROR, _diagnostic_text(exc))
-                    self.request_stop()
-                    return
-                continue
-            if result is None:
-                continue  # empty poll: not a failure, nothing new to publish this tick
-            capture_time_ns, jpeg = result
-            seq = self._sequences[camera.stream_id]
-            self._sequences[camera.stream_id] += 1
-            header = p.FrameMetadata(
-                kind=p.BinaryKind.CAPTURE_IMAGE,
-                stream_id=camera.stream_id,
-                sequence=seq,
-                # capture_time_ns is the real host-sampling timestamp the
-                # adapter stamped at its tryGet() poll, not now() at
-                # publish time -- see the tracking-frame branch above for
-                # the same spec requirement.
-                capture_time_ns=capture_time_ns,
-                receive_time_ns=_now_ns(),
-            )
-            self._publish_frame(camera.stream_id, p.encode_header(header, jpeg))
-
 
 class CaptureServer:
     """The real WebSocket listener: accepts exactly one owner connection,
@@ -1151,7 +1092,7 @@ class CaptureServer:
         self,
         config: ServerConfig | None = None,
         *,
-        source_factory: Callable[[p.BeginRequest, tuple[p.CameraStreamConfig, ...]], Acquisition] | None = None,
+        source_factory: Callable[[p.BeginRequest], Acquisition] | None = None,
     ) -> None:
         self.config = config or ServerConfig()
         if source_factory is None:
@@ -1182,6 +1123,11 @@ class CaptureServer:
         # lifecycle, status, frames) goes through this.
         self._outbox: _Outbox | None = None
         self._active_session: _Session | CalibrationSession | None = None
+        # Checks afresh for each accepted new session; its verdict belongs to that session and ends with it.
+        policy = self.config.network_check
+        self._network_check: NetworkCheckService | None = (
+            NetworkCheckService(self.config.livekit_streams, policy, _viewer_token) if policy is not None else None
+        )
         self._calibration_worker = build_worker(self.config.calibration) if self.config.calibration else None
         # Terminal calibration messages of recent attempts on the current owner connection, for stop retries.
         self._completed_calibrations: collections.OrderedDict[str, p.CalibrationStopped] = (
@@ -1200,20 +1146,6 @@ class CaptureServer:
     def request_stop(self) -> None:
         self._stop_event.set()
 
-    def _camera_stream_config(self, stream_id: int, camera: Any) -> p.CameraStreamConfig:
-        """The server-owned settings for one requested camera: its station entry, else the mock defaults."""
-        station = (self.config.cameras or {}).get(camera.name)
-        return p.CameraStreamConfig(
-            stream_id=stream_id,
-            name=camera.name,
-            type=camera.type,
-            required=station.required if station else self.config.camera_required,
-            width=station.width if station else 1280,
-            height=station.height if station else 720,
-            fps=station.fps if station else 30.0,
-            jpeg_quality=station.jpeg_quality if station else 80,
-        )
-
     async def run(self) -> None:
         self._ws_server = await websockets.serve(
             self._handle_connection,
@@ -1222,7 +1154,7 @@ class CaptureServer:
             compression=None,
             # Inbound (client->server) messages are only ever small JSON
             # Begin/Stop commands, bounded by a 64 KiB control ceiling, not
-            # the 2 MiB+32B camera-image ceiling that bounds outbound
+            # the tracking-frame ceiling that bounds outbound
             # server->client binary frames instead.
             max_size=_MAX_INBOUND_BYTES,
             # websockets' own default (10s) is longer than this server's
@@ -1245,9 +1177,7 @@ class CaptureServer:
             origins=[None],
         )
         mode_label = "MOCK" if self._mode == p.CaptureMode.MOCK else "LIVE"
-        default_note = (
-            " -- SYNTHETIC data, no real IsaacCapture/OAK-D hardware in use." if mode_label == "MOCK" else ""
-        )
+        default_note = " -- SYNTHETIC data, no real IsaacCapture hardware in use." if mode_label == "MOCK" else ""
         note = self.config.data_note if self.config.data_note is not None else default_note
         print(
             f"[capture-server] {mode_label} CaptureServer listening on ws://{self.config.host}:{self.config.port}/"
@@ -1289,6 +1219,8 @@ class CaptureServer:
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(self._active_session.done.wait(), timeout=timeout)
         finally:
+            if self._network_check is not None:
+                await self._network_check.stop()
             # Queued scans are dropped; a scan already running finishes on its own and its result is discarded.
             self._mcal_pool.shutdown(wait=False, cancel_futures=True)
             if self._ws_server is not None:
@@ -1394,6 +1326,8 @@ class CaptureServer:
             await self._handle_confirm_calibration_step(ws, data)
         elif data.get("type") == int(p.MessageType.STOP_CALIBRATION):
             await self._handle_stop_calibration(ws, data)
+        elif data.get("type") == int(p.MessageType.RUN_NETWORK_CHECK):
+            await self._handle_run_network_check(ws, data)
         else:
             await ws.close(code=1002, reason="unexpected message type from client")
 
@@ -1433,7 +1367,13 @@ class CaptureServer:
         try:
             session_id = p.require_envelope(data, p.MessageType.BEGIN)
         except p.ProtocolError:
-            await ws.close(code=1002, reason="invalid Begin envelope")
+            version = data.get("version")
+            # A client of another protocol version learns which one is expected; a malformed envelope does not.
+            if type(version) is int and version != p.PROTOCOL_VERSION:
+                reason = f"unsupported protocol version {version}; expected {p.PROTOCOL_VERSION}"
+            else:
+                reason = "invalid Begin envelope"
+            await ws.close(code=1002, reason=reason)
             return
 
         # Shutdown admission gate: checked here, not just for brand NEW
@@ -1459,20 +1399,6 @@ class CaptureServer:
         except p.ProtocolError as exc:
             self._reject(session_id, p.MessageType.BEGIN, p.RejectionReason.INVALID_CONFIG, str(exc))
             return
-
-        known = self.config.known_cameras
-        if known is None and self.config.cameras is not None:
-            known = tuple(self.config.cameras)
-        if known is not None:
-            unknown = [c.name for c in begin.cameras if c.name not in known]
-            if unknown:
-                self._reject(
-                    begin.session_id,
-                    p.MessageType.BEGIN,
-                    p.RejectionReason.INVALID_CONFIG,
-                    f"unknown camera name(s): {unknown}",
-                )
-                return
 
         # An enabled plugin needs IC actually entered for discovery to run
         # at all -- but the real IC graph-construction API rejects an
@@ -1602,14 +1528,8 @@ class CaptureServer:
             )
             return
 
-        # required is a fixed station acquisition policy, independent of any
-        # mock fault -- whether a camera's failure proves fatal is decided
-        # here once per camera, and the source (mock or live) separately
-        # decides whether that camera actually fails this session, via the
-        # adapter's enter()/next_camera_jpeg() raising, not by this flag.
-        cameras = tuple(self._camera_stream_config(i + 1, c) for i, c in enumerate(begin.cameras))
         try:
-            source = self._source_factory(begin, cameras)
+            source = self._source_factory(begin)
         except Exception as exc:  # noqa: BLE001 -- a deliberate rejection, not an unobserved crash
             self._reject(
                 begin.session_id,
@@ -1621,13 +1541,13 @@ class CaptureServer:
         assert self._outbox is not None  # bound in _handle_connection before any message is handled
         session = _Session(
             begin,
-            cameras,
             source,
             self.config.connect_delay,
             self._mode,
             self._outbox,
             ws,
             livekit_streams=self.config.livekit_streams,
+            network_check=self._network_check,
         )
         self._active_session = session
         asyncio.ensure_future(self._run_session(session))
@@ -1725,8 +1645,8 @@ class CaptureServer:
     async def _handle_query(self, ws: ServerConnection) -> None:
         """One read-only device query on its own connection: no ownership, no session, one reply.
 
-        Only a ``QueryDevices`` request is answered; anything else, including every capture command, closes the
-        connection. Whatever happens here never touches a running session.
+        Only a ``QueryDevices`` or ``QueryStatus`` request is answered; anything else, including every capture
+        command, closes the connection. Whatever happens here never touches a running session.
         """
         try:
             raw = await asyncio.wait_for(ws.recv(), timeout=_QUERY_DEADLINE_S)
@@ -1738,7 +1658,20 @@ class CaptureServer:
             except ValueError:
                 await ws.close(code=1002, reason="malformed JSON")
                 return
-            if not isinstance(data, dict) or data.get("type") != int(p.MessageType.QUERY_DEVICES):
+            kind = data.get("type") if isinstance(data, dict) else None
+            if kind == int(p.MessageType.QUERY_STATUS):
+                try:
+                    status_request = p.parse_query_status(data)
+                except p.ProtocolError:
+                    await ws.close(code=1002, reason="invalid QueryStatus request")
+                    return
+                await asyncio.wait_for(
+                    ws.send(json.dumps(self._server_status(status_request.request_id).to_json())),
+                    timeout=_QUERY_DEADLINE_S,
+                )
+                await ws.close(code=1000)
+                return
+            if kind != int(p.MessageType.QUERY_DEVICES):
                 await ws.close(code=1002, reason="unsupported query type")
                 return
             try:
@@ -1767,6 +1700,43 @@ class CaptureServer:
             # The peer stalled or left; there is no session to clean up and nothing else to report.
             pass
 
+    def _server_status(self, request_id: str) -> p.ServerStatusReply:
+        """The general status: the running session's current snapshot, if any, and the network check."""
+        service, active = self._network_check, self._active_session
+        session = active if isinstance(active, _Session) and not active.done.is_set() else None
+        return p.ServerStatusReply(
+            request_id=request_id,
+            mode=self._mode,
+            session_id=None if session is None else session.session_id,
+            status=None if session is None else session.last_status,
+            network_check=None if service is None else service.snapshot(),
+            cameras=self._camera_inventory(session),
+        )
+
+    def _camera_inventory(self, session: _Session | None) -> tuple[p.ServerCamera, ...]:
+        """Every LiveKit camera the server offers, marked selected while a session runs.
+
+        Built from configuration alone, so it lists cameras with no session and opens no hardware.
+        """
+        cameras: dict[str, p.ServerCamera] = {}
+        for stream in self.config.livekit_streams:
+            cameras[stream.name] = p.ServerCamera(
+                name=stream.name,
+                selected=False,
+                room=stream.room,
+                publisher=stream.publisher,
+                track=stream.track,
+                width=stream.width,
+                height=stream.height,
+                fps=stream.fps,
+                stream_id=stream.stream_id,
+            )
+        if session is not None:
+            # A running session uses every offered LiveKit camera.
+            for name, current in cameras.items():
+                cameras[name] = dataclasses.replace(current, selected=True)
+        return tuple(cameras.values())
+
     async def _device_entries(self) -> tuple[p.DeviceEntry, ...]:
         """The devices this server offers; today the Manus plugin with its MCAL folder listing."""
         catalog = await self._scan_mcal()
@@ -1776,17 +1746,23 @@ class CaptureServer:
         try:
             await session.run()
         finally:
-            if session.terminal is not None:
-                self._completed[session.session_id] = session.terminal
-                self._completed.move_to_end(session.session_id)
-                while len(self._completed) > _COMPLETED_TOMBSTONE_CAPACITY:
-                    self._completed.popitem(last=False)
-            # Admission reopens only when the session's own cleanup
-            # genuinely succeeded -- a failed source release leaves this
-            # connection unable to admit a new session rather than silently
-            # reusing hardware/state that was never actually released.
-            if self._active_session is session and session.cleanup_ok:
-                self._active_session = None
+            try:
+                if session.terminal is not None:
+                    self._completed[session.session_id] = session.terminal
+                    self._completed.move_to_end(session.session_id)
+                    while len(self._completed) > _COMPLETED_TOMBSTONE_CAPACITY:
+                        self._completed.popitem(last=False)
+                # Admission reopens only when the session's own cleanup
+                # genuinely succeeded -- a failed source release leaves this
+                # connection unable to admit a new session rather than silently
+                # reusing hardware/state that was never actually released.
+                if self._active_session is session and session.cleanup_ok:
+                    self._active_session = None
+            finally:
+                # Leaving the room can take seconds; the bookkeeping and admission above are already settled, and
+                # a newer session's check is left alone by this teardown.
+                if self._network_check is not None:
+                    await self._network_check.end_session(session.session_id)
 
     async def _handle_stop(self, ws: ServerConnection, data: dict[str, Any]) -> None:
         try:
@@ -1954,6 +1930,31 @@ class CaptureServer:
             ),
         )
 
+    async def _handle_run_network_check(self, ws: ServerConnection, data: dict[str, Any]) -> None:
+        """Run the delivery check again in the owner's current session; the answer is the next status.
+
+        Only the owner connection reaches this handler (``/query`` is read-only and answers no other type), so the
+        request's ``session_id`` only names the request in a rejection.
+        """
+        try:
+            request = p.parse_run_network_check(data)
+        except p.ProtocolError:
+            await ws.close(code=1002, reason="invalid RunNetworkCheck envelope")
+            return
+        service, active = self._network_check, self._active_session
+        if service is None:
+            reason, message = (
+                p.RejectionReason.INVALID_CONFIG,
+                "this server runs no network check (no network_check policy in the LiveKit streams file)",
+            )
+        elif not isinstance(active, _Session) or active.owner_ws is not ws or active.done.is_set():
+            reason, message = p.RejectionReason.UNKNOWN_SESSION, "there is no active capture session to check"
+        elif not service.start():
+            reason, message = p.RejectionReason.BUSY, "a network check is already running"
+        else:
+            return
+        self._reject(request.session_id, p.MessageType.RUN_NETWORK_CHECK, reason, message)
+
     async def _handle_stop_calibration(self, ws: ServerConnection, data: dict[str, Any]) -> None:
         try:
             stop = p.parse_stop_calibration(data)
@@ -2001,7 +2002,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         "--replay",
         default=None,
         metavar="EPISODE_DIR",
-        help="play back a recorded episode directory (Zarr tracking groups plus *.mp4 cameras) instead of "
+        help="play back the tracking of a recorded episode directory instead of "
         "acquiring; reported to clients as MOCK mode because the data is recorded, not live",
     )
     parser.add_argument(
@@ -2025,22 +2026,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         "--fault",
         action="append",
         default=[],
-        help="mock only: named fault to inject (repeatable), see mock_isaac_capture.KNOWN_FAULTS "
-        "and mock_depthai.KNOWN_FAULTS",
-    )
-    parser.add_argument(
-        "--camera",
-        action="append",
-        default=[],
-        metavar="NAME=DEVICE_ID",
-        help="real only: station camera, logical NAME -> stable physical DEVICE_ID (OAK-D MXID); repeatable",
-    )
-    parser.add_argument("--camera-width", type=int, default=1280, help="real only")
-    parser.add_argument("--camera-height", type=int, default=720, help="real only")
-    parser.add_argument("--camera-fps", type=float, default=30.0, help="real only")
-    parser.add_argument("--camera-quality", type=int, default=80, help="real only: JPEG quality 1..100")
-    parser.add_argument(
-        "--camera-usb-speed", default=None, help="real only: cap the camera USB speed, e.g. HIGH (USB2) or SUPER"
+        help="mock only: named fault to inject (repeatable), see mock_isaac_capture.KNOWN_FAULTS",
     )
     parser.add_argument(
         "--manus-calibration-dir",
@@ -2053,8 +2039,8 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         "--manus-calibrator",
         default=None,
         metavar="PATH",
-        help="the manus_glove_calibrator executable (default: the Manus install under "
-        "$ISAAC_ROOT/install/plugins)",
+        help="the manus_glove_calibrator executable (default: the Manus install under install/plugins/manus "
+        "of the source checkout this runs from; none for an installed package)",
     )
     return parser
 
@@ -2079,33 +2065,11 @@ def _calibration_config(args: argparse.Namespace) -> CalibrationConfig | None:
         if args.manus_calibrator is not None:
             raise ValueError(f"--manus-calibrator {args.manus_calibrator} is not an executable file")
         print(
-            "capture-server: no manus_glove_calibrator found under $ISAAC_ROOT/install/plugins/manus; "
-            "generating new calibrations is unavailable (pass --manus-calibrator PATH)",
+            "capture-server: no manus_glove_calibrator found under install/plugins/manus of the source checkout "
+            "this runs from; generating new calibrations is unavailable (pass --manus-calibrator PATH)",
             file=sys.stderr,
         )
     return CalibrationConfig(directory=Path(args.manus_calibration_dir), worker_path=worker)
-
-
-def _station_cameras(args: argparse.Namespace) -> dict[str, StationCamera] | None:
-    """The ``--camera NAME=DEVICE_ID`` entries sharing the global size/fps/quality; None when none given."""
-    if not args.camera:
-        return None
-    cameras: dict[str, StationCamera] = {}
-    for entry in args.camera:
-        name, sep, device_id = entry.partition("=")
-        if not sep or not name:
-            raise ValueError(f"--camera must be NAME=DEVICE_ID, got {entry!r}")
-        if name in cameras:
-            raise ValueError(f"--camera name {name!r} given twice")
-        cameras[name] = StationCamera(
-            device_id,
-            args.camera_width,
-            args.camera_height,
-            args.camera_fps,
-            args.camera_quality,
-            max_usb_speed=args.camera_usb_speed,
-        )
-    return cameras
 
 
 # Defaults of the mock-only CLI options; any other value with real acquisition is an error.
@@ -2131,10 +2095,9 @@ def _replay_setup(args: argparse.Namespace) -> tuple[ServerConfig, Any]:
     """Config and source factory for replaying a recorded episode.
 
     Recorded data is served under ``mock=True`` and reported as MOCK: the protocol has no replay mode, and
-    LIVE would misrepresent the source. The episode's cameras become the station cameras, so each stream
-    gets its recorded size and rate and any other camera name is rejected.
+    LIVE would misrepresent the source. Only the episode's tracking is served; its video is not replayed.
     """
-    from .launch import build_replay_source_factory, replay_station_cameras
+    from .launch import build_replay_source_factory
     from .replay import load_episode
     from .replay.episode import CONTROLLER_GROUP, HAND_GROUP
 
@@ -2142,13 +2105,11 @@ def _replay_setup(args: argparse.Namespace) -> tuple[ServerConfig, Any]:
     streams = sorted(
         ([CONTROLLER_GROUP] if episode.controllers is not None else [])
         + ([HAND_GROUP] if episode.hands is not None else [])
-        + list(episode.cameras)
     )
     config = ServerConfig(
         mock=True,
         host=args.host,
         port=args.port,
-        cameras=replay_station_cameras(episode),
         manus_calibration_dir=_manus_calibration_dir(args),
         calibration=_calibration_config(args),
         data_note=(
@@ -2171,7 +2132,6 @@ async def _run_cli(args: argparse.Namespace) -> int:
                 host=args.host,
                 port=args.port,
                 connect_delay=args.connect_delay,
-                cameras=_station_cameras(args),
                 manus_calibration_dir=_manus_calibration_dir(args),
                 calibration=_calibration_config(args),
             )
@@ -2188,9 +2148,10 @@ async def _run_cli(args: argparse.Namespace) -> int:
                 },
             )
         if args.livekit_streams is not None:
-            from .livekit_streams import load_livekit_streams
+            from .livekit_streams import load_livekit_offer
 
-            config = dataclasses.replace(config, livekit_streams=load_livekit_streams(args.livekit_streams))
+            offer = load_livekit_offer(args.livekit_streams)
+            config = dataclasses.replace(config, livekit_streams=offer.streams, network_check=offer.network_check)
     except (ValueError, NotImplementedError, OSError) as exc:
         # A malformed episode is a ValueError (EpisodeFormatError); a missing directory an OSError.
         print(f"capture-server: {exc}", file=sys.stderr)
@@ -2214,11 +2175,6 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if not args.mock and (used := _mock_only_options_used(args)):
         parser.error(f"{', '.join(used)} only apply with --mock; real acquisition and replay have no such options")
-    if (args.mock or args.replay is not None) and args.camera:
-        parser.error(
-            "--camera only applies to real OAK-D acquisition; mock cameras use fixed settings "
-            "and replay cameras come from the episode"
-        )
     return asyncio.run(_run_cli(args))
 
 

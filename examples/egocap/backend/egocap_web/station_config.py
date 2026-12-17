@@ -6,7 +6,8 @@
 
 ``EGOCAP_STATION_CONFIG`` points at a YAML file describing this station's identity, operator,
 initial task, recording output root, the writer every camera is recorded with (``recording.video_encoder`` and
-``recording.video_encoder_options``) and the cameras to request from CaptureServer. Unset
+``recording.video_encoder_options``), its overrides of the capture-QC thresholds (``data_check``) and the cameras
+to request from CaptureServer. Unset
 preserves the existing configuration-free development workflow (the deployment station label,
 freeform task editing, no cameras requested). Set but unreadable or invalid is a hard
 recording-configuration failure, never a silent fallback to a development default -- see
@@ -17,9 +18,8 @@ the operator fills in themselves.
 
 Only the fields in :class:`ResolvedStation` are consumed; everything else in the YAML (hardware,
 visualization, or any other section) is read by nobody here and never passed downstream. The
-``cameras`` field is itself a small ``name``/``type`` projection of ``video_sources`` -- the
-fuller per-source declaration (``frame_type``, ``params``) is reference data for other tooling, not consumed
-here; the one exception is the ``alignment`` section.
+``video_sources`` list must be empty or absent: a station's cameras are the LiveKit tracks it
+records, not CaptureServer devices. The ``alignment`` and ``data_check`` sections are consumed here too.
 """
 
 from __future__ import annotations
@@ -31,20 +31,26 @@ from typing import Any, get_args
 
 import yaml
 
-from capture_server import protocol as p
+from egocap.recording.capture_qc_policy import CaptureQcPolicyError, validate_section
 from egocap.recording.video_writer_backends import VideoEncoderKind, resolve_video_encoder_options
 
 STATION_CONFIG_ENV = "EGOCAP_STATION_CONFIG"
 _DEFAULT_FLAT_STATION_ID = "station_01"
-#: Matches capture_server.protocol's own BeginRequest.cameras limit -- checked here too so an
-#: over-limit YAML is a configuration error, not a later capture-startup failure.
-_MAX_CAMERAS = 3
 #: The tracking sources the recorder takes a latency for.
 _TRACKING_SOURCES = ("pico_controller", "manus_glove")
 
 
 #: The writer used when a station names none: software H.264.
 DEFAULT_VIDEO_ENCODER = "ffmpeg_h264"
+
+#: Names that can be nothing but a storage credential, wherever they stand. A station file may sit in a source
+#: tree, so none belongs in it: the upload key lives in the keychain (upload_keychain.py). Names with other
+#: honest uses (an endpoint, a bucket, a session token of a camera or a streaming room) are not refused.
+_CREDENTIAL_KEYS = frozenset({"access_key", "access_key_id", "secret_key", "secret_access_key"})
+#: The section that could only be an attempt to configure upload here. A plain yes or no under this name is
+#: another tool's flag and is left alone, and so is every other name: ``storage`` is an ordinary word for a
+#: station's own disk.
+_UPLOAD_SECTIONS = frozenset({"upload"})
 
 
 class StationConfigError(ValueError):
@@ -64,7 +70,6 @@ class ResolvedStation:
     auto_fill_operator_name: bool
     task_description: str | None
     data_dir: Path | None
-    cameras: tuple[p.CameraSelection, ...]
     #: Estimated seconds of device-to-host delay per tracking source, from ``alignment.tracking_latency_s``. Only
     #: a source named there is recorded as a qualified estimate; the others cannot be time-aligned.
     latency: dict[str, float]
@@ -76,6 +81,9 @@ class ResolvedStation:
     #: ``recording.video_encoder_options`` (crf, preset, pix_fmt), validated for ``video_encoder``; None keeps the
     #: writer's defaults.
     video_encoder_options: dict[str, Any] | None = None
+    #: The station's ``data_check`` section as written: its overrides of the capture-QC defaults, validated key by
+    #: key at load. None when the station sets none.
+    data_check: dict[str, Any] | None = None
 
 
 class _DuplicateKeyLoader(yaml.SafeLoader):
@@ -121,32 +129,14 @@ def _bool_field(meta: dict, key: str, default: bool) -> bool:
     return value
 
 
-def _resolve_cameras(station_id: str, entry: dict) -> tuple[p.CameraSelection, ...]:
-    """The ``name``/``type`` client selection requested from CaptureServer, from ``video_sources``.
-    An absent ``video_sources`` key is an explicit empty selection."""
-    video_sources = entry.get("video_sources", [])
-    if not isinstance(video_sources, list):
-        raise StationConfigError(f"station {station_id!r}: 'video_sources' must be a list")
-    if len(video_sources) > _MAX_CAMERAS:
-        raise StationConfigError(f"station {station_id!r}: video_sources supports at most {_MAX_CAMERAS} entries")
-    cameras: list[p.CameraSelection] = []
-    seen_names: set[str] = set()
-    for i, source in enumerate(video_sources):
-        if not isinstance(source, dict):
-            raise StationConfigError(f"station {station_id!r}: video_sources[{i}] must be a mapping")
-        name = source.get("name")
-        if not isinstance(name, str) or not name:
-            raise StationConfigError(f"station {station_id!r}: video_sources[{i}].name must be a nonempty string")
-        if name in seen_names:
-            raise StationConfigError(f"station {station_id!r}: duplicate video source name {name!r}")
-        seen_names.add(name)
-        source_type = source.get("type")
-        if source_type != "oak_camera":
-            raise StationConfigError(
-                f"station {station_id!r}: video_sources[{i}].type {source_type!r} is not 'oak_camera'"
-            )
-        cameras.append(p.CameraSelection(name=name, type=p.CameraType.OAK_D_COLOR))
-    return tuple(cameras)
+def _require_no_video_sources(station_id: str, entry: dict) -> None:
+    """Refuse a station that lists ``video_sources``: its cameras are the LiveKit tracks it records, assigned
+    to roles in the operator settings."""
+    if entry.get("video_sources"):
+        raise StationConfigError(
+            f"station {station_id!r}: video_sources is not supported; the station's cameras are its LiveKit "
+            "streams, assigned to roles in the settings"
+        )
 
 
 def _mapping_or_empty(station_id: str, container: dict, key: str, label: str) -> dict:
@@ -173,6 +163,21 @@ def _resolve_latency(station_id: str, entry: dict) -> dict[str, float]:
             )
         latency[name] = float(seconds)
     return latency
+
+
+def tracking_without_latency(station: ResolvedStation | None, *, gloves: bool) -> tuple[str, ...]:
+    """The tracking sources a station that aligns its takes records and sets no latency for.
+
+    A take is time-aligned only when every source that took part has a qualified time, and a tracking source
+    has one only when ``alignment.tracking_latency_s`` names it. So while this is not empty every data take of
+    the station is left without an aligned copy. Empty for a station that names no index camera: it aligns
+    nothing and needs no latency. ``gloves`` is whether the station records gloves; one that does not is not
+    asked for their latency.
+    """
+    if station is None or station.alignment_index is None:
+        return ()
+    recorded = _TRACKING_SOURCES if gloves else _TRACKING_SOURCES[:1]
+    return tuple(name for name in recorded if name not in station.latency)
 
 
 def _resolve_alignment_index(station_id: str, entry: dict) -> str | None:
@@ -208,6 +213,63 @@ def _resolve_video_encoder(station_id: str, recording: dict) -> tuple[str, dict[
     return encoder, (dict(options) if options else None)
 
 
+def _resolve_data_check(station_id: str, entry: dict) -> dict[str, Any] | None:
+    """The station's ``data_check`` section, refused whole when one key is unknown, mistyped or out of range.
+
+    A bad threshold fails station load rather than the first take: it would otherwise decide what happens to
+    recorded media.
+    """
+    section = entry.get("data_check")
+    if section is None:
+        return None
+    try:
+        validate_section(section, station=True)
+    except CaptureQcPolicyError as error:
+        raise StationConfigError(f"station {station_id!r}: data_check: {error}") from error
+    return section
+
+
+def _refuse_credentials(node: Any) -> None:
+    """Refuse a station file that holds a storage credential's name anywhere in it.
+
+    The name is reported and never its value: the message goes to the backend log.
+    """
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if isinstance(key, str) and key.lower() in _CREDENTIAL_KEYS:
+                raise StationConfigError(
+                    f"the station file has the key {key!r}: the upload access key is entered on the page's "
+                    "Upload tab and kept in the keychain, never in this file"
+                )
+            _refuse_credentials(value)
+    elif isinstance(node, list):
+        for item in node:
+            _refuse_credentials(item)
+
+
+def _refuse_upload_sections(entry: Any) -> None:
+    """Refuse an ``upload`` section at the top of a station file or of one station's entry, unless it is a
+    plain yes or no: where recordings are uploaded is not configured here."""
+    if not isinstance(entry, dict):
+        return
+    for key, value in entry.items():
+        if isinstance(key, str) and key.lower() in _UPLOAD_SECTIONS and not isinstance(value, bool):
+            raise StationConfigError(
+                f"the station file has a section {key!r}: where recordings are uploaded is entered on the "
+                "page's Upload tab, never in this file"
+            )
+
+
+def _refuse_upload_values(data: dict) -> None:
+    """Refuse a station file that tries to configure upload or holds a storage credential (see the two
+    checks). Looked at before anything is read from the file."""
+    _refuse_credentials(data)
+    _refuse_upload_sections(data)
+    stations = data.get("stations")
+    for entry in stations.values() if isinstance(stations, dict) else ():
+        _refuse_upload_sections(entry)
+
+
 def _resolve_one_station(station_id: str, entry: Any, config_dir: Path) -> ResolvedStation:
     """Build a :class:`ResolvedStation` from one station's parsed mapping."""
     if not isinstance(entry, dict):
@@ -229,6 +291,7 @@ def _resolve_one_station(station_id: str, entry: Any, config_dir: Path) -> Resol
         data_dir = candidate if candidate.is_absolute() else (config_dir / candidate)
 
     operator_name = _str_field(meta, "operator_name") or ""
+    _require_no_video_sources(station_id, entry)
     video_encoder, video_encoder_options = _resolve_video_encoder(station_id, recording)
 
     return ResolvedStation(
@@ -240,12 +303,22 @@ def _resolve_one_station(station_id: str, entry: Any, config_dir: Path) -> Resol
         auto_fill_operator_name=_bool_field(meta, "auto_fill_operator_name", default=False),
         task_description=_str_field(meta, "task_description"),
         data_dir=data_dir,
-        cameras=_resolve_cameras(station_id, entry),
         latency=_resolve_latency(station_id, entry),
         alignment_index=_resolve_alignment_index(station_id, entry),
         video_encoder=video_encoder,
         video_encoder_options=video_encoder_options,
+        data_check=_resolve_data_check(station_id, entry),
     )
+
+
+def recording_output_root(station_data_dir: Path | None) -> Path:
+    """Where recordings are written: the station file's ``recording.data_dir`` when it names one, else the
+    fixed development default, ``./recordings``, which is relative to the backend's working directory. One
+    rule, for the backend and for the launcher, which starts the backend in the example's directory and finds
+    the saved camera roles under that directory before the backend runs."""
+    if station_data_dir is not None:
+        return station_data_dir
+    return Path("./recordings").expanduser()
 
 
 def load_station_config(path: Path | None) -> ResolvedStation | None:
@@ -278,6 +351,8 @@ def load_station_config(path: Path | None) -> ResolvedStation | None:
         raise StationConfigError(f"station configuration {path} is not valid: {exc}") from exc
     if not isinstance(data, dict):
         raise StationConfigError(f"station configuration {path} must be a mapping")
+    # Before anything is read from it: a file that names a storage is refused whole.
+    _refuse_upload_values(data)
 
     config_dir = path.resolve().parent
     if "stations" in data:

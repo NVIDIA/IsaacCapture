@@ -5,7 +5,7 @@
 /**
  * The recording interaction state machine: idle -> starting -> recording ->
  * stopping -> idle (plus discarding/editingTask/savingTask/restarting/
- * uncertain). This is the one place that turns a user action, a command's
+ * recovering/discardingPending/uncertain). This is the one place that turns a user action, a command's
  * real success/rejection/unknown outcome, and an observed backend snapshot
  * into "what phase are we presenting right now" -- it owns no copy of
  * backend facts (batch id, task text, saved count, elapsed basis, results
@@ -24,6 +24,9 @@ export type RecordingPhase =
   | "editingTask"
   | "savingTask"
   | "restarting"
+  // Resolving a pending take: finishing it, or removing its unfinished data.
+  | "recovering"
+  | "discardingPending"
   // A command's real outcome is genuinely unknown (timeout/disconnect,
   // not a resolved reply) -- the backend may have actually applied it.
   // Every action stays blocked until an actual observed snapshot
@@ -31,7 +34,7 @@ export type RecordingPhase =
   | "uncertain";
 
 /** The phases entered only while awaiting one command's own real reply. */
-export type CommandPhase = "starting" | "stopping" | "discarding" | "savingTask" | "restarting";
+export type CommandPhase = "starting" | "stopping" | "discarding" | "savingTask" | "restarting" | "recovering" | "discardingPending";
 
 /** The stable phase (idle/recording) considered "not busy" -- every other
  * phase blocks starting a different take-level command. */
@@ -45,6 +48,9 @@ const SUCCESS_TARGET: Record<CommandPhase, RecordingPhase> = {
   discarding: "idle",
   savingTask: "idle",
   restarting: "idle",
+  // Whatever became of the pending take, no take is being recorded afterwards.
+  recovering: "idle",
+  discardingPending: "idle",
 };
 
 export interface RecordingUiState {

@@ -12,6 +12,9 @@ and hand exoskeletons. See :doc:`/device/trackers/index` for the common tracking
    :titlesonly:
 
    manus
+   omniglove
    wuji_glove
    sharpa_avatar
    haptikos
+   revohuman
+   realhand_ffg_glove

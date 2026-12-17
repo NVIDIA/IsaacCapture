@@ -5,7 +5,7 @@
 from pathlib import Path
 
 from egocap.core.config_io import ConfigIO
-from egocap.core.data_root import calibration_dir, data_root
+from egocap.core.data_root import GLOVE_CALIBRATION_DIR_ENV, calibration_dir, data_root, glove_calibration_dir
 
 
 def test_data_root_defaults_to_neutral_home_directory(monkeypatch):
@@ -44,3 +44,13 @@ def test_empty_calibration_env_is_treated_as_unset(monkeypatch, tmp_path):
     monkeypatch.setenv("EGOCAP_CALIBRATION_DIR", "")
     monkeypatch.setenv("EGOCAP_DATA_DIR", str(tmp_path))
     assert calibration_dir() == tmp_path / "calibration"
+
+
+def test_the_glove_calibration_folder_is_the_one_named_and_there_is_no_default(monkeypatch, tmp_path):
+    monkeypatch.delenv(GLOVE_CALIBRATION_DIR_ENV, raising=False)
+    assert glove_calibration_dir() is None
+    # A blank value names no folder, as for the other directories.
+    monkeypatch.setenv(GLOVE_CALIBRATION_DIR_ENV, "")
+    assert glove_calibration_dir() is None
+    monkeypatch.setenv(GLOVE_CALIBRATION_DIR_ENV, str(tmp_path / "gloves"))
+    assert glove_calibration_dir() == tmp_path / "gloves"
