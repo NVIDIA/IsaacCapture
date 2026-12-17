@@ -413,8 +413,9 @@ def build_mock_source_factory(
             begin,
             sdk=sys.modules[__name__],
             session_factory=partial(TeleopSession, seed=seed, faults=set(ic_faults), **(delays or {})),
+            replay=True,
         )
-        return Acquisition(tracking=tracking, synthetic=True)
+        return Acquisition(tracking=tracking)
 
     source_factory.mock = True  # type: ignore[attr-defined]
     return source_factory

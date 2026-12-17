@@ -92,6 +92,7 @@ __all__ = [
     "QcDecision",
     "advisory_results",
     "check_capture_quality",
+    "with_synthetic_gate",
     "decide",
     "deciding_results",
     "finalization_for",
@@ -110,6 +111,7 @@ AVATAR_HAND_LIVENESS = "avatar_hand_liveness"
 PICO_BODY_JOINTS = "pico_body_joints"
 TRACKING_GAP = "tracking_gap"
 DURATION = "duration"
+SYNTHETIC_CAPTURE = "synthetic_capture"
 FLAT_MOTION = "flat_motion"
 DEAD_STREAM = "dead_stream"
 ZERO_POSE = "zero_pose"
@@ -124,7 +126,7 @@ DURATION_WARNING = "duration_warning"
 CAMERA_GATES = (CAMERA_MIN_FPS, CAMERA_FRAME_PARITY)
 TRACKING_GATES = (SUSTAINED_FREEZE, AVATAR_HAND_LIVENESS, PICO_BODY_JOINTS, TRACKING_GAP)
 #: Every gate whose failure keeps the take and marks it bad: the tracking gates and the take's length.
-BAD_GATES = (*TRACKING_GATES, DURATION)
+BAD_GATES = (*TRACKING_GATES, DURATION, SYNTHETIC_CAPTURE)
 
 #: The shortest camera span, in frame intervals at the expected rate, over which an average rate is judged. Over
 #: ten intervals one dropped frame costs a tenth of the average, which the default minimum of 0.86 allows; over
@@ -395,6 +397,22 @@ def _measure(name: str, measure: Callable[[], tuple[list[str], str, dict]]) -> C
     return CheckResult(
         name, Outcome.FAILED if issues else Outcome.PASSED, tuple(issues), (evidence,), measurements
     )
+
+
+def with_synthetic_gate(report: QualityReport, synthetic_capture: bool | None) -> QualityReport:
+    """``report`` plus the one check on where the take came from: it fails a take recorded from a generated source.
+
+    The take is kept and flagged bad like any measured capture failure; a take whose record does not say passes.
+    """
+    failed = synthetic_capture is True
+    result = CheckResult(
+        SYNTHETIC_CAPTURE,
+        Outcome.FAILED if failed else Outcome.PASSED,
+        ("the take was recorded from a generated (mock or replayed) source",) if failed else (),
+    )
+    outcome = Outcome.FAILED if failed and report.outcome is Outcome.PASSED else report.outcome
+    issues = (*report.issues, *result.issues)
+    return QualityReport(outcome, issues, report.warnings, (*report.check_results, result))
 
 
 def check_capture_quality(pending_dir: Path, config: CaptureQcConfig) -> QualityReport:

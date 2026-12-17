@@ -111,9 +111,8 @@ class EpisodeManifest:
     # True for a take started as exempt from the capture checks (a calibration recording): it is finalized
     # unjudged. Frozen at the start, so a recovery after a restart treats the take the same way.
     capture_checks_exempt: bool = False
-    # Whether the take's capture came from a synthetic source (a mock or a replayed recording) and not from live
-    # hardware, as whoever started the take was told by the capture side: True, False, or None when it was not
-    # known (and on manifests written before it existed). Frozen at the start; a practice take stays one.
+    # Whether any accepted sample came from a source its producer marked as generated (mock or replayed): set when
+    # the take is sealed. None on a take not yet sealed and on manifests written before it existed.
     synthetic_capture: bool | None = None
     # True for a take recorded in a batch its operator started as practice (learning, a rehearsal): recorded and
     # checked like any other, and never delivered. Frozen at the start, like the two marks above; False on

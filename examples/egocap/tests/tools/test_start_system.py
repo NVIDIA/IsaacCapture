@@ -123,6 +123,19 @@ def test_streams_yaml_with_network_check_loads_through_the_capture_server_loader
         assert [s.name for s in load_livekit_streams(path)] == ["head"]
 
 
+def test_streams_yaml_marks_only_the_named_mock_cameras(tmp_path: Path):
+    from capture_server.livekit_streams import load_livekit_offer
+
+    streams = [("head", 640, 480), ("left", 640, 480), ("right", 640, 480)]
+    args = ("ws://h:1", "r", "p", streams, 30, "monotonic_us")
+    marked = yaml.safe_load(ss.streams_yaml(*args, mock_names=["head", "right"]))["livekit"]["streams"]
+    assert {s["name"]: s.get("mock") for s in marked} == {"head": True, "left": None, "right": True}
+    assert all("mock" not in s for s in yaml.safe_load(ss.streams_yaml(*args))["livekit"]["streams"])
+    path = tmp_path / "streams.yaml"
+    path.write_text(ss.streams_yaml(*args, mock_names=["head"]))
+    assert {s.name: s.mock for s in load_livekit_offer(path).streams} == {"head": True, "left": False, "right": False}
+
+
 def test_control_token_found_or_absent(tmp_path: Path):
     log = tmp_path / "backend.log"
     log.write_text(f"noise\n{ss.CONTROL_TOKEN_MARKER} abc\n")

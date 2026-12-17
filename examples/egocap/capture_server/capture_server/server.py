@@ -647,7 +647,12 @@ class _Session:
     def _tracking_stream(self) -> p.TrackingStream | None:
         if not self._has_tracking:
             return None
-        return p.tracking_stream_descriptor(self.begin.tracking.sources, self.begin.tracking.rate_hz)
+        mock = self._source.mock_sources
+        return p.tracking_stream_descriptor(
+            self.begin.tracking.sources,
+            self.begin.tracking.rate_hz,
+            mock_sources=tuple(source for source in self.begin.tracking.sources if source in mock),
+        )
 
     def _publish_control(self, data: dict[str, Any]) -> None:
         """Enqueue into the shared Outbox's control FIFO. A False return
@@ -1554,7 +1559,7 @@ class CaptureServer:
             self.config.connect_delay,
             # A session is MOCK only when one of its own inputs is: a configured mock device the request does
             # not use leaves its take real.
-            self._mode if getattr(source, "synthetic", None) is not False else p.CaptureMode.LIVE,
+            p.CaptureMode.MOCK if source.mock_sources else p.CaptureMode.LIVE,
             self._outbox,
             ws,
             livekit_streams=self.config.livekit_streams,

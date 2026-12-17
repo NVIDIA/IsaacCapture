@@ -548,6 +548,18 @@ class TrackingSkipLog:
             }
 
 
+def mock_tracking_sources(description: FrameDescription) -> frozenset[str]:
+    """The recording sources fed by tracking groups the producer declared generated."""
+    p = capture_protocol
+    mock = set(description.mock_sources)
+    names = set()
+    if mock & {p.SourceType.HEAD, p.SourceType.CONTROLLERS}:
+        names.add(PICO_CONTROLLER_SOURCE)
+    if p.SourceType.HANDS in mock:
+        names.add(MANUS_GLOVE_SOURCE)
+    return frozenset(names)
+
+
 def convert_capture_frame(
     frame: CaptureFrame,
     latency: Mapping[str, float] | None = None,

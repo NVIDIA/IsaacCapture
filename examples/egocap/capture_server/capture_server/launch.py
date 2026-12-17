@@ -84,6 +84,21 @@ def _restrict(selection: TrackingSelection, devices: frozenset[str]) -> Tracking
     return kept if any(wanted) or kept.manus_enabled else None
 
 
+def _groups(selection: TrackingSelection | None) -> frozenset[p.SourceType]:
+    """The output groups a selection serves."""
+    if selection is None:
+        return frozenset()
+    return frozenset(
+        source
+        for source, served in (
+            (p.SourceType.HEAD, selection.head),
+            (p.SourceType.CONTROLLERS, selection.controller_left or selection.controller_right),
+            (p.SourceType.HANDS, selection.hand_left or selection.hand_right),
+        )
+        if served
+    )
+
+
 def _tracking_adapter(
     begin: p.BeginRequest,
     *,
@@ -92,6 +107,7 @@ def _tracking_adapter(
     calibration_dir: Path | None = None,
     synthetic_devices: frozenset[str] = frozenset(),
     load_sdk: Callable[[], ModuleType] | None = None,
+    replay: bool = False,
 ) -> IsaacCaptureAdapter | None:
     """The IsaacCapture adapter for the requested tracking outputs, or None when none are requested.
 
@@ -142,6 +158,7 @@ def _tracking_adapter(
         selection=real,
         rate_hz=begin.tracking.rate_hz,
         synthetic=synthetic,
+        mock_sources=frozenset(begin.tracking.sources) if replay else _groups(synthetic_selection),
     )
 
 
@@ -159,7 +176,7 @@ def _live_source_factory(config: ServerConfig, synthetic_devices: frozenset[str]
             calibration_dir=config.manus_calibration_dir,
             synthetic_devices=synthetic_devices,
         )
-        return Acquisition(tracking=tracking, synthetic=tracking is not None and tracking.has_synthetic)
+        return Acquisition(tracking=tracking)
 
     # Lets CaptureServer reject a launch-built factory that disagrees with ServerConfig.mock;
     # untagged custom factories are not checked.
@@ -196,8 +213,9 @@ def build_replay_source_factory(episode: Episode) -> SourceFactory:
             begin,
             sdk=replay_isaac_capture,
             session_factory=partial(replay_isaac_capture.TeleopSession, episode=episode, playback=playback),
+            replay=True,
         )
-        return Acquisition(tracking=tracking, synthetic=True)
+        return Acquisition(tracking=tracking)
 
     # Replay is recorded data, not live hardware: it is served under ServerConfig.replay=True and reported as
     # CaptureMode.MOCK, so the server's mock/real consistency check treats it as a mock-side factory.
