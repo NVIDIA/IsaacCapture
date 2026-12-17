@@ -32,6 +32,20 @@ R_HEADSET_TO_WORLD = np.array([[0.0, 0.0, -1.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.
 #: (all-zero) matrix as a known failure and everything else as unknown quality, never as proof of tracking.
 LEGACY_VALIDITY = "legacy_zero_matrix"
 UNAVAILABLE = "unavailable"
+#: Glove stream that replaces an absent default one; its keypoint layout is not verified, so no geometry is derived.
+AVATAR_GLOVE = "avatar_glove"
+DEFAULT_GLOVE = "manus_glove"
+#: Per-side pose array of each glove stream that does not call it ``{side}_hand_pose``.
+POSE_ARRAYS = {AVATAR_GLOVE: "{side}_hand_keypoints"}
+#: Extra per-side 22-value joint channels the Avatar stream records beside its keypoints.
+AVATAR_CHANNELS = ("raw", "robot")
+
+
+def pose_array(glove: str, side: str) -> str:
+    """The recorded array holding ``side``'s 25 x 4 x 4 pose samples in stream ``glove``."""
+    return POSE_ARRAYS.get(glove, "{side}_hand_pose").format(side=side)
+
+
 LATENCY_CLICK_REFERENCE = "click_reference"
 REQUIRED_METADATA = (
     "rig_id",
@@ -80,6 +94,8 @@ class Delivery:
     roles: dict[str, str] = field(default_factory=dict)
     pico: str = "pico_controller"
     glove: str = "manus_glove"
+    #: True when the delivery names ``tracking.glove``; only an unnamed glove stream may fall back to Avatar.
+    glove_explicit: bool = False
     head_T_camera: Any = None
     controller_T_glove: dict[str, Any] = field(default_factory=dict)
     joint_basis: Any = None
@@ -162,6 +178,7 @@ def load(path: str | Path | Mapping[str, Any] | None) -> Delivery:
         roles=dict(cameras.get("roles") or {}),
         pico=tracking.get("pico", "pico_controller"),
         glove=tracking.get("glove", "manus_glove"),
+        glove_explicit="glove" in tracking,
         head_T_camera=transforms.get("head_T_camera", "from_session"),
         controller_T_glove=dict(ctg) if isinstance(ctg := transforms.get("controller_T_glove"), Mapping) else {},
         joint_basis=transforms.get("joint_basis"),

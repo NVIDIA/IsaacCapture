@@ -94,6 +94,19 @@ that is supplied but unusable still blocks the take as `evidence.missing`. The o
 episode are kept in the `native_glove` shard extension (`isaac_capture_extensions.native_glove`, version 1, rows in
 `extensions/native_glove/v1/samples.parquet`), verified against the source.
 
+**Avatar gloves.** When `tracking.glove` is not named and the take has no `manus_glove` stream but has
+`avatar_glove` (Sharpa AvatarExo), that stream is used and `glove.source_selected` (info) says so; an explicitly
+named stream is never replaced. Its `{side}_hand_keypoints` arrays stand in for `{side}_hand_pose`. The recorded
+keypoint layout is not verified: the recorder is not in this repository, and the Avatar plugin builds its OpenXR
+joints from the SDK's own landmark indices through a mapping that is not the identity, with no world-space wrist
+pose. So no camera-space hand geometry is derived: the hand fields are declared unavailable and reported as
+`evidence.unavailable` naming `avatar_glove_keypoint_layout`, whatever the delivery supplies, and the glove stream
+is then not aligned, so it needs no continuity or qualified timing. Every sample is still kept in the
+`native_glove` extension, version 2 (`extensions/native_glove/v2/samples.parquet`), which adds a `source` column
+and, per side, the recorded 22-value `raw` and `robot` joint channels (null when absent), with per-joint validity
+null because the stream records none. Takes with a Manus stream keep writing version 1; a shard with any other
+stream is written as version 2, and the verifier reads both.
+
 **Missing streams and head extrinsics.** A session without `head_camera_extrinsics.json` (and none supplied in the
 delivery file), or a take without the pico stream, still converts: `observation.state.camera_position` and
 `camera_rotation` are declared unavailable for that episode, and so is every hand pose, which is expressed in the
