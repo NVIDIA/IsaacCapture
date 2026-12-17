@@ -234,7 +234,7 @@ def _mixed(make_take, delivery, out_dir):
 
 
 def test_a_shard_may_mix_manus_and_avatar_episodes(make_take, delivery, out_dir):
-    manus, avatar, report = _mixed(make_take, delivery, out_dir)
+    manus, _avatar, report = _mixed(make_take, delivery, out_dir)
     assert report.ok, synth.blocking_codes(report)
     assert [p.name for p in out_dir.glob("shard-*")] == ["shard-0000"]
     shard = out_dir / "shard-0000"
