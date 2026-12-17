@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -14,6 +15,62 @@ from . import hands, rows, subtasks, video
 from . import metadata as meta
 from .native import Take, UnsupportedFormat, fingerprint
 from .reports import TakeReport
+
+
+#: Fixed namespace of the episode IDs the converter derives for takes that record none.
+EPISODE_ID_NAMESPACE = uuid.UUID("4a00b104-62c4-4092-b331-6aad3ab7934d")
+
+
+def _supplied_id(delivery: meta.Delivery, path: Path) -> tuple[str | None, str | None]:
+    """The ID the delivery file supplies for the take at ``path``, and a problem when the key is ambiguous."""
+    resolved = path.resolve()
+    relative = None
+    if delivery.base is not None:
+        try:
+            relative = resolved.relative_to(delivery.base).as_posix()
+        except ValueError:
+            relative = None
+    posix = resolved.as_posix()
+    hits = [
+        key for key in delivery.episode_ids if key == relative or posix == key or posix.endswith("/" + key.strip("/"))
+    ]
+    if len(hits) > 1:
+        return None, f"episode_ids keys {sorted(hits)} all name this take"
+    return (delivery.episode_ids[hits[0]] if hits else None), None
+
+
+def resolve_episode_id(take: Take, tree: str, delivery: meta.Delivery, path: Path, report: TakeReport) -> str:
+    """The take's episode ID and, in the report, where it came from.
+
+    The recorded ID wins, then one the delivery file supplies, then a stable UUID derived from the take's content
+    digest. The derived ID uses no path, so it survives moving the take; a copy with the same content gets the same ID
+    and is reported as a duplicate by the caller, never overwritten.
+    """
+    recorded = take.episode_id()
+    supplied, problem = _supplied_id(delivery, path)
+    if problem is not None:
+        report.add("episode_id.ambiguous", problem)
+    if recorded is not None:
+        report.episode_id_origin = "recorded"
+        if supplied is not None and supplied != recorded:
+            report.add(
+                "episode_id.conflict",
+                f"the delivery file supplies {supplied!r} for a take that records {recorded!r}; the recorded ID is kept",
+                "warning",
+            )
+        return recorded
+    if supplied is not None:
+        report.episode_id_origin = "supplied"
+        report.add("episode_id.supplied", "the take records no episode ID; the delivery file supplies one", "info")
+        return supplied
+    report.episode_id_origin = "derived"
+    report.add(
+        "episode_id.derived",
+        "the take records no episode ID; a stable one is derived from the take's content digest",
+        "info",
+        basis="tree_sha256",
+    )
+    return str(uuid.uuid5(EPISODE_ID_NAMESPACE, tree))
 
 
 @dataclass
@@ -64,8 +121,6 @@ def prepare_take(
     except Exception as error:  # noqa: BLE001 - an unreadable take is reported, not raised
         report.add("source.unreadable", f"{type(error).__name__}: {error}")
         return report, None
-    episode_id = take.episode_id()
-    report.episode_id = episode_id
     report.streams = {
         "cameras": {c: take.rows(c) for c in take.cameras},
         "tracking": {n: take.rows(n) for n in take.numeric},
@@ -76,9 +131,8 @@ def prepare_take(
         report.add("source.unreadable", f"{type(error).__name__}: {error}")
         return report, None
     report.source_hashes["tree"] = tree
-    if episode_id is None:
-        report.add("episode_id.missing", "the take records no episode ID; the converter does not invent one")
-        return report, None
+    episode_id = resolve_episode_id(take, tree, delivery, path, report)
+    report.episode_id = episode_id
     if take.aligned:
         report.add("source.aligned", "an aligned copy is not a raw take; convert the raw recording")
     if take.quarantined:
