@@ -1287,6 +1287,11 @@ then exits, inspect its log tail in the launcher output. Private files are remov
 after confirmed exit; a removal failure reports the retained directory for manual
 cleanup. If shutdown cannot stop the relay, stop it before removing its reported
 directory or reusing the port.</p>
+<p>Coturn requires a protected POSIX system temporary root: canonical <code class="docutils literal notranslate"><span class="pre">/tmp</span></code> and
+its ancestors must be owned by root or the effective user; group- or world-writable
+components require the sticky bit. Restore that layout if startup refuses it;
+<code class="docutils literal notranslate"><span class="pre">TMPDIR</span></code> is ignored. Cancelled startup waits for the in-flight launch result to retain
+process ownership, so blocked filesystem I/O or process startup can delay teardown.</p>
 </section>
 <section id="tab-not-found-within-timeout">
 <h3>Tab not found within timeout<a class="headerlink" href="#tab-not-found-within-timeout" title="Link to this heading">#</a></h3>
