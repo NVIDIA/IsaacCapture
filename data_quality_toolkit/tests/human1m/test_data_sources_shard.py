@@ -14,7 +14,7 @@ import pytest
 from data_quality_toolkit.human1m import data_sources as ds
 from data_quality_toolkit.human1m import reader, schema
 from data_quality_toolkit.human1m.writer import UsageError, tables
-from support import add_episode, make_world, metadata
+from support import MAIN, WRIST_L, add_episode, make_world, metadata
 
 COUNT = 3
 TIMEOUT = 30
@@ -174,3 +174,80 @@ def test_a_mock_device_is_stored_and_read_back(tmp_path):
     }
     with reader.open_shard(published) as shard:
         assert shard.data_sources == {"hands": hands}
+
+
+CAMERAS = {
+    MAIN: {"manufacturer": "m", "model": "x", "firmware_version": "1", "backend": "sipl", "mock": False},
+    WRIST_L: {"mock": True},
+}
+
+
+def test_cameras_without_hands_are_stored_and_read_back(tmp_path):
+    published = build(tmp_path, sources={"cameras": CAMERAS})
+    assert json.loads(info_path(published).read_text())[schema.EXTENSION_KEY][ds.KEY] == {
+        "version": 1,
+        "cameras": CAMERAS,
+    }
+    with reader.open_shard(published) as shard:
+        assert shard.data_sources == {"cameras": CAMERAS}
+
+
+def test_hands_and_cameras_are_stored_together_and_read_back(tmp_path):
+    published = build(tmp_path, sources={**DECLARED, "cameras": CAMERAS})
+    with reader.open_shard(published) as shard:
+        assert shard.data_sources == {**DECLARED, "cameras": CAMERAS}
+
+
+def test_a_device_sdk_version_is_stored_and_read_back(tmp_path):
+    hands = {"type": "hardware", "devices": [{"type": "glove", "side": "left", "sdk_version": "3.1"}]}
+    published = build(tmp_path, sources={"hands": hands})
+    with reader.open_shard(published) as shard:
+        assert shard.data_sources == {"hands": hands}
+
+
+def test_the_reader_keeps_cameras_beside_an_unknown_sibling_category(tmp_path):
+    published = build(tmp_path, sources={"cameras": CAMERAS})
+    edit_info(published, lambda i: i[schema.EXTENSION_KEY][ds.KEY].update(body={"source": "x"}))
+    with reader.open_shard(published) as shard:
+        assert shard.data_sources == {"cameras": CAMERAS, "body": {"source": "x"}}
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"cameras": {"observation.images.nowhere": {"mock": True}}},
+        {"cameras": {MAIN: {"mock": True}, "nowhere": {}}},
+        {"cameras": {}},
+        {"cameras": []},
+        {"cameras": {MAIN: {"backend": "v4l2"}}},
+        {"cameras": {MAIN: {"mock": "yes"}}},
+        {"cameras": {MAIN: {"extra": 1}}},
+        {"cameras": {MAIN: {"model": ""}}},
+        {"version": 1},
+    ],
+)
+def test_invalid_cameras_are_refused_before_anything_closes(tmp_path, bad):
+    world = make_world(tmp_path)
+    add_episode(world, "ep-a", COUNT, meta=metadata("ep-a")).end_episode()
+    with pytest.raises(UsageError, match="data_sources"):
+        world.shard.end_shard(data_sources=bad)
+    assert world.published is None
+    world.shard.end_shard(data_sources={"cameras": CAMERAS})
+    assert world.published is not None, world.rules(None)
+    with reader.open_shard(world.published) as shard:
+        assert shard.data_sources == {"cameras": CAMERAS}
+
+
+def test_an_unknown_camera_view_is_named_in_the_usage_error(tmp_path):
+    world = make_world(tmp_path)
+    add_episode(world, "ep-a", COUNT, meta=metadata("ep-a")).end_episode()
+    with pytest.raises(UsageError, match="nowhere.*not a view of the shard"):
+        world.shard.end_shard(data_sources={"cameras": {"nowhere": {}}})
+
+
+def test_an_empty_declaration_is_refused(tmp_path):
+    world = make_world(tmp_path)
+    add_episode(world, "ep-a", COUNT, meta=metadata("ep-a")).end_episode()
+    with pytest.raises(UsageError, match="hands or the cameras"):
+        world.shard.end_shard(data_sources={})
+    assert world.published is None

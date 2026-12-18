@@ -104,9 +104,9 @@ def test_an_unknown_category_is_accepted_when_reading_and_refused_when_writing()
     ds.check(extension(), writing=True)
 
 
-def test_writing_requires_hands_but_reading_does_not():
+def test_writing_requires_hands_or_cameras_but_reading_does_not():
     ds.check({"version": 1})
-    with pytest.raises(DataSourcesError, match="declares the hands source"):
+    with pytest.raises(DataSourcesError, match="declares the hands or the cameras source"):
         ds.check({"version": 1}, writing=True)
 
 
@@ -153,3 +153,73 @@ def test_mock_that_is_not_a_bool_is_refused_on_a_model_and_a_device(mock):
         ds.check_hands({**MODEL, "mock": mock})
     with pytest.raises(DataSourcesError, match="mock must be true or false"):
         ds.check_hands({"type": "hardware", "devices": [{**DEVICE, "mock": mock}]})
+
+
+def test_a_device_may_state_an_sdk_version_but_not_an_empty_one():
+    ds.check_hands({"type": "hardware", "devices": [{**DEVICE, "sdk_version": "3.1"}]})
+    with pytest.raises(DataSourcesError, match="sdk_version"):
+        ds.check_hands({"type": "hardware", "devices": [{**DEVICE, "sdk_version": ""}]})
+
+
+CAMERA = {"manufacturer": "m", "model": "x", "firmware_version": "1", "backend": "argus", "mock": False}
+
+
+@pytest.mark.parametrize("backend", ds.BACKENDS)
+def test_a_full_camera_record_is_valid_for_each_backend(backend):
+    ds.check_cameras({"head": {**CAMERA, "backend": backend}})
+
+
+@pytest.mark.parametrize("camera", [{}, {"mock": True}, {"backend": "sipl"}])
+def test_every_camera_field_is_optional(camera):
+    ds.check_cameras({"head": camera})
+
+
+@pytest.mark.parametrize("value", [[], "head", None, {}, {"head": []}, {"head": None}, {"head": "argus"}])
+def test_cameras_must_map_at_least_one_view_to_an_object(value):
+    with pytest.raises(DataSourcesError, match="cameras|camera"):
+        ds.check_cameras(value)
+
+
+@pytest.mark.parametrize(
+    ("camera", "fragment"),
+    [
+        ({"extra": 1}, "unsupported keys: 'extra'"),
+        ({"manufacturer": ""}, "manufacturer"),
+        ({"model": " "}, "model"),
+        ({"firmware_version": ""}, "firmware_version"),
+        ({"backend": ""}, "backend"),
+        ({"backend": "v4l2"}, "backend must be one of argus, sipl"),
+        ({"backend": None}, "backend"),
+        ({"mock": 1}, "mock must be true or false"),
+        ({"mock": "true"}, "mock must be true or false"),
+        ({"mock": None}, "mock must be true or false"),
+    ],
+)
+def test_invalid_camera_records_are_refused(camera, fragment):
+    with pytest.raises(DataSourcesError, match=fragment):
+        ds.check_cameras({"head": camera})
+
+
+def test_a_camera_view_id_must_be_a_non_empty_string():
+    for view in ("", 1):
+        with pytest.raises(DataSourcesError):
+            ds.check_cameras({view: CAMERA})
+
+
+def test_cameras_may_stand_without_hands_when_writing():
+    ds.check({"version": 1, "cameras": {"head": CAMERA}}, writing=True)
+    ds.check({"version": 1, "cameras": {"head": CAMERA}})
+
+
+def test_cameras_are_validated_inside_the_extension():
+    with pytest.raises(DataSourcesError, match="backend"):
+        ds.check(extension(cameras={"head": {"backend": "x"}}))
+
+
+def test_camera_view_ids_are_checked_against_the_shard_views_when_given():
+    ds.check_cameras({"head": CAMERA}, views=["head", "left"])
+    with pytest.raises(DataSourcesError, match="'wrist'.*not a view of the shard"):
+        ds.check_cameras({"head": CAMERA, "wrist": CAMERA}, views=["head", "left"])
+    with pytest.raises(DataSourcesError, match="not a view"):
+        ds.check({"version": 1, "cameras": {"wrist": CAMERA}}, writing=True, views=["head"])
+    ds.check({"version": 1, "cameras": {"wrist": CAMERA}}, writing=True)

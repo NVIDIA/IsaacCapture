@@ -104,6 +104,25 @@ async def test_a_generated_camera_alone_marks_no_hand_device_mock(tmp_path, monk
     assert _info(_published(result))["isaac_capture_extensions"][MOCK_KEY] is True
 
 
+def _cameras(result) -> dict[str, dict]:
+    """The published shard's declared cameras by view ID, read through the public reader."""
+    return open_shard(_published(result)).data_sources["cameras"]
+
+
+@pytest.mark.parametrize(("generated", "mocked"), [({"head"}, {"main"}), ({"side"}, {"side"}), ({PICO}, set())])
+async def test_each_camera_view_in_the_shard_is_marked_by_its_own_source(tmp_path, monkeypatch, generated, mocked):
+    result, _ = await _take(tmp_path, monkeypatch, generated)
+    cameras = _cameras(result)
+    assert {view: camera["mock"] for view, camera in cameras.items()} == {
+        f"observation.images.{name}": name in mocked for name in ("main", "side")
+    }
+
+
+async def test_a_real_take_declares_no_cameras(tmp_path, monkeypatch):
+    result, _ = await _take(tmp_path, monkeypatch, set())
+    assert "cameras" not in (open_shard(_published(result)).data_sources or {})
+
+
 async def test_a_synthetic_take_that_names_no_sources_leaves_the_devices_unspecified(tmp_path, monkeypatch):
     # A take sealed before the sources were named says only that something was generated.
     result, _ = await _take(tmp_path, monkeypatch, {PICO})
