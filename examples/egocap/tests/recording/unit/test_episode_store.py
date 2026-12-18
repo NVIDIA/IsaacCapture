@@ -562,6 +562,20 @@ def test_whether_a_takes_capture_was_synthetic_is_kept_as_it_was_given_and_unkno
     assert read.synthetic_capture is None and read.schema_version == MANIFEST_SCHEMA_VERSION
 
 
+def test_the_sources_that_made_a_capture_synthetic_are_kept_and_unknown_in_an_older_manifest(
+    tmp_path: Path,
+) -> None:
+    for index, given in enumerate((["cam", "tracker"], [], None)):
+        manifest = _manifest(index)
+        manifest.synthetic_sources = given
+        write_manifest(tmp_path, manifest)
+        assert read_manifest(manifest_path(tmp_path, index)).synthetic_sources == given
+    older = json.loads(manifest_path(tmp_path, 0).read_text())
+    del older["synthetic_sources"]
+    manifest_path(tmp_path, 0).write_text(json.dumps(older))
+    assert read_manifest(manifest_path(tmp_path, 0)).synthetic_sources is None
+
+
 def test_a_version_three_manifest_without_continuity_reads_as_no_evidence(tmp_path: Path) -> None:
     """Absence is not a claim of continuity: the field decodes to None, never to an empty or clean record."""
     write_manifest(tmp_path, _manifest(0))

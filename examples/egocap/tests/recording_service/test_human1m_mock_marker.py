@@ -12,7 +12,9 @@ import json
 import shutil
 
 import pytest
+from data_quality_toolkit.human1m.reader import open_shard
 from test_human1m_live_end_to_end import (
+    MANUS,
     PICO,
     World,
     _coordinator,
@@ -73,6 +75,50 @@ async def test_a_generated_take_carries_the_marker_in_its_published_shard(tmp_pa
     result, _ = await _take(tmp_path, monkeypatch, {PICO})
     extensions = _info(_published(result))["isaac_capture_extensions"]
     assert extensions[MOCK_KEY] is True
+
+
+def _devices(result) -> dict[str, dict]:
+    """The published shard's declared hand devices by type, read through the public reader."""
+    shard = open_shard(_published(result))
+    return {d["type"]: d for d in shard.data_sources["hands"]["devices"] if d["side"] == "left"}
+
+
+@pytest.mark.parametrize(
+    ("generated", "glove_mock", "controller_mock"),
+    [({PICO}, False, True), ({MANUS}, True, False), ({PICO, MANUS}, True, True)],
+)
+async def test_each_hand_device_in_the_shard_is_marked_by_its_own_source(
+    tmp_path, monkeypatch, generated, glove_mock, controller_mock
+):
+    result, manifest = await _take(tmp_path, monkeypatch, generated)
+    assert manifest.synthetic_sources == sorted(generated)
+    devices = _devices(result)
+    assert (devices["glove"]["mock"], devices["controller"]["mock"]) == (glove_mock, controller_mock)
+    assert _info(_published(result))["isaac_capture_extensions"][MOCK_KEY] is True
+
+
+async def test_a_generated_camera_alone_marks_no_hand_device_mock(tmp_path, monkeypatch):
+    result, manifest = await _take(tmp_path, monkeypatch, {"head"})
+    assert manifest.synthetic_sources == ["head"]
+    assert {d["mock"] for d in _devices(result).values()} == {False}
+    assert _info(_published(result))["isaac_capture_extensions"][MOCK_KEY] is True
+
+
+async def test_a_synthetic_take_that_names_no_sources_leaves_the_devices_unspecified(tmp_path, monkeypatch):
+    # A take sealed before the sources were named says only that something was generated.
+    result, _ = await _take(tmp_path, monkeypatch, {PICO})
+    container = tmp_path / "container"
+    shutil.copytree(_published(result), container / SHARD_DIR)
+    info_path = container / SHARD_DIR / "meta" / "info.json"
+    info = json.loads(info_path.read_text())
+    for device in info["isaac_capture_extensions"]["data_sources"]["hands"]["devices"]:
+        del device["mock"]
+    del info["isaac_capture_extensions"][MOCK_KEY]
+    info_path.write_text(json.dumps(info))
+    Human1MFormat().write_attributes(container, {"synthetic_capture": True})
+    shard = open_shard(container / SHARD_DIR)
+    assert all("mock" not in d for d in shard.data_sources["hands"]["devices"])
+    assert shard.recorded_with_mock_data is True
 
 
 async def test_a_real_take_carries_no_mock_marker_in_its_shard(tmp_path, monkeypatch):
