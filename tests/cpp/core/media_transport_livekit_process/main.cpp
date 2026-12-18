@@ -61,13 +61,14 @@ int fake_helper(const std::string& url, const std::string& path)
     if (stubborn)
         std::signal(SIGTERM, SIG_IGN);
     std::thread(
-        [stubborn]
+        [stubborn, path]
         {
             char byte;
             const auto received = ::read(3, &byte, 1);
             static_cast<void>(received);
             if (!stubborn)
                 _exit(0);
+            std::filesystem::create_directory(path + ".stopping");
         })
         .detach();
     const int listener = socket(AF_UNIX, SOCK_STREAM, 0);
@@ -163,8 +164,17 @@ int main(int argc, char** argv)
         require(rejected, "Missing helper accepted");
         auto stubborn = mt::acquire_rtp_helper({ "wss://stubborn", "private-test-token" }, executable);
         const auto stubborn_pid = child_pid(stubborn);
+        const auto stopping = stubborn->socket_path() + ".stopping";
         const auto start = std::chrono::steady_clock::now();
-        stubborn.reset();
+        auto closing = std::async(std::launch::async, [helper = std::move(stubborn)]() mutable { helper.reset(); });
+        while (!std::filesystem::exists(stopping) && std::chrono::steady_clock::now() - start < 1s)
+            std::this_thread::sleep_for(1ms);
+        require(std::filesystem::exists(stopping), "Helper shutdown did not start");
+        std::filesystem::remove(stopping);
+        auto independent = std::async(std::launch::async, [&] { return mt::acquire_rtp_helper(connection, executable); });
+        require(independent.wait_for(1s) == std::future_status::ready, "Another room's shutdown blocked startup");
+        independent.get().reset();
+        closing.get();
         require(std::chrono::steady_clock::now() - start < 4s, "Shutdown was not bounded");
         require(::waitpid(stubborn_pid, nullptr, WNOHANG) == -1 && errno == ECHILD, "Stubborn child not reaped");
         std::cout << "Helper sharing, credentials, signal mask, crash recovery and bounded cleanup passed\n";
