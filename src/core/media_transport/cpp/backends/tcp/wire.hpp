@@ -17,7 +17,8 @@ namespace core::media_transport::tcp_wire
 
 using Bytes = std::vector<std::uint8_t>;
 using namespace std::chrono_literals;
-constexpr std::uint16_t protocol_version = 1;
+// In v2 a zero-length Video record is an idle publisher heartbeat.
+constexpr std::uint16_t protocol_version = 2;
 constexpr std::size_t max_frame = 16 * 1024 * 1024;
 
 enum Type : std::uint32_t

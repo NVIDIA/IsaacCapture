@@ -3,7 +3,8 @@
 
 #include "receiver.hpp"
 
-#include <camera/options.hpp>
+#include "settings.hpp"
+
 #include <log_bridge/logger.hpp>
 #include <media_codec/decoder.hpp>
 #include <media_transport/transport.hpp>
@@ -12,13 +13,11 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
-#include <fstream>
 #include <map>
 #include <mutex>
 #include <optional>
-#include <set>
-#include <sstream>
 #include <thread>
+#include <utility>
 
 namespace plugins::media_bridge
 {
@@ -55,17 +54,13 @@ struct Stream
 class RemoteCamera final : public camera::CameraSource
 {
 public:
-    RemoteCamera(const std::string& group,
-                 const mt::Connection& connection,
-                 const std::string& publisher,
-                 const std::vector<std::string>& tracks,
-                 std::shared_ptr<mt::Transport> transport)
-        : transport_(std::move(transport)), tracks_(tracks)
+    RemoteCamera(const std::string& group, ReceiverSettings settings)
+        : transport_(std::move(settings.transport)), tracks_(std::move(settings.tracks))
     {
         description_.id = group;
-        for (const auto& track : tracks)
+        for (const auto& track : tracks_)
         {
-            auto subscriber = transport_->subscriber(connection, publisher, track);
+            auto subscriber = transport_->subscriber(settings.connection, settings.publisher, track);
             auto decoder = std::make_unique<mc::Decoder>(codec_for(subscriber->config().codec));
             subscriber->request_keyframe();
             streams_.push_back({ std::move(subscriber), std::move(decoder), {} });
@@ -201,13 +196,16 @@ public:
 private:
     void fail(const std::exception& error)
     {
-        isaaccapture::Logger::get("isaaccapture.media_bridge.receiver")
-            ->warn("Camera {} disconnected: {}", description_.id, error.what());
         {
             std::lock_guard lock(mutex_);
-            lost_.store(true);
+            if (lost_.exchange(true))
+            {
+                return;
+            }
         }
         changed_.notify_all();
+        isaaccapture::Logger::get("isaaccapture.media_bridge.receiver")
+            ->warn("Camera {} disconnected: {}", description_.id, error.what());
     }
 
     void receive_stream(std::size_t i, camera::FrameOutput* output)
@@ -332,7 +330,7 @@ private:
         }
     }
 
-    std::shared_ptr<mt::Transport> transport_;
+    std::unique_ptr<mt::Transport> transport_;
     std::vector<std::string> tracks_;
     camera::GroupDescription description_;
     std::vector<Stream> streams_;
@@ -345,96 +343,41 @@ private:
 
 camera::Backend receiver_backend()
 {
-    return {
-        "media-bridge", "remote video published as local cameras",
-        [pending = std::make_shared<std::map<std::string, std::unique_ptr<RemoteCamera>>>()](
-            std::span<const camera::CameraConfig> configs) mutable
-        {
-            std::vector<camera::OpenedCamera> opened;
-            for (const auto& config : configs)
-            {
-                camera::OptionReader options(config);
-                const auto backend = options.text("transport", "tcp");
-                mt::Connection connection;
-                connection.url = options.text("url", "");
-                const auto token_file = options.text("token_file", "");
-                const auto publisher = options.text("publisher", "");
-                const auto source_camera = options.text("camera", "");
-                const auto selected = options.text("streams", "");
-                options.finish();
-                if (publisher.empty())
-                {
-                    options.fail("publisher is required and must match the sender participant identity");
-                }
-                if (connection.url.empty() || source_camera.empty() || selected.empty())
-                {
-                    options.fail(
-                        "url, camera and comma-separated streams are required; transport stream discovery is not available");
-                }
-                if (source_camera.find('/') != std::string::npos)
-                {
-                    options.fail("camera must be an unqualified camera id");
-                }
-                std::vector<std::string> tracks;
-                std::set<std::string> names;
-                std::istringstream list(selected);
-                for (std::string track; std::getline(list, track, ',');)
-                {
-                    const auto begin = track.find_first_not_of(" \t");
-                    const auto end = track.find_last_not_of(" \t");
-                    if (begin == std::string::npos)
-                    {
-                        options.fail("empty stream");
-                    }
-                    track = track.substr(begin, end - begin + 1);
-                    if (track.find('/') != std::string::npos || !names.insert(track).second)
-                    {
-                        options.fail("streams must have distinct unqualified names");
-                    }
-                    tracks.push_back(source_camera + "/" + track);
-                }
-                if (tracks.empty() || selected.back() == ',')
-                {
-                    options.fail("streams must not be empty or end with a comma");
-                }
-                if (!token_file.empty())
-                {
-                    std::ifstream file(token_file);
-                    if (!std::getline(file, connection.token) || connection.token.empty())
-                    {
-                        options.fail("cannot read token_file");
-                    }
-                }
-                auto& source = (*pending)[config.id];
-                // Invalid backend selection is configuration failure, not a retriable camera outage.
-                auto transport = source ? nullptr : std::shared_ptr<mt::Transport>(mt::make_transport(backend));
-                try
-                {
-                    if (!source)
-                    {
-                        source = std::make_unique<RemoteCamera>(
-                            config.id, connection, publisher, tracks, std::move(transport));
-                    }
-                    // Discovery retries must retain subscriptions while a camera is off.
-                    // The backend owns pending sources; CameraHost owns prepared sources.
-                    if (source->prepare())
-                    {
-                        opened.push_back({ std::move(source), {} });
-                        pending->erase(config.id);
-                    }
-                    else
-                    {
-                        opened.push_back({ {}, "Waiting for decodable camera frames" });
-                    }
-                }
-                catch (const std::exception& error)
-                {
-                    pending->erase(config.id);
-                    opened.push_back({ {}, error.what() });
-                }
-            }
-            return opened;
-        }
-    };
+    return { "media-bridge", "remote video published as local cameras",
+             [pending = std::make_shared<std::map<std::string, std::unique_ptr<RemoteCamera>>>()](
+                 std::span<const camera::CameraConfig> configs) mutable
+             {
+                 std::vector<camera::OpenedCamera> opened;
+                 for (const auto& config : configs)
+                 {
+                     auto& source = (*pending)[config.id];
+                     // Configuration errors must escape the retry loop before opening a camera.
+                     auto settings = source ? ReceiverSettings{} : receiver_settings(config);
+                     try
+                     {
+                         if (!source)
+                         {
+                             source = std::make_unique<RemoteCamera>(config.id, std::move(settings));
+                         }
+                         // Discovery retries must retain subscriptions while a camera is off.
+                         // The backend owns pending sources; CameraHost owns prepared sources.
+                         if (source->prepare())
+                         {
+                             opened.push_back({ std::move(source), {} });
+                             pending->erase(config.id);
+                         }
+                         else
+                         {
+                             opened.push_back({ {}, "Waiting for decodable camera frames" });
+                         }
+                     }
+                     catch (const std::exception& error)
+                     {
+                         pending->erase(config.id);
+                         opened.push_back({ {}, error.what() });
+                     }
+                 }
+                 return opened;
+             } };
 }
 }
