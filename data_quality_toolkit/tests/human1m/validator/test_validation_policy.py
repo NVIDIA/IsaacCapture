@@ -12,6 +12,7 @@ from data_quality_toolkit.human1m.types import VideoTiming
 from data_quality_toolkit.human1m.writer import UsageError, begin_shard, tables
 from support import MAIN, metadata, values
 from vsupport import (
+    CLEAN,
     VIEW_IDS,
     begin,
     calibration,
@@ -21,6 +22,7 @@ from vsupport import (
     mp4_bytes,
     open_world,
     pts_of,
+    put_video,
     put_videos,
     write_rows,
 )
@@ -150,3 +152,47 @@ def test_warn_keeps_the_valid_timing_entries_and_drops_each_invalid_one(tmp_path
     assert frame.source_timing == {"camera": Measured(0.0)}
     found = [f for f in world.settle() if f.code == "timing.invalid"]
     assert len(found) == 2 and {f.severity for f in found} == {"warning"}
+
+
+# A media-correspondence gate is not a quality opinion: it blocks publication under both policies.
+POLICIES = ("strict", "warn")
+
+
+def _correspondence_world(tmp_path, policy, case):
+    world = open_world(tmp_path, name=policy, validation_policy=policy)
+    episode = begin(world)
+    if case == "parity":
+        write_rows(episode, 30)
+        put_videos(episode, 20)  # 30 observation rows, 20 pictures in every view
+    elif case == "required_source":
+        write_rows(episode)
+        put_videos(episode, skip=(VIEW_IDS[1],))  # a declared view is never submitted
+    else:
+        write_rows(episode)
+        put_videos(episode, skip=(MAIN,))
+        put_video(episode, MAIN, CLEAN, reported=CLEAN + 1)  # the caller reports more pictures than the file holds
+    return world, finish(world, episode)
+
+
+@pytest.mark.parametrize("policy", POLICIES)
+@pytest.mark.parametrize(
+    ("case", "code"),
+    [
+        ("parity", "video.frame_parity"),
+        ("required_source", "episode.required_source"),
+        ("count", "video.frame_count_mismatch"),
+    ],
+)
+def test_a_media_correspondence_failure_blocks_publication_under_both_policies(tmp_path, policy, case, code):
+    world, published = _correspondence_world(tmp_path, policy, case)
+    assert published is None
+    assert not world.destination.exists()
+    found = [f for f in world.settle() if f.code == code]
+    assert found and {(f.severity, f.effect) for f in found} == {("error", "publication_blocked")}
+    assert code in world.blocked()
+
+
+def test_a_quality_finding_is_still_downgraded_while_a_correspondence_failure_blocks(tmp_path):
+    world, published, _ = _gapped_video(tmp_path, "warn")
+    assert published is not None and world.blocked() == []
+    assert {(f.severity, f.effect) for f in world.of(code="video.fps")} == {("warning", "continues")}
