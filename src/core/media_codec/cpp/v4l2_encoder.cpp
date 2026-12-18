@@ -9,11 +9,9 @@
 #include <cerrno>
 #include <chrono>
 #include <cstring>
-#include <fcntl.h>
 #include <nvbufsurface.h>
 #include <stdexcept>
 #include <string>
-#include <thread>
 
 namespace core::media_codec
 {
@@ -54,30 +52,12 @@ void configure_input_memory(EncoderType& encoder)
 }
 
 #endif
-void dequeue(NvV4l2ElementPlane& plane, v4l2_buffer& buffer, NvBuffer*& returned, const char* operation)
-{
-    const auto begin = std::chrono::steady_clock::now();
-    const auto deadline = begin + std::chrono::seconds(2);
-    // MMAPI retries EAGAIN immediately; use a time budget instead of a busy retry count.
-    while (plane.dqBuffer(buffer, &returned, nullptr, 0) < 0)
-    {
-        if (errno != EAGAIN || std::chrono::steady_clock::now() >= deadline)
-        {
-            check(-1, operation);
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
-
-    static auto logger = isaaccapture::Logger::get("isaaccapture.media_bridge.encoder");
-    logger->debug("Encoder stage={} elapsed_ms={:.2f}", operation,
-                  std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count());
-}
 
 }
 
 V4L2Encoder::V4L2Encoder(
     std::uint32_t w, std::uint32_t h, std::uint32_t fps, std::uint32_t bitrate, bool dmabuf, EncoderOptions options)
-    : encoder(NvVideoEncoder::createVideoEncoder("media_bridge_video", O_NONBLOCK)),
+    : encoder(NvVideoEncoder::createVideoEncoder("media_bridge_video", 0)),
       width(w),
       height(h),
       direct_dmabuf(dmabuf),
@@ -158,6 +138,7 @@ V4L2Encoder::V4L2Encoder(
         buffer.m.planes = planes;
         check(encoder->capture_plane.qBuffer(buffer, nullptr), "queue encoded buffer");
     }
+    worker = std::thread(&V4L2Encoder::dequeue_worker, this);
 }
 
 V4L2Encoder::~V4L2Encoder()
@@ -183,12 +164,103 @@ void V4L2Encoder::set_bitrate(std::uint32_t bitrate)
 
 void V4L2Encoder::cancel() noexcept
 {
+    {
+        std::lock_guard lock(completion_mutex);
+        stopping = true;
+    }
+    completion_changed.notify_all();
+    // Blocking DQBUF holds no MMAPI control mutex. STREAMOFF releases both dequeues
+    // before their thread and borrowed camera input can be destroyed.
     if (encoder)
     {
         encoder->abort();
-        // Close the device even if stream-off fails before the caller releases its lease.
-        encoder.reset();
     }
+    if (worker.joinable())
+    {
+        worker.join();
+    }
+    encoder.reset();
+}
+
+void V4L2Encoder::dequeue_worker()
+{
+    for (;;)
+    {
+        {
+            std::unique_lock lock(completion_mutex);
+            completion_changed.wait(lock, [&] { return submitted || stopping; });
+            if (stopping)
+            {
+                return;
+            }
+            submitted = false;
+        }
+        v4l2_buffer output{};
+        std::array<v4l2_plane, MAX_PLANES> planes{};
+        output.m.planes = planes.data();
+        output.length = encoder->capture_plane.getNumPlanes();
+        NvBuffer* frame = nullptr;
+        int error = 0;
+        int result;
+        // MMAPI's retry argument is a count, not a timeout. Blocking-mode drivers
+        // can still return EAGAIN; the caller deadline and STREAMOFF bound this wait.
+        do
+        {
+            result = encoder->capture_plane.dqBuffer(output, &frame, nullptr, static_cast<std::uint32_t>(-1));
+        } while (result < 0 && errno == EINTR);
+        if (result < 0)
+        {
+            error = errno;
+        }
+        if (!error)
+        {
+            v4l2_buffer input{};
+            std::array<v4l2_plane, MAX_PLANES> input_planes{};
+            input.m.planes = input_planes.data();
+            input.length = encoder->output_plane.getNumPlanes();
+            do
+            {
+                result = encoder->output_plane.dqBuffer(input, nullptr, nullptr, static_cast<std::uint32_t>(-1));
+            } while (result < 0 && errno == EINTR);
+            if (result < 0)
+            {
+                error = errno;
+            }
+        }
+        {
+            std::lock_guard lock(completion_mutex);
+            completed_buffer = output;
+            completed_planes = planes;
+            completed_frame = frame;
+            completion_error = error;
+            completed = true;
+        }
+        completion_changed.notify_all();
+    }
+}
+
+void V4L2Encoder::wait_for_output(v4l2_buffer& output, v4l2_plane* planes, NvBuffer*& frame)
+{
+    std::unique_lock lock(completion_mutex);
+    completed = false;
+    submitted = true;
+    completion_changed.notify_all();
+    if (!completion_changed.wait_for(lock, std::chrono::seconds(2), [&] { return completed || stopping; }))
+    {
+        throw std::runtime_error("V4L2 encoder: timed out waiting for encoded frame");
+    }
+    if (stopping)
+    {
+        throw std::runtime_error("V4L2 encoder: stopped while waiting for encoded frame");
+    }
+    if (completion_error)
+    {
+        throw std::runtime_error("V4L2 encoder: dequeue failed: " + std::string(std::strerror(completion_error)));
+    }
+    output = completed_buffer;
+    std::copy(completed_planes.begin(), completed_planes.end(), planes);
+    output.m.planes = planes;
+    frame = completed_frame;
 }
 
 void V4L2Encoder::prepare_input(const core::camera::ImageView& image)
@@ -382,7 +454,7 @@ try
     v4l2_plane output_planes[MAX_PLANES]{};
     output.m.planes = output_planes;
     output.length = encoder->capture_plane.getNumPlanes();
-    dequeue(encoder->capture_plane, output, returned, "read encoded frame");
+    wait_for_output(output, output_planes, returned);
     if (!returned || output_planes[0].data_offset >= output_planes[0].bytesused ||
         output_planes[0].bytesused > returned->planes[0].length)
     {
@@ -411,7 +483,6 @@ try
         storage.assign(returned->planes[0].data + output_planes[0].data_offset,
                        returned->planes[0].data + output_planes[0].bytesused);
         check(encoder->capture_plane.qBuffer(output, nullptr), "return encoded buffer");
-        dequeue(encoder->output_plane, input, returned, "reclaim input");
         last_keyframe = false;
         return { std::move(storage), false };
     }
@@ -420,7 +491,6 @@ try
     bytes.assign(
         returned->planes[0].data + output_planes[0].data_offset, returned->planes[0].data + output_planes[0].bytesused);
     check(encoder->capture_plane.qBuffer(output, nullptr), "return encoded buffer");
-    dequeue(encoder->output_plane, input, returned, "reclaim input");
     // Drivers may omit repeated parameter sets despite the control. Late joiners
     // need an ordered, complete set (VPS/SPS/PPS for HEVC) before their first IDR.
     const bool hevc = options.codec == Codec::HEVC;
@@ -499,6 +569,5 @@ catch (...)
     cancel();
     throw;
 }
-
 
 }
