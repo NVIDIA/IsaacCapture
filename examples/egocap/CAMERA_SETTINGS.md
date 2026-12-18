@@ -188,7 +188,7 @@ What differs between the two examples:
 | What names the cameras | A platform file, a platform name and link masks (`sipl.*`), then each stream's SIPL pipeline index | Each stream's Argus device index and sensor-mode index (`cameras[].device`, `cameras[].mode`), read from `build/argus_sender --list-modes` in a deployed release on the Orin |
 | `cameras[].device` is not | the GMSL link number | the number of the port the camera is cabled to |
 | Picture size | The sensor's own; the backend does not scale | The sensor mode's own. The backend would scale to a smaller one, which this chain is designed to avoid: see below |
-| `nvargus-daemon` | Stopped by the launcher before the sender starts, since it holds the cameras | Left running: Argus capture goes through it |
+| `nvargus-daemon` | Stopped by the launcher before the sender starts, since it holds the cameras | Not stopped by the launcher; stop it yourself (`deploy_sender.py user@IPv4 stop-daemon`) before `--list-modes` and before starting the sender, which is built single-process and refuses to run while the daemon is active |
 | Colour range and matrix the launcher writes for the receiver | `full_range: true`, `color_matrix: bt709` | `full_range: false`, `color_matrix: bt601` |
 | Capture mode of each stream | Not used | `capture.mode`, below |
 

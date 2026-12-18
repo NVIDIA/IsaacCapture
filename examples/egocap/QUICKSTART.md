@@ -53,7 +53,7 @@ The sender captures through one of two backends, and an Orin supports the one it
 | --- | --- | --- |
 | JetPack (tested) | 6.2; Argus runs on 6.x and 7.x | 7.2.1 (L4T R39.2.1); SIPL needs 7.2 or later, with the camera vendor's SIPL drivers for the release |
 | On the Orin | The Jetson Multimedia API | The Jetson Multimedia API (every sender build needs it), the SIPL API (`/usr/src/jetson_sipl_api`), the vendor's SIPL drivers and the three system files below |
-| `nvargus-daemon` | Left running; Argus capture goes through it | Stopped by the launcher before the sender starts, and not restarted |
+| `nvargus-daemon` | Must be stopped: the sender is built single-process (`-DDISABLE_MULTIPROCESS=ON`) and owns the cameras itself, so stop it yourself with `deploy_sender.py user@IPv4 stop-daemon` before `--list-modes` and before the launcher starts the sender | Stopped by the launcher before the sender starts, and not restarted |
 | Sender profile | `capture_backend: argus` | `capture_backend: sipl` |
 
 A station can use either where its Orin supports it; if only one can be tested, test Argus first, which is the simpler
@@ -136,6 +136,7 @@ The launcher uploads one sender profile to the Orin. Pick the one that matches t
   `output.height` must be that sensor mode's own size:
 
   ```bash
+  python3 ../camera_streamer/argus_sender/deploy/deploy_sender.py user@192.0.2.10 stop-daemon
   python3 ../camera_streamer/argus_sender/deploy/deploy_sender.py user@192.0.2.10 deploy --name modes
   ssh user@192.0.2.10 '~/camera-streamer/releases/modes/build/argus_sender --list-modes'
   ```
@@ -169,7 +170,7 @@ uv run python tools/start_system.py --orin user@192.0.2.10 --open \
 ```
 
 Drop `EGOCAP_CAPTURE_PLUGINS=manus` for a station without gloves. `--orin` takes `user@IPv4`; a hostname is rejected
-because the bridge finds the sender's chrony by address. The launcher first stops any earlier sender and, under SIPL, `nvargus-daemon` (under Argus it is left running), then
+because the bridge finds the sender's chrony by address. The launcher first stops any earlier sender and, under SIPL, `nvargus-daemon` (under Argus you stop it first, as above), then
 deploys and builds the sender on the Orin from the committed source (the deploy refuses a checkout with uncommitted
 changes to `argus_sender`) under the release name `egocap-start`; the deploy also refuses a release directory that
 already exists, and a refused deploy leaves the daemon stopped until `reset` or a reboot. **Run it with
