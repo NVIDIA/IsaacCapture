@@ -391,6 +391,9 @@
 <li class="toctree-l1"><a class="reference internal" href="references/device_provider_monitoring.html">Device provider monitoring</a></li>
 <li class="toctree-l1"><a class="reference internal" href="references/televiz.html">Televiz</a></li>
 <li class="toctree-l1"><a class="reference internal" href="references/camera_streaming.html">Camera Streaming</a></li>
+<li class="toctree-l1"><a class="reference internal" href="references/human1m_user_guide.html">Writing a Human-1M dataset in Python</a></li>
+<li class="toctree-l1"><a class="reference internal" href="references/human1m_validation.html">Human-1M writer validation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="references/human1m_writer.html">Human-1M shard writer</a></li>
 <li class="toctree-l1"><a class="reference internal" href="references/pose_provider.html">Pose Provider</a></li>
 <li class="toctree-l1"><a class="reference internal" href="references/mcap_record_replay.html">MCAP Recording &amp; Replay</a></li>
 <li class="toctree-l1"><a class="reference internal" href="references/cloudxr.html">CloudXR Service</a></li>
@@ -590,6 +593,7 @@ headset setup, and your first session. Existing users can consult
 <li class="toctree-l2"><a class="reference internal" href="device/hand_tracking/wuji_glove.html">Wuji Glove</a></li>
 <li class="toctree-l2"><a class="reference internal" href="device/hand_tracking/sharpa_avatar.html">Sharpa AvatarExo Glove</a></li>
 <li class="toctree-l2"><a class="reference internal" href="device/hand_tracking/haptikos.html">Haptikos Exoskeletons</a></li>
+<li class="toctree-l2"><a class="reference internal" href="device/hand_tracking/revohuman.html">RevoHuman Glove</a></li>
 <li class="toctree-l2"><a class="reference internal" href="device/hand_tracking/realhand_ffg_glove.html">RealHand FFG Glove</a></li>
 </ul>
 </li>
@@ -671,22 +675,8 @@ headset setup, and your first session. Existing users can consult
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="references/televiz.html">Televiz</a><ul>
-<li class="toctree-l2"><a class="reference internal" href="references/televiz.html#requirements">Requirements</a></li>
-<li class="toctree-l2"><a class="reference internal" href="references/televiz.html#setup">Setup</a></li>
-<li class="toctree-l2"><a class="reference internal" href="references/televiz.html#command-overview">Command overview</a></li>
-<li class="toctree-l2"><a class="reference internal" href="references/televiz.html#web-client-for-camera-visualization">Web client for camera visualization</a></li>
-<li class="toctree-l2"><a class="reference internal" href="references/televiz.html#first-run-a-drawn-room-no-camera-required">First run — a drawn room, no camera required</a></li>
-<li class="toctree-l2"><a class="reference internal" href="references/televiz.html#supported-sources">Supported sources</a></li>
-<li class="toctree-l2"><a class="reference internal" href="references/televiz.html#running-with-a-real-camera">Running with a real camera</a></li>
-<li class="toctree-l2"><a class="reference internal" href="references/televiz.html#display-modes">Display modes</a></li>
-<li class="toctree-l2"><a class="reference internal" href="references/televiz.html#display-surfaces">Display surfaces</a></li>
-<li class="toctree-l2"><a class="reference internal" href="references/televiz.html#cloudxr-runtime-flags">CloudXR runtime flags</a></li>
-<li class="toctree-l2"><a class="reference internal" href="references/televiz.html#configuration">Configuration</a></li>
-<li class="toctree-l2"><a class="reference internal" href="references/televiz.html#status-panel">Status panel</a></li>
-<li class="toctree-l2"><a class="reference internal" href="references/televiz.html#statistics">Statistics</a></li>
-<li class="toctree-l2"><a class="reference internal" href="references/televiz.html#troubleshooting">Troubleshooting</a></li>
-<li class="toctree-l2"><a class="reference internal" href="references/televiz.html#how-it-works">How it works</a></li>
-<li class="toctree-l2"><a class="reference internal" href="references/televiz.html#sharing-the-xr-session-with-teleopsession">Sharing the XR session with TeleopSession</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/televiz.html#start-here">Start here</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/televiz.html#which-view-a-config-runs">Which view a config runs</a></li>
 <li class="toctree-l2"><a class="reference internal" href="references/televiz.html#next-steps">Next steps</a></li>
 </ul>
 </li>
@@ -694,11 +684,39 @@ headset setup, and your first session. Existing users can consult
 <li class="toctree-l2"><a class="reference internal" href="references/camera_streaming.html#split-mode-robot-workstation-over-rtp">Split mode — robot → workstation over RTP</a></li>
 </ul>
 </li>
+<li class="toctree-l1"><a class="reference internal" href="references/human1m_user_guide.html">Writing a Human-1M dataset in Python</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="references/human1m_user_guide.html#open-a-shard">Open a shard</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/human1m_user_guide.html#describe-one-episode">Describe one episode</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/human1m_user_guide.html#write-an-observation">Write an observation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/human1m_user_guide.html#declare-an-unavailable-field">Declare an unavailable field</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/human1m_user_guide.html#close-the-video-and-publish">Close the video and publish</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/human1m_user_guide.html#handle-a-recording-problem">Handle a recording problem</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/human1m_user_guide.html#choose-how-much-to-validate">Choose how much to validate</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/human1m_user_guide.html#a-complete-caller">A complete caller</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="references/human1m_validation.html">Human-1M writer validation</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="references/human1m_validation.html#choose-a-validation-level">Choose a validation level</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/human1m_validation.html#errors-and-refused-data">Errors and refused data</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/human1m_validation.html#the-callback-and-its-finding">The callback and its finding</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/human1m_validation.html#camera-size-and-codec">Camera size and codec</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/human1m_validation.html#timing-evidence">Timing evidence</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/human1m_validation.html#worked-examples">Worked examples</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/human1m_validation.html#rules">Rules</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/human1m_validation.html#capture-policy-thresholds">Capture policy thresholds</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="references/human1m_writer.html">Human-1M shard writer</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="references/human1m_writer.html#call-sequence">Call sequence</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/human1m_writer.html#reference">Reference</a></li>
+</ul>
+</li>
 <li class="toctree-l1"><a class="reference internal" href="references/pose_provider.html">Pose Provider</a><ul>
 <li class="toctree-l2"><a class="reference internal" href="references/pose_provider.html#how-it-fits-together">How it fits together</a></li>
 <li class="toctree-l2"><a class="reference internal" href="references/pose_provider.html#requirements">Requirements</a></li>
 <li class="toctree-l2"><a class="reference internal" href="references/pose_provider.html#setup">Setup</a></li>
 <li class="toctree-l2"><a class="reference internal" href="references/pose_provider.html#tracking-an-oak-d">Tracking an OAK-D</a></li>
+<li class="toctree-l2"><a class="reference internal" href="references/pose_provider.html#tracking-a-zed-mini">Tracking a ZED Mini</a></li>
 <li class="toctree-l2"><a class="reference internal" href="references/pose_provider.html#options">Options</a></li>
 <li class="toctree-l2"><a class="reference internal" href="references/pose_provider.html#reading-the-poses">Reading the poses</a></li>
 <li class="toctree-l2"><a class="reference internal" href="references/pose_provider.html#tracking">Tracking</a></li>
@@ -895,7 +913,7 @@ headset setup, and your first session. Existing users can consult
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 09, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 18, 2026.
       <br/>
     
   </p>

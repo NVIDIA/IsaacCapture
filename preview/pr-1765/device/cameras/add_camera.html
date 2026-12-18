@@ -60,7 +60,7 @@
     <link rel="index" title="Index" href="../../genindex.html" />
     <link rel="search" title="Search" href="../../search.html" />
     <link rel="next" title="Generic Joint-Space Device" href="../joint_space/index.html" />
-    <link rel="prev" title="OAK cameras" href="oak.html" />
+    <link rel="prev" title="Add a Camera’s Calibration" href="calibration.html" />
 
 
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
@@ -374,9 +374,11 @@
 <li class="toctree-l1"><a class="reference internal" href="../hand_tracking/index.html">Hand tracking</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../body_tracking/index.html">Body tracking</a></li>
 <li class="toctree-l1 current active has-children"><a class="reference internal" href="index.html">Cameras</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="v4l2.html">V4L2 cameras</a></li>
 <li class="toctree-l2"><a class="reference internal" href="jetson.html">Jetson cameras</a></li>
 <li class="toctree-l2"><a class="reference internal" href="zed.html">ZED cameras</a></li>
 <li class="toctree-l2"><a class="reference internal" href="oak.html">OAK cameras</a></li>
+<li class="toctree-l2"><a class="reference internal" href="calibration.html">Add a Camera’s Calibration</a></li>
 <li class="toctree-l2 current active"><a class="current reference internal" href="#">Add a New Camera</a></li>
 </ul>
 </details></li>
@@ -398,6 +400,9 @@
 <li class="toctree-l1"><a class="reference internal" href="../../references/device_provider_monitoring.html">Device provider monitoring</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/televiz.html">Televiz</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/camera_streaming.html">Camera Streaming</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/human1m_user_guide.html">Writing a Human-1M dataset in Python</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/human1m_validation.html">Human-1M writer validation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/human1m_writer.html">Human-1M shard writer</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/pose_provider.html">Pose Provider</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/mcap_record_replay.html">MCAP Recording &amp; Replay</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/cloudxr.html">CloudXR Service</a></li>
@@ -466,8 +471,8 @@ SIPL on a Jetson; this page says SDK for both.</p>
 <p>A camera plugin is the SDK’s capture code, its <strong>backend</strong>, and the camera library, which is
 everything else: the command line, the configuration file, the shared buffers, the readers,
 and opening a camera again that went away. Readers work with the new plugin as they are, so
-nothing changes in an application. Existing plugins include <code class="docutils literal notranslate"><span class="pre">camera_zed</span></code>, <code class="docutils literal notranslate"><span class="pre">camera_oak</span></code>,
-<code class="docutils literal notranslate"><span class="pre">camera_argus</span></code> and <code class="docutils literal notranslate"><span class="pre">camera_sipl</span></code>; see <a class="reference internal" href="index.html"><span class="doc">Cameras</span></a>.</p>
+nothing changes in an application. Existing plugins include <code class="docutils literal notranslate"><span class="pre">camera_v4l2</span></code>, <code class="docutils literal notranslate"><span class="pre">camera_zed</span></code>,
+<code class="docutils literal notranslate"><span class="pre">camera_oak</span></code>, <code class="docutils literal notranslate"><span class="pre">camera_argus</span></code> and <code class="docutils literal notranslate"><span class="pre">camera_sipl</span></code>; see <a class="reference internal" href="index.html"><span class="doc">Cameras</span></a>.</p>
 <p>There is one plugin per vendor or SDK: a plugin links exactly one camera SDK. To add a
 camera, follow these five steps. The reference implementation is the <strong>synthetic camera
 plugin</strong>, which needs no hardware:</p>
@@ -601,7 +606,8 @@ with the configuration as written throws, and stops the plugin.</p>
 <li><p><strong>describe()</strong> — The camera’s streams: for each, its id (<code class="docutils literal notranslate"><span class="pre">&lt;camera&gt;/left</span></code> and
 <code class="docutils literal notranslate"><span class="pre">&lt;camera&gt;/right</span></code> for a pair), size, pixel format, rate, and where the frames are. Add
 <code class="docutils literal notranslate"><span class="pre">intrinsics</span></code>, <code class="docutils literal notranslate"><span class="pre">pose</span></code>, the shutter and the colour only where the SDK or the data sheet
-says them, and leave the rest empty.</p></li>
+says them, and leave the rest empty. A camera without a lens of its own gets one from a
+calibration file, which the library reads for every plugin (<a class="reference internal" href="calibration.html"><span class="doc">Add a Camera’s Calibration</span></a>).</p></li>
 <li><p><strong>start(FrameOutput&amp;)</strong> — Begin capturing on a thread of the source’s own. The
 <code class="docutils literal notranslate"><span class="pre">FrameOutput</span></code> is where the source gets a slot for an image and publishes a frame set.</p></li>
 <li><p><strong>stop()</strong> — End that thread.</p></li>
@@ -739,12 +745,12 @@ The SDK, the camera model, and where the SDK is installed: &lt;fill in&gt;
                   
 <div class="prev-next-area">
     <a class="left-prev"
-       href="oak.html"
+       href="calibration.html"
        title="previous page">
       <i class="fa-solid fa-angle-left"></i>
       <div class="prev-next-info">
         <p class="prev-next-subtitle">previous</p>
-        <p class="prev-next-title">OAK cameras</p>
+        <p class="prev-next-title">Add a Camera’s Calibration</p>
       </div>
     </a>
     <a class="right-next"
@@ -865,7 +871,7 @@ The SDK, the camera model, and where the SDK is installed: &lt;fill in&gt;
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 09, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 18, 2026.
       <br/>
     
   </p>
