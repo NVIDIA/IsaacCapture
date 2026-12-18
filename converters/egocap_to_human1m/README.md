@@ -46,7 +46,17 @@ if not report.ok:
 | Call | Contract |
 |---|---|
 | `inspect(source, *, metadata=None)` | Inventory one take, a session or group directory, or a list of take paths. Reports streams, counts, missing evidence and possible backfills. Writes nothing. |
-| `convert(source, output, *, metadata)` | Inspect, align and write in one blocking call, then publish the takes that were written at `output` by one rename. |
+| `convert(source, output, *, metadata, data_sources=None)` | Inspect, align and write in one blocking call, then publish the takes that were written at `output` by one rename. `data_sources` declares the hand source on every shard written. |
+| `sources.edit(shard, output, assignment, *, apply=False)` | Copy one shard to a new `output` with its hand source set or removed (`sources.REMOVE`). A dry run unless `apply`; the copy is read back through the public reader before the rename. |
+
+**Hand source.** `convert --hand-model-name N --hand-model-version V` (or `--hand-unknown`) declares how the hand
+poses were produced, in each shard's `meta/info.json` only. The name and version are required together and kept
+exactly; nothing is inferred from folder names or missing evidence. `edit SHARD --output NEW [--apply]` with the
+same options, or `--remove-hand-source`, labels an existing shard as a whole: it is a dry run unless `--apply`,
+writes a new destination, leaves every other file, extension and unknown sibling as it was, and does nothing when
+the shard already carries the declaration. A shard holding episodes from different sources has to be regrouped by
+converting again, not edited. Hash inventories outside the shard, such as a `delivery.json` beside it, are not
+carried to the copy.
 
 The command line prints the report as JSON and exits 0 on success, 1 when the report is not `ok` and 2 for
 invalid arguments or an operational failure (for example an existing output or a missing `ffmpeg`). Invalid
