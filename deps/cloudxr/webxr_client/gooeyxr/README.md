@@ -224,8 +224,13 @@ own rays.
   text can skip the others with `loadFont(undefined, {})`.
 - **Lighting.** Every GooeyXR surface is unlit and needs no scene lights.
 - **Sharing the context.** If another pass draws on the same WebGL context first (a video pass,
-  for example), hand the renderer back using public three.js APIs only: save the render target,
-  viewport and scissor, call `renderer.resetState()` afterwards, then restore them. Confirm both
+  for example), hand the renderer back using public three.js APIs only: save the render target
+  (with its cube face and mip level), call `renderer.resetState()` afterwards, reapply the
+  renderer's own clear color and alpha (`resetState()` resets the GL clear color), then rebind the
+  saved target with `setRenderTarget`. Do not replay the renderer's viewport and scissor getters:
+  they describe the canvas, while `setRenderTarget` restores the target's own boxes, so replaying
+  them can overwrite an XR target's. The web client's
+  [`helpers/rendererHandoff.ts`](../helpers/rendererHandoff.ts) is this sequence. Confirm both
   eyes in a headset; desktop results do not prove the XR framebuffer path.
 - **Teardown.** `panel.destroy()` frees a panel's batch slots, but the shared batch meshes stay
   allocated. When the last panel in a group is gone, call `releaseUnusedBatches(group)` before
