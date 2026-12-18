@@ -5,8 +5,10 @@ SPDX-License-Identifier: Apache-2.0
 
 # egocap-to-human1m
 
-Converts finalized native EgoCap takes (Zarr v3 groups, MP4s and the session files beside them) to a verified
-standard Human-1M delivery through the public shard writer. It reads source files and never modifies them. Only
+Converts finalized native EgoCap takes (Zarr v3 groups, MP4s and the session files beside them) to a standard
+Human-1M delivery through the public shard writer. It is a utility for existing recordings, not a validation tool:
+it writes what the sources hold and reports what is missing, and leaves quality checks to the separate Human-1M
+checks run on the output. It reads source files and never modifies them. Only
 Zarr v3 takes are read; a take in another Zarr version is reported as `source.unsupported_format`. It needs
 `ffmpeg` and `ffprobe` on `PATH`, and neither the station runtime nor the Human-1M reader.
 
@@ -25,7 +27,6 @@ egocap-to-human1m --help
 ```sh
 egocap-to-human1m inspect /archive/session
 egocap-to-human1m convert /archive/session --metadata delivery.yaml --output /exports/batch
-egocap-to-human1m validate /exports/batch --source /archive/session
 ```
 
 The same operations exist in Python and return the same report:
@@ -42,8 +43,7 @@ if not report.ok:
 | Call | Contract |
 |---|---|
 | `inspect(source, *, metadata=None)` | Inventory one take, a session or group directory, or a list of take paths. Reports streams, counts, missing evidence and possible backfills. Writes nothing. |
-| `convert(source, output, *, metadata)` | Inspect, align, write and verify in one blocking call, then publish the takes that passed at `output` by one rename. |
-| `validate(output, *, source=None)` | Recheck a delivery without rewriting it. With `source`, also compare it with the native evidence. |
+| `convert(source, output, *, metadata)` | Inspect, align and write in one blocking call, then publish the takes that were written at `output` by one rename. |
 
 The command line prints the report as JSON and exits 0 on success, 1 when the report is not `ok` and 2 for
 invalid arguments or an operational failure (for example an existing output or a missing `ffmpeg`). Invalid
@@ -97,7 +97,7 @@ still converts: the camera-space hand geometry of the affected hands is declared
 (stored as nulls), each missing input is reported as `evidence.unavailable`, and every other check runs. Evidence
 that is supplied but unusable still blocks the take as `evidence.missing`. The original glove samples of such an
 episode are kept in the `native_glove` shard extension (`isaac_capture_extensions.native_glove`, version 1, rows in
-`extensions/native_glove/v1/samples.parquet`), verified against the source.
+`extensions/native_glove/v1/samples.parquet`).
 
 **Avatar gloves.** When `tracking.glove` is not named and the take has no `manus_glove` stream but has
 `avatar_glove` (Sharpa AvatarExo), that stream is used and `glove.source_selected` (info) says so; an explicitly
@@ -120,15 +120,13 @@ no hand geometry, and a recorded stream that is not delivered (a different glove
 `source.not_delivered`. An extrinsics file that exists but is not a rigid transform still blocks. A take with no
 stream arrays at all, only videos and metadata, has no sample times and fails as `source.no_streams`.
 
-**Writer validation.** `shard.validation` selects the writer's level: `audit` (default), `capture` or
-`integrity`. `shard.validation_policy` is `strict` (default) or `warn`; under `warn` the writer reports its
-validation findings (for example a frame rate or omitted-exposure count that disagrees with the delivered
-timeline, keyframe spacing, encoder quality) as warnings in the report and the take still publishes. Real write
-failures (encode, store, read back, publish) still fail the take. The converter's own verification is not
-affected.
+**Writer findings.** The converter opens each shard with the writer's `validation_policy="warn"` at its default
+level: every writer validation finding (for example a frame rate or omitted-exposure count that disagrees with the
+delivered timeline) is a warning in the report and the take is still written with its values. Misuse and real write
+failures (encode, store, publish) fail the take as in any writer use. A successful write is not a quality verdict.
 
-**Per-take publication.** Each take is written and verified on its own; a take that fails is reported and left
-out, and the delivery holds every take that passed. Nothing is published when none pass.
+**Per-take publication.** Each take is written on its own; a take that cannot be written is reported and left
+out, and the delivery holds every take that was written. Nothing is published when none was.
 
 **Historical takes.** Takes from the earlier recorder can be converted only through explicit delivery options,
 each recorded in the report policy:
@@ -156,8 +154,8 @@ all-zero marker blocks the take.
 
 **Legacy geometry is unverified.** The `legacy_umi` chain has been observed to place hands well away from their
 position in the image, and the cause is not resolved. A conversion that uses it reports `ok`, but each take carries
-the warning `hand.geometry_unverified`, which is recorded in `delivery.json`; `validate` recomputes with the same chain,
-so it cannot detect the offset. Check hand overlays on the delivered video before relying on such a delivery.
+the warning `hand.geometry_unverified`, which is recorded in `delivery.json`; nothing in the converter can
+detect the offset. Check hand overlays on the delivered video before relying on such a delivery.
 
 `clock.latency: click_reference` reproduces the historical calibration timebase: `receive_time - latency` for every
 source, with `capture_time` ignored because the recorders applied different corrections to it. The latency is the
@@ -210,22 +208,10 @@ they are shifted to the episode clock, clipped to the delivered rows and must th
 or overlap. With none supplied the episode is tier T1.
 
 **Writing and publishing.** Takes with the same frame rate, view sizes and annotation columns share a shard.
-Each camera is encoded once (libx264, CRF 12, keyframe interval 15) into a private staging directory, the writer
-runs at audit level and waits for validation, and the result is verified independently with `pyarrow` and
-`ffprobe` before one atomic rename publishes it. Output holds one `shard-NNNN` directory per shard and
-`delivery.json`, the full report with policy, omissions, source and output digests, external inputs and the
-episode-to-source mapping. When no take passes, `output` is not created. The staging directory is removed in every case.
-
-**Verification.** The converter recomputes every delivered observation field from the source and compares the
-whole data table in bounded batches, reconciles the shard and file inventory and digests in `delivery.json`,
-rejects duplicate episode IDs, checks codec, size and span of every video, and compares the stored tier,
-subtask intervals, source IDs, attributes and every row's subtask assignment with the trimmed source intervals.
-It also decodes sampled delivered pictures and compares them with the source exposure the plan selected and its
-neighbors, so a shifted or swapped video of the same size and frame count is caught. Sample coverage is
-reported per camera. A camera is `verified_by_content` only when at least one sample could tell a shift from a
-match and none failed; when neighboring pictures are alike the correspondence is reported as unverified by
-content (`verify.content_unverified`). Source comparison in `validate` checks the logical identity of each input
-recorded at conversion, including session files, and reports a missing or changed input.
+Each camera is encoded once (libx264, CRF 12, keyframe interval 15) into a private staging directory, and one
+atomic rename publishes the written shards. Output holds one `shard-NNNN` directory per shard and `delivery.json`,
+the full report with policy, omissions, source digests, external inputs and the episode-to-source mapping. When no
+take is written, `output` is not created. The staging directory is removed in every case.
 
 ## Delivery file
 
@@ -269,10 +255,9 @@ shard: {max_episodes: 100}
 
 ## Scope and deviations
 
-Delivered checks are the writer's audit checks and the verification above, which test the delivered Human-1M
-tables and videos. They are not the acquisition checks that need each original stream's full timestamp array, its
-configured rate and its counters; the delivery does not carry those, so original-rate and loss verdicts cannot be
-reproduced from it. A later acquisition profile of the shared Human-1M library is the place to persist them.
+The converter performs no validation of the delivered tables and videos beyond what the writer reports as
+findings. Quality assessment belongs to the separate Human-1M checks (reader, benchmark and data-quality tooling)
+run on the output.
 
 Not provided: resuming a partial conversion (a rerun starts from scratch), copying media without re-encoding, and
 per-frame calibration transforms.

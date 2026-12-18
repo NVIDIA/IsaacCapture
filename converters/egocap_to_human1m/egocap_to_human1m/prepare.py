@@ -146,10 +146,8 @@ def prepare_take(
     path: Path,
     delivery: meta.Delivery,
     labels: Mapping[str, hands.Labels] | None,
-    *,
-    fields: bool,
 ) -> tuple[TakeReport, Prepared | None]:
-    """Inventory, evidence and alignment of one take; with ``fields`` also a full pass over the row math."""
+    """Inventory, evidence and alignment of one take. The rows are computed once, when the take is written."""
     report = TakeReport(source=str(path))
     try:
         take = Take(path)
@@ -359,7 +357,6 @@ def prepare_take(
         camera: {
             "native_rows": [int(plan.index[camera][0]), int(plan.index[camera][-1])],
             "timing": "qualified" if meta.timing_qualified(take, camera, delivery) else "accepted_unqualified",
-            "verified_by_content": False,
         }
         for camera in cameras
     }
@@ -429,22 +426,5 @@ def prepare_take(
             )
         ),
     )
-    if fields:
-        stats: dict[str, int] = {}
-        try:
-            for _ in rows.iter_fields(take, delivery, plan, inputs, stats=stats):
-                pass
-        except rows.MissingEvidence as error:
-            report.add("evidence.missing", str(error), evidence=error.what)
-            return report, None
-        for key, count in stats.items():
-            report.add(
-                "hand.tracking_failed",
-                f"{key}: {count} rows delivered with zero confidence",
-                "warning",
-                rows=count,
-                side=key,
-            )
-        report.streams["row_stats"] = stats
     report.source_hashes.update({f"session:{Path(p).name}": h for p, h in sorted(take.session_reads.items())})
     return report, prepared

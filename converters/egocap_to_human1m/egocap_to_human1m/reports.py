@@ -52,7 +52,7 @@ class TakeReport:
 
 @dataclass
 class Report:
-    """Result of ``inspect``, ``convert`` or ``validate``. ``ok`` means the operation passed its blocking checks."""
+    """Result of ``inspect`` or ``convert``. ``ok`` means the operation succeeded; it is not a quality verdict."""
 
     operation: str
     takes: list[TakeReport] = field(default_factory=list)
