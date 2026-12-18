@@ -120,11 +120,14 @@ CASES = [
 
 def _outcome(tmp_path, policy, case):
     world = open_world(tmp_path, name=policy, validation_policy=policy)
+    error = None
     try:
         case(world)
-    except UsageError as error:
-        return str(error), world.rules(None)
-    pytest.fail(f"{case.__name__} did not raise UsageError under {policy}")
+    except UsageError as caught:
+        error = caught
+    if error is None:
+        pytest.fail(f"{case.__name__} did not raise UsageError under {policy}")
+    return str(error), world.rules(None)
 
 
 @pytest.mark.parametrize("case", CASES, ids=lambda c: c.__name__.strip("_"))
