@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import json
+import os
 import subprocess
 import sys
 from collections import UserDict
@@ -303,6 +304,34 @@ def test_failed_read_back_publishes_nothing_and_leaks_no_values(shard, tmp_path,
     report = sources.edit(shard, output, MODEL, apply=True)
     assert not report.ok and not output.exists() and _no_staging(tmp_path)
     assert "secret-model-name" not in report.to_json() and "HaMeR" not in report.to_json()
+
+
+@pytest.mark.skipif(
+    hasattr(os, "geteuid") and os.geteuid() == 0, reason="root ignores file modes, so read-only cannot be exercised"
+)
+def test_edit_copes_with_a_read_only_info_file(shard, tmp_path):
+    info = shard / "meta" / "info.json"
+    info.chmod(0o444)
+    before_bytes, before_tree = info.read_bytes(), synth.sha_tree(shard)
+    output = tmp_path / "o"
+    assert sources.edit(shard, output, MODEL, apply=True).ok
+    assert _declared(output) == DECLARED
+    assert (output / "meta" / "info.json").stat().st_mode & 0o777 == 0o444
+    assert info.stat().st_mode & 0o777 == 0o444 and info.read_bytes() == before_bytes
+    assert synth.sha_tree(shard) == before_tree and _no_staging(tmp_path)
+
+
+def test_edit_refuses_a_staging_directory_inside_the_source(shard, tmp_path, monkeypatch):
+    staging = shard / ".inside.partial"
+    staging.mkdir()
+    before = synth.sha_tree(shard)
+    monkeypatch.setattr(sources.tempfile, "mkdtemp", lambda **_: str(staging))
+    output = tmp_path / "o"
+    with pytest.raises(ValueError, match="the staging directory must not be inside the source shard"):
+        sources.edit(shard, output, MODEL, apply=True)
+    assert synth.sha_tree(shard) == before
+    assert not output.exists() and _no_staging(tmp_path)
+    assert not staging.exists()
 
 
 def _all_plain(value):
