@@ -200,12 +200,12 @@ message(STATUS "MCAP interface library configured")
 # ==============================================================================
 # GLM (Vulkan/GLSL math)
 # ==============================================================================
-# Header-only math library used by the viz module for matrix / vector / quaternion
+# Header-only math library used for EGO calibration and by the viz module for matrix / vector / quaternion
 # math (world-lock, head-lock, lazy-lock layer placement; view & projection
 # composition; quaternion slerp). Conventions match GLSL/Vulkan (column-major,
 # default precision float). Memory layout is POD-compatible with raw float[]:
 # `glm::value_ptr(mat)` returns `float*` for direct upload to Vulkan/CUDA buffers.
-if(BUILD_VIZ)
+if(BUILD_VIZ OR (BUILD_PLUGINS AND BUILD_PLUGIN_CAMERA_ORBBEC_EGO AND CMAKE_SYSTEM_NAME STREQUAL "Linux"))
     message(STATUS "Fetching glm from GitHub...")
     FetchContent_Declare(
         glm
