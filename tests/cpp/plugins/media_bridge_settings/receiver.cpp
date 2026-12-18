@@ -3,11 +3,7 @@
 
 #include <camera/camera_source.hpp>
 #include <catch2/catch_test_macros.hpp>
-
-namespace plugins::media_bridge
-{
-core::camera::Backend receiver_backend();
-}
+#include <media_bridge/receiver/settings.hpp>
 
 TEST_CASE("Receiver requires explicit matching identities and stream names", "[settings]")
 {
@@ -58,6 +54,13 @@ TEST_CASE("Receiver requires explicit matching identities and stream names", "[s
     {
         config.options["tracks"] = "head/left";
     }
-    auto backend = plugins::media_bridge::receiver_backend();
-    REQUIRE_THROWS_AS(backend.open(std::span(&config, 1)), std::invalid_argument);
+    SECTION("Valid settings need no connection or decoder")
+    {
+        const auto settings = plugins::media_bridge::receiver_settings(config);
+        REQUIRE(settings.transport);
+        REQUIRE(settings.publisher == "sender");
+        REQUIRE(settings.tracks == std::vector<std::string>{ "head/left", "head/right" });
+        return;
+    }
+    REQUIRE_THROWS_AS(plugins::media_bridge::receiver_settings(config), std::invalid_argument);
 }

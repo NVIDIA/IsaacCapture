@@ -78,9 +78,11 @@ build/src/plugins/media_bridge/receiver/media_bridge_receiver --config=receiver.
 Use the actual build directory in place of `build`. The receiver serves group
 `remote-head` at the standard `camera-media-bridge.sock` endpoint; the runner
 option `--endpoint=PATH` selects another socket path. It publishes complete paired frame sets and retries
-camera or network failures until interrupted. A silent stream keeps its subscription,
-including while the runner retries initial camera discovery; transport errors or
-format changes reconnect the group. Published stream
+camera or network failures until interrupted. An idle camera keeps its subscription
+while its publisher remains reachable. TCP sends a heartbeat after one second
+without video. Five seconds without either video or a heartbeat triggers a reconnect.
+Build both TCP endpoints from matching revisions for this protocol (version 2).
+Format changes also reconnect the group. Published stream
 IDs use the local group, such as `remote-head/left`. Receiver settings belong
 to each camera in the standard camera configuration; `calibration` can name its
 local calibration file. Stop with Ctrl-C.

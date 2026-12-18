@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES.
-// All rights reserved. SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
 
 #pragma once
 #include <chrono>
@@ -78,8 +78,9 @@ class Subscriber
 public:
     virtual ~Subscriber() = default;
     virtual const VideoConfig& config() const = 0;
-    /// In-order access units into reusable caller storage. False means timeout;
-    /// disconnection throws. Never decodes pixels.
+    /// Read the next access unit into reusable caller storage. Return false on
+    /// timeout while a camera is idle. Backends must detect loss of contact
+    /// with the publisher and throw so the caller can resubscribe.
     virtual bool next(EncodedFrame& frame, std::chrono::milliseconds timeout) = 0;
     virtual void request_keyframe() = 0;
 };

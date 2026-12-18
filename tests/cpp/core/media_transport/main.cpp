@@ -6,6 +6,7 @@
 #include <media_transport/transport.hpp>
 #include <tcp/tcp_socket.hpp>
 
+#include <future>
 #include <thread>
 
 namespace
@@ -116,5 +117,42 @@ TEST_CASE("TCP disconnect interrupts receive", "[media_transport]")
     session.publisher.reset();
     mt::EncodedFrame frame;
     REQUIRE_THROWS(session.subscriber->next(frame, 1s));
+}
+
+TEST_CASE("TCP keeps an idle publisher subscribed without surfacing heartbeats", "[media_transport]")
+{
+    Session session;
+    mt::EncodedFrame frame;
+    const auto start = std::chrono::steady_clock::now();
+    REQUIRE_FALSE(session.subscriber->next(frame, 6s));
+    REQUIRE(std::chrono::steady_clock::now() - start >= 6s);
+    REQUIRE(session.publisher->publish({ { 1 }, 123, 1, true }));
+    REQUIRE(session.subscriber->next(frame, 1s));
+    REQUIRE(frame.sequence == 1);
+}
+
+TEST_CASE("TCP reports a silent publisher even when the socket stays open", "[media_transport]")
+{
+    auto transport = mt::make_transport("tcp");
+    auto listener = core::TcpSocket::listen({ "127.0.0.1", 0 }, 1);
+    const mt::Connection connection{ "tcp://127.0.0.1:" + std::to_string(listener.local_port()) + "/viewer", {} };
+    auto connecting = std::async(std::launch::async, [&] { return transport->subscriber(connection, "camera", "left"); });
+    auto peer = listener.accept(2s);
+    REQUIRE(peer.valid());
+    // A relay forwards the v2 H.264 track acknowledgement, then stops forwarding without a FIN.
+    constexpr std::uint8_t ack[] = {
+        'M', 'B', 'T', 'C', 0,  2,  0, 3, 0,   0, 0, 17, // header
+        1,   0,   0,   1,   64, 0,  0, 0, 240, // H.264, 320x240
+        0,   0,   0,   30,  0,  61, 9, 0 // 30 fps, 4 Mbps
+    };
+    REQUIRE(peer.send_all(ack, sizeof(ack)));
+    auto subscriber = connecting.get();
+    mt::EncodedFrame frame;
+    REQUIRE_FALSE(subscriber->next(frame, 100ms));
+    const auto start = std::chrono::steady_clock::now();
+    REQUIRE_THROWS_AS(subscriber->next(frame, std::chrono::milliseconds::max()), std::runtime_error);
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+    REQUIRE(elapsed >= 4s);
+    REQUIRE(elapsed < 8s);
 }
 }
