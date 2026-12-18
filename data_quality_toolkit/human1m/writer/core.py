@@ -528,9 +528,9 @@ class ShardWriter:
         Completion reports a terminal outcome, including failure; an exception from the callback is logged.
         Do not call ``end_shard`` or ``discard`` from a handler or ``on_complete``.
 
-        ``data_sources`` (``{"hands": {...}}``, see ``human1m.data_sources``) declares how the stored hand poses of
-        every episode in the shard were produced. It is validated and copied before anything closes and stored in
-        ``meta/info.json``; an invalid value raises ``UsageError``.
+        ``data_sources`` (``{"hands": {...}, "cameras": {view_id: {...}}}``, see ``human1m.data_sources``) declares
+        how the stored hand poses and videos of every episode in the shard were produced. It is validated
+        and copied before anything closes and stored in ``meta/info.json``; an invalid value raises ``UsageError``.
 
         Returns ``False`` only when it waited and the shard was not published as verified (a finding with
         effect ``publication_blocked``); otherwise ``True``. Without waiting, ``True`` does not mean publication
@@ -544,7 +544,7 @@ class ShardWriter:
         if wait_for_validation is not None and not isinstance(wait_for_validation, bool):
             raise UsageError("wait_for_validation must be a bool")
         wait = on_complete is None if wait_for_validation is None else bool(wait_for_validation)
-        declared = checks.take_data_sources(data_sources)
+        declared = checks.take_data_sources(data_sources, self.config.views)
         with self._close_lock:
             done = self._close_admission(declared)
             self.validator.close_admission()

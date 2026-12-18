@@ -8,7 +8,7 @@ from __future__ import annotations
 import copy
 import math
 import numbers
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -282,13 +282,16 @@ def _plain(value: Any) -> Any:
     return copy.deepcopy(value)
 
 
-def take_data_sources(value: Mapping[str, Any] | None) -> dict[str, Any] | None:
-    """A validated private copy of the shard's ``data_sources`` (``{"hands": ...}``); ``UsageError`` if invalid."""
+def take_data_sources(
+    value: Mapping[str, Any] | None, views: Iterable[str] | None = None
+) -> dict[str, Any] | None:
+    """A validated private copy of the shard's ``data_sources`` (``hands`` and ``cameras``, the cameras naming only
+    ``views`` when given); ``UsageError`` if invalid."""
     if value is None:
         return None
     try:
         declared = {"version": data_sources.VERSION, **_plain(value)}
-        data_sources.check(declared, writing=True)
+        data_sources.check(declared, writing=True, views=views)
     except (data_sources.DataSourcesError, TypeError, ValueError, copy.Error) as error:
         raise UsageError(f"data_sources: {error}") from None
     return declared
