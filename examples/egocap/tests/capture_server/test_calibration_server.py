@@ -695,3 +695,83 @@ async def test_a_confirm_in_flight_when_the_calibration_stops_ends_with_calibrat
         assert [type(e) for e in run.errors] == [CalibrationEndedError]
     finally:
         await run.aclose()
+
+
+# ---------------------------------------------------------------------------
+# A worker that dies mid-calibration
+# ---------------------------------------------------------------------------
+
+
+async def _a_station_with_a_worker_dying_at_confirm(make_station):
+    station = await make_station(scenario={"exit_at_confirm": 139})
+    ws = await connect(station.url)
+    await start_over_raw(ws, "cal-1")
+    token = (await next_prompt(ws)).step.token
+    await send(ws, p.ConfirmCalibrationStepRequest("cal-1", token))
+    return station, ws
+
+
+async def test_a_worker_dying_abruptly_during_a_confirm_ends_the_calibration_with_one_terminal_and_no_files(
+    make_station,
+):
+    station, ws = await _a_station_with_a_worker_dying_at_confirm(make_station)
+    try:
+        terminal = await terminal_of(ws)
+        assert terminal.reason is p.CalibrationStopReason.UNCERTAIN
+        assert terminal.result is None
+        assert "exit code 139" in terminal.error_message
+        await poll_until(lambda: station.server._active_session is None, timeout_s=10)
+        assert not station.directory.exists() or list(station.directory.iterdir()) == []
+
+        # A retried stop replays the one terminal rather than producing a second outcome.
+        await send(ws, p.StopCalibrationRequest("cal-1"))
+        assert await terminal_of(ws) == terminal
+
+        # The server is alive and the station is free: a new calibration is admitted on the same connection.
+        assert isinstance(await start_over_raw(ws, "cal-2"), p.CalibrationStarted)
+    finally:
+        await ws.close()
+
+
+async def test_a_worker_dying_during_a_confirm_ends_the_typed_client_run_without_a_result(make_station):
+    station = await make_station(scenario={"exit_at_confirm": 139})
+    run = CalibrationRun(station.url)
+    try:
+        await run.start()
+        stopped = await run.wait()
+        assert stopped.result is None
+        assert stopped.reason is p.CalibrationStopReason.UNCERTAIN
+    finally:
+        await run.aclose()
+
+
+async def test_the_owner_disconnecting_after_the_worker_died_still_clears_the_session(make_station):
+    station, ws = await _a_station_with_a_worker_dying_at_confirm(make_station)
+    await ws.close()
+    await poll_until(lambda: station.server._active_session is None, timeout_s=20)
+    assert not station.directory.exists() or list(station.directory.iterdir()) == []
+
+
+async def test_failed_cleanup_after_the_worker_died_reports_an_explicit_lockout_and_never_returns_capture(
+    make_station, monkeypatch
+):
+    station = await make_station(scenario={"exit_at_confirm": 139})
+    monkeypatch.setattr(CalibrationSession, "cleanup_ok", property(lambda self: False))
+    ws = await connect(station.url)
+    try:
+        await start_over_raw(ws, "cal-1")
+        token = (await next_prompt(ws)).step.token
+        await send(ws, p.ConfirmCalibrationStepRequest("cal-1", token))
+        terminal = await terminal_of(ws)
+        assert terminal.result is None
+        await asyncio.sleep(0.3)
+        assert station.server._active_session is not None
+
+        await send(ws, _begin("cap-2"))
+        capture = await _rejection(ws)
+        assert capture.reason is p.RejectionReason.BUSY
+        await send(ws, p.StartCalibrationRequest("cal-2", (LEFT,)))
+        assert (await _rejection(ws)).reason is p.RejectionReason.BUSY
+        assert not station.directory.exists() or list(station.directory.iterdir()) == []
+    finally:
+        await ws.close()
