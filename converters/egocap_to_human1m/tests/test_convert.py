@@ -276,3 +276,23 @@ def test_published_only_by_rename(take, out_dir, delivery, monkeypatch):
     assert seen["src"].endswith(".batch.partial") and seen["dst"] == str(out_dir)
     assert seen["staged"][1]
     assert not (out_dir.parent / ".batch.partial").exists()
+
+
+def test_blocked_take_sharing_an_id_with_a_delivered_one_has_no_output_and_a_warning_is_recorded(
+    make_take, out_dir, delivery
+):
+    make_take(synth.Spec(episode_id="same"), session="s", episode="episode_0")
+    make_take(synth.Spec(episode_id="same", identity_head_row=4), session="s", episode="episode_1")
+    report = _convert(make_take.archive / "s", out_dir, delivery)
+    good, bad = report.takes
+    assert good.ok and not bad.ok
+    assert good.output["shard"] == "shard-0000" and bad.output == {}
+    (warning,) = [f for f in report.findings if f.code == "episode_id.collision"]
+    assert warning.severity == "warning" and good.source in warning.message and bad.source in warning.message
+
+
+def test_distinct_episode_ids_record_no_collision_warning(make_take, out_dir, delivery):
+    make_take(synth.Spec(episode_id="a"), session="s", episode="episode_0")
+    make_take(synth.Spec(episode_id="b"), session="s", episode="episode_1")
+    report = _convert(make_take.archive / "s", out_dir, delivery)
+    assert report.ok and not [f for f in report.findings if f.code == "episode_id.collision"]
