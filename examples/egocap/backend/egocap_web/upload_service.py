@@ -150,8 +150,8 @@ _ASIDE_REASONS = {DISK: "a file that could not be read", client.DAMAGED: "files 
 #: How many different takes may fail so one after the other, with nothing sent between them, before the
 #: cause is taken to be this computer's disk or the storage, and uploading stops as it would for either.
 _ASIDE_IN_A_ROW = 3
-# Seconds waited before each further reading of a listing that differs from what was sent, which a storage
-# can serve out of date for a moment after a write.
+# Seconds slept before each further reading of a listing that differs from what was sent, which a storage
+# can serve out of date for a moment after a write. Reads that fail in transport wait their own backoff too.
 _RECHECK_SECONDS = (0.5, 2.0)
 #: A key the storage will not take: not tried again, by a test either, until another key is entered.
 _KEY_KINDS = frozenset({client.KEY_UNKNOWN, client.KEY_EXPIRED})
@@ -1500,14 +1500,18 @@ class UploadService:
         """Make one request on a thread of its own and wait for it in steps (see :meth:`_spawn`)."""
         return self._await(self._spawn(call), epoch)
 
-    def _retrying(self, call: Callable[[], Any], epoch: int, *, own_thread: bool = True) -> Any:
+    def _retrying(
+        self, call: Callable[[], Any], epoch: int, *, own_thread: bool = True, used: list[int] | None = None
+    ) -> Any:
         """Make one request, trying again when the failure is one that trying again can cure.
 
         A storage that lost track of a file in parts is not tried again here: the file is started over by its
         own caller. Every other failure, and the last of the tries, is raised. ``own_thread`` False is for a
-        caller that already runs on a spawned thread, which its own caller waits for in steps.
+        caller that already runs on a spawned thread, which its own caller waits for in steps. ``used`` is a
+        count of tries shared by several calls, so that together they make no more than the allowance.
         """
-        attempts, attempt = self._settings.attempts, 1
+        attempts = self._settings.attempts
+        attempt = used[0] if used else 1
         while True:
             self._check(epoch)
             try:
@@ -1517,6 +1521,8 @@ class UploadService:
                     raise
                 delay = self._backoff(attempt)
                 attempt += 1
+                if used is not None:
+                    used[:] = [attempt]
                 with self._guard:
                     self._retry = {"kind": failure.kind, "try": attempt, "of": attempts}
                     self._retry["at"] = time.monotonic() + delay
@@ -2164,8 +2170,10 @@ class UploadService:
         of the files this run sent, the rest having been sent by an earlier one.
         """
         reads = 0
+        # One transport allowance for every read, so that rereading does not multiply the tries.
+        used = [1]
         while True:
-            found, pages = self._retrying(lambda: storage.listing(f"{prefix}/"), epoch)
+            found, pages = self._retrying(lambda: storage.listing(f"{prefix}/"), epoch, used=used)
             reads += 1
             absent = sum(f"{prefix}/{file['name']}" not in found for file in listed)
             wrong = sum(found.get(f"{prefix}/{file['name']}", file["bytes"]) != file["bytes"] for file in listed)
