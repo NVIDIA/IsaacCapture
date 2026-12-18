@@ -37,7 +37,7 @@ from . import checks, tables
 from .checks import Issue, Refused, UsageError
 from .delivery import Dispatcher
 from .validator import RULES, CapturePolicy, Validator, check_timing, level_rank
-from .validator.rules import DEFAULT_LEVEL, FATAL_CODES, POLICIES
+from .validator.rules import DEFAULT_LEVEL, POLICIES
 from .validator.tracking import check_source_timing
 
 logger = logging.getLogger("isaaccapture.human1m.writer")
@@ -292,9 +292,12 @@ class ShardWriter:
         severity: str = "error",
         effect: str | None = None,
         episode: EpisodeWriter | None = None,
+        hard: bool = False,
         **where: Any,
     ) -> None:
         """Deliver one finding. A raising handler never affects files or the shard's outcome.
+
+        ``hard`` marks a write failure (nothing valid to publish), which the ``warn`` policy never downgrades.
 
         An ``error`` defaults to ``input_rejected``; a ``warning`` or ``info`` to ``continues``;
         ``publication_blocked`` also marks the shard (and the episode) as not publishable."""
@@ -303,7 +306,7 @@ class ShardWriter:
             return
         if effect is None:
             effect = "continues" if severity in ("info", "warning") else "input_rejected"
-        if effect == "publication_blocked" and self.warn and code not in FATAL_CODES:
+        if effect == "publication_blocked" and self.warn and not hard:
             severity, effect = "warning", "continues"
         where.setdefault("rule_version", 1 if rule is None else rule.version)
         finding = ValidationFinding(
@@ -694,6 +697,7 @@ class ShardWriter:
             f"{type(cause).__name__}: {cause}",
             phase="shard_close",
             effect="publication_blocked",
+            hard=True,
             path=self.staging.name,
         )
         self._discard_failed = True
@@ -794,6 +798,7 @@ class ShardWriter:
             f"{type(error).__name__}: {error}",
             phase=phase,
             effect="publication_blocked",
+            hard=True,
             episode=episode,
             path=self._failing_path(error, episode),
         )
@@ -957,6 +962,7 @@ class EpisodeWriter:
                 failure_reason,
                 phase="video",
                 effect="publication_blocked",
+                hard=True,
                 episode=self,
                 video_id=video_id,
             )
@@ -1140,6 +1146,7 @@ class EpisodeWriter:
                 f"frame {index} was begun and never ended",
                 phase="episode_close",
                 effect="publication_blocked",
+                hard=True,
                 episode=self,
                 frame_index=index,
             )
@@ -1160,6 +1167,7 @@ class EpisodeWriter:
                 f"{type(error).__name__}: {error}",
                 phase="observation",
                 effect="publication_blocked",
+                hard=True,
                 episode=self,
                 frame_index=rows[0]["frame_index"],
                 path=self.shard._failing_path(error, self),
@@ -1184,6 +1192,7 @@ class EpisodeWriter:
                     f"tracking rules could not take the rows: {type(error).__name__}: {error}",
                     phase="observation",
                     effect="publication_blocked",
+                    hard=True,
                     episode=self,
                     frame_index=rows[0]["frame_index"],
                 )

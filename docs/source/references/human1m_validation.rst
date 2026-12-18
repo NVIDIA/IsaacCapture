@@ -47,9 +47,10 @@ Pass ``validation_level`` once, when you open the shard. Every episode and frame
        the stored numeric fields.
      - Delivery verification.
 
-Pass ``validation_policy="warn"`` to run the same checks but report each failed one as a warning and keep the
-value; the shard still publishes. A value that cannot be stored, misuse, and failures to encode, store, read back
-or publish stay errors. The default, ``"strict"``, refuses and blocks as listed below.
+Pass ``validation_policy="warn"`` to run the same checks but turn every validation finding, blocking or not, into a
+warning that continues, keeping the value. Only validation findings change: misuse (``UsageError``), values that cannot
+be stored, and real write failures (encode, store, read back, publish) behave the same in both policies and still
+fail. The default, ``"strict"``, refuses and blocks as listed below.
 
 Levels are cumulative and fixed for the shard's life. An unsupported value raises ``UsageError`` before
 anything is created, so no staging directory is left behind. Each rule has exactly one minimum level; it runs
