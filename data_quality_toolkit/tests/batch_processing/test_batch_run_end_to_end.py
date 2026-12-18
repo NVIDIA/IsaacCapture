@@ -4,6 +4,7 @@
 
 import dataclasses
 import json
+import os
 import pathlib
 import re
 import shutil
@@ -26,13 +27,14 @@ from data_quality_toolkit.batch_processing.app import (
     start_run,
 )
 from data_quality_toolkit.batch_processing.artifacts import ArtifactStore
-from data_quality_toolkit.batch_processing.episodes import source_revision
+from data_quality_toolkit.batch_processing.episodes import scan
 from data_quality_toolkit.batch_processing.planner import build_plan
 from data_quality_toolkit.batch_processing.progress import Progress
 from data_quality_toolkit.batch_processing.registry import ProcessUnavailable, Registry
 from data_quality_toolkit.batch_processing.runner import JobState, Runner
 from data_quality_toolkit.batch_processing.runstate import EVENT_LOG, EventLog, run_dir, run_lock
 from data_quality_toolkit.batch_processing.summary import _result_of, build_summary
+from sdk_support import Ep, write_shard
 
 OUTCOMES = ("produced", "reused", "unavailable", "failed")
 
@@ -102,12 +104,11 @@ def test_changing_a_downstream_option_reruns_only_that_process_and_its_dependent
     assert [outcomes[p]["outcome"] for p in ("base", "mid", "top")] == ["reused", "produced", "produced"]
 
 
-def test_acceptance_duplicates_missing_evidence_interrupt_resume_and_reuse(tmp_path):
+def test_acceptance_missing_evidence_interrupt_resume_and_reuse(tmp_path):
     root = tmp_path / "recordings"
-    make_episode(root / "e1", video=("cam",))
+    make_episode(root / "e1", video=True)
     make_episode(root / "e2")  # no video: the dependent cannot run
-    make_episode(root / "e3", video=("cam",))
-    (root / "e3_link").symlink_to(root / "e3", target_is_directory=True)
+    make_episode(root / "e3", video=True)
     recorder = Recorder()
     registry = make_registry(recorder)
     stop = InterruptWhen(lambda c: c.jobs_settled >= 3)
@@ -117,7 +118,7 @@ def test_acceptance_duplicates_missing_evidence_interrupt_resume_and_reuse(tmp_p
     assert code == EXIT_INTERRUPTED and "interrupted" in message
     interrupted = summary_of(tmp_path / "work", "r1")
     assert interrupted["status"] == "interrupted" and interrupted["outcomes"]["unsettled"] > 0
-    assert interrupted["scan"]["duplicates"][0]["same_as"] == "e3"
+    assert set(interrupted["scan"]) == {"folders_visited", "episodes", "unreadable", "conflicts"}
 
     code, _ = resume_run("r1", tmp_path / "work", registry, progress=quiet_progress(), settings=RunSettings(1))
     assert code == EXIT_OK
@@ -271,20 +272,27 @@ def test_resume_after_a_deleted_artifact_requeues_it(tmp_path):
     assert recorder.count("base") == 2 and recorder.count("mid") == 1
 
 
+def touch_data(shard):
+    """Change the shard's data file as far as its revision is concerned (a later modification time)."""
+    data = next((shard / "data").rglob("*.parquet"))
+    stat = data.stat()
+    os.utime(data, ns=(stat.st_atime_ns, stat.st_mtime_ns + 10_000_000_000))
+
+
 @pytest.mark.parametrize("damage", ["modify", "remove"])
-def test_resume_with_changed_source_files_fails_outstanding_jobs_with_the_reason(tmp_path, damage):
+def test_resume_with_a_changed_shard_fails_the_episodes_jobs_with_the_reason(tmp_path, damage):
     recorder = Recorder()
     root = interrupted_run(tmp_path, recorder)
     done_before = set(recorder.calls)
     if damage == "modify":
-        (root / "e3" / "late.mp4").write_bytes(b"added after planning")
+        touch_data(root / "e3")
     else:
         shutil.move(root / "e3", tmp_path / "moved")
     code, _ = resume_run("r1", tmp_path / "work", make_registry(recorder), progress=quiet_progress())
     assert code == EXIT_PROBLEMS
     jobs = summary_of(tmp_path / "work", "r1")["episodes"]["e3"]["jobs"]
     assert jobs["base"]["outcome"] == "failed"
-    assert jobs["base"]["reason"] == "source changed since the run was planned"
+    assert jobs["base"]["reason"].startswith("source changed since the run was planned: ")
     assert not any(e == "e3" for _, e in set(recorder.calls) - done_before)
 
 
@@ -341,23 +349,25 @@ def test_start_run_empty_scan_and_existing_run_id(tmp_path):
     empty = tmp_path / "empty"
     empty.mkdir()
     code, message, _ = go(tmp_path, empty, ["base"])
-    assert code == EXIT_USAGE and "no supported episode layout" in message
+    assert code == EXIT_USAGE and "no episodes found" in message and "egocap-to-human1m" in message
     code, message, _ = go(tmp_path, tmp_path / "missing", ["base"])
-    assert code == EXIT_USAGE and "path does not exist" in message
+    assert code == EXIT_USAGE and "not a directory" in message
     root = tree(tmp_path, ("e1",))
     assert go(tmp_path, root, ["base"])[0] == EXIT_OK
     code, message, _ = go(tmp_path, root, ["base"])
     assert code == EXIT_USAGE and "already exists" in message
 
 
-def test_an_unreadable_manifest_entry_makes_the_run_incomplete_discovery(tmp_path):
-    good = make_episode(tmp_path / "good")
-    manifest = tmp_path / "list.json"
-    manifest.write_text(json.dumps([str(good), str(tmp_path / "missing")]))
-    code, _, _ = go(tmp_path, manifest, ["base"])
+def test_an_unreadable_shard_makes_the_run_incomplete_discovery(tmp_path):
+    root = tmp_path / "recordings"
+    make_episode(root / "good")
+    make_episode(root / "zbad")
+    (root / "zbad" / "meta" / "info.json").write_text("{")
+    code, _, _ = go(tmp_path, root, ["base"])
     assert code == EXIT_PROBLEMS
     summary = summary_of(tmp_path / "work", "r1")
     assert summary["status"] == "incomplete_discovery" and summary["outcomes"]["produced"] == 1
+    assert [u["path"] for u in summary["scan"]["unreadable"]] == [str(root / "zbad")]
 
 
 def test_the_work_directory_inside_the_tree_is_not_ingested(tmp_path):
@@ -387,10 +397,8 @@ def test_start_run_without_a_run_id_uses_the_start_time(tmp_path):
 
 
 def test_summary_status_precedence_and_per_process_stats(tmp_path):
-    episodes = [make_episode(tmp_path / "e1")]
-    from data_quality_toolkit.batch_processing.episodes import Episode
-
-    plan = build_plan([Episode("e1", episodes[0], "r")], make_registry(Recorder()), ["mid"])
+    make_episode(tmp_path / "d" / "e1")
+    plan = build_plan(scan(tmp_path / "d").episodes, make_registry(Recorder()), ["mid"])
     base, mid = plan.jobs["e1"]
     states = {base.ident: JobState("produced", 1, None, base.key, "a", 1.5, 10)}
     unsettled = build_summary("x", plan, states, {}, interrupted=False)
@@ -412,8 +420,6 @@ def test_summary_status_precedence_and_per_process_stats(tmp_path):
 
 def plan_for(tmp_path, targets, recorder=None):
     root = tree(tmp_path, ("e1",))
-    from data_quality_toolkit.batch_processing.episodes import scan
-
     registry = make_registry(recorder or Recorder())
     return build_plan(scan(root).episodes, registry, targets), registry
 
@@ -501,33 +507,28 @@ def test_progress_denominators_are_fixed_and_the_final_line_matches_the_summary(
     assert "Plan  base → mid → top" in stream.getvalue()
 
 
-def manifest_of(tmp_path, names):
-    """A collection manifest giving every listed folder the same episode id."""
-    paths = [make_episode(tmp_path / "pool" / name) for name in names]
-    manifest = tmp_path / "list.json"
-    manifest.write_text(json.dumps([{"source": str(p), "id": "dup"} for p in paths]))
-    return manifest, paths
+def duplicate_delivery(tmp_path):
+    """Two shards whose episodes both carry the id ``dup``."""
+    root = tmp_path / "pool"
+    first = write_shard(root / "one", [Ep("dup")])
+    second = write_shard(root / "two", [Ep("dup"), Ep("fine")])
+    return root, first, second
 
 
 def test_duplicate_episode_ids_are_refused_before_anything_runs(tmp_path):
-    manifest, (first, second) = manifest_of(tmp_path, ("one", "two"))
-    code, message, recorder = go(tmp_path, manifest, ["base"])
+    root, first, second = duplicate_delivery(tmp_path)
+    code, message, recorder = go(tmp_path, root, ["base"])
     assert code == EXIT_USAGE and "ambiguous episode ids" in message and "dup" in message
-    assert str(first) in message and str(second) in message
+    assert str(first) in message and str(second) in message and "--delivery-version" in message
     assert recorder.calls == []
     assert not run_dir(tmp_path / "work", "r1").exists()
 
 
 def test_build_plan_rejects_episodes_sharing_an_id(tmp_path):
-    from data_quality_toolkit.batch_processing.episodes import Episode
-
-    episodes = [
-        Episode("dup", tmp_path / "a", "r"),
-        Episode("dup", tmp_path / "b", "r"),
-        Episode("ok", tmp_path, "r"),
-    ]
+    root, _, _ = duplicate_delivery(tmp_path)
+    refs = scan(root).episodes
     with pytest.raises(ValueError, match="ambiguous episode ids: dup$"):
-        build_plan(episodes, make_registry(Recorder()), ["base"])
+        build_plan(refs, make_registry(Recorder()), ["base"])
 
 
 def test_resume_refuses_a_hand_edited_manifest_with_duplicate_ids(tmp_path):
@@ -536,7 +537,7 @@ def test_resume_refuses_a_hand_edited_manifest_with_duplicate_ids(tmp_path):
     go(tmp_path, tree(tmp_path, ("e1", "e2")), ["base"], recorder)
     manifest_path = run_dir(tmp_path / "work", "r1") / "run.json"
     manifest = json.loads(manifest_path.read_text())
-    manifest["episodes"][1]["episode_id"] = manifest["episodes"][0]["episode_id"]
+    manifest["episodes"][1]["locator"]["episode_id"] = manifest["episodes"][0]["episode_id"]
     manifest_path.write_text(json.dumps(manifest))
     code, message = resume_run("r1", tmp_path / "work", registry, progress=quiet_progress())
     assert code == EXIT_USAGE and "ambiguous episode ids: e1" in message
@@ -544,16 +545,17 @@ def test_resume_refuses_a_hand_edited_manifest_with_duplicate_ids(tmp_path):
 
 
 def edit_chunk(episode):
-    chunk = episode / "hand" / "capture_time" / "c" / "0"
-    chunk.write_bytes(b"edited sample data, longer than before")
+    """Rewrite the shard's data file with other content, as a producer replacing the delivery would."""
+    data = next((episode / "data").rglob("*.parquet"))
+    data.write_bytes(data.read_bytes() + b"\0")
 
 
-def test_an_edited_chunk_reruns_that_episode_and_reuses_the_untouched_one(tmp_path):
+def test_an_edited_data_file_reruns_that_episode_and_reuses_the_untouched_one(tmp_path):
     root = tree(tmp_path, ("e1", "e2"))
-    revision = source_revision(root / "e1")
+    revision = scan(root).episodes[0].revision
     _, _, recorder = go(tmp_path, root, ["mid"])
     edit_chunk(root / "e1")
-    assert source_revision(root / "e1") != revision
+    assert scan(root).episodes[0].revision != revision
     code, _, _ = go(tmp_path, root, ["mid"], recorder=recorder, run_id="r2")
     assert code == EXIT_OK
     assert recorder.count("base") == 3 and recorder.count("mid") == 3
@@ -562,7 +564,7 @@ def test_an_edited_chunk_reruns_that_episode_and_reuses_the_untouched_one(tmp_pa
     assert [jobs["e2"]["jobs"][p]["outcome"] for p in ("base", "mid")] == ["reused", "reused"]
 
 
-def test_resume_after_a_chunk_edit_fails_outstanding_jobs_with_the_source_changed_reason(tmp_path):
+def test_resume_after_a_data_edit_fails_outstanding_jobs_with_the_source_changed_reason(tmp_path):
     recorder = Recorder()
     root = interrupted_run(tmp_path, recorder)
     edit_chunk(root / "e3")
@@ -570,7 +572,7 @@ def test_resume_after_a_chunk_edit_fails_outstanding_jobs_with_the_source_change
     assert code == EXIT_PROBLEMS
     jobs = summary_of(tmp_path / "work", "r1")["episodes"]["e3"]["jobs"]
     assert jobs["base"]["outcome"] == "failed"
-    assert jobs["base"]["reason"] == "source changed since the run was planned"
+    assert jobs["base"]["reason"].startswith("source changed since the run was planned: ")
     assert ("base", "e3") not in recorder.calls
 
 
@@ -604,18 +606,6 @@ def test_a_same_size_corrupted_artifact_is_rerun_and_republished(tmp_path):
     assert code == EXIT_OK and recorder.count("base") == 2
     assert summary_of(tmp_path / "work", "r2")["episodes"]["e1"]["jobs"]["base"]["outcome"] == "produced"
     assert payload.read_bytes() == good
-
-
-def test_two_paths_claiming_one_recorder_identity_make_the_run_conflicting(tmp_path):
-    root = tmp_path / "recordings"
-    make_episode(root / "x", attrs={"recording_episode_id": "same"})
-    make_episode(root / "y", attrs={"recording_episode_id": "same"})
-    code, message, recorder = go(tmp_path, root, ["base"])
-    assert code == EXIT_PROBLEMS == exit_code({"status": "conflicting_identities"})
-    assert "conflicting_identities" in message and recorder.count("base") == 2
-    summary = summary_of(tmp_path / "work", "r1")
-    assert summary["status"] == "conflicting_identities" and summary["outcomes"]["produced"] == 2
-    assert summary["scan"]["conflicts"][0]["identity"] == "same"
 
 
 class Watch(InterruptWhen):
@@ -678,15 +668,20 @@ def test_unfinished_jobs_are_tracked_per_episode(tmp_path):
 
 
 @pytest.mark.parametrize("where", ["inside", "equal", "around"])
-def test_a_work_directory_overlapping_a_raw_episode_is_refused_and_nothing_is_written(tmp_path, where):
+def test_a_work_directory_overlapping_a_delivered_shard_is_refused_and_nothing_is_written(tmp_path, where):
     root = tree(tmp_path, ("e1",))
     episode = root / "e1"
     work = {"inside": episode / "work", "equal": episode, "around": tmp_path}[where]
     before = sorted(p for p in tmp_path.rglob("*"))
     code, message = start_run(root, work, ["base"], make_registry(Recorder()), progress=quiet_progress())
     assert code == EXIT_USAGE
-    # An equal work dir is pruned from the scan as the work directory, so it reports an empty scan instead.
-    assert "overlaps a raw episode" in message or where == "equal"
+    # A work dir equal to the shard prunes it from the scan, so that case reports an empty scan instead.
+    expected = {
+        "around": "is, or contains, the delivery",
+        "inside": "overlaps a delivered shard",
+        "equal": "no episodes found",
+    }
+    assert expected[where] in message
     assert sorted(p for p in tmp_path.rglob("*")) == before
 
 
@@ -731,14 +726,54 @@ def test_result_of_tolerates_a_manifest_or_metadata_of_the_wrong_shape(tmp_path,
     assert _result_of(str(tmp_path)) == expected
 
 
-def test_inputs_edited_while_a_job_runs_fail_it_and_publish_nothing(tmp_path):
+def _failed_stale(work, episode, processes):
+    jobs = summary_of(work, "r1")["episodes"][episode]["jobs"]
+    for process in processes:
+        assert jobs[process]["outcome"] == "failed"
+        assert "source changed while the run was running" in jobs[process]["reason"]
+    last = {}
+    for line in (run_dir(work, "r1") / EVENT_LOG).read_text().splitlines():
+        record = json.loads(line)
+        if record.get("type") == "job_end" and record["episode"] == episode:
+            last[record["process"]] = record["outcome"]
+    assert {last[p] for p in processes} == {"failed"}  # the demotion is logged as a new terminal event
+
+
+def test_a_restored_success_fails_when_its_episode_changes_while_an_outstanding_job_runs(tmp_path):
+    from data_quality_toolkit.sdk.readers import human1m
+
     root = tree(tmp_path, ("e1",))
     recorder = Recorder()
-    recorder.hooks["solo"] = lambda c: (c.episode.path / "late.txt").write_text("edited mid-run")
-    code, _, _ = go(tmp_path, root, ["solo"], recorder)
+    go(tmp_path, root, ["mid"], recorder)
+    shutil.rmtree(summary_of(tmp_path / "work", "r1")["episodes"]["e1"]["jobs"]["mid"]["artifact"])
+
+    def read_then_change(context):
+        with human1m.open_episode(context.episode, context.shards):
+            pass
+        touch_data(root / "e1")
+
+    recorder.hooks["mid"] = read_then_change
+    code, _ = resume_run("r1", tmp_path / "work", make_registry(recorder), progress=quiet_progress())
     assert code == EXIT_PROBLEMS
-    job = summary_of(tmp_path / "work", "r1")["episodes"]["e1"]["jobs"]["solo"]
-    assert job["outcome"] == "failed" and "changed while it was running" in job["reason"]
-    assert "Resume the run" in job["reason"] and "external dependency" in job["reason"]
-    assert "start a new run" in job["reason"] and "episode's own files" in job["reason"]
-    assert not list((tmp_path / "work" / "artifacts").glob("e1/solo/*"))
+    _failed_stale(tmp_path / "work", "e1", ("base", "mid"))
+    assert summary_of(tmp_path / "work", "r1")["outcomes"]["produced"] == 0
+
+
+def test_fully_restored_episodes_fail_when_their_shard_changes_during_the_resume(tmp_path, monkeypatch):
+    root = tree(tmp_path, ("e1", "e2"))
+    recorder = Recorder()
+    go(tmp_path, root, ["mid"], recorder)
+    real = Runner._restore_handles
+
+    def restoring_then_changing(self, *args):
+        restored = real(self, *args)
+        touch_data(root / "e1")
+        return restored
+
+    monkeypatch.setattr(Runner, "_restore_handles", restoring_then_changing)
+    code, _ = resume_run("r1", tmp_path / "work", make_registry(recorder), progress=quiet_progress())
+    assert code == EXIT_PROBLEMS
+    _failed_stale(tmp_path / "work", "e1", ("base", "mid"))
+    jobs = summary_of(tmp_path / "work", "r1")["episodes"]["e2"]["jobs"]
+    assert {j["outcome"] for j in jobs.values()} == {"produced"}
+    assert len(recorder.calls) == 4  # nothing ran again

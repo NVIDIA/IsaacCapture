@@ -23,8 +23,16 @@ from data_quality_toolkit.sdk.errors import EvidenceUnavailable, ValidationError
 from data_quality_toolkit.sdk.gates import GATES
 from data_quality_toolkit.sdk.gates.readiness import readiness
 from data_quality_toolkit.sdk.preparation import PASSTHROUGH, PrepareRequest, Processor
-from data_quality_toolkit.sdk.readers import READERS
+from data_quality_toolkit.sdk.readers import human1m
 from data_quality_toolkit.sdk.storage import file_digest
+from sdk_support import Ep, write_shard
+
+
+def make_episode(path: Path, streams: Mapping[str, Any]) -> Path:
+    """A one-episode Human-1M shard at ``path`` named after it, storing the first stream's times."""
+    times = next(iter(streams.values()))
+    return write_shard(path, [Ep(path.name, times=times)])
+
 
 GATE = "prep_gate"
 TOTAL, STREAMS = "prep_total", "prep_streams"
@@ -74,7 +82,7 @@ class OffsetProcessor(Processor):
         self.builds.append(request.episode.episode_id)
         if self.during_build is not None:
             self.during_build()
-        data = READERS[request.episode.reader].open(request.episode)
+        data = human1m.read(request.episode)
         table = json.loads(self._table(Path(request.settings["model"])).read_text())
         bias = 0.0
         if self._calibration(request).is_file():

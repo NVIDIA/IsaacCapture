@@ -159,12 +159,22 @@ def test_discovery_returns_without_searching_until_iterated(tmp_path):
     assert iter(reader.discover_shards(tmp_path)) is not None
 
 
+def skip_unless_enforced(directory):
+    """Skip where chmod(0) leaves ``directory`` listable (root or a DAC override)."""
+    try:
+        next(iter(directory.iterdir()), None)
+    except OSError:
+        return
+    pytest.skip("directory permissions are not enforced here")
+
+
 def test_an_unlistable_subtree_is_reported_and_the_other_shards_are_still_found(tmp_path):
     good = stub(tmp_path / "a" / "good")
     blocked = tmp_path / "b" / "blocked"
     blocked.mkdir(parents=True)
     (tmp_path / "b").chmod(0o000)
     try:
+        skip_unless_enforced(tmp_path / "b")
         with pytest.raises(OSError):
             found(tmp_path)  # the default is unchanged: the failure propagates
         problems = []
@@ -182,6 +192,7 @@ def test_latest_complete_probes_candidate_versions_silently(tmp_path):
     v2 = stub(tmp_path / "v2" / "shard")
     old_blocked.chmod(0o000)
     try:
+        skip_unless_enforced(old_blocked)
         problems = []
         shards = found(tmp_path, version="latest_complete", on_error=lambda path, exc: problems.append(path))
         assert shards == [v2]
@@ -197,6 +208,7 @@ def test_an_unlistable_directory_in_the_selected_version_is_reported_once(tmp_pa
     blocked.mkdir()
     blocked.chmod(0o000)
     try:
+        skip_unless_enforced(blocked)
         problems = []
         shards = found(tmp_path, version="latest_complete", on_error=lambda path, exc: problems.append(path))
         assert shards == [v2]

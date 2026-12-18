@@ -15,9 +15,9 @@ import pytest
 from data_quality_toolkit import sdk
 from data_quality_toolkit.sdk import preparation as preparation_module
 from data_quality_toolkit.sdk.errors import EvidenceUnavailable
-from data_quality_toolkit.sdk.readers import READERS
-from gate_config_support import GATE, TOTAL, install, write_bundle
-from sdk_support import CAM, clean_times, make_episode
+from data_quality_toolkit.sdk.readers import human1m
+from gate_config_support import GATE, TOTAL, install, make_episode, write_bundle
+from sdk_support import CAM, clean_times
 
 TIMING = {"streams": {CAM: {"expected_hz": 32.0}}, "camera_streams": [CAM], "minimum_rate_threshold": 0.9}
 SAMPLES = 96  # 32 Hz for three seconds
@@ -209,7 +209,7 @@ def test_concurrent_threads_build_a_product_once(tmp_path, processor, episode):
 
     def go(i):
         barrier.wait()
-        results.append((criterion if i % 2 else gate)._one(ref))
+        results.append((criterion if i % 2 else gate)._one(ref, human1m.ShardScope()))
 
     threads = [threading.Thread(target=go, args=(i,)) for i in range(8)]
     for t in threads:
@@ -333,7 +333,7 @@ def test_a_reader_revision_bump_changes_the_preparation_identity(tmp_path, proce
     ref = dataset.episodes[0]
     preparation = dataset.configuration.preparation_for(GATE)
     before = preparation.identity(ref)
-    monkeypatch.setattr(type(READERS[ref.reader]), "revision", "bumped")
+    monkeypatch.setattr(human1m, "REVISION", "bumped")
     assert preparation.identity(ref) != before
 
 
