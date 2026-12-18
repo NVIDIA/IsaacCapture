@@ -13,7 +13,8 @@ command the worker reads, so a test can count what reached it. Run as ``python c
 ``slow_confirm``   seconds to wait before accepting a confirmed step (still honors cancel).
 ``slow_cancel``    seconds to take stopping after a cancel.
 ``fail_at_step``   ``[side, index]``: report a failed result at that step after accepting it.
-``exit_at_confirm`` exit code: the process dies at once on reading the first confirm, with no result (a crash).
+``exit_at_confirm`` exit code: ``os._exit`` on reading the first confirm, so an abrupt exit with no result
+                   and no cleanup (not a signal death or a native fault).
 ``unreleased``     true: every result reports ``released: false`` (the SDK could not be shut down).
 """
 
