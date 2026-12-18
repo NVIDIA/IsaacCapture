@@ -42,6 +42,7 @@ private:
     EncoderOptions options;
     VideoMetadata metadata;
     bool last_keyframe = false;
+    bool output_metadata_available = true;
 
     int input_fd = -1;
     std::uint32_t input_sizes[2]{};
