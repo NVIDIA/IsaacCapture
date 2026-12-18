@@ -3,8 +3,9 @@
 
 """The versioned delivery file: identity, camera and tracker roles, transforms, calibration and overrides.
 
-Nothing missing is guessed. A required measurement that the file and the take's session files both lack is
-reported as missing evidence and blocks that take before any video is encoded."""
+Nothing missing is guessed. A transform, joint basis or head extrinsics that neither the file nor the session
+supplies is reported as ``evidence.unavailable`` and the fields that depend on it are delivered as nulls; supplied
+evidence that is unusable blocks the take before any video is encoded."""
 
 from __future__ import annotations
 

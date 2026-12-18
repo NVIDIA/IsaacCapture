@@ -42,7 +42,7 @@ if not report.ok:
 | Call | Contract |
 |---|---|
 | `inspect(source, *, metadata=None)` | Inventory one take, a session or group directory, or a list of take paths. Reports streams, counts, missing evidence and possible backfills. Writes nothing. |
-| `convert(source, output, *, metadata)` | Inspect, align, write and verify in one blocking call, then publish the complete delivery at `output` by one rename. |
+| `convert(source, output, *, metadata)` | Inspect, align, write and verify in one blocking call, then publish the takes that passed at `output` by one rename. |
 | `validate(output, *, source=None)` | Recheck a delivery without rewriting it. With `source`, also compare it with the native evidence. |
 
 The command line prints the report as JSON and exits 0 on success, 1 when the report is not `ok` and 2 for
@@ -50,11 +50,16 @@ invalid arguments or an operational failure (for example an existing output or a
 recording data is a finding, never an exception. `convert` refuses an existing `output` and an existing
 `.<output>.partial` directory beside it.
 
+Exit code 1 can accompany a partial delivery: takes that passed are published and takes that failed are listed
+with their findings and left out. Read the printed report to see which is which, fix the failed takes
+(or drop them), and convert them again to a new `output`; a rerun starts from scratch and never amends a
+published delivery.
+
 ## What conversion does
 
 A take is a native raw recording. Aligned copies, quarantined takes and pending takes are reported and not
-converted. Every take is checked before any video is encoded, including a full pass over the row math; if any
-take is blocked, nothing is written.
+converted. Every take is checked before any video is encoded, including a full pass over the row math; a blocked
+take is reported and left out, and the others continue.
 
 **Evidence the take must carry.** Each camera and tracking stream used needs a qualified event time in the
 take's `timing` attribute, and each tracking stream needs qualified continuity evidence in the session's
@@ -209,7 +214,7 @@ Each camera is encoded once (libx264, CRF 12, keyframe interval 15) into a priva
 runs at audit level and waits for validation, and the result is verified independently with `pyarrow` and
 `ffprobe` before one atomic rename publishes it. Output holds one `shard-NNNN` directory per shard and
 `delivery.json`, the full report with policy, omissions, source and output digests, external inputs and the
-episode-to-source mapping. A failed run leaves `output` untouched and removes its staging directory.
+episode-to-source mapping. When no take passes, `output` is not created. The staging directory is removed in every case.
 
 **Verification.** The converter recomputes every delivered observation field from the source and compares the
 whole data table in bounded batches, reconciles the shard and file inventory and digests in `delivery.json`,
