@@ -12,6 +12,7 @@ import pytest
 from data_quality_toolkit import sdk
 from data_quality_toolkit.sdk.criteria import CRITERIA
 from data_quality_toolkit.sdk.descriptors import RESULT_SCHEMA_VERSION, validate_result
+from data_quality_toolkit.sdk.gates import GATES
 from data_quality_toolkit.sdk.gates.readiness import readiness
 from sdk_support import CAM, CAM_L, clean_times, evaluate, gate, open_one, profile
 
@@ -40,7 +41,8 @@ def test_readiness_rule(levels, minimums, expected):
 def test_criteria_report_a_level_and_never_a_verdict(tmp_path):
     """A completed criterion has a level in its rubric; an unavailable one has none."""
     dataset, ref = open_one(tmp_path, clean_times(), profile(32.0))
-    for criterion_id in CRITERIA:
+    # The Joint Quality members read a prepared product, so they have their own tests (test_joint_quality_*).
+    for criterion_id in (c for g in ("timing", "real_data") for c in GATES[g][0].members):
         result = evaluate(dataset, criterion_id, ref, ACQ)
         assert "verdict" not in result and result["level"] in CRITERIA[criterion_id][0].levels
     empty = evaluate(dataset, "minimum_camera_rate", ref)
