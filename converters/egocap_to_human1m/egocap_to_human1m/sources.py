@@ -60,8 +60,10 @@ def _plan(before: Any, assignment: Mapping[str, Any] | str) -> tuple[dict[str, A
     if assignment == REMOVE:
         if before is None:
             return None, "none"
+        if "hands" not in before:
+            return before, "none"
         kept = {k: v for k, v in before.items() if k != "hands"}
-        return (kept if set(kept) - {"version"} else None), ("remove" if "hands" in before else "none")
+        return (kept if set(kept) - {"version"} else None), "remove"
     after = {**(before or {}), **check(assignment)}
     after["version"] = (before or {}).get("version", after["version"])
     return after, "set"

@@ -212,6 +212,16 @@ def test_remove_with_no_hands_keeps_the_other_categories(labeled, tmp_path):
     assert _action(report) == ("none", False) and not (tmp_path / "o").exists()
 
 
+def test_remove_with_a_declaration_that_has_no_hands_changes_nothing(shard, tmp_path):
+    _write_info(shard, lambda info: info.setdefault(EXT, {}).__setitem__("data_sources", {"version": 1}))
+    before = synth.sha_tree(shard)
+    for apply in (False, True):
+        output = tmp_path / f"o{apply}"
+        report = sources.edit(shard, output, sources.REMOVE, apply=apply)
+        assert report.ok and _action(report) == ("none", False) and not output.exists()
+    assert synth.sha_tree(shard) == before
+
+
 def test_remove_deletes_an_emptied_container_and_extension_object(shard, tmp_path):
     labeled, output = tmp_path / "labeled", tmp_path / "removed"
     assert sources.edit(shard, labeled, MODEL, apply=True).ok
