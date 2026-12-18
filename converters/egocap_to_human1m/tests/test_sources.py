@@ -10,8 +10,7 @@ import synth
 import yaml
 from data_quality_toolkit.human1m import reader
 
-import egocap_to_human1m as converter
-from egocap_to_human1m import sources
+from egocap_to_human1m import convert, sources
 
 MODEL = {"hands": {"type": "model", "name": " HaMeR ", "version": "v2.0-rc1 "}}
 DECLARED = MODEL
@@ -57,7 +56,7 @@ def _without_info(shard):
 
 @pytest.fixture
 def shard(take, out_dir, delivery):
-    assert converter.convert(take, out_dir, metadata=delivery).ok
+    assert convert(take, out_dir, metadata=delivery).ok
     return out_dir / "shard-0000"
 
 
@@ -78,7 +77,7 @@ def test_convert_declares_the_model_on_every_shard(make_take, out_dir, delivery)
     make_take(synth.Spec(episode_id="b", head_size=(96, 72)), session="s2")
     sources_arg = sources.hands_model(" HaMeR ", "v2.0-rc1 ")
     assert sources_arg == MODEL
-    assert converter.convert(make_take.archive, out_dir, metadata=delivery, data_sources=sources_arg).ok
+    assert convert(make_take.archive, out_dir, metadata=delivery, data_sources=sources_arg).ok
     shards = sorted(out_dir.glob("shard-*"))
     assert len(shards) == 2
     for path in shards:
@@ -98,7 +97,7 @@ def test_unpaired_name_or_version_is_refused():
 
 def test_convert_refuses_a_malformed_declaration_before_writing(take, out_dir, delivery):
     with pytest.raises(ValueError):
-        converter.convert(take, out_dir, metadata=delivery, data_sources={"hands": {"type": "model", "name": ""}})
+        convert(take, out_dir, metadata=delivery, data_sources={"hands": {"type": "model", "name": ""}})
     assert not out_dir.exists()
 
 
@@ -230,7 +229,7 @@ def test_remove_deletes_an_emptied_container_and_extension_object(shard, tmp_pat
 
 
 def test_round_trip_convert_then_edit_reads_back(take, out_dir, delivery, tmp_path):
-    assert converter.convert(take, out_dir, metadata=delivery, data_sources=sources.hands_unknown()).ok
+    assert convert(take, out_dir, metadata=delivery, data_sources=sources.hands_unknown()).ok
     src = out_dir / "shard-0000"
     first = tmp_path / "model"
     assert sources.edit(src, first, MODEL, apply=True).ok
