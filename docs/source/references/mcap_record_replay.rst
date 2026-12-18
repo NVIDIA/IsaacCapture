@@ -130,7 +130,7 @@ Runnable Example
 ----------------
 
 A complete record / replay example lives at
-``examples/mcap_record_replay/python/isaaccapture_examples/mcap_record_replay/``:
+``examples/api/mcap_record_replay/python/isaaccapture_examples/mcap_record_replay/``:
 
 - ``common.py`` — pipeline builders (``build_hand_pipeline()``,
   ``build_controller_pipeline()``, ``build_full_body_pipeline()``) plus the
@@ -163,7 +163,7 @@ controllers, and full body), see ``examples/deviceio_live_view/`` and its
    uv pip install -e ./examples/deviceio_live_view --no-sources
    python -m isaaccapture_examples.deviceio_live_view --accept-eula
 
-A C++ recorder lives at ``examples/mcap_record_replay/cpp/``:
+A C++ recorder lives at ``examples/api/mcap_record_replay/cpp/``:
 
 - ``record_full_body.cpp`` — records the ``full_body`` channel by passing a
   ``core::McapRecordingConfig`` to ``DeviceIOSession::run()``. It uses the
@@ -180,7 +180,7 @@ after ``cmake --install`` and with the example package installed as in
 
    python -m isaaccapture.cloudxr.service start --accept-eula
    source ~/.cloudxr/run/cloudxr.env
-   ./install/examples/mcap_record_replay/cpp/record_full_body 5 recordings/
+   ./install/examples/api/mcap_record_replay/cpp/record_full_body 5 recordings/
    python -m isaaccapture_examples.mcap_record_replay.replay_full_body
 
 Live preview
@@ -190,7 +190,7 @@ From the repo root, in a venv set up as in :ref:`step 4 of Build from source <bu
 
 .. code-block:: bash
 
-   uv pip install -e ./examples/mcap_record_replay --no-sources
+   uv pip install -e ./examples/api/mcap_record_replay --no-sources
    python -m isaaccapture_examples.mcap_record_replay.live_full_body --accept-eula
    python -m isaaccapture_examples.mcap_record_replay.live_full_body --port 8090 --accept-eula
 
@@ -205,7 +205,7 @@ From the repo root, in the same venv:
 
 .. code-block:: bash
 
-   uv pip install -e ./examples/mcap_record_replay --no-sources
+   uv pip install -e ./examples/api/mcap_record_replay --no-sources
    R="python -m isaaccapture_examples.mcap_record_replay.record_hand"
    $R              # 5 s → ./recordings/hands_<timestamp>.mcap
    $R 10           # record for 10 seconds
@@ -217,7 +217,7 @@ command, and the replay scripts look there when given no path.
 The example runs against the ``isaaccapture`` wheel installed in step 4, which
 ``--no-sources`` keeps in place; after a rebuild, rerun that install (see
 :ref:`step 4 of Build from source <build-from-source-editable-examples>`).  From
-``install/examples/mcap_record_replay`` (after ``cmake
+``install/examples/api/mcap_record_replay`` (after ``cmake
 --install``) it picks up the wheel you just built instead — see
 :doc:`/development/build_from_source/index`.
 
@@ -269,7 +269,7 @@ Install the example and demo publisher into a configured development checkout:
 
 .. code-block:: bash
 
-   uv pip install -e ./examples/mcap_record_replay
+   uv pip install -e ./examples/api/mcap_record_replay
    uv pip install -e ./examples/soma_body_publisher
 
 Start the live viewer and connect a CloudXR client. Live preview does not read
@@ -336,7 +336,7 @@ Install the MCAP example and the existing hand publisher:
 
 .. code-block:: bash
 
-   uv pip install -e ./examples/mcap_record_replay
+   uv pip install -e ./examples/api/mcap_record_replay
    uv pip install -e ./examples/soma_hand_publisher
 
 Start the viewer and connect a CloudXR client:

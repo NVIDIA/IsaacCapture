@@ -291,7 +291,7 @@ def _bone_segments(positions: np.ndarray, valid: np.ndarray) -> np.ndarray:
 
 
 class _HandViz:
-    """Joint cloud + bone segments, same idea as examples/mcap_record_replay live_hand."""
+    """Joint cloud + bone segments, same idea as examples/api/mcap_record_replay live_hand."""
 
     def __init__(self, server, name: str, color: tuple[float, float, float]):
         self._color = np.array(color, dtype=np.float32)
