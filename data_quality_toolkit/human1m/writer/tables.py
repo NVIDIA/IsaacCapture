@@ -367,6 +367,10 @@ def finalize_episode(episode: EpisodeWriter) -> None:
     def block(code: str, message: str, phase: str = "episode_close", **where: Any) -> None:
         shard.emit(code, message, phase=phase, episode=episode, effect="publication_blocked", **where)
 
+    def fail(code: str, message: str, phase: str, **where: Any) -> None:
+        """A missing, unreadable or unidentifiable video file: there is nothing to publish for it."""
+        block(code, message, phase, hard=True, **where)
+
     path = shard.staging / ".rows" / f"episode_{episode.index:03d}.parquet"
     stamps = pq.read_table(path, columns=["timestamp"]).column(0).to_numpy() if path.exists() else np.empty(0)
     frames = len(stamps)
@@ -404,7 +408,7 @@ def finalize_episode(episode: EpisodeWriter) -> None:
             continue
         shard.validator.await_video(episode, video_id)
         if not entry["path"].is_file():
-            block(
+            fail(
                 "video.missing", f"{video_id} has no file at its reserved path", "video",
                 video_id=video_id, path=str(entry["path"].relative_to(shard.staging)),
             )  # fmt: skip
@@ -412,7 +416,7 @@ def finalize_episode(episode: EpisodeWriter) -> None:
         try:
             info = media.probe(entry["path"])
         except OSError as error:
-            block("video.unreadable", f"{video_id}: {error}", "video", video_id=video_id)
+            fail("video.unreadable", f"{video_id}: {error}", "video", video_id=video_id)
             continue
         entry["info"] = info
         decoded[video_id] = info.frames
@@ -476,7 +480,7 @@ def finalize_episode(episode: EpisodeWriter) -> None:
                 observed=rate, expected=shard.config.fps, unit="fps",
             )  # fmt: skip
         if info.codec is None:
-            block(
+            fail(
                 "video.codec.unrecognized",
                 f"{video_id}: the codec could not be identified",
                 "video",
@@ -685,7 +689,7 @@ class ShardSink:
         shard = self.shard
 
         def block(code: str, message: str) -> None:
-            shard.emit(code, message, phase="shard_close", effect="publication_blocked")
+            shard.emit(code, message, phase="shard_close", effect="publication_blocked", hard=True)
 
         if self.writer is not None:
             self.writer.close()
@@ -714,6 +718,7 @@ class ShardSink:
                     "validation findings were lost before delivery; nothing is published",
                     phase="shard_close",
                     effect="publication_blocked",
+                    hard=True,
                 )
                 return
             shutil.rmtree(shard.staging / ".rows", ignore_errors=True)

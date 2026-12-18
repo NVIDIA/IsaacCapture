@@ -26,10 +26,13 @@ def _warn(shard: ShardWriter, episode: EpisodeWriter, code: str, message: str, *
     )  # fmt: skip
 
 
-def _block(shard: ShardWriter, episode: EpisodeWriter | None, code: str, message: str, **where: Any) -> None:
+def _block(
+    shard: ShardWriter, episode: EpisodeWriter | None, code: str, message: str, *, hard: bool = True, **where: Any
+) -> None:
+    """A consistency failure of the written files is hard; pass ``hard=False`` for a data-quality finding."""
     shard.emit(
         code, message, phase=where.pop("phase", "episode_close"), effect="publication_blocked",
-        episode=episode, **where,
+        episode=episode, hard=hard, **where,
     )  # fmt: skip
 
 
@@ -311,7 +314,7 @@ def _scan(shard, pq_file, rel, phase, episode_of, counts, owner_default=0, layou
             _block(
                 shard, owner, "episode.numeric_integrity",
                 f"{name} holds a {what} value in frame {int(frames[row])}",
-                phase=phase, frame_index=int(frames[row]), field=name, path=rel,
+                hard=False, phase=phase, frame_index=int(frames[row]), field=name, path=rel,
                 observed=what,
                 expected={"nonfinite": "finite", "missing required": "a value", "nonnull unavailable": "null"}.get(
                     what, "zero"

@@ -14,33 +14,6 @@ from dataclasses import dataclass
 LEVELS = ("integrity", "capture", "audit")
 DEFAULT_LEVEL = "integrity"
 POLICIES = ("strict", "warn")
-#: Blocking findings that stay blocking under ``validation_policy="warn"``: failures to encode, store or publish, and
-#: output that is missing, unreadable or inconsistent with what was accepted.
-FATAL_CODES = frozenset(
-    {
-        "writer.io_failed",
-        "video.capture_failed",
-        "video.missing",
-        "video.unreadable",
-        "video.interval",
-        "video.codec.unrecognized",
-        "video.frame_count_mismatch",
-        "video.frame_parity",
-        "frame.abandoned",
-        "episode.required_source",
-        "episode.timestamp_integrity",
-        "episode.persisted_count",
-        "shard.empty",
-        "shard.incomplete",
-        "shard.publish",
-        "shard.discard",
-        "shard.verify",
-        "shard.schema",
-        "audit.read_failed",
-        "audit.index_mismatch",
-        "audit.reference_mismatch",
-    }
-)
 
 _PHASES = {
     "decl": "declaration",

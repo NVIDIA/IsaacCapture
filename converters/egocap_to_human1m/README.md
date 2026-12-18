@@ -122,10 +122,10 @@ stream arrays at all, only videos and metadata, has no sample times and fails as
 
 **Writer validation.** `shard.validation` selects the writer's level: `audit` (default), `capture` or
 `integrity`. `shard.validation_policy` is `strict` (default) or `warn`; under `warn` the writer reports its
-recoverable quality findings (a frame rate or omitted-exposure count that disagrees with the delivered timeline,
-keyframe spacing, encoder quality) as warnings in the report and the take still publishes. Refusals, unreadable or
-inconsistent output and write or publication failures still fail the take. The converter's own verification is
-not affected.
+validation findings (for example a frame rate or omitted-exposure count that disagrees with the delivered
+timeline, keyframe spacing, encoder quality) as warnings in the report and the take still publishes. Real write
+failures (encode, store, read back, publish) still fail the take. The converter's own verification is not
+affected.
 
 **Per-take publication.** Each take is written and verified on its own; a take that fails is reported and left
 out, and the delivery holds every take that passed. Nothing is published when none pass.
