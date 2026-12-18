@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"fmt"
 	"github.com/livekit/server-sdk-go/v2/pkg/samplebuilder"
 	"github.com/pion/rtp"
 	"github.com/pion/rtp/codecs"
@@ -88,7 +89,7 @@ func TestWireHeader(t *testing.T) {
 }
 
 func TestAccessUnitIncludesParameterSets(t *testing.T) {
-	var a assembler
+	a := assembler{have: true, next: 0, timestamp: 0xffffffff}
 	// Separate single-NAL packets are one frame until the marker, not three frames.
 	for i, payload := range [][]byte{{0x67, 1}, {0x68, 2}, {0x65, 3}} {
 		p := &rtp.Packet{Header: rtp.Header{SequenceNumber: uint16(i), Timestamp: 5, Marker: i == 2}, Payload: payload}
@@ -105,7 +106,7 @@ func TestAccessUnitIncludesParameterSets(t *testing.T) {
 	}
 }
 func TestMissingPacketMarksDiscontinuity(t *testing.T) {
-	var a assembler
+	a := assembler{have: true, next: 2, timestamp: 0xffffffff}
 	a.push(&rtp.Packet{Header: rtp.Header{SequenceNumber: 2, Timestamp: 5}, Payload: []byte{0x67, 1}})
 	_, lost, _ := a.push(&rtp.Packet{Header: rtp.Header{SequenceNumber: 4, Timestamp: 5, Marker: true}, Payload: []byte{0x61, 3}})
 	if !lost {
@@ -150,7 +151,7 @@ func TestSignalingURL(t *testing.T) {
 }
 
 func TestDamagedMultiSliceIDR(t *testing.T) {
-	var a assembler
+	a := assembler{have: true, next: 1, timestamp: 0xffffffff}
 	a.push(&rtp.Packet{Header: rtp.Header{SequenceNumber: 1, Timestamp: 5}, Payload: []byte{0x65, 1}})
 	data, lost, _ := a.push(&rtp.Packet{Header: rtp.Header{SequenceNumber: 3, Timestamp: 5}, Payload: []byte{0x65, 3}})
 	if data != nil || !lost {
@@ -244,7 +245,7 @@ func TestConsumedDuplicatesAndInternalDrops(t *testing.T) {
 	}
 }
 
-func TestForcedRecoveryKeepsCompleteIDR(t *testing.T) {
+func TestForcedRecoveryReestablishesBoundary(t *testing.T) {
 	q := newPacketQueue(func() {})
 	now := time.Now()
 	for _, p := range []*rtp.Packet{
@@ -264,8 +265,11 @@ func TestForcedRecoveryKeepsCompleteIDR(t *testing.T) {
 	}
 	a := assembler{have: true, next: 1, timestamp: 5}
 	q.prepare(&a, recovered[0].Timestamp)
-	if data, _, err := a.push(recovered[0]); err != nil || !isIDR(data) {
-		t.Fatal("assembly discarded intact recovery IDR")
+	if data, _, err := a.push(recovered[0]); err != nil || data != nil {
+		t.Fatal("accepted an AU without a known start after reset")
+	}
+	if data, _, err := a.push(&rtp.Packet{Header: rtp.Header{SequenceNumber: 5, Timestamp: 30, Marker: true}, Payload: []byte{0x65, 5}}); err != nil || !isIDR(data) {
+		t.Fatal("did not recover after the observed marker")
 	}
 	if next := q.pop(false); len(next) != 1 || next[0].Timestamp != 30 {
 		t.Fatal("stranded next AU")
@@ -277,12 +281,12 @@ func TestForcedRecoveryKeepsCompleteIDR(t *testing.T) {
 
 func TestFragmentBudgetAndTransitions(t *testing.T) {
 	for _, payload := range [][]byte{{0x7c, 0x05, 1}, {0x7c, 0xc5, 1}, {0x7c, 0x85}} {
-		var a assembler
+		a := assembler{have: true, next: 0, timestamp: 0xffffffff}
 		if _, _, err := a.push(&rtp.Packet{Payload: payload}); err == nil {
 			t.Fatalf("accepted invalid FU-A %x", payload)
 		}
 	}
-	var a assembler
+	a := assembler{have: true, next: 1, timestamp: 0xffffffff}
 	large := make([]byte, maxAU-4)
 	large[0], large[1] = 0x7c, 0x85
 	if _, _, err := a.push(&rtp.Packet{Header: rtp.Header{SequenceNumber: 1, Timestamp: 1}, Payload: large}); err != nil {
@@ -400,7 +404,7 @@ func TestRetirementPreservesUnboundReplacementReader(t *testing.T) {
 }
 
 func TestPaddingPreservesFragmentAssembly(t *testing.T) {
-	var a assembler
+	a := assembler{have: true, next: 1, timestamp: 0xffffffff}
 	packets := []*rtp.Packet{
 		{Header: rtp.Header{SequenceNumber: 1, Timestamp: 1}, Payload: []byte{0x7c, 0x85, 1}},
 		{Header: rtp.Header{SequenceNumber: 2, Timestamp: 99, Padding: true}},
@@ -420,7 +424,7 @@ func TestPaddingPreservesFragmentAssembly(t *testing.T) {
 func TestPaddingThroughPacketQueue(t *testing.T) {
 	drops := 0
 	q := newPacketQueue(func() { drops++ })
-	var a assembler
+	a := assembler{have: true, next: 1, timestamp: 0xffffffff}
 	for _, p := range []*rtp.Packet{
 		{Header: rtp.Header{SequenceNumber: 1, Timestamp: 1, Marker: true}, Payload: []byte{0x65, 1}},
 		{Header: rtp.Header{SequenceNumber: 2, Timestamp: 1, Padding: true}},
@@ -460,5 +464,69 @@ func TestKeyframeRequestRetainsTrailingRetry(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("rate-limited PLI was discarded")
+	}
+}
+
+func TestReaderRejectsUnknownAccessUnitStart(t *testing.T) {
+	for _, reset := range []bool{false, true} {
+		for _, payloads := range [][][]byte{
+			{{0x68, 1}, {0x65, 2}},                 // SPS was lost before PPS and IDR.
+			{{0x65, 2}},                            // First slice of a multi-slice IDR was lost.
+			{{0x7c, 0x85, 2}, {0x7c, 0x45, 3}},     // A complete later FU-A slice.
+			{{0x78, 0, 2, 0x68, 1, 0, 2, 0x65, 2}}, // Later NALs in STAP-A.
+		} {
+			t.Run(fmt.Sprintf("reset=%v/payload=%x", reset, payloads[0]), func(t *testing.T) {
+				owner := &webrtc.TrackRemote{}
+				s := &sink{track: owner, queue: make(chan accessUnit, 16), waitKey: true, close: func() {}}
+				b := &bridge{tracks: map[string]*webrtc.TrackRemote{"head/left": owner},
+					sinks: map[string]*sink{"head/left": s}, plis: map[string]func(){}}
+				var packets []*rtp.Packet
+				seq := uint16(65530)
+				add := func(ts uint32, marker bool, payload []byte) {
+					packets = append(packets, &rtp.Packet{Header: rtp.Header{SequenceNumber: seq, Timestamp: ts, Marker: marker}, Payload: payload})
+					seq++
+				}
+				if reset {
+					add(1, true, []byte{0x61, 1})
+					add(2, false, []byte{0x7c, 0x81, 1})
+					seq++ // Missing middle FU-A fragment forces sample-builder recovery.
+					add(2, true, []byte{0x7c, 0x41, 3})
+				}
+				for i, payload := range payloads {
+					add(3, i == len(payloads)-1, payload)
+				}
+				add(4, true, []byte{0x61, 4}) // Predictive frame cannot end recovery.
+				add(5, false, []byte{0x67, 5})
+				add(5, false, []byte{0x68, 5})
+				add(5, true, []byte{0x65, 5})
+				add(6, true, []byte{0x61, 6})
+				index := 0
+				b.readPackets("head/left", owner, func() (*rtp.Packet, error) {
+					if index == len(packets) {
+						return nil, io.EOF
+					}
+					p := packets[index]
+					index++
+					// Exercise the actual timeout/ForcePop path after a missing fragment.
+					if reset && index == 3+len(payloads) {
+						time.Sleep(110 * time.Millisecond)
+					}
+					return p, nil
+				}, func() {})
+				if len(s.queue) != 2 {
+					t.Fatalf("delivered %d frames; wanted intact IDR and its successor", len(s.queue))
+				}
+				key := <-s.queue
+				if key.flags != 3 || !bytes.Equal(key.data, []byte{0, 0, 0, 1, 0x67, 5, 0, 0, 0, 1, 0x68, 5, 0, 0, 0, 1, 0x65, 5}) {
+					t.Fatalf("accepted damaged IDR or lost recovery flags: %+v", key)
+				}
+				if next := <-s.queue; next.flags != 0 || !bytes.Equal(next.data, []byte{0, 0, 0, 1, 0x61, 6}) {
+					t.Fatalf("bad predictive successor: %+v", next)
+				}
+				if len(b.tracks) != 0 || len(b.sinks) != 0 {
+					t.Fatal("reader EOF did not retire its track and sink")
+				}
+			})
+		}
 	}
 }

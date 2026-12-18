@@ -42,4 +42,7 @@ endif()
 
 if(BUILD_MEDIA_TRANSPORT_LIVEKIT)
     add_subdirectory(media_transport_livekit)
+    if(TARGET media_bridge_livekit_rtp)
+        add_subdirectory(media_transport_livekit_integration)
+    endif()
 endif()

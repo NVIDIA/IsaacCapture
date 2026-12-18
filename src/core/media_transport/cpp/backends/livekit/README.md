@@ -83,3 +83,22 @@ recovery and socket lifetimes. The socket must be an absolute filesystem path;
 abstract Unix addresses are rejected. It is created with owner-only permissions.
 Publication replacement closes attached readers, and the native receiver also
 checks the shared camera acquisition generation before pairing eyes.
+
+## Optional SFU integration test
+
+With `BUILD_TESTING=ON`, build `media_transport_livekit_integration_test`.
+Create publisher and subscriber tokens in a dedicated test room using the LiveKit
+CLI. The publisher identity must be `bridge-test-publisher`; the subscriber must
+have a different identity. Run with trusted TLS and the paths to those token files:
+
+```bash
+export MEDIA_LIVEKIT_TEST_URL="$LIVEKIT_URL"
+export MEDIA_LIVEKIT_TEST_PUBLISH_TOKEN_FILE=/absolute/path/to/test-publisher.token
+export MEDIA_LIVEKIT_TEST_SUBSCRIBE_TOKEN_FILE=/absolute/path/to/test-subscriber.token
+ctest --test-dir build-media-bridge --output-on-failure -R '^media_transport_livekit_integration$'
+```
+
+The test uses the real Native SDK publisher, SFU and managed Go receiver, checks
+frame metadata and keyframe feedback, and recreates the publication. It needs no
+camera or GPU. Without these environment settings, CTest reports it as skipped.
+The deterministic Go tests separately exercise packet loss and reader recovery.

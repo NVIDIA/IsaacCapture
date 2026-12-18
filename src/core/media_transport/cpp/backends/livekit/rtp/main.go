@@ -104,6 +104,15 @@ func (a *assembler) push(p *rtp.Packet) ([]byte, bool, error) {
 		}
 		return nil, false, nil
 	}
+	// A NAL partition head is not proof of an AU start. After startup/reset,
+	// discard through a marker, then require contiguous packets from that boundary.
+	if !a.have {
+		if p.Marker {
+			a.have, a.next, a.timestamp = true, p.SequenceNumber+1, p.Timestamp
+			a.invalid = true
+		}
+		return nil, true, nil
+	}
 	lost := a.have && p.SequenceNumber != a.next
 	if a.have && p.Timestamp != a.timestamp && len(a.data) > 0 {
 		lost = true
@@ -295,9 +304,7 @@ func (q *packetQueue) pop(force bool) []*rtp.Packet {
 func (q *packetQueue) prepare(a *assembler, timestamp uint32) {
 	if q.haveDamaged {
 		*a = assembler{timestamp: timestamp, invalid: q.damaged == timestamp}
-		if q.damaged != timestamp {
-			q.haveDamaged = false
-		}
+		q.haveDamaged = false
 	}
 }
 
@@ -557,6 +564,15 @@ func (b *bridge) retireTrack(name string, track *webrtc.TrackRemote) {
 }
 
 func (b *bridge) readTrack(name string, track *webrtc.TrackRemote, pli func()) {
+	b.readPackets(name, track, func() (*rtp.Packet, error) {
+		track.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+		pkt, _, err := track.ReadRTP()
+		return pkt, err
+	}, pli)
+}
+
+// Keep ownership, reordering, recovery and delivery in the same loop for live and test readers.
+func (b *bridge) readPackets(name string, track *webrtc.TrackRemote, read func() (*rtp.Packet, error), pli func()) {
 	defer b.retireTrack(name, track)
 	requests := newKeyframeRequests(pli, 250*time.Millisecond)
 	defer requests.close()
@@ -575,8 +591,7 @@ func (b *bridge) readTrack(name string, track *webrtc.TrackRemote, pli func()) {
 		if !current {
 			return
 		}
-		track.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
-		pkt, _, err := track.ReadRTP()
+		pkt, err := read()
 		if err != nil && !errors.Is(err, os.ErrDeadlineExceeded) {
 			return
 		}
