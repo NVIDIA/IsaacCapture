@@ -85,3 +85,22 @@ def test_a_missing_controller_offset_stays_unavailable(make_take, delivery, out_
     report = _convert(make_take(synth.Spec(legacy_glove=True)), out_dir, delivery)
     assert report.ok, synth.blocking_codes(report)
     assert "evidence.missing" not in synth.codes(report)
+
+
+
+
+@pytest.mark.parametrize("content", ["{not json", "[1, 2]"], ids=["invalid_json", "list"])
+def test_a_present_wrist_offsets_file_that_is_unusable_blocks(make_take, delivery, out_dir, content):
+    delivery["transforms"].update(
+        convention=meta.LEGACY_CONVENTION,
+        controller_T_glove="from_session",
+        legacy_joint_frame={"z_deg": {"left": 90, "right": -90}, "flip_deg": [0, 180, 0]},
+    )
+    take = make_take(synth.Spec(legacy_extrinsics=True))
+    synth.set_writable(take.parent)
+    (take.parent / "wrist_calibration_offsets.json").write_text(content)
+    reason = meta.controller_T_glove(meta.load(delivery), Take(take))[1]
+    assert reason and not isinstance(reason, meta.Absent)
+    report = _convert(take, out_dir, delivery)
+    assert not report.ok
+    assert "evidence.missing" in synth.blocking_codes(report)
