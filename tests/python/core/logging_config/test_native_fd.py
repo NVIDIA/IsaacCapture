@@ -11,6 +11,9 @@ would move them out from under it.
 from __future__ import annotations
 
 import json
+import os
+
+import pytest
 
 from conftest import capture_logs, clean_env, read, read_all, run_python, session_logs
 
@@ -233,3 +236,38 @@ with _native_api.capture_native_output():
     assert len(files) == 1
     assert oct(files[0].stat().st_mode)[-3:] == "600"
     assert "vendor noise" in read(files[0])
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX directory ownership policy")
+@pytest.mark.parametrize("retry_after_warning", [False, True])
+def test_sink_failure_clears_an_inherited_capture_path(tmp_path, retry_after_warning):
+    unsafe_parent = tmp_path / "unsafe-parent"
+    unsafe_parent.mkdir()
+    unsafe_parent.chmod(0o777)
+    log_dir = unsafe_parent / "new-session"
+    old_capture = tmp_path / "old-session.native.log"
+    old_capture.write_text("old session\n", encoding="utf-8")
+    old_capture.chmod(0o600)
+    result = run_python(
+        """
+import json, os, sys
+from isaaccapture.logging_config import _native_fd
+if sys.argv[1] == "retry":
+    assert _native_fd._sink_warned
+    os.environ[_native_fd.CAPTURE_FILE_ENV] = sys.argv[2]
+    _native_fd.ensure_sink()
+print(json.dumps({
+    "capture": os.environ.get(_native_fd.CAPTURE_FILE_ENV),
+    "path": _native_fd.capture_path(),
+}))
+""",
+        clean_env(log_dir, ISAACCAPTURE_NATIVE_CAPTURE_FILE=str(old_capture)),
+        "retry" if retry_after_warning else "initial",
+        str(old_capture),
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == {"capture": None, "path": None}
+    assert result.stderr.count("Native output capture disabled:") == 1
+    assert not log_dir.exists()
+    assert old_capture.read_text(encoding="utf-8") == "old session\n"
