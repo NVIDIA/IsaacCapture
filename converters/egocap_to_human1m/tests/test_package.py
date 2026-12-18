@@ -19,4 +19,5 @@ def test_package_does_not_import_station_or_reader_modules():
 
 
 def test_package_has_modules():
-    assert {p.name for p in PACKAGE.glob("*.py")} >= {"convert.py", "verify.py", "rows.py", "native.py"}
+    assert {p.name for p in PACKAGE.glob("*.py")} >= {"convert.py", "rows.py", "native.py"}
+    assert "verify.py" not in {p.name for p in PACKAGE.glob("*.py")}

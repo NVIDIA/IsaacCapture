@@ -119,5 +119,5 @@ def test_inspect_requires_hand_evidence(make_take, delivery):
 def test_inspect_reports_correspondence_and_ledger(take, delivery):
     t = converter.inspect(take, metadata=delivery).takes[0]
     assert t.streams["correspondence"]["head_camera"]["timing"] == "qualified"
-    assert t.streams["correspondence"]["head_camera"]["verified_by_content"] is False
+    assert "verified_by_content" not in t.streams["correspondence"]["head_camera"]
     assert t.streams["ledger"]["head_camera"] == {"recorded": 12, "selected": 12}

@@ -4,7 +4,6 @@
 """Unsupported or malformed inputs are findings, never exceptions: legacy gloves, missing arrays, labels, bindings."""
 
 import json
-import shutil
 import stat
 
 import pytest
@@ -62,15 +61,6 @@ def test_legacy_glove_converts_even_when_every_hand_label_is_zero(make_take, out
     assert _convert(take, out_dir, delivery).ok
 
 
-def test_validate_with_a_legacy_source_reports_the_unavailable_inputs(delivered, take):
-    _writable(take.parent)
-    for side in ("left", "right"):
-        shutil.rmtree(take / "manus_glove" / f"{side}_hand_joint_valid")
-    report = converter.validate(delivered, source=take)
-    assert not report.ok  # the delivery holds geometry the source can no longer deliver
-    assert "verify.availability" in synth.blocking_codes(report)
-
-
 @pytest.fixture
 def delivered(take, out_dir, delivery):
     assert converter.convert(take, out_dir, metadata=delivery).ok
@@ -98,15 +88,6 @@ def test_missing_native_array_is_a_finding_for_inspect_and_convert(make_take, ou
     finding = next(f for f in inspected.takes[0].findings if f.code == "source.array_missing")
     assert finding.detail == {"source": source, "array": array}
     _blocked(_convert(take, out_dir, delivery), out_dir, "source.array_missing")
-
-
-@pytest.mark.parametrize(("source", "array"), [ARRAYS[1], ARRAYS[5], ARRAYS[8]])
-def test_validate_with_a_source_missing_an_array_returns_findings(delivered, take, source, array):
-    _writable(take.parent)
-    shutil.rmtree(take / source / array)
-    report = converter.validate(delivered, source=take)
-    assert not report.ok
-    assert "source.array_missing" in synth.blocking_codes(report)
 
 
 # --- hand label files ------------------------------------------------------------------------------------------------
@@ -188,13 +169,6 @@ def test_integral_float_frame_keys_are_accepted(make_take, out_dir, delivery, tm
     records = [{**r, "frame": float(r["frame"])} for r in synth.label_records(spec)]
     delivery["hands"]["evidence"] = str(_jsonl(tmp_path / "ok.jsonl", records))
     assert _convert(take, out_dir, delivery).ok
-
-
-def test_validate_with_source_reports_unreadable_labels_as_findings(delivered, take, labels_path):
-    labels_path.write_text("not parquet")
-    report = converter.validate(delivered, source=take)
-    assert not report.ok
-    assert {"evidence.hand_labels"} & synth.blocking_codes(report)
 
 
 # --- camera bindings, reference and view IDs -------------------------------------------------------------------------
@@ -303,9 +277,10 @@ def test_readme_documents_only_codes_the_package_emits():
     root = Path(__file__).resolve().parents[1]
     readme = (root / "README.md").read_text()
     source = "".join(p.read_text() for p in (root / "egocap_to_human1m").glob("*.py"))
-    prefixes = ("source", "hand", "verify", "timing", "continuity", "align", "evidence", "calibration", "subtask")
+    prefixes = ("source", "hand", "timing", "continuity", "align", "evidence", "calibration", "subtask")
     documented = {token for token in re.findall(r"`([a-z_]+\.[a-z_]+)`", readme) if token.split(".")[0] in prefixes}
-    assert {"source.unsupported_format", "verify.content_unverified"} <= documented
+    assert {"source.unsupported_format"} <= documented
+    assert not [c for c in sorted(documented) if c.startswith("verify.")]
     assert [c for c in sorted(documented) if f'"{c}"' not in source] == []
 
 

@@ -78,7 +78,7 @@ def test_wheel_contents_and_declared_dependencies(wheel):
         meta = z.read(next(n for n in names if n.endswith("METADATA"))).decode()
         entry = z.read(next(n for n in names if n.endswith("entry_points.txt"))).decode()
     modules = {Path(n).name for n in names if n.startswith("egocap_to_human1m/") and n.endswith(".py")}
-    assert {"convert.py", "verify.py", "prepare.py", "hands.py", "subtasks.py", "rows.py", "native.py"} <= modules
+    assert {"convert.py", "prepare.py", "hands.py", "subtasks.py", "rows.py", "native.py"} <= modules
     assert not [n for n in names if "tests" in Path(n).parts or n.startswith("egocap/")]
     requires = [line.split(":", 1)[1].strip() for line in meta.splitlines() if line.startswith("Requires-Dist:")]
     names_required = {r.split(";")[0].split(">")[0].split("[")[0].strip() for r in requires}
@@ -98,7 +98,7 @@ def test_installed_command_imports_from_site_packages(env_python, repo_root, tmp
     assert "site-packages" in where.stdout and str(CONVERTER) not in where.stdout
 
 
-def test_installed_package_inspects_converts_and_validates(env_python, repo_root, tmp_path):
+def test_installed_package_inspects_and_converts(env_python, repo_root, tmp_path):
     archive = tmp_path / "archive"
     archive.mkdir()
     spec = synth.Spec()
@@ -113,6 +113,3 @@ def test_installed_package_inspects_converts_and_validates(env_python, repo_root
     converted = _run(cli, "convert", take, "--metadata", delivery, "--output", out, cwd=tmp_path, env=_env(repo_root))
     assert converted.returncode == 0, converted.stderr
     assert json.loads(converted.stdout)["ok"] is True
-    checked = _run(cli, "validate", out, "--source", take, cwd=tmp_path, env=_env(repo_root))
-    assert checked.returncode == 0, checked.stderr
-    assert json.loads(checked.stdout)["ok"] is True

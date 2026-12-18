@@ -4,7 +4,6 @@
 """A take whose glove stream is ``avatar_glove`` converts: samples preserved, hand geometry declared unavailable."""
 
 import json
-import shutil
 
 import numpy as np
 import pyarrow as pa
@@ -167,27 +166,14 @@ def test_the_glove_stream_needs_no_continuity_or_qualified_timing(make_take, del
     assert report.ok, synth.blocking_codes(report)
 
 
-def test_validate_with_and_without_source_and_reader(avatar_take, delivery, out_dir):
+def test_hand_geometry_is_masked_when_read_back(avatar_take, delivery, out_dir):
     spec = _delivery(delivery)
     assert _convert(avatar_take, out_dir, spec).ok
-    assert converter.validate(out_dir, source=avatar_take).ok
-    assert converter.validate(out_dir).ok
     with reader.open_shard(out_dir / "shard-0000") as shard:
         (ref,) = list(shard.episodes())
         with shard.open_episode(ref) as episode:
             rows = episode.read()
     assert np.ma.getmaskarray(rows["observation.state.hand_left_cam"]).all()
-
-
-def test_validate_catches_a_changed_sample(avatar_take, delivery, out_dir):
-    assert _convert(avatar_take, out_dir, _delivery(delivery)).ok
-    path = out_dir / "shard-0000" / PATH
-    table = pq.read_table(path)
-    columns = {name: table[name] for name in table.column_names}
-    columns["capture_time"] = pa.array(table["capture_time"].to_numpy() + 1.0)
-    pq.write_table(pa.table(columns, schema=table.schema), path)
-    report = converter.validate(out_dir, source=avatar_take)
-    assert "verify.native_glove" in synth.codes(report)
 
 
 def test_manus_takes_write_the_same_schema_with_null_channels(make_take, delivery, out_dir):
@@ -202,7 +188,6 @@ def test_manus_takes_write_the_same_schema_with_null_channels(make_take, deliver
     for side in ("left", "right"):
         for channel in ("raw", "robot"):
             assert table[f"{side}_hand_joints_{channel}"].null_count == table.num_rows
-    assert converter.validate(out_dir, source=take).ok and converter.validate(out_dir).ok
 
 
 def test_the_usual_delivery_settings_convert_an_avatar_take(make_take, delivery, out_dir):
@@ -233,7 +218,7 @@ def _mixed(make_take, delivery, out_dir):
 
 
 def test_a_shard_may_mix_manus_and_avatar_episodes(make_take, delivery, out_dir):
-    manus, _avatar, report = _mixed(make_take, delivery, out_dir)
+    _manus, _avatar, report = _mixed(make_take, delivery, out_dir)
     assert report.ok, synth.blocking_codes(report)
     assert [p.name for p in out_dir.glob("shard-*")] == ["shard-0000"]
     shard = out_dir / "shard-0000"
@@ -252,89 +237,6 @@ def test_a_shard_may_mix_manus_and_avatar_episodes(make_take, delivery, out_dir)
             for e, value in zip(episodes, column, strict=True):
                 assert (value is None) == (e == 0)
                 assert e == 0 or len(value) == 22
-    assert converter.validate(out_dir, source=manus.parent).ok
-    assert converter.validate(out_dir).ok
-
-
-def _corrupt(out_dir, tmp_path, name):
-    copy = tmp_path / name
-    shutil.copytree(out_dir, copy)
-    return copy, copy / "shard-0000"
-
-
-def _rewrite(path, **replace):
-    table = pq.read_table(path)
-    for name, array in replace.items():
-        index = table.schema.get_field_index(name)
-        table = table.set_column(index, table.schema.field(index), array)
-    return table
-
-
-def _codes(path):
-    return synth.blocking_codes(converter.validate(path))
-
-
-@pytest.fixture
-def written(avatar_take, delivery, out_dir):
-    assert _convert(avatar_take, out_dir, _delivery(delivery)).ok
-    return out_dir
-
-
-def test_standalone_verify_rejects_a_null_source(written, tmp_path):
-    copy, shard = _corrupt(written, tmp_path, "nullsrc")
-    table = pq.read_table(shard / PATH)
-    values = table["source"].to_pylist()
-    values[0] = None
-    schema = table.schema.set(table.schema.get_field_index("source"), pa.field("source", pa.string(), nullable=True))
-    columns = {n: table[n] for n in table.column_names}
-    columns["source"] = pa.array(values, pa.string())
-    pq.write_table(pa.table(columns, schema=schema), shard / PATH)
-    assert "verify.native_glove" in _codes(copy)
-
-
-def test_standalone_verify_rejects_an_empty_source(written, tmp_path):
-    copy, shard = _corrupt(written, tmp_path, "emptysrc")
-    table = pq.read_table(shard / PATH)
-    columns = {n: table[n] for n in table.column_names}
-    columns["source"] = pa.array([""] * table.num_rows, pa.string())
-    pq.write_table(pa.table(columns, schema=table.schema), shard / PATH)
-    assert "verify.native_glove" in _codes(copy)
-
-
-def test_standalone_verify_rejects_a_wrong_list_width(written, tmp_path):
-    copy, shard = _corrupt(written, tmp_path, "width")
-    table = pq.read_table(shard / PATH)
-    rows = table.num_rows
-    columns = {n: table[n] for n in table.column_names}
-    columns["left_hand_joints_raw"] = pa.FixedSizeListArray.from_arrays(pa.array(np.zeros(rows * 21)), 21)
-    schema = table.schema.set(
-        table.schema.get_field_index("left_hand_joints_raw"),
-        pa.field("left_hand_joints_raw", pa.list_(pa.float64(), 21)),
-    )
-    pq.write_table(pa.table(columns, schema=schema), shard / PATH)
-    assert "verify.native_glove" in _codes(copy)
-
-
-def test_standalone_verify_rejects_unsorted_keys(written, tmp_path):
-    copy, shard = _corrupt(written, tmp_path, "unsorted")
-    table = pq.read_table(shard / PATH)
-    pq.write_table(table.take(list(range(table.num_rows))[::-1]), shard / PATH)
-    assert "verify.native_glove" in _codes(copy)
-
-
-def test_standalone_verify_rejects_a_missing_file_while_declared(written, tmp_path):
-    copy, shard = _corrupt(written, tmp_path, "missing")
-    (shard / PATH).unlink()
-    assert "verify.native_glove" in _codes(copy)
-
-
-def test_standalone_verify_rejects_a_file_that_is_not_declared(written, tmp_path):
-    copy, shard = _corrupt(written, tmp_path, "undeclared")
-    info_path = shard / "meta" / "info.json"
-    info = json.loads(info_path.read_text())
-    info["isaac_capture_extensions"].pop("native_glove")
-    info_path.write_text(json.dumps(info))
-    assert "verify.native_glove" in _codes(copy)
 
 
 def _put_nan(take, stream, name, index):
@@ -345,73 +247,24 @@ def _put_nan(take, stream, name, index):
     array[:] = data
 
 
-def test_nan_in_the_preserved_avatar_channels_still_verifies(avatar_take, delivery, out_dir):
+def test_nan_in_the_preserved_avatar_channels_is_preserved(avatar_take, delivery, out_dir):
     _put_nan(avatar_take, "avatar_glove", "left_hand_keypoints", 1)
     _put_nan(avatar_take, "avatar_glove", "right_hand_joints_raw", 2)
     _put_nan(avatar_take, "avatar_glove", "left_hand_joints_robot", 0)
     assert _convert(avatar_take, out_dir, _delivery(delivery)).ok
-    report = converter.validate(out_dir, source=avatar_take)
-    assert report.ok, synth.codes(report)
-    assert "verify.native_glove" not in synth.codes(report)
+    table = pq.read_table(out_dir / "shard-0000" / PATH)
+    source = zarr.open_group(str(avatar_take), mode="r")["avatar_glove"]
+    stored = np.asarray(table["left_hand_pose"].to_pylist()).reshape(-1, 25, 4, 4)
+    assert np.array_equal(stored, source["left_hand_keypoints"][:], equal_nan=True)
+    raw = np.asarray(table["right_hand_joints_raw"].to_pylist())
+    assert np.array_equal(raw, source["right_hand_joints_raw"][:], equal_nan=True)
 
 
-def test_nan_in_a_manus_glove_pose_still_verifies(make_take, delivery, out_dir):
-    take = make_take(synth.Spec())
+def test_nan_in_a_manus_glove_pose_is_preserved(make_take, delivery, out_dir):
+    take = make_take(synth.Spec(streams=("manus_glove",)))
     _put_nan(take, "manus_glove", "left_hand_pose", 1)
     assert _convert(take, out_dir, delivery).ok
-    report = converter.validate(out_dir, source=take)
-    assert report.ok, synth.codes(report)
-    assert "verify.native_glove" not in synth.codes(report)
-
-
-def test_a_real_difference_next_to_nan_is_still_reported(avatar_take, delivery, out_dir, tmp_path):
-    _put_nan(avatar_take, "avatar_glove", "right_hand_joints_raw", 2)
-    assert _convert(avatar_take, out_dir, _delivery(delivery)).ok
-    path = out_dir / "shard-0000" / PATH
-    table = pq.read_table(path)
-    rows = np.asarray(table["right_hand_joints_raw"].to_pylist())
-    rows[0, 3] += 1.0
-    columns = {n: table[n] for n in table.column_names}
-    columns["right_hand_joints_raw"] = pa.FixedSizeListArray.from_arrays(pa.array(rows.reshape(-1)), 22)
-    synth.set_writable(out_dir)
-    pq.write_table(pa.table(columns, schema=table.schema), path)
-    assert "verify.native_glove" in synth.codes(converter.validate(out_dir, source=avatar_take))
-
-
-def _stored_rows(written):
-    return pq.read_table(written / "shard-0000" / PATH)
-
-
-def test_a_difference_in_a_later_batch_is_reported(avatar_take, delivery, out_dir, monkeypatch):
-    assert _convert(avatar_take, out_dir, _delivery(delivery)).ok
-    path = out_dir / "shard-0000" / PATH
-    table = _stored_rows(out_dir)
-    assert table.num_rows > 4
-    columns = {n: table[n] for n in table.column_names}
-    times = table["capture_time"].to_numpy().copy()
-    times[-1] += 1.0
-    columns["capture_time"] = pa.array(times)
-    synth.set_writable(out_dir)
-    pq.write_table(pa.table(columns, schema=table.schema), path)
-    monkeypatch.setattr(converter.extension, "_BATCH", 2)
-    assert "verify.native_glove" in synth.codes(converter.validate(out_dir, source=avatar_take))
-    monkeypatch.undo()
-    assert "verify.native_glove" in synth.codes(converter.validate(out_dir, source=avatar_take))
-
-
-def test_matching_rows_verify_with_a_small_batch(avatar_take, delivery, out_dir, monkeypatch):
-    assert _convert(avatar_take, out_dir, _delivery(delivery)).ok
-    monkeypatch.setattr(converter.extension, "_BATCH", 3)
-    assert "verify.native_glove" not in synth.codes(converter.validate(out_dir, source=avatar_take))
-
-
-def test_a_key_order_problem_across_a_batch_boundary_is_reported(avatar_take, delivery, out_dir, monkeypatch):
-    assert _convert(avatar_take, out_dir, _delivery(delivery)).ok
-    path = out_dir / "shard-0000" / PATH
-    table = _stored_rows(out_dir)
-    order = list(range(table.num_rows))
-    order[1], order[2] = order[2], order[1]
-    synth.set_writable(out_dir)
-    pq.write_table(table.take(order), path)
-    monkeypatch.setattr(converter.extension, "_BATCH", 2)
-    assert "verify.native_glove" in synth.codes(converter.validate(out_dir))
+    table = pq.read_table(out_dir / "shard-0000" / PATH)
+    source = zarr.open_group(str(take), mode="r")["manus_glove"]
+    stored = np.asarray(table["left_hand_pose"].to_pylist()).reshape(source["left_hand_pose"].shape)
+    assert np.array_equal(stored, source["left_hand_pose"][:], equal_nan=True)

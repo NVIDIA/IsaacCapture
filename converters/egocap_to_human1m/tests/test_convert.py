@@ -282,7 +282,7 @@ def test_blocked_take_sharing_an_id_with_a_delivered_one_has_no_output_and_a_war
     make_take, out_dir, delivery
 ):
     make_take(synth.Spec(episode_id="same"), session="s", episode="episode_0")
-    make_take(synth.Spec(episode_id="same", identity_head_row=4), session="s", episode="episode_1")
+    make_take(synth.Spec(episode_id="same", video_extra_frames=2), session="s", episode="episode_1")
     report = _convert(make_take.archive / "s", out_dir, delivery)
     good, bad = report.takes
     assert good.ok and not bad.ok

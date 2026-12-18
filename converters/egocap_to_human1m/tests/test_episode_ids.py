@@ -207,7 +207,7 @@ def test_origin_is_in_the_report_json(make_take, delivery, labels_path):
     assert report.ok
 
 
-def test_convert_records_origins_in_delivery_json_and_verify_accepts_them(make_take, out_dir, delivery, labels_path):
+def test_convert_records_origins_in_delivery_json(make_take, out_dir, delivery, labels_path):
     delivery["episode_ids"] = {"s3/episode_0": "supplied-id"}
     specs = [
         (synth.Spec(episode_id="kept", frames=12), "s1"),
@@ -226,19 +226,19 @@ def test_convert_records_origins_in_delivery_json_and_verify_accepts_them(make_t
     assert origins["supplied-id"] == "supplied"
     assert record["policy"]["supplied_episode_ids"] == 1
     assert sorted(synth.read_episodes(out_dir / "shard-0000").column("episode_id").to_pylist()) == sorted(origins)
-    verified = converter.validate(out_dir, source=make_take.archive)
-    assert verified.ok, synth.codes(verified)
 
 
-def test_verify_reproduces_a_derived_id_after_the_source_moves(make_take, out_dir, delivery, labels_path, tmp_path):
+def test_a_derived_id_is_the_same_after_the_source_moves(make_take, out_dir, delivery, labels_path, tmp_path):
     take = make_take(synth.Spec(episode_id=None))
     _label(labels_path, delivery, make_take, (synth.Spec(episode_id=None), "session"))
     assert converter.convert(take, out_dir, metadata=delivery).ok
     moved = tmp_path / "moved" / "renamed_session"  # the session files are inputs too, so move the whole session
     moved.parent.mkdir(parents=True)
     shutil.copytree(take.parent, moved)
-    verified = converter.validate(out_dir, source=moved / take.name)
-    assert verified.ok, synth.codes(verified)
+    again = tmp_path / "again"
+    assert converter.convert(moved / take.name, again, metadata=delivery).ok
+    ids = [synth.read_episodes(d / "shard-0000").column("episode_id").to_pylist() for d in (out_dir, again)]
+    assert ids[0] == ids[1]
 
 
 @pytest.mark.parametrize(
