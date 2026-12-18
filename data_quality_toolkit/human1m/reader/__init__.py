@@ -11,6 +11,7 @@ from ._columns import Field
 from .discover import discover_episodes, discover_shards
 from .episode import Episode, VideoRef
 from .errors import (
+    AcquisitionError,
     AmbiguousIdentityError,
     MediaError,
     ReaderError,
@@ -21,6 +22,7 @@ from .errors import (
 from .shard import EpisodeRef, Shard, open_shard
 
 __all__ = [
+    "AcquisitionError",
     "AmbiguousIdentityError",
     "Episode",
     "EpisodeRef",

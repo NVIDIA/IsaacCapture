@@ -8,17 +8,20 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import os
 import threading
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any
+from typing import Any, Literal
 
 from .. import data_sources, schema
+from ..acquisition import CAMERA_TIMING_PATH, AcquisitionFormatError, CameraTiming, read_camera_timing
 from ._columns import Field, field_from_feature
 from .errors import (
+    AcquisitionError,
     AmbiguousIdentityError,
     ReaderError,
     ShardFormatError,
@@ -109,6 +112,7 @@ class Shard:
         self.observations: Mapping[str, Field] = self._fields(every)
         self._subtasks: dict[int, list[dict[str, Any]]] | None = None
         self._labels: dict[str, dict[Any, Any]] = {}
+        self._timing: dict[str, dict[str, CameraTiming]] | Literal[False] | None = None  # False: no file
 
     # -- context -------------------------------------------------------------------------------------------
     def __enter__(self) -> Shard:
@@ -126,6 +130,7 @@ class Shard:
             self._media.clear()
             self._subtasks = None
             self._labels.clear()
+            self._timing = None
 
     # -- open ------------------------------------------------------------------------------------------------
     def _check_versions(self) -> None:
@@ -201,6 +206,7 @@ class Shard:
                             self.path
                             / schema.VIDEO_PATH.format(video_key=name, chunk_index=chunk, file_index=file)
                         )
+        files.add(self.path / CAMERA_TIMING_PATH)
         for path in sorted(files):
             rel = path.relative_to(self.path)
             try:
@@ -369,6 +375,40 @@ class Shard:
                     rows.setdefault(row.get("episode_index"), []).append(row)
                 self._subtasks = rows
             return [dict(r) for r in self._subtasks.get(episode_index, [])]
+
+    def camera_timing_of(self, episode_id: str | None) -> dict[str, CameraTiming] | None:
+        """``{source_name: CameraTiming}`` of one episode, or None when the shard has no acquisition summary.
+
+        The small table is read and checked once per open shard, on first use."""
+        with self._lock:
+            if self._timing is None:
+                self._timing = self._load_timing()
+            if self._timing is False:
+                return None
+            return dict(self._timing.get(episode_id, {})) if episode_id is not None else {}
+
+    def _load_timing(self) -> dict[str, dict[str, CameraTiming]] | Literal[False]:
+        path = self.path / CAMERA_TIMING_PATH
+        # Only an absent file is no evidence; anything else at the path is damage found on access.
+        if not os.path.lexists(path):
+            return False
+        try:
+            if not path.is_file():
+                raise AcquisitionFormatError(f"{CAMERA_TIMING_PATH} is not a regular file")
+            rows = read_camera_timing(path)
+        except AcquisitionFormatError as error:
+            raise AcquisitionError(str(error), shard=self.path) from error
+        known = {i for i in self._columns.get("episode_id", []) if i is not None}
+        out: dict[str, dict[str, CameraTiming]] = {}
+        for row in rows:
+            if row.episode_id not in known:
+                raise AcquisitionError(
+                    f"the camera timing names episode {row.episode_id!r}, which the shard does not have",
+                    shard=self.path,
+                    source_name=row.source_name,
+                )
+            out.setdefault(row.episode_id, {})[row.source_name] = row
+        return out
 
     def _parquet(self, path: Path):
         import pyarrow as pa

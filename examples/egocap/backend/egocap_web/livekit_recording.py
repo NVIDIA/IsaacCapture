@@ -89,6 +89,20 @@ def sensor_capture_names(streams: Sequence[p.LiveKitCameraStream]) -> frozenset[
     return frozenset(s.name for s in streams if _RECORDABLE_BASES.get(s.timestamp_basis) == "sensor_capture")
 
 
+def camera_time_basis(streams: Sequence[p.LiveKitCameraStream]) -> dict[str, tuple[str, str | None]]:
+    """What each recordable stream's saved times are, for the camera timing summary.
+
+    A sensor capture time is qualified; a frame-ready time is when the frame was ready to publish, not when the
+    sensor captured it, so it is recorded as unavailable for that reason.
+    """
+    return {
+        s.name: ("mapped_capture", None)
+        if _RECORDABLE_BASES.get(s.timestamp_basis) == "sensor_capture"
+        else ("unavailable", "frame_ready_time")
+        for s in streams
+    }
+
+
 def tracking_event_time(latency: Mapping[str, float]) -> dict[str, dict[str, Any]]:
     """What each tracking source's saved time is, and whether it is a qualified event time.
 

@@ -14,15 +14,20 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from ...human1m import reader
-from ..errors import EvidenceUnavailable, StaleReference
+from ...human1m.acquisition import CameraTiming
+from ..errors import AcquisitionEvidenceError, EvidenceUnavailable, StaleReference
 from ..refs import EpisodeRef
-from .base import DELIVERED_TIME_BASIS, OBSERVATION_STREAM, EpisodeData
+from .base import (
+    DELIVERED_TIME_BASIS,
+    OBSERVATION_STREAM,
+    EpisodeData,
+)
 
 if TYPE_CHECKING:
     from ...human1m.reader import Episode
 
 #: Changes whenever this adapter's mapping of storage to ``EpisodeData`` changes; part of every cache key.
-REVISION = "human1m-2"
+REVISION = "human1m-3"
 
 
 class ShardScope:
@@ -117,20 +122,27 @@ def open_episode(ref: EpisodeRef, scope: ShardScope | None = None) -> Iterator[E
         raise EvidenceUnavailable(f"episode cannot be read: {exc}") from exc
 
 
-def read(ref: EpisodeRef, scope: ShardScope | None = None, *, times: bool = True) -> EpisodeData:
-    """The episode's evidence: its mock flag and, unless ``times`` is false, its delivered observation times as
-    ``float64`` in row order. Opens no video."""
+def read(
+    ref: EpisodeRef, scope: ShardScope | None = None, *, times: bool = True, camera_timing: bool = False
+) -> EpisodeData:
+    """The episode's evidence: its mock flag, its delivered observation times as ``float64`` in row order unless
+    ``times`` is false, and its camera acquisition timing summary only when ``camera_timing`` is true. Opens no
+    video. Damaged camera timing raises ``AcquisitionEvidenceError``, which ends the criterion that asked for it
+    in ``error``."""
+    timestamps: dict[str, np.ndarray] = {}
+    bases: dict[str, dict[str, Any]] = {}
+    timing: dict[str, CameraTiming] = {}
     with open_episode(ref, scope) as episode:
+        if times:
+            observed = np.asarray(episode.read(observations=["timestamp"])["timestamp"], dtype=np.float64)
+            timestamps, bases = {OBSERVATION_STREAM: observed}, {OBSERVATION_STREAM: dict(DELIVERED_TIME_BASIS)}
+        if camera_timing:
+            try:
+                timing = dict(episode.camera_timing or {})
+            except reader.AcquisitionError as exc:
+                raise AcquisitionEvidenceError(f"the acquisition evidence is damaged: {exc}") from exc
         mock = episode.shard.recorded_with_mock_data
-        if not times:
-            return EpisodeData(ref, {}, {}, mock_data=mock)
-        observed = np.asarray(episode.read(observations=["timestamp"])["timestamp"], dtype=np.float64)
-    return EpisodeData(
-        ref,
-        {OBSERVATION_STREAM: observed},
-        {OBSERVATION_STREAM: dict(DELIVERED_TIME_BASIS)},
-        mock_data=mock,
-    )
+    return EpisodeData(ref, timestamps, bases, camera_timing=timing, mock_data=mock)
 
 
 def stale_reasons(refs: list[EpisodeRef]) -> dict[str, str]:

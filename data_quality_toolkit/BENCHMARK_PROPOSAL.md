@@ -16,8 +16,8 @@ claim here should be read as a published benchmark.
 | Item | Status in the revision under review |
 | --- | --- |
 | `timestamp_integrity` (version 4.0) | Implemented |
-| `minimum_camera_rate` (version 3.0) | Implemented, but the Human-1M adapter supplies no acquisition timestamps, so it is `unavailable` on every Human-1M delivery |
-| `timing` gate (version 4.0, gate rule `timing_gate_rule` 4.0) | Implemented, with exactly those two members; on Human-1M deliveries it is `Incomplete` because `minimum_camera_rate` is unavailable |
+| `minimum_camera_rate` (version 4.0) | Implemented; `unavailable` on a delivery without the optional camera timing summary |
+| `timing` gate (version 5.0, gate rule `timing_gate_rule` 5.0) | Implemented, with exactly those two members; `Incomplete` when `minimum_camera_rate` is unavailable |
 | `no_mock_data` | Implemented; judges the shard's own `recorded_with_mock_data` entry and reads no timestamps |
 | `real_data` gate | Implemented, with that one member; `Incomplete` when the member is unavailable or errors |
 | The other criteria and five gates | Proposed; descriptors, formulas and rubrics may change in review |
@@ -239,20 +239,20 @@ Level 2 whenever the criterion completes: defects lower the score and are listed
 level. Unavailable (null score and level) when no stream has timestamps.
 
 
-**`minimum_camera_rate` 3.0.** An acquisition check: it needs source times measured at acquisition and a profile rate,
+**`minimum_camera_rate` 4.0.** An acquisition check: it needs each camera's timing summary (samples recorded, first and last capture time) and a profile rate,
 and is unavailable, with coverage, for a delivery that carries neither (delivered rows, playback times and nominal
-frame rates are not substituted). For each declared camera with acquisition times, the measured rate is
-`(n - 1) / (last - first)` over those times in acquired order, with every row counting toward `n`, so a camera that
-starts late is measured over its own span. With fewer than two rows, or a non-positive span, the measured rate is 0;
-if the first or last timestamp is not finite the rate is undefined and the camera is unassessed. The ratio is the
+frame rates are not substituted). For each declared camera with a qualified summary, the measured rate is
+`(n - 1) / (last - first)` for the `n` samples the camera produced, so a camera that starts late is measured over its
+own span. With fewer than two samples, or a non-positive span, the measured rate is 0; a camera whose capture times
+are not qualified is unassessed with the summary's reason. The ratio is the
 measured rate divided by the camera's configured rate, and the score is the lowest ratio, capped at 1. The level is
 0 when any camera's measured rate is **strictly below** the minimum rate threshold times its configured rate (default
 0.86), otherwise 2, so a camera exactly at the threshold is level 2. Camera names and configured rates come from the profile only; a camera without a configured rate is unassessed, and so is
-a declared camera with no acquisition times. If no camera can be assessed the result is unavailable, with coverage.
+a declared camera with no qualified summary. If no camera can be assessed the result is unavailable, with coverage.
 Evidence lists each camera's measured and configured rate, ratio, interval count and span, the scope (acquisition),
 and the profile source of the camera list, the target and the threshold.
 
-**`timing` gate 4.0.** Composite is the lower of the two member scores. Verdict: `Incomplete` if a member is
+**`timing` gate 5.0.** Composite is the lower of the two member scores. Verdict: `Incomplete` if a member is
 unavailable or errored, or a required stream or camera cannot be assessed, even when the other member is at level 0
 (`failed_criteria` still lists it, so a station can reject at once); else `Not Ready` if a member is at level 0;
 else `Ready`. Members below a profile must-have minimum are listed in `must_have_unmet`. When a member is unavailable the composite is null and
@@ -332,9 +332,9 @@ produced with.
 {
   "dataset": "timing-reference-v0",
   "pins": {
-    "reader": "human1m-2",
-    "criteria": {"timestamp_integrity": "4.0", "minimum_camera_rate": "3.0"},
-    "gate": {"id": "timing", "version": "4.0", "gate_rule": "timing_gate_rule 4.0"},
+    "reader": "human1m-3",
+    "criteria": {"timestamp_integrity": "4.0", "minimum_camera_rate": "4.0"},
+    "gate": {"id": "timing", "version": "5.0", "gate_rule": "timing_gate_rule 5.0"},
     "result_schema_version": 4
   },
   "fixtures": [
@@ -370,7 +370,7 @@ advisories, coverage, and the gate composite, verdict, failed criteria and limit
 ```json
 {
   "episode_id": "syn-threshold-259",
-  "gate": {"id": "timing", "version": "4.0"},
+  "gate": {"id": "timing", "version": "5.0"},
   "profile": "benchmark-example/v1",
   "profile_digest": "3f9a1c5d7b20",
   "status": "completed",

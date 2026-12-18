@@ -138,7 +138,12 @@ from egocap_web.camera_assignment import (
     read_assignment,
     write_assignment,
 )
-from egocap_web.operator_settings import EPISODE_WRITER_ENV, EPISODE_WRITERS, OPERATOR_SETTINGS_FILE_ENV
+from egocap_web.operator_settings import (
+    CAMERA_TIMING_ENV,
+    EPISODE_WRITER_ENV,
+    EPISODE_WRITERS,
+    OPERATOR_SETTINGS_FILE_ENV,
+)
 
 EGOCAP_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = EGOCAP_ROOT.parents[1]
@@ -2239,6 +2244,11 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="the format the recorder writes each episode in",
     )
     parser.add_argument(
+        "--human1m-camera-timing",
+        action="store_true",
+        help="with --episode-writer human1m, add each camera's timing summary to every shard",
+    )
+    parser.add_argument(
         "--mock",
         nargs="+",
         action=_MockOnce,
@@ -2275,7 +2285,10 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="have CaptureServer test camera delivery before recording is allowed (starting limits, unvalidated)",
     )
     parser.add_argument("--open", action="store_true", help="open the page in a browser once it is up")
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.human1m_camera_timing and args.episode_writer != "human1m":
+        parser.error("--human1m-camera-timing needs --episode-writer human1m")
+    return args
 
 
 def deploy_orin(
@@ -2620,6 +2633,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 # read are saved in, and the station file.
                 **station_environment(station_calibration, settings_file, args.station_config),
                 EPISODE_WRITER_ENV: args.episode_writer,
+                # Set either way: a value inherited from the operator's shell must not decide the run.
+                CAMERA_TIMING_ENV: "1" if args.human1m_camera_timing else "0",
                 # What each bridged camera is published as in this run, rectification included.
                 STREAMS_STATE_ENV: str(workdir / STREAMS_STATE_FILE),
                 # The folder CaptureServer was given above, by its whole path.

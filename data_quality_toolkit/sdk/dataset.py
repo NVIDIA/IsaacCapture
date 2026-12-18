@@ -79,7 +79,12 @@ def evaluate_criterion(
         if prepare is not None:
             data = prepare()
         else:
-            data = human1m.read(ref, scope, times=descriptor.reads_delivered_times)
+            data = human1m.read(
+                ref,
+                scope,
+                times=descriptor.reads_delivered_times,
+                camera_timing=descriptor.reads_camera_timing,
+            )
         out = result(**compute(data, profile))
     except EvidenceUnavailable as exc:
         out = result(status="unavailable", diagnostic={"reason": str(exc)})
