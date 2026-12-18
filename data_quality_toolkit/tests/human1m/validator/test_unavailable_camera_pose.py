@@ -28,7 +28,7 @@ def _episode(world, episode_id="ep-1", unavailable=CAMERA):
     return episode
 
 
-@pytest.mark.parametrize("level", [*LEVELS, "none"])
+@pytest.mark.parametrize("level", LEVELS)
 def test_declared_camera_pose_skips_its_checks_once_and_raises_no_false_findings(tmp_path, level):
     world = open_world(tmp_path, level)
     path = finish(world, _episode(world))
@@ -37,7 +37,7 @@ def test_declared_camera_pose_skips_its_checks_once_and_raises_no_false_findings
     assert only(world, "tracking.freeze") == [] and only(world, "tracking.flat_pose") == []
     skipped = [(f.expected, f.source_id, f.severity, f.field) for f in only(world, "validation.skipped")]
     camera_skips = sorted(s for s in skipped if s[1] == "camera")
-    if level in ("none", "integrity"):
+    if level == "integrity":
         assert camera_skips == []  # the checks are not enabled at this level, so nothing is skipped
     else:
         assert camera_skips == [

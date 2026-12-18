@@ -212,7 +212,6 @@ def test_the_usual_delivery_settings_convert_an_avatar_take(make_take, delivery,
     spec = _delivery(delivery)
     spec["clock"] = {"latency": "click_reference", "accept_missing_continuity": ["pico_controller"]}
     spec["alignment"] = {"missing_view": "omit"}
-    spec["shard"] = {"validation": "none"}
     report = _convert(take, out_dir, spec)
     assert report.ok, synth.blocking_codes(report)
     assert (out_dir / "shard-0000" / PATH).is_file()

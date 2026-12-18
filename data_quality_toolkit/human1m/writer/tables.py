@@ -462,9 +462,7 @@ def finalize_episode(episode: EpisodeWriter) -> None:
                 expected=[known[0], known[1]],
                 unit="pixels",
             )
-        rate, rate_problem = (
-            _rate(info, entry.get("timing"), stamps, shard.config.fps) if shard.validating else (info.fps, None)
-        )
+        rate, rate_problem = _rate(info, entry.get("timing"), stamps, shard.config.fps)
         if rate_problem:
             block("video.fps", f"{video_id}: {rate_problem}", "video", video_id=video_id)
         elif not (math.isfinite(rate) and rate > 0):

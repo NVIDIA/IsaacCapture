@@ -37,7 +37,7 @@ from . import checks, tables
 from .checks import Issue, Refused, UsageError
 from .delivery import Dispatcher
 from .validator import RULES, CapturePolicy, Validator, check_timing, level_rank
-from .validator.rules import DEFAULT_LEVEL, OPERATIONAL_CODES
+from .validator.rules import DEFAULT_LEVEL, FATAL_CODES, POLICIES
 from .validator.tracking import check_source_timing
 
 logger = logging.getLogger("isaaccapture.human1m.writer")
@@ -97,6 +97,7 @@ def begin_shard(
     config: ShardConfig | Mapping[str, Any],
     *,
     validation_level: str = DEFAULT_LEVEL,
+    validation_policy: str = "strict",
     on_validation: Callable[[ValidationFinding], None] | None = None,
 ) -> ShardWriter | None:
     """Reserve a new shard at ``destination`` and return its handle, or ``None`` if it was refused.
@@ -110,12 +111,15 @@ def begin_shard(
         Layout (``collection`` or ``packaging``), nominal ``fps``, the delivered ``views`` (camera names; each
         camera's size and codec come from its first usable file) and optional ``vendor_id``,
         ``subtask_columns`` and ``calibration_features``. A mapping uses the same keys.
-    validation_level : {"none", "integrity", "capture", "audit"}, optional
-        Fixed for the shard's life. ``none`` runs no rule: no finding is delivered and nothing blocks publication,
-        though an input that cannot be stored at all (wrong shape or type) is still refused. The others are
-        cumulative. ``integrity`` (default) keeps the input, media and
+    validation_level : {"integrity", "capture", "audit"}, optional
+        Fixed for the shard's life and cumulative. ``integrity`` (default) keeps the input, media and
         publication checks; ``capture`` adds recording-health rules; ``audit`` adds readback of the stored
         tables. See ``validator/README.md``.
+    validation_policy : {"strict", "warn"}, optional
+        ``strict`` (default) refuses or blocks on every error finding. ``warn`` runs the same checks but reports
+        each failed one as a warning and keeps the value, so the shard still publishes. A value that cannot be
+        stored (unknown field, wrong type or shape), misuse, and failures to encode, store, read back or publish
+        stay errors.
     on_validation : callable, optional
         Called with one immutable :class:`~data_quality_toolkit.human1m.types.ValidationFinding` per finding,
         on a delivery thread of the writer, in raise order, until :meth:`ShardWriter.end_shard` or
@@ -131,8 +135,9 @@ def begin_shard(
     Raises
     ------
     UsageError
-        The configuration, ``validation_level`` or ``on_validation`` is invalid, or the destination or its
-        ``.partial`` staging directory already exists, or the parent is not a directory; nothing was created.
+        The configuration, ``validation_level``, ``validation_policy`` or ``on_validation`` is invalid, or the
+        destination or its ``.partial`` staging directory already exists, or the parent is not a directory; nothing
+        was created.
     OSError
         The staging directory could not be created.
     """
@@ -140,10 +145,12 @@ def begin_shard(
         level_rank(validation_level)
     except ValueError as error:
         raise UsageError(str(error)) from None
+    if validation_policy not in POLICIES:
+        raise UsageError(f"validation_policy must be one of {POLICIES}, got {validation_policy!r}")
     if on_validation is not None and not callable(on_validation):
         raise UsageError("on_validation must be callable")
     try:
-        return ShardWriter(Path(destination), config, on_validation, validation_level)
+        return ShardWriter(Path(destination), config, on_validation, validation_level, validation_policy)
     except Refused:
         return None
 
@@ -196,9 +203,11 @@ class ShardWriter:
         config: ShardConfig | Mapping[str, Any],
         on_validation: Callable[[ValidationFinding], None] | None,
         validation_level: str = DEFAULT_LEVEL,
+        validation_policy: str = "strict",
     ) -> None:
         self._findings = Dispatcher(on_validation)
         self.level = validation_level
+        self.warn = validation_policy == "warn"
         self._rank = level_rank(validation_level)
         self._lock = threading.Lock()
         self.destination = Path(os.path.abspath(destination))
@@ -290,13 +299,12 @@ class ShardWriter:
         An ``error`` defaults to ``input_rejected``; a ``warning`` or ``info`` to ``continues``;
         ``publication_blocked`` also marks the shard (and the episode) as not publishable."""
         rule = RULES.get(code)
-        if self._rank < 0:
-            if code not in OPERATIONAL_CODES:
-                return  # level "none" mutes validation findings; failures to store or publish still count
-        elif rule is not None and rule.rank > self._rank:
+        if rule is not None and rule.rank > self._rank:
             return
         if effect is None:
             effect = "continues" if severity in ("info", "warning") else "input_rejected"
+        if effect == "publication_blocked" and self.warn and code not in FATAL_CODES:
+            severity, effect = "warning", "continues"
         where.setdefault("rule_version", 1 if rule is None else rule.version)
         finding = ValidationFinding(
             destination=self.destination,
@@ -321,11 +329,6 @@ class ShardWriter:
                     if waiter is not None:
                         waiter.failed = True
         self._findings.post(finding)
-
-    @property
-    def validating(self) -> bool:
-        """False at level ``none``, which runs none of the optional input and media checks."""
-        return self._rank >= 0
 
     def _await_deliveries(self) -> None:
         """Wait until every finding raised so far has been delivered and its handler has returned."""
@@ -469,6 +472,15 @@ class ShardWriter:
             )
         episode = EpisodeWriter(self, len(self.episodes), dict(metadata), calibration, unavailable)
         self.validator.episode_started(episode)
+        if unavailable and self.warn:
+            self.emit(
+                "episode.unavailable_fields",
+                "declared unavailable and stored as null: " + ", ".join(sorted(unavailable)),
+                phase="declaration",
+                severity="warning",
+                episode=episode,
+                observed=sorted(unavailable),
+            )
         for subject, source, code, check, missing in checks.skipped_checks(unavailable):
             if not self.validator.enabled(code):
                 continue
@@ -861,6 +873,12 @@ class EpisodeWriter:
         self.shard.emit(code, message, phase=phase, episode=self, **where)
         return Refused(message)
 
+    def _flag(self, code: str, message: str, *, phase: str, **where: Any) -> None:
+        """Refuse on a failed check; under the ``warn`` policy report it as a warning and carry on."""
+        if not self.shard.warn:
+            raise self._refuse(code, message, phase=phase, **where)
+        self.shard.emit(code, message, phase=phase, severity="warning", episode=self, **where)
+
     def _usable(self) -> None:
         if self._closed or self.shard._cancelled:
             raise UsageError("the episode is closed or its shard was discarded")
@@ -957,10 +975,11 @@ class EpisodeWriter:
             if isinstance(timing, VideoTiming) and isinstance(timing.segments, Sequence):
                 # A snapshot, so the caller may reuse its list after the call.
                 timing = dataclasses.replace(timing, segments=tuple(timing.segments))
-            problem = check_timing(timing, frame_count) if self.shard.validating else None
+            problem = check_timing(timing, frame_count)
             if problem:
-                raise self._refuse("timing.invalid", problem, phase="video", video_id=video_id)
-            entry["timing"] = timing
+                self._flag("timing.invalid", problem, phase="video", video_id=video_id)
+            else:
+                entry["timing"] = timing
         entry["frames"] = frame_count
         self.shard.validator.video_closed(self, video_id, analyse=timing is not None)
         return True
@@ -1041,40 +1060,40 @@ class EpisodeWriter:
             raise UsageError(f"expected frame_index {self._next_frame}")
         if not checks.is_real(timestamp):
             raise UsageError("timestamp must be a number")
-        if self.shard.validating:
-            if not math.isfinite(timestamp) or timestamp < 0:
-                raise self._refuse(
-                    "frame.timestamp",
-                    "timestamp must be finite and nonnegative",
-                    phase="observation",
-                    unit="s",
-                    **located,
-                )
-            if timestamp <= self._last_timestamp:
-                raise self._refuse(
-                    "frame.timestamp",
-                    "timestamps must increase",
-                    phase="observation",
-                    observed=float(timestamp),
-                    expected=self._last_timestamp,
-                    unit="s",
-                    **located,
-                )
-            with np.errstate(over="ignore"):
-                stored, previous = np.float32(timestamp), np.float32(max(self._last_timestamp, 0.0))
-            if not np.isfinite(stored) or (self._next_frame > 0 and stored <= previous):
-                raise self._refuse(
-                    "frame.timestamp",
-                    "timestamp is not finite and distinct from the previous one at float32 precision",
-                    phase="observation",
-                    observed=float(timestamp),
-                    expected=self._last_timestamp,
-                    unit="s",
-                    **located,
-                )
-            problem = check_source_timing(source_timing, float(timestamp)) if source_timing is not None else None
-            if problem:
-                raise self._refuse("timing.invalid", problem, phase="observation", **located)
+        if not math.isfinite(timestamp) or timestamp < 0:
+            raise self._refuse(
+                "frame.timestamp",
+                "timestamp must be finite and nonnegative",
+                phase="observation",
+                unit="s",
+                **located,
+            )
+        if timestamp <= self._last_timestamp:
+            raise self._refuse(
+                "frame.timestamp",
+                "timestamps must increase",
+                phase="observation",
+                observed=float(timestamp),
+                expected=self._last_timestamp,
+                unit="s",
+                **located,
+            )
+        with np.errstate(over="ignore"):
+            stored, previous = np.float32(timestamp), np.float32(max(self._last_timestamp, 0.0))
+        if not np.isfinite(stored) or (self._next_frame > 0 and stored <= previous):
+            raise self._refuse(
+                "frame.timestamp",
+                "timestamp is not finite and distinct from the previous one at float32 precision",
+                phase="observation",
+                observed=float(timestamp),
+                expected=self._last_timestamp,
+                unit="s",
+                **located,
+            )
+        problem = check_source_timing(source_timing, float(timestamp)) if source_timing is not None else None
+        if problem:
+            self._flag("timing.invalid", problem, phase="observation", **located)
+            source_timing = None
         if not self.shard.reserve_slot():
             raise BlockingIOError("the observation buffer is full")
         self._frame = FrameWriter(self, frame_index, float(timestamp), dict(source_timing or {}))
@@ -1191,6 +1210,9 @@ class FrameWriter:
     def _refuse(self, code: str, message: str, **where: Any) -> Refused:
         return self.episode._refuse(code, message, phase="observation", frame_index=self.frame_index, **where)
 
+    def _flag(self, code: str, message: str, **where: Any) -> None:
+        self.episode._flag(code, message, phase="observation", frame_index=self.frame_index, **where)
+
     @_refusable(False)
     @_admitted
     def write(self, field: str, value: Any) -> bool:
@@ -1210,9 +1232,8 @@ class FrameWriter:
             raise UsageError(f"{field} was declared unavailable for this episode and cannot be written")
         if field in self.fields:
             raise UsageError(f"{field} was already written")
-        checked = checks.check_value(
-            field, value, self.episode.shard.declared, semantic=self.episode.shard.validating
-        )
+        warn = self.episode.shard.warn
+        checked = checks.check_value(field, value, self.episode.shard.declared, semantic=not warn)
         if isinstance(checked, str):
             raise self._refuse(
                 "observation.invalid",
@@ -1220,6 +1241,15 @@ class FrameWriter:
                 field=field if isinstance(field, str) else None,
                 **checks.shape_evidence(field, value, self.episode.shard.declared),
             )
+        if warn:
+            problem = checks.semantic_problem(field, checked, self.episode.shard.declared)
+            if problem:
+                self._flag(
+                    "observation.invalid",
+                    problem,
+                    field=field,
+                    **checks.shape_evidence(field, value, self.episode.shard.declared),
+                )
         self.fields[field] = checked
         return True
 
@@ -1271,10 +1301,10 @@ class FrameWriter:
                 expected="required",
             )
         far = False
-        for side in schema.SIDES if self.episode.shard.validating else ():
+        for side in schema.SIDES:
             error, side_far = checks.check_hand(side, self.fields)
             if error:
-                raise self._refuse("observation.invalid", error)
+                self._flag("observation.invalid", error)
             far = far or side_far
         if far:
             self.episode.shard.emit(
