@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 import warnings
 from collections.abc import Sequence
@@ -16,6 +17,8 @@ from typing import Any
 import numpy as np
 import yaml
 import zarr
+
+logger = logging.getLogger("isaaccapture.egocap_to_human1m.native")
 
 _EPISODE = re.compile(r"^episode_\d+$")
 #: Attributes of a session's own Zarr group (the routed group), which a take's group does not carry.
@@ -178,12 +181,17 @@ class Take:
 
     def session_json(self, name: str) -> dict[str, Any] | None:
         """A session file, recording its hash so a report can name every external input that was read."""
+        unreadable: Path | None = None
         for folder in (self.session, self.session.parent):
             path = folder / name
             data = load_json(path)
             if data is not None:
+                if unreadable is not None:
+                    logger.warning("%s is unreadable; using %s instead", unreadable, path)
                 self.session_reads[str(path)] = sha256_file(path)
                 return data
+            if unreadable is None and path.exists():
+                unreadable = path
         return None
 
     def timing(self) -> dict[str, Any]:
