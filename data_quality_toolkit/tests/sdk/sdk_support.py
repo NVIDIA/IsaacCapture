@@ -12,6 +12,7 @@ MP4 exists unless a test asks for a stub, and no helper decodes one.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 from collections.abc import Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -23,8 +24,10 @@ import numpy as np
 import pyarrow as pa
 import reader_support as rs
 from data_quality_toolkit import sdk
+from data_quality_toolkit.human1m.acquisition import CAPTURE, CameraTiming
 from data_quality_toolkit.sdk.criteria import CRITERIA
 from data_quality_toolkit.sdk.dataset import evaluate_criterion
+from data_quality_toolkit.sdk.errors import AcquisitionEvidenceError
 from data_quality_toolkit.sdk.gates import GATES
 from data_quality_toolkit.sdk.readers import human1m
 from data_quality_toolkit.sdk.readers.base import EpisodeData
@@ -133,24 +136,55 @@ def open_one(
     return dataset, dataset.episodes[0]
 
 
-@contextmanager
-def acquisition_evidence(
-    acquisition: Mapping[str, Sequence[float]] | None, bases: Mapping[str, Any] | None = None
-):
-    """Make the Human-1M adapter report ``acquisition`` times for every episode read inside the block.
+def summary(
+    count: int,
+    first: float | None,
+    last: float | None,
+    basis: str = CAPTURE,
+    reason: str | None = None,
+    *,
+    source: str = CAM,
+    episode_id: str = "ep",
+) -> CameraTiming:
+    """A camera timing summary row exactly as given, with no contract check, so a test can pass a bad one."""
+    return CameraTiming(episode_id, source, count, first, last, basis, reason)
 
-    The shipped adapter reads delivered times only, so criteria that need acquisition evidence are exercised
-    through this seam; everything else (reference, scope, validation) is the real code path."""
-    if acquisition is None:
+
+def timing_over(samples: int, seconds: float, start: float = 100.0, **kwargs: Any) -> CameraTiming:
+    """A qualified summary of ``samples`` samples whose first and last capture times are ``seconds`` apart."""
+    return summary(samples, start, start + seconds, **kwargs)
+
+
+def _as_summary(name: str, value: Any, episode_id: str) -> CameraTiming:
+    """``value`` as a summary of ``name``: a ``CameraTiming``, or a sequence of capture times of which only the
+    count and the two ends are kept."""
+    if isinstance(value, CameraTiming):
+        return dataclasses.replace(value, episode_id=episode_id, source_name=name)
+    times = np.asarray(value, dtype=np.float64)
+    if times.size == 0:
+        return summary(0, None, None, source=name, episode_id=episode_id)
+    return summary(int(times.size), float(times[0]), float(times[-1]), source=name, episode_id=episode_id)
+
+
+@contextmanager
+def acquisition_evidence(acquisition: Mapping[str, Any] | None, error: str | None = None):
+    """Make the Human-1M adapter report camera timing summaries for every episode read inside the block.
+
+    ``acquisition`` maps a source name to a ``CameraTiming`` (or a sequence of capture times, kept as count and
+    ends); ``error`` makes a read that asks for camera timing raise the damaged-evidence error instead. The real
+    read still supplies whatever else is requested, so reference, scope and validation are the real code path."""
+    if acquisition is None and error is None:
         yield
         return
     real = human1m.read
 
-    def read(ref: Any, scope: Any = None, **kwargs: Any) -> EpisodeData:
-        """The real delivered-time read plus the synthetic acquisition evidence."""
+    def read(ref: Any, scope: Any = None, *, camera_timing: bool = False, **kwargs: Any) -> EpisodeData:
+        """The real read of the other evidence plus the synthetic camera timing, when it is asked for."""
         data = real(ref, scope, **kwargs)
-        data.acquisition = {k: np.asarray(v, dtype=np.float64) for k, v in acquisition.items()}
-        data.acquisition_bases = {k: dict((bases or {}).get(k, {"scope": "acquisition"})) for k in acquisition}
+        if camera_timing:
+            if error is not None:
+                raise AcquisitionEvidenceError(f"the acquisition evidence is damaged: {error}")
+            data.camera_timing = {k: _as_summary(k, v, ref.episode_id) for k, v in (acquisition or {}).items()}
         return data
 
     with mock.patch.object(human1m, "read", read):

@@ -74,9 +74,9 @@ def test_changed_gate_rule_reuses_members_and_recomputes_the_gate(tmp_path, monk
 def test_process_schemas_and_revisions_name_the_current_result_version():
     """Results cached under an earlier result schema have another revision and schema, so none is reused."""
     registry = default_registry()
-    versions = {"timestamp_integrity": "4.0", "minimum_camera_rate": "3.0"}
+    versions = {"timestamp_integrity": "4.0", "minimum_camera_rate": "4.0"}
     for name, version in versions.items():
         assert registry.get(name).schema == "criterion-result-v4"
         assert registry.get(name).revision.startswith(f"{name}-{version}+human1m-")
     assert registry.get("timing").schema == "gate-result-v4"
-    assert registry.get("timing").revision.startswith("timing-4.0+timing_gate_rule-4.0+human1m-")
+    assert registry.get("timing").revision.startswith("timing-5.0+timing_gate_rule-5.0+human1m-")

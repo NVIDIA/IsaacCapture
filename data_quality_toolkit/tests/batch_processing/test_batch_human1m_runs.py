@@ -184,7 +184,7 @@ def test_a_changed_reader_adapter_revision_invalidates_the_sdk_products(tmp_path
 
 def test_the_process_revisions_name_the_adapter_and_the_profile(tmp_path):
     registry = default_registry(PROFILE)
-    for name, version in (("timestamp_integrity", "4.0"), ("minimum_camera_rate", "3.0")):
+    for name, version in (("timestamp_integrity", "4.0"), ("minimum_camera_rate", "4.0")):
         assert registry.get(name).revision == f"{name}-{version}+{human1m.REVISION}+profile-{PROFILE.digest[:12]}"
     assert (
         registry.get("inventory").revision == "inventory-3" and registry.get("inventory").schema == "inventory-v3"

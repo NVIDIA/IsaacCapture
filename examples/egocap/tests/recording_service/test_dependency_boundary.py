@@ -48,10 +48,10 @@ _ALLOWED_THIRD_PARTY_MODULES = frozenset(
         "uvicorn",
     }
 )
-#: The optional ``human1m`` extra's modules, importable only by the Human-1M adapter module, so a native install
+#: The optional ``human1m`` extra's modules, importable only by the Human-1M adapter modules, so a native install
 #: (and every other service module) stays free of them.
 _OPTIONAL_HUMAN1M_MODULES = frozenset({"data_quality_toolkit", "pyarrow"})
-_HUMAN1M_ADAPTER = "human1m_recorder.py"
+_HUMAN1M_ADAPTERS = frozenset({"human1m_recorder.py", "human1m_camera_timing.py"})
 _ALLOWED_OWN_PACKAGES = frozenset({"egocap", "recording_service", "capture_server", "egocap_web"})
 _ALLOWED_TOP_LEVEL_MODULES = (
     frozenset(sys.stdlib_module_names) | _ALLOWED_THIRD_PARTY_MODULES | _ALLOWED_OWN_PACKAGES
@@ -121,7 +121,7 @@ def _scan_undeclared(files, package: str):
     for f in files:
         extra = (
             _OPTIONAL_HUMAN1M_MODULES
-            if package == "recording_service" and f.name == _HUMAN1M_ADAPTER
+            if package == "recording_service" and f.name in _HUMAN1M_ADAPTERS
             else frozenset()
         )
         bad = _undeclared(_edges(f, package), extra)
@@ -196,18 +196,16 @@ def test_undeclared_import_negative_control_is_rejected(tmp_path):
     assert _undeclared(_edges(path, "recording_service")) == ["pytest"]
 
 
-def test_optional_human1m_imports_are_confined_to_the_adapter(tmp_path):
-    """The writer package and pyarrow are accepted in the adapter module and refused in any other module."""
+def test_optional_human1m_imports_are_confined_to_the_adapters(tmp_path):
+    """The writer package and pyarrow are accepted in each adapter module and refused in any other module."""
     source = "import pyarrow.parquet\nfrom data_quality_toolkit.human1m import writer\n"
-    adapter = tmp_path / _HUMAN1M_ADAPTER
+    refused = ["pyarrow.parquet", "data_quality_toolkit.human1m.writer"]
     other = tmp_path / "native_recorder.py"
-    adapter.write_text(source)
     other.write_text(source)
-    assert _scan_undeclared([adapter], "recording_service") == {}
-    assert _scan_undeclared([other], "recording_service") == {
-        "native_recorder.py": ["pyarrow.parquet", "data_quality_toolkit.human1m.writer"]
-    }
-    # The adapter's filename in the wrapper package gets no exemption.
-    assert _scan_undeclared([adapter], "egocap.recording") == {
-        _HUMAN1M_ADAPTER: ["pyarrow.parquet", "data_quality_toolkit.human1m.writer"]
-    }
+    assert _scan_undeclared([other], "recording_service") == {"native_recorder.py": refused}
+    for name in sorted(_HUMAN1M_ADAPTERS):
+        adapter = tmp_path / name
+        adapter.write_text(source)
+        assert _scan_undeclared([adapter], "recording_service") == {}, name
+        # An adapter's filename in the wrapper package gets no exemption.
+        assert _scan_undeclared([adapter], "egocap.recording") == {name: refused}, name

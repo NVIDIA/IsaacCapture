@@ -180,8 +180,8 @@ def test_rate_is_unavailable_for_a_vanilla_delivery_with_reason_and_coverage(tmp
     assert "acquisition" in r["diagnostic"]["reason"] and "playback" in r["diagnostic"]["reason"]
     assert r["evidence"]["scope"] == "acquisition"
     assert r["evidence"]["coverage"] == {"cameras_declared": 1, "with_acquisition_times": 0, "assessed": 0}
-    assert entry(r, "cameras", CAM)["reason"] == "no acquisition source times for this camera"
-    assert r["criterion"]["version"] == "3.0"
+    assert entry(r, "cameras", CAM)["reason"] == "no acquisition timing summary for this camera"
+    assert r["criterion"]["version"] == "4.0"
 
 
 def test_rate_is_never_scored_from_delivered_rows_or_nominal_fps(tmp_path):
@@ -216,7 +216,7 @@ def test_rate_camera_exactly_at_floor_passes(tmp_path):
     assert c["measured_hz"] == 32.0 and c["below_threshold"] is False
     assert r["status"] == "completed" and r["level"] == 2 and r["score"] == pytest.approx(0.5)
     assert r["evidence"]["coverage"] == {"cameras_declared": 1, "with_acquisition_times": 1, "assessed": 1}
-    assert c["basis"] == {"scope": "acquisition"}
+    assert c["basis"] == "capture" and c["sample_count"] == 96
 
 
 def test_rate_camera_just_below_threshold_is_level_zero(tmp_path):
@@ -268,25 +268,6 @@ def test_rate_camera_names_and_rates_come_from_the_profile_only(tmp_path):
     assert [c["stream"] for c in r["evidence"]["cameras"]] == [CAM_L] and r["level"] == 2
 
 
-@pytest.mark.parametrize("where", [0, -1])
-def test_rate_non_finite_endpoint_leaves_the_camera_unassessed(tmp_path, where):
-    times = stamps(301)
-    times[where] = np.nan
-    r = rate(tmp_path, {CAM: times}, profile(60.0))
-    c = entry(r, "cameras", CAM)
-    assert c["assessed"] is False and c["reason"] == "first or last timestamp is not finite"
-    assert r["status"] == "unavailable"
-    json.dumps(r, allow_nan=False)
-
-
-def test_rate_interior_nan_counts_as_a_row(tmp_path):
-    times = stamps(301)
-    times[150] = np.nan
-    r = rate(tmp_path, {CAM: times}, profile(60.0))
-    c = entry(r, "cameras", CAM)
-    assert c["assessed"] and c["intervals"] == 300 and c["ratio"] == 1.0 and r["level"] == 2
-
-
 @pytest.mark.parametrize(
     "times", [[], [100.0], [5.0, 5.0, 5.0], [9.0, 5.0]], ids=["empty", "one", "same", "reversed"]
 )
@@ -313,7 +294,7 @@ def test_rate_one_unassessed_camera_does_not_block_the_others(tmp_path):
 def test_rate_camera_without_acquisition_beside_one_with_is_listed_unassessed(tmp_path):
     r = rate(tmp_path, {CAM_L: cam32()}, profile(32.0, cameras=(CAM, CAM_L)))
     absent = entry(r, "cameras", CAM)
-    assert absent["assessed"] is False and absent["reason"] == "no acquisition source times for this camera"
+    assert absent["assessed"] is False and absent["reason"] == "no acquisition timing summary for this camera"
     assert r["status"] == "completed" and r["evidence"]["coverage"]["with_acquisition_times"] == 1
 
 
