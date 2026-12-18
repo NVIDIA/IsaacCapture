@@ -9,12 +9,13 @@ from __future__ import annotations
 import asyncio
 import json
 import multiprocessing
+import shutil
 import threading
 
 import pytest
 from data_quality_toolkit import sdk
 from data_quality_toolkit.sdk import preparation as preparation_module
-from data_quality_toolkit.sdk.errors import EvidenceUnavailable
+from data_quality_toolkit.sdk.errors import EvidenceUnavailable, StaleReference
 from data_quality_toolkit.sdk.readers import human1m
 from gate_config_support import GATE, TOTAL, install, make_episode, write_bundle
 from sdk_support import CAM, clean_times
@@ -355,3 +356,23 @@ def test_a_dependency_edited_during_the_build_is_not_published(tmp_path, process
     assert published(work) == []
     processor.build = build
     assert run(dataset, "criterion", TOTAL)["metrics"]["value"] == SAMPLES + 3.0 + 9.0
+
+
+def _replace_shard(shard):
+    info = shard / "meta" / "info.json"
+    info.write_text(info.read_text() + " ")
+
+
+def _remove_shard(shard):
+    shutil.rmtree(shard)
+
+
+@pytest.mark.parametrize("change", [_replace_shard, _remove_shard])
+def test_a_cached_preparation_does_not_hide_a_changed_or_removed_source(tmp_path, processor, episode, change):
+    dataset = open_at(episode, write_bundle(tmp_path / "b"), tmp_path / "w")
+    assert run(dataset, "gate", GATE)["status"] == "completed" and len(processor.builds) == 1
+    change(episode)
+    for kind, name in (("criterion", TOTAL), ("gate", GATE)):
+        with pytest.raises(StaleReference):
+            run(dataset, kind, name)
+    assert len(processor.builds) == 1
