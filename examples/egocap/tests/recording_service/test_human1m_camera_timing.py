@@ -630,18 +630,18 @@ def test_a_summary_with_changed_endpoints_and_unchanged_counts_is_refused_by_fin
 
 
 @real_writer
-def test_a_damaged_block_fails_finalize_but_not_the_ownership_check_or_a_discard(tmp_path, real_timed):
+@pytest.mark.parametrize("block", ["garbage", None], ids=["garbage", "null"])
+def test_a_damaged_block_fails_finalize_but_not_the_ownership_check_or_a_discard(tmp_path, real_timed, block):
     format_, recorder = real_timed
     feed(recorder)
     recorder.seal()
     container = recorder.container
-    identity = container / IDENTITY_FILE
-    write_json_atomic(identity, {IDENTITY_ATTR: EPISODE_ID, "camera_timing": "garbage"})
+    write_json_atomic(container / IDENTITY_FILE, {IDENTITY_ATTR: EPISODE_ID, "camera_timing": block})
     assert Human1MFormat._marker(container) == EPISODE_ID
     format_._owned_container(container, manifest())
     assert format_.locate(tmp_path, manifest()) == "pending"
     assert format_.discardable_pending(tmp_path, manifest()) == container
-    with pytest.raises(Human1MError):
+    with pytest.raises(Human1MError, match="malformed"):
         format_.finalize(tmp_path, manifest())
     format_.remove(tmp_path, manifest())
     assert not container.exists()
@@ -744,19 +744,3 @@ def test_finalize_raises_when_the_published_shard_lost_the_summary_and_keeps_the
     with pytest.raises(Human1MError):
         format_.finalize(tmp_path, manifest())
     assert (container / IDENTITY_FILE).exists()
-
-
-@real_writer
-def test_a_null_block_fails_finalize_but_not_the_ownership_check_or_a_discard(tmp_path, real_timed):
-    format_, recorder = real_timed
-    feed(recorder)
-    recorder.seal()
-    container = recorder.container
-    write_json_atomic(container / IDENTITY_FILE, {IDENTITY_ATTR: EPISODE_ID, "camera_timing": None})
-    assert Human1MFormat._marker(container) == EPISODE_ID
-    format_._owned_container(container, manifest())
-    assert format_.discardable_pending(tmp_path, manifest()) == container
-    with pytest.raises(Human1MError, match="malformed"):
-        format_.finalize(tmp_path, manifest())
-    format_.remove(tmp_path, manifest())
-    assert not container.exists()

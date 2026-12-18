@@ -66,6 +66,8 @@ def test_default_off_writes_no_summary_and_leaves_the_output_unchanged(make_take
         assert not (out / "shard-0000" / "extensions").exists()
         assert not list(out.rglob("camera_timing*"))
     assert _shard_tree(plain) == _shard_tree(off)
+    with open_shard(off / "shard-0000") as shard, shard.open_episode(next(shard.episodes())) as episode:
+        assert episode.camera_timing is None
 
 
 def _shard_tree(out):
@@ -364,6 +366,10 @@ def test_several_takes_in_one_shard_have_rows_for_every_take(make_take, out_dir,
     assert rows[("b", HEAD)].sample_count == 14
     assert rows[("c", WRIST)].reason == "unknown_clock" and rows[("a", WRIST)].basis == "mapped_capture"
     assert len(list(out_dir.glob("shard-*"))) == 1
+    with open_shard(out_dir / "shard-0000") as shard:
+        for ref in shard.episodes():
+            with shard.open_episode(ref) as episode:
+                assert dict(episode.camera_timing) == {c: rows[(ref.episode_id, c)] for c in (HEAD, WRIST)}
 
 
 def test_split_shards_each_carry_their_own_takes_rows(make_take, out_dir, delivery):
@@ -375,35 +381,6 @@ def test_split_shards_each_carry_their_own_takes_rows(make_take, out_dir, delive
     assert len(shards) == 2
     assert {e for s in shards for (e, _) in _rows(out_dir, s)} == {"a", "b"}
     assert all(len({e for (e, _) in _rows(out_dir, s)}) == 1 for s in shards)
-
-
-# --- reader --------------------------------------------------------------------------------------------------------
-
-
-def test_the_reader_exposes_the_summary_of_each_episode(make_take, out_dir, delivery):
-    make_take(_spec(episode_id="a"), session="s", episode="episode_0")
-    make_take(_spec(episode_id="b", attrs=_entries(**_qualified(HEAD))), session="s", episode="episode_1")
-    _convert(make_take.archive / "s", out_dir, delivery, accept=[WRIST])
-    expected = _rows(out_dir)
-    seen = {}
-    with open_shard(out_dir / "shard-0000") as shard:
-        for ref in shard.episodes():
-            with shard.open_episode(ref) as episode:
-                assert episode.camera_timing is not None
-                assert {k: v for k, v in episode.camera_timing.items()} == {
-                    c: expected[(ref.episode_id, c)] for c in (HEAD, WRIST)
-                }
-                seen[ref.episode_id] = dict(episode.camera_timing)
-    assert set(seen) == {"a", "b"}
-
-
-def test_the_reader_reports_none_without_the_summary(make_take, out_dir, delivery):
-    take = make_take(_spec())
-    _convert(take, out_dir, delivery, flag=False)
-    with open_shard(out_dir / "shard-0000") as shard:
-        ref = next(shard.episodes())
-        with shard.open_episode(ref) as episode:
-            assert episode.camera_timing is None
 
 
 # --- CLI -----------------------------------------------------------------------------------------------------------
