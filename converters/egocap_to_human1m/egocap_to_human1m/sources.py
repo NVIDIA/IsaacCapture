@@ -114,6 +114,8 @@ def edit(source: str | Path, output: str | Path, assignment: Mapping[str, Any] |
     staging = Path(tempfile.mkdtemp(prefix=f".{output.name}.", suffix=".partial", dir=output.parent))
     try:
         copy = staging / "shard"
+        if _inside(staging.resolve(), real_source):
+            raise ValueError("the staging directory must not be inside the source shard")
         shutil.copytree(source, copy, symlinks=True)
         if after is None:
             extensions.pop(data_sources.KEY)
@@ -126,9 +128,12 @@ def edit(source: str | Path, output: str | Path, assignment: Mapping[str, Any] |
         target = copy / "meta" / "info.json"
         if target.is_symlink() or (copy / "meta").is_symlink():
             raise ValueError("the copied metadata is a link")
+        mode = target.stat().st_mode
+        target.chmod(mode | 0o200)  # the copy keeps a read-only source's mode; only the copy is changed
         target.write_text(json.dumps(info, indent=2, sort_keys=True))
         with target.open("rb") as handle:
             os.fsync(handle.fileno())
+        target.chmod(mode)
         _read_back(copy, after, report)
         if report.ok:
             os.rename(copy, output)
