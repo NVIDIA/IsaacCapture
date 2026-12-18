@@ -750,6 +750,57 @@ def test_stopping_cuts_the_rereading_of_a_listing_short_and_forgets_nothing(stat
     assert station.state() == "up_to_date" and station.puts("episode_0/head.mp4") == 1
 
 
+def test_a_broken_listing_holds_uploading_and_keeps_progress_so_nothing_is_sent_twice(
+    station: Station, monkeypatch
+):
+    session = make_session(station.out)
+    add_take(session, 0, "kept")
+    station.set_up()
+    real = client.Storage.listing
+
+    def broken(self, prefix):
+        raise client.StorageError(client.UNEXPECTED, "ListingIncomplete")
+
+    monkeypatch.setattr(client.Storage, "listing", broken)
+    station.service.upload_now()
+    station.service.round()
+    described = station.service.describe(True)
+    assert described["state"] == "held" and "test" in described["actions"]
+    sent = station.puts("episode_0/")
+    assert sent > 0 and not any(".upload-records/" in name for name in station.sent())
+    # Once the hold is lifted, the files are not sent again and the take is completed.
+    monkeypatch.setattr(client.Storage, "listing", real)
+    station.service.start_test()
+    station.service.round()
+    station.service.upload_now()
+    station.service.round()
+    assert station.state() == "up_to_date" and station.puts("episode_0/") == sent
+    assert any(".upload-records/" in name for name in station.sent())
+
+
+def test_transport_failures_and_mismatches_share_one_allowance(station: Station, monkeypatch):
+    session = make_session(station.out)
+    add_take(session, 0, "kept")
+    station.set_up()
+    before = _lists(station)
+    # Four of the five tries fail in transport across the reads; the listing is also behind once.
+    station.store.fail(3, status=503, code="SlowDown", matches=lambda m, p: m == "GET" and "list-type=2" in p)
+    station.store.omit_from_listings = (1, "episode_0/head.mp4")
+    station.service.upload_now()
+    station.service.round()
+    assert station.state() == "up_to_date" and station.puts("episode_0/head.mp4") == 1
+    # 3 refused, 1 behind, 1 whole.
+    assert _lists(station) - before == 5
+    # With the allowance spent, one more refusal stops uploading instead of starting a fresh count.
+    add_take(session, 1, "kept")
+    before = _lists(station)
+    station.store.fail(5, status=503, code="SlowDown", matches=lambda m, p: m == "GET" and "list-type=2" in p)
+    station.store.omit_from_listings = (1, "episode_1/head.mp4")
+    station.service.upload_now()
+    station.service.round()
+    assert station.state() == "stopped" and _lists(station) - before == 5
+
+
 # --- refusals that need someone to act -----------------------------------------------------------------------
 
 

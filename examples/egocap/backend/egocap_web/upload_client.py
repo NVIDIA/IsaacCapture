@@ -488,7 +488,8 @@ class Storage:
         """Every object under ``prefix`` with its size, by name, and how many pages it took to read.
 
         A page that says more follows but names no way to it, or names one already used, is a listing that
-        cannot be trusted to be whole: it is raised as such, never returned part-read or followed in a loop.
+        cannot be trusted to be whole, and neither can one that gives a name two sizes: each is raised as such,
+        never returned part-read or followed in a loop.
         """
         found: dict[str, int] = {}
         used: set[str] = set()
@@ -498,7 +499,12 @@ class Storage:
             more = {"ContinuationToken": token} if token else {}
             answer = self._call("list_objects_v2", Prefix=prefix, **more)
             pages += 1
-            found.update({str(entry["Key"]): int(entry["Size"]) for entry in answer.get("Contents", [])})
+            for entry in answer.get("Contents", []):
+                key, size = str(entry["Key"]), int(entry["Size"])
+                if found.setdefault(key, size) != size:
+                    # Two sizes for one name: which is current cannot be told, so neither is believed.
+                    logger.warning("the storage's listing is not whole: one name has two sizes (page %d)", pages)
+                    raise StorageError(UNEXPECTED, "ListingIncomplete")
             if not answer.get("IsTruncated"):
                 return found, pages
             token = answer.get("NextContinuationToken")

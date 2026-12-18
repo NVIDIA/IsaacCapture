@@ -547,3 +547,22 @@ def test_a_listing_that_repeats_a_continuation_is_a_listing_error_and_not_a_loop
     asked = _pages(storage, monkeypatch, [page, page, page])
     failure = _kind(lambda: storage.sizes("take/"))
     assert failure.code == "ListingIncomplete" and len(asked) == 2
+
+
+@pytest.mark.parametrize("sizes", [(1, 2), (2, 1)])
+def test_one_name_with_two_sizes_across_pages_is_a_listing_error_in_either_order(
+    stand_in: StandIn, monkeypatch, sizes
+):
+    storage = _storage(stand_in)
+    first = {"IsTruncated": True, "NextContinuationToken": "t", "Contents": [{"Key": "take/a", "Size": sizes[0]}]}
+    last = {"IsTruncated": False, "Contents": [{"Key": "take/a", "Size": sizes[1]}]}
+    _pages(storage, monkeypatch, [first, last])
+    assert _kind(lambda: storage.sizes("take/")).code == "ListingIncomplete"
+
+
+def test_one_name_listed_twice_with_the_same_size_is_harmless(stand_in: StandIn, monkeypatch):
+    storage = _storage(stand_in)
+    first = {"IsTruncated": True, "NextContinuationToken": "t", "Contents": [{"Key": "take/a", "Size": 4}]}
+    last = {"IsTruncated": False, "Contents": [{"Key": "take/a", "Size": 4}]}
+    _pages(storage, monkeypatch, [first, last])
+    assert storage.sizes("take/") == {"take/a": 4}
