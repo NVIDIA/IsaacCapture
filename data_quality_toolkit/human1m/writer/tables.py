@@ -498,7 +498,8 @@ def finalize_episode(episode: EpisodeWriter) -> None:
             block(
                 "video.frame_count_mismatch",
                 f"{video_id}: decoded {info.frames} images, {entry['frames']} reported",
-                "video", hard=True, video_id=video_id, observed=info.frames, expected=entry["frames"], unit="frames",
+                "video", hard=True, video_id=video_id,
+                observed=info.frames, expected=entry["frames"], unit="frames",
             )  # fmt: skip
         for issue in media.encoder_findings(entry["path"], video_id, info.packets):
             shard.emit_issue(issue, episode)
