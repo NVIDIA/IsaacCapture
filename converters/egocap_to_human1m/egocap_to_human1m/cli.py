@@ -55,6 +55,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if args.command == "inspect":
             report = inspect(args.source[0] if len(args.source) == 1 else args.source, metadata=args.metadata)
+        elif args.command == "edit":
+            assignment = sources.REMOVE if args.remove_hand_source else _declared(args)
+            if assignment is None or (args.remove_hand_source and _declared(args) is not None):
+                parser.error("edit needs exactly one of a hand model, --hand-unknown or --remove-hand-source")
+            report = sources.edit(args.shard, args.output, assignment, apply=args.apply)
         else:
             report = convert(
                 args.source[0] if len(args.source) == 1 else args.source,
@@ -63,11 +68,6 @@ def main(argv: Sequence[str] | None = None) -> int:
                 camera_timing=args.camera_timing,
                 data_sources=_declared(args),
             )
-        elif args.command == "edit":
-            assignment = sources.REMOVE if args.remove_hand_source else _declared(args)
-            if assignment is None or (args.remove_hand_source and _declared(args) is not None):
-                parser.error("edit needs exactly one of a hand model, --hand-unknown or --remove-hand-source")
-            report = sources.edit(args.shard, args.output, assignment, apply=args.apply)
     except (ValueError, OSError, RuntimeError) as error:
         print(f"egocap-to-human1m: {type(error).__name__}: {error}", file=sys.stderr)
         return 2
