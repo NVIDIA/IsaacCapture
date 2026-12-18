@@ -234,6 +234,9 @@ class Dataset:
             # Preparing raises before the episode is opened, so an unconfigured gate never reads the source.
             return evaluate_criterion(descriptor, compute, ref, configuration.base_profile, unconfigured, scope)
         prepare = prepare or self._preparer(gate_id, ref)
+        if prepare is not None and scope is not None:
+            # A cached preparation never opens the shard, so note the ref for the release-time staleness check.
+            scope.note(ref)
         return evaluate_criterion(descriptor, compute, ref, configuration.profile_for(gate_id), prepare, scope)
 
     def select(self, episode_id: str | None = None, shard_id: str | None = None) -> EpisodeRef | list[EpisodeRef]:
