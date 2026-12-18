@@ -116,3 +116,11 @@ def test_a_controller_offset_mapping_without_left_and_right_blocks(make_take, de
 def test_an_empty_controller_offset_mapping_stays_unavailable(delivery):
     delivery["transforms"]["controller_T_glove"] = {}
     assert isinstance(meta.controller_T_glove(meta.load(delivery))[1], meta.Absent)
+
+
+def test_a_head_transform_string_other_than_from_session_blocks(make_take, delivery):
+    delivery["transforms"]["head_T_camera"] = "identity"
+    reason = _head_reason(delivery, make_take())
+    assert reason and not isinstance(reason, meta.Absent)
+    assert "identity" in reason
+

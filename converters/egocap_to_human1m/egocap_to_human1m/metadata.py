@@ -375,6 +375,8 @@ def view_ids(
 def head_T_camera(delivery: Delivery, take: Take) -> tuple[np.ndarray | None, str, str | None]:
     """The camera pose in the headset frame, its source, and why it is unusable (None when usable)."""
     value = delivery.head_T_camera
+    if isinstance(value, str) and value != "from_session":
+        return None, "delivery", f"head_T_camera must be from_session or a rigid 4x4 transform, not {value!r}"
     if isinstance(value, str) or value is None:
         name = "head_camera_extrinsics.json"
         data = take.session_json(name)
