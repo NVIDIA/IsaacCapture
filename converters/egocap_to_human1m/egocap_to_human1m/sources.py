@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import tempfile
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -49,48 +50,69 @@ def check(value: Mapping[str, Any]) -> dict[str, Any]:
     return declared
 
 
+def _inside(path: Path, parent: Path) -> bool:
+    return path == parent or parent in path.parents
+
+
+def _plan(before: Any, assignment: Mapping[str, Any] | str) -> tuple[dict[str, Any] | None, str]:
+    """The declaration after the edit and the action taken. Only ``hands`` changes; the stored version and every
+    other category stay."""
+    if assignment == REMOVE:
+        if before is None:
+            return None, "none"
+        kept = {k: v for k, v in before.items() if k != "hands"}
+        return (kept if set(kept) - {"version"} else None), ("remove" if "hands" in before else "none")
+    after = {**(before or {}), **check(assignment)}
+    after["version"] = (before or {}).get("version", after["version"])
+    return after, "set"
+
+
 def edit(source: str | Path, output: str | Path, assignment: Mapping[str, Any] | str, *, apply: bool = False) -> Report:
     """Set (a declaration mapping) or remove (``REMOVE``) the whole shard's hand source in a copy at ``output``.
 
     Without ``apply`` nothing is written. An assignment that matches what the shard already declares is a no-op.
-    Every other byte of the shard is copied unchanged, including unknown siblings of ``data_sources`` and every
-    unrelated extension. A shard whose existing declaration cannot be read is refused rather than overwritten
-    silently."""
+    Only ``hands`` changes: every other byte of the shard is copied unchanged, including other ``data_sources``
+    categories and every unrelated extension. A shard with a malformed or unsupported declaration, or with linked
+    metadata, is refused rather than edited, and the source is never modified. A delivery inventory beside the
+    shard is not touched."""
     from data_quality_toolkit.human1m import data_sources, schema
 
     source, output = Path(source), Path(output)
     report = Report("edit", output=str(output))
-    info_path = source / "meta" / "info.json"
+    meta_dir, info_path = source / "meta", source / "meta" / "info.json"
     if not info_path.is_file():
         raise FileNotFoundError(f"{source} is not a Human-1M shard: meta/info.json is missing")
+    if meta_dir.is_symlink() or info_path.is_symlink():
+        raise ValueError(f"{source}: meta and meta/info.json must not be links")
     info = json.loads(info_path.read_text())
     extensions = dict(info.get(schema.EXTENSION_KEY) or {})
     before = extensions.get(data_sources.KEY)
-    if assignment == REMOVE:
-        after = None
-    else:
-        after = check(assignment)
-        if before is not None:
-            # Categories this version does not define are siblings of the declared one and stay.
-            after = {**{k: v for k, v in before.items() if k not in after}, **after}
+    if data_sources.KEY in extensions:
+        try:
+            data_sources.check(before)
+        except data_sources.DataSourcesError as error:
+            raise ValueError(f"{source}: the stored data_sources cannot be edited: {error}") from error
+    after, action = _plan(before, assignment)
+    changed = before != after
     report.shards = [str(source)]
-    summary = {"before": before, "after": after, "changed": before != after}
-    report.add("edit.plan", "the change to the shard's hand source", "info", **summary)
-    if before == after:
+    report.add("edit.plan", "the planned change to the shard's hand source", "info", action=action, changed=changed)
+    if not changed:
         report.add("edit.unchanged", "the shard already carries this declaration; nothing to write", "info")
         return report
     if not apply:
         return report
-    if output.exists():
+    real_source, real_output = source.resolve(), output.parent.resolve() / output.name
+    if _inside(real_output, real_source):
+        raise ValueError("the output must not be inside the source shard")
+    if output.exists() or output.is_symlink():
         raise FileExistsError(f"output {output} already exists")
     if not output.parent.is_dir():
         raise FileNotFoundError(f"the parent of {output} is not a directory")
-    staging = output.parent / f".{output.name}.partial"
-    if staging.exists():
-        raise FileExistsError(f"staging directory {staging} exists; remove it to start over")
-    published = False
+    # A staging directory this call owns, so cleanup can never remove another process's work.
+    staging = Path(tempfile.mkdtemp(prefix=f".{output.name}.", suffix=".partial", dir=output.parent))
     try:
-        shutil.copytree(source, staging, symlinks=True)
+        copy = staging / "shard"
+        shutil.copytree(source, copy, symlinks=True)
         if after is None:
             extensions.pop(data_sources.KEY)
         else:
@@ -99,31 +121,30 @@ def edit(source: str | Path, output: str | Path, assignment: Mapping[str, Any] |
             info[schema.EXTENSION_KEY] = extensions
         else:
             info.pop(schema.EXTENSION_KEY, None)
-        target = staging / "meta" / "info.json"
+        target = copy / "meta" / "info.json"
+        if target.is_symlink() or (copy / "meta").is_symlink():
+            raise ValueError("the copied metadata is a link")
         target.write_text(json.dumps(info, indent=2, sort_keys=True))
         with target.open("rb") as handle:
             os.fsync(handle.fileno())
-        _read_back(staging, after, report)
-        if not report.ok:
-            return report
-        os.rename(staging, output)
-        published = True
+        _read_back(copy, after, report)
+        if report.ok:
+            os.rename(copy, output)
     finally:
-        if not published:
-            shutil.rmtree(staging, ignore_errors=True)
+        shutil.rmtree(staging, ignore_errors=True)
     return report
 
 
 def _read_back(shard: Path, expected: Mapping[str, Any] | None, report: Report) -> None:
-    """Open the written copy through the public reader and compare its declaration with the assignment."""
+    """Open the written copy through the public reader and compare its declaration with the plan."""
     from data_quality_toolkit.human1m import reader
 
     try:
         with reader.open_shard(shard) as opened:
             found = opened.data_sources
     except Exception as error:  # noqa: BLE001 - any reader refusal blocks publication
-        report.add("edit.readback", f"the edited shard cannot be read back: {type(error).__name__}: {error}")
+        report.add("edit.readback", f"the edited shard cannot be read back: {type(error).__name__}")
         return
     wanted = None if expected is None else {k: v for k, v in expected.items() if k != "version"}
     if found != wanted:
-        report.add("edit.readback", "the edited shard reads back a different declaration", found=found, wanted=wanted)
+        report.add("edit.readback", "the edited shard reads back a different declaration")
