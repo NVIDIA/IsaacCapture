@@ -46,7 +46,13 @@ def test_no_extrinsics_file_anywhere_is_absent(make_take, delivery):
 
 @pytest.mark.parametrize(
     "content",
-    ["{not json", "[1, 2, 3]", "17", json.dumps({"unrelated": 1}), json.dumps({"T_headset_camera": synth.HEAD_T_CAMERA.tolist()})],
+    [
+        "{not json",
+        "[1, 2, 3]",
+        "17",
+        json.dumps({"unrelated": 1}),
+        json.dumps({"T_headset_camera": synth.HEAD_T_CAMERA.tolist()}),
+    ],
     ids=["invalid_json", "list", "scalar", "missing_key", "only_legacy_key"],
 )
 def test_an_existing_extrinsics_file_that_is_unusable_blocks(make_take, delivery, out_dir, content):
@@ -87,8 +93,6 @@ def test_a_missing_controller_offset_stays_unavailable(make_take, delivery, out_
     assert "evidence.missing" not in synth.codes(report)
 
 
-
-
 @pytest.mark.parametrize("content", ["{not json", "[1, 2]"], ids=["invalid_json", "list"])
 def test_a_present_wrist_offsets_file_that_is_unusable_blocks(make_take, delivery, out_dir, content):
     delivery["transforms"].update(
@@ -123,4 +127,3 @@ def test_a_head_transform_string_other_than_from_session_blocks(make_take, deliv
     reason = _head_reason(delivery, make_take())
     assert reason and not isinstance(reason, meta.Absent)
     assert "identity" in reason
-
