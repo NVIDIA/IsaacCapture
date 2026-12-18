@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import threading
@@ -15,7 +16,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
-from .. import schema
+from .. import data_sources, schema
 from ._columns import Field, field_from_feature
 from .errors import (
     AmbiguousIdentityError,
@@ -231,6 +232,25 @@ class Shard:
                     )
                 seen_id[ids[i]] = index
         self._by_index = {index: i for i, index in enumerate(self._columns["episode_index"])}
+
+    @property
+    def data_sources(self) -> dict[str, Any] | None:
+        """A copy of the shard's declared ``data_sources`` (shared by every episode) without its storage version,
+        or ``None`` when it declares none. Categories this reader does not know are kept as stored.
+
+        Raises ``UnsupportedVersionError`` for an unsupported version and ``ShardFormatError`` for a malformed
+        value; opening the shard and reading its episodes do not."""
+        extensions = self.info.get(schema.EXTENSION_KEY) or {}
+        if data_sources.KEY not in extensions:
+            return None
+        declared = extensions[data_sources.KEY]
+        try:
+            data_sources.check(declared)
+        except data_sources.UnsupportedVersionError as error:
+            raise UnsupportedVersionError(str(error), shard=self.path) from error
+        except data_sources.DataSourcesError as error:
+            raise ShardFormatError(str(error), shard=self.path) from error
+        return {k: copy.deepcopy(v) for k, v in declared.items() if k != "version"}
 
     def _fields(self, unavailable: frozenset[str]) -> Mapping[str, Field]:
         out = {}

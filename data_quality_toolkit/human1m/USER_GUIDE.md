@@ -68,6 +68,8 @@ if episode is None:
 path = episode.reserve_video_path(camera)
 ```
 
+To record how the stored hand poses were produced, pass `data_sources` to `end_shard`: `{"hands": {"type": "model", "name": "...", "version": "..."}}` for a named, versioned reconstruction (optionally `provider` and a lowercase hex `checkpoint_sha256`; `version` may be `None`), `{"hands": {"type": "hardware", "devices": [{"type": "glove", "side": "left"}]}}` for the devices that supplied them, or `{"hands": {"type": "unknown"}}`. It applies to every episode in the shard, so end a shard per source. It describes poses already stored and never changes them. The writer validates and copies it before closing and stores it in `meta/info.json`; an invalid value, including a category other than `hands`, raises `UsageError` and nothing is closed.
+
 Open your H.264 or H.265 MP4 encoder at `path`, at your camera's own resolution. Each camera may have a different size; the first usable file of a camera sets its size and codec for the shard, and later episodes must match. Feed it the images for this episode in presentation order. Keep its count of written images. You can submit observations while the encoder is open.
 
 ## Write an observation
