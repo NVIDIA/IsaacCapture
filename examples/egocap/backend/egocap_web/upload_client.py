@@ -44,6 +44,7 @@ import botocore.exceptions
 import botocore.httpsession
 import botocore.session
 from botocore import UNSIGNED
+from urllib3.util.ssl_match_hostname import CertificateError as HostnameMismatch
 
 from .upload_keychain import AccessKey
 from .upload_kinds import (
@@ -58,6 +59,7 @@ from .upload_kinds import (
     NO_BUCKET,
     REQUEST_REFUSED,
     RETRYABLE,
+    TLS_FAILED,
     UNEXPECTED,
     UNREACHABLE,
 )
@@ -196,6 +198,55 @@ def _passes_by_itself(code: str, status: int) -> bool:
     return status in _PASSING_STATUSES and says_nothing_else
 
 
+#: What a secure connection raises when the peer is gone rather than untrusted: a close without the protocol's
+#: goodbye, a clean close mid-request, a reset or an aborted socket, a pipe that broke.
+_DROPPED = (
+    ssl.SSLEOFError,
+    ssl.SSLZeroReturnError,
+    ConnectionResetError,
+    ConnectionAbortedError,
+    BrokenPipeError,
+    EOFError,
+)
+#: The most errors looked at in one chain, so a pathological one cannot make a failure slow to classify.
+_CHAIN_LIMIT = 16
+
+
+def _chain(error: BaseException) -> list[BaseException]:
+    """The error and every error it holds, outermost first: what it was raised from or while handling, what the
+    client library kept as its ``error``, and any error among its arguments. Each is visited once."""
+    seen: dict[int, BaseException] = {}
+    waiting = [error]
+    while waiting and len(seen) < _CHAIN_LIMIT:
+        found = waiting.pop(0)
+        if id(found) in seen:
+            continue
+        seen[id(found)] = found
+        held = [found.__cause__, found.__context__, getattr(found, "kwargs", {}).get("error"), *found.args]
+        waiting.extend(item for item in held if isinstance(item, BaseException))
+    return list(seen.values())
+
+
+def _classify_tls(error: botocore.exceptions.SSLError) -> StorageError:
+    """The failure of a secure connection, told apart by the error underneath the client library's wrapper,
+    which says "SSL" for a bad certificate and for a connection that was cut alike.
+
+    A failed verification stays a certificate problem. A connection the peer dropped is no answer, like any
+    other: it is tried again. Anything else is a failure of the secure connection that is not one of those.
+    Verification is never relaxed, and only the name of the deciding class is kept.
+    """
+    nested = _chain(error)
+    for found in nested:
+        # Checked first: a verification failure that is also wrapped in a reset is still a verification failure.
+        # urllib3 raises its own hostname mismatch, a ValueError, and wraps it in its SSLError.
+        if isinstance(found, (ssl.SSLCertVerificationError, HostnameMismatch)):
+            return StorageError(CERTIFICATE, type(found).__name__)
+    for found in nested:
+        if isinstance(found, _DROPPED):
+            return StorageError(UNREACHABLE, type(found).__name__, passes_by_itself=True)
+    return StorageError(TLS_FAILED, type(error).__name__)
+
+
 def classify(error: BaseException) -> StorageError:
     """The :class:`StorageError` for whatever a request raised. The original is not chained by the caller,
     so its text stays out of every log and traceback."""
@@ -214,7 +265,7 @@ def classify(error: BaseException) -> StorageError:
         return StorageError(kind, _short(code) or str(status), ahead, passes_by_itself=passes)
     name = type(error).__name__
     if isinstance(error, botocore.exceptions.SSLError):
-        return StorageError(CERTIFICATE, name)
+        return _classify_tls(error)
     if isinstance(error, (botocore.exceptions.HTTPClientError, botocore.exceptions.ConnectionError)):
         # No answer, an answer cut short, a proxy that refused: all of them are "could not be reached".
         return StorageError(UNREACHABLE, name, passes_by_itself=isinstance(error, _PASSING_ERRORS))
@@ -410,14 +461,14 @@ class Storage:
         clock is ahead of the storage's, when it said its time).
 
         Any answer at all means the address was reached and its certificate verified; with no key, a refusal
-        is the expected answer. Raises only when there was no answer or the storage could not be verified.
+        is the expected answer. Raises only when there was no answer or the secure connection failed.
         """
         started = time.monotonic()
         try:
             answer = self._call("head_bucket")
             ahead = _clock_ahead(answer.get("ResponseMetadata", {}).get("HTTPHeaders", {}))
         except StorageError as failure:
-            if failure.kind in (UNREACHABLE, CERTIFICATE):
+            if failure.kind in (UNREACHABLE, CERTIFICATE, TLS_FAILED):
                 raise
             ahead = failure.clock_ahead_s
         return time.monotonic() - started, ahead
