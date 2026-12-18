@@ -226,13 +226,23 @@ public:
     std::unique_ptr<mt::Publisher> publisher(const Connection& connection, const VideoConfig& config) override
     {
         validate_video_config(config);
-        std::lock_guard lock(mutex);
-        auto& entry = rooms[{ connection.url, connection.token }];
-        auto room = entry.lock();
-        if (!room || room->finished())
+        std::shared_ptr<RoomEntry> entry;
         {
-            room = std::make_shared<VideoRoom>(connection);
-            entry = room;
+            std::lock_guard lock(mutex);
+            auto& slot = rooms[{ connection.url, connection.token }];
+            if (!slot)
+                slot = std::make_shared<RoomEntry>();
+            entry = slot;
+        }
+        std::shared_ptr<VideoRoom> room;
+        {
+            std::lock_guard lock(entry->mutex);
+            room = entry->room.lock();
+            if (!room || room->finished())
+            {
+                room = std::make_shared<VideoRoom>(connection);
+                entry->room = room;
+            }
         }
         return std::make_unique<Publisher>(std::move(room), config);
     }
@@ -245,8 +255,13 @@ public:
     }
 
 private:
+    struct RoomEntry
+    {
+        std::mutex mutex;
+        std::weak_ptr<VideoRoom> room;
+    };
     std::mutex mutex;
-    std::map<std::pair<std::string, std::string>, std::weak_ptr<VideoRoom>> rooms;
+    std::map<std::pair<std::string, std::string>, std::shared_ptr<RoomEntry>> rooms;
 };
 }
 

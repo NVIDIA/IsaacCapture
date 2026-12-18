@@ -139,11 +139,6 @@ public:
             sent += count;
         }
         config_.track = track;
-        pending_.emplace();
-        if (!read_frame(*pending_, std::chrono::seconds(3)))
-        {
-            throw std::runtime_error("No video from RTP helper");
-        }
     }
 
     const VideoConfig& config() const override
@@ -153,12 +148,6 @@ public:
 
     bool next(EncodedFrame& frame, std::chrono::milliseconds timeout) override
     {
-        if (pending_)
-        {
-            frame = std::move(*pending_);
-            pending_.reset();
-            return true;
-        }
         return read_frame(frame, timeout);
     }
 
@@ -232,7 +221,6 @@ private:
     std::shared_ptr<RtpHelper> helper_;
     Socket socket_;
     VideoConfig config_;
-    std::optional<EncodedFrame> pending_;
     std::optional<std::uint64_t> last_sequence_;
     std::uint64_t generation_ = 0;
 };

@@ -223,40 +223,43 @@ void RtpHelper::stop() noexcept
 
 std::shared_ptr<RtpHelper> acquire_rtp_helper(const Connection& connection, const std::string& executable)
 {
+    struct Entry
+    {
+        std::mutex mutex;
+        std::shared_ptr<RtpHelper> helper;
+    };
     struct Registry
     {
         std::mutex mutex;
-        std::map<std::pair<std::string, std::string>, std::shared_ptr<RtpHelper>> helpers;
+        std::map<std::pair<std::string, std::string>, std::weak_ptr<Entry>> helpers;
     };
     static auto registry = std::make_shared<Registry>();
-    std::lock_guard lock(registry->mutex);
     const auto key = std::make_pair(connection.url, connection.token);
-    auto& entry = registry->helpers[key];
-    if (!entry || !entry->alive())
+    std::shared_ptr<Entry> entry;
     {
-        try
+        std::lock_guard lock(registry->mutex);
+        std::erase_if(registry->helpers, [](const auto& item) { return item.second.expired(); });
+        auto& slot = registry->helpers[key];
+        entry = slot.lock();
+        if (!entry)
         {
-            entry = std::make_shared<RtpHelper>(connection, executable.empty() ? helper_executable() : executable);
-        }
-        catch (...)
-        {
-            registry->helpers.erase(key);
-            throw;
+            entry = std::make_shared<Entry>();
+            slot = entry;
         }
     }
-    auto helper = entry;
+    // A room's last release and replacement serialize without blocking other rooms.
+    std::lock_guard lock(entry->mutex);
+    if (!entry->helper || !entry->helper->alive())
+        entry->helper = std::make_shared<RtpHelper>(connection, executable.empty() ? helper_executable() : executable);
+    auto helper = entry->helper;
     auto* pointer = helper.get();
-    // Serialize last-release shutdown with the next acquire, so an expiring room identity
-    // cannot overlap its replacement even when different camera workers race.
-    return std::shared_ptr<RtpHelper>(
-        pointer,
-        [owner = registry, key, helper = std::move(helper)](RtpHelper*) mutable
-        {
-            std::lock_guard release_lock(owner->mutex);
-            auto found = owner->helpers.find(key);
-            if (found != owner->helpers.end() && found->second == helper && helper.use_count() == 2)
-                owner->helpers.erase(found);
-            helper.reset();
-        });
+    return std::shared_ptr<RtpHelper>(pointer,
+                                      [entry, helper = std::move(helper)](RtpHelper*) mutable
+                                      {
+                                          std::lock_guard release_lock(entry->mutex);
+                                          if (entry->helper == helper && helper.use_count() == 2)
+                                              entry->helper.reset();
+                                          helper.reset();
+                                      });
 }
 }

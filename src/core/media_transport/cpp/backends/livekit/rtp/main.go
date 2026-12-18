@@ -97,6 +97,13 @@ type assembler struct {
 }
 
 func (a *assembler) push(p *rtp.Packet) ([]byte, bool, error) {
+	// Padding consumes sequence numbers but carries no video or AU boundary.
+	if len(p.Payload) == 0 {
+		if a.have && p.SequenceNumber == a.next {
+			a.next++
+		}
+		return nil, false, nil
+	}
 	lost := a.have && p.SequenceNumber != a.next
 	if a.have && p.Timestamp != a.timestamp && len(a.data) > 0 {
 		lost = true
@@ -127,7 +134,7 @@ func (a *assembler) push(p *rtp.Packet) ([]byte, bool, error) {
 		return nil, true, nil
 	}
 	// Pion retains FU-A bytes internally until the end fragment. Budget before Unmarshal.
-	if len(p.Payload) == 0 || len(p.Payload) > maxAU-a.wireBytes-4 {
+	if len(p.Payload) > maxAU-a.wireBytes-4 {
 		return reject()
 	}
 	a.wireBytes += len(p.Payload) + 4
@@ -214,6 +221,7 @@ func writeAU(w io.Writer, a accessUnit) error {
 }
 
 type sink struct {
+	track   *webrtc.TrackRemote
 	queue   chan accessUnit
 	waitKey bool
 	close   func()
@@ -293,6 +301,57 @@ func (q *packetQueue) prepare(a *assembler, timestamp uint32) {
 	}
 }
 
+// Coalesce requests during the interval, retaining one trailing recovery request.
+type keyframeRequests struct {
+	pending chan struct{}
+	stop    chan struct{}
+	done    chan struct{}
+}
+
+func newKeyframeRequests(send func(), interval time.Duration) *keyframeRequests {
+	r := &keyframeRequests{make(chan struct{}, 1), make(chan struct{}), make(chan struct{})}
+	go func() {
+		defer close(r.done)
+		timer := time.NewTimer(time.Hour)
+		timer.Stop()
+		defer timer.Stop()
+		var due <-chan time.Time
+		var last time.Time
+		for {
+			select {
+			case <-r.stop:
+				return
+			case <-r.pending:
+				if due != nil {
+					continue
+				}
+				if remaining := interval - time.Since(last); remaining > 0 {
+					timer.Reset(remaining)
+					due = timer.C
+				} else {
+					send()
+					last = time.Now()
+				}
+			case <-due:
+				send()
+				last = time.Now()
+				due = nil
+			}
+		}
+	}()
+	return r
+}
+func (r *keyframeRequests) request() {
+	select {
+	case r.pending <- struct{}{}:
+	default:
+	}
+}
+func (r *keyframeRequests) close() {
+	close(r.stop)
+	<-r.done
+}
+
 type bridge struct {
 	managed        bool
 	subscriptionMu sync.Mutex
@@ -320,6 +379,7 @@ func (b *bridge) deliver(name string, track *webrtc.TrackRemote, a accessUnit) {
 	if s == nil || b.tracks[name] != track {
 		return
 	}
+	s.track = track
 	if a.flags&2 != 0 {
 		s.waitKey = true
 	}
@@ -396,11 +456,12 @@ func (b *bridge) serve(ctx context.Context, c net.Conn) {
 		pli()
 	}
 	c.SetReadDeadline(time.Time{})
+	requests := newKeyframeRequests(func() { b.requestKeyframe(name, s) }, 250*time.Millisecond)
+	defer requests.close()
 	disconnected := make(chan struct{})
 	go func() {
 		defer close(disconnected)
 		var x [1]byte
-		var last time.Time
 		for {
 			if _, err := io.ReadFull(c, x[:]); err != nil {
 				return
@@ -408,10 +469,7 @@ func (b *bridge) serve(ctx context.Context, c net.Conn) {
 			if x[0] != 'K' {
 				return
 			}
-			if time.Since(last) > 250*time.Millisecond {
-				b.requestKeyframe(name, s)
-				last = time.Now()
-			}
+			requests.request()
 		}
 	}()
 	for {
@@ -458,15 +516,15 @@ func (b *bridge) registerTrack(name string, track *webrtc.TrackRemote, pli func(
 	b.tracks[name] = track
 	b.plis[name] = pli
 	if old != nil && old != track {
-		b.closeSink(name)
+		b.closeSink(name, old)
 	}
 	b.mu.Unlock()
 	return old
 }
 
 // Caller holds mu. The receiver owns camera grouping and reconnects paired streams.
-func (b *bridge) closeSink(name string) {
-	if s := b.sinks[name]; s != nil {
+func (b *bridge) closeSink(name string, owner *webrtc.TrackRemote) {
+	if s := b.sinks[name]; s != nil && s.track == owner {
 		if s.close != nil {
 			s.close()
 		}
@@ -494,22 +552,18 @@ func (b *bridge) retireTrack(name string, track *webrtc.TrackRemote) {
 	if b.tracks[name] == track {
 		delete(b.tracks, name)
 		delete(b.plis, name)
-		b.closeSink(name)
+		b.closeSink(name, track)
 	}
 }
 
 func (b *bridge) readTrack(name string, track *webrtc.TrackRemote, pli func()) {
 	defer b.retireTrack(name, track)
-	pli()
+	requests := newKeyframeRequests(pli, 250*time.Millisecond)
+	defer requests.close()
+	request := requests.request
+	request()
 	discontinuity := true
 	waiting := true
-	var lastPLI time.Time
-	request := func() {
-		if time.Since(lastPLI) > 250*time.Millisecond {
-			pli()
-			lastPLI = time.Now()
-		}
-	}
 	q := newPacketQueue(func() { discontinuity = true; waiting = true; request() })
 	count := 0
 	report := time.Now()
