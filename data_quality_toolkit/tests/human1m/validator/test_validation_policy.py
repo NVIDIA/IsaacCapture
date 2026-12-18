@@ -140,3 +140,13 @@ def test_an_unknown_policy_raises_naming_the_allowed_values(tmp_path, bad):
 def test_level_none_no_longer_exists(tmp_path, bad):
     with pytest.raises(UsageError, match="validation_level"):
         begin_shard(tmp_path / "shard", make_config(), validation_level=bad)
+
+
+def test_warn_keeps_the_valid_timing_entries_and_drops_each_invalid_one(tmp_path):
+    from data_quality_toolkit.human1m.types import Measured
+
+    world = open_world(tmp_path, validation_policy="warn")
+    frame = begin(world).begin_frame(0, 1.0, source_timing={"bad": object(), "camera": Measured(0.0), "nan": 0.5})
+    assert frame.source_timing == {"camera": Measured(0.0)}
+    found = [f for f in world.settle() if f.code == "timing.invalid"]
+    assert len(found) == 2 and {f.severity for f in found} == {"warning"}
