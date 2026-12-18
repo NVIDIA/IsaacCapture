@@ -71,5 +71,6 @@ if(BUILD_PLUGIN_POSE_PROVIDER)
 endif()
 
 if(TARGET media_bridge_receiver AND BUILD_MEDIA_TRANSPORT_TCP)
+    add_subdirectory(media_bridge_settings)
     add_subdirectory(media_bridge_receiver)
 endif()
