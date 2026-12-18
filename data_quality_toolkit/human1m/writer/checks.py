@@ -211,12 +211,21 @@ def check_metadata(metadata: Mapping[str, Any], collection: bool) -> tuple[list[
     return findings, errors
 
 
+def _plain(value: Any) -> Any:
+    """``value`` with every mapping a ``dict`` and every sequence a ``list``, so it serializes to JSON."""
+    if isinstance(value, Mapping):
+        return {k: _plain(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_plain(v) for v in value]
+    return copy.deepcopy(value)
+
+
 def take_data_sources(value: Mapping[str, Any] | None) -> dict[str, Any] | None:
     """A validated private copy of the shard's ``data_sources`` (``{"hands": ...}``); ``UsageError`` if invalid."""
     if value is None:
         return None
     try:
-        declared = {"version": data_sources.VERSION, **copy.deepcopy(dict(value))}
+        declared = {"version": data_sources.VERSION, **_plain(value)}
         data_sources.check(declared, writing=True)
     except (data_sources.DataSourcesError, TypeError, ValueError, copy.Error) as error:
         raise UsageError(f"data_sources: {error}") from None

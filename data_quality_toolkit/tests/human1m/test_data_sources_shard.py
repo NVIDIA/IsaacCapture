@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import collections
 import copy
 import json
 import threading
@@ -152,3 +153,13 @@ def test_a_damaged_value_raises_only_when_data_sources_is_read(published, stored
         assert len(list(shard.episodes())) == 2
         with pytest.raises(error, match=fragment):
             _ = shard.data_sources
+
+
+def test_a_declaration_built_from_other_mappings_and_sequences_is_stored_as_plain_json(tmp_path):
+    device = collections.UserDict({"type": "glove", "side": "left"})
+    hands = collections.UserDict({"type": "hardware", "devices": (device,)})
+    published = build(tmp_path, sources=collections.UserDict({"hands": hands}))
+    plain = {"hands": {"type": "hardware", "devices": [{"type": "glove", "side": "left"}]}}
+    assert json.loads(info_path(published).read_text())[schema.EXTENSION_KEY][ds.KEY] == {"version": 1, **plain}
+    with reader.open_shard(published) as shard:
+        assert shard.data_sources == plain
