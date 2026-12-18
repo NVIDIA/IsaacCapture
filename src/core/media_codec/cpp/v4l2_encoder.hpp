@@ -42,7 +42,7 @@ private:
     EncoderOptions options;
     VideoMetadata metadata;
     bool last_keyframe = false;
-    bool prepared = false;
+
     int input_fd = -1;
     std::uint32_t input_sizes[2]{};
     std::uint32_t current_bitrate = 0;
