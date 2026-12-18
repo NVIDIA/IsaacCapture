@@ -104,3 +104,15 @@ def test_a_present_wrist_offsets_file_that_is_unusable_blocks(make_take, deliver
     report = _convert(take, out_dir, delivery)
     assert not report.ok
     assert "evidence.missing" in synth.blocking_codes(report)
+
+
+def test_a_controller_offset_mapping_without_left_and_right_blocks(make_take, delivery, out_dir):
+    delivery["transforms"]["controller_T_glove"] = {"Left": [[1.0]], "Right": [[1.0]]}
+    reason = meta.controller_T_glove(meta.load(delivery))[1]
+    assert reason and not isinstance(reason, meta.Absent)
+    assert not _convert(make_take(synth.Spec(legacy_glove=True)), out_dir, delivery).ok
+
+
+def test_an_empty_controller_offset_mapping_stays_unavailable(delivery):
+    delivery["transforms"]["controller_T_glove"] = {}
+    assert isinstance(meta.controller_T_glove(meta.load(delivery))[1], meta.Absent)

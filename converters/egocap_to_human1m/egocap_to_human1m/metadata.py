@@ -467,6 +467,8 @@ def controller_T_glove(delivery: Delivery, take: Take | None = None) -> tuple[di
     if supplied is not None and not isinstance(supplied, Mapping):
         return None, "controller_T_glove must map left and right to rigid 4x4 transforms"
     if all(delivery.controller_T_glove.get(s) is None for s in SIDES):
+        if delivery.controller_T_glove:
+            return None, "controller_T_glove needs a rigid 4x4 for left and right"
         return None, Absent("controller_T_glove is not supplied")
     out = {s: rigid(delivery.controller_T_glove.get(s)) for s in SIDES}
     if any(m is None for m in out.values()):
