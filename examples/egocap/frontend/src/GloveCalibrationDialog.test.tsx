@@ -816,46 +816,90 @@ describe("the S and A keys", () => {
     expect(backend.confirm).toHaveBeenCalledTimes(1);
   });
 
-  it("lets a fresh click work after a held key's release was never seen, as when focus left the window", async () => {
+  /** A Space held on Ready and released: its repeat, then the release, which the browser may follow with a click. */
+  const holdSpace = () => {
+    fireEvent.keyDown(button("Ready"), { key: " ", repeat: true });
+    fireEvent.keyUp(button("Ready"), { key: " " });
+  };
+
+  it("lets a fresh click work after a held Space's release was lost with the window's focus", async () => {
     const backend = fakeGloves(stepAt(0));
     await renderDialog(backend);
-    fireEvent.keyDown(button("Ready"), { key: "Enter", repeat: true });
-    fireEvent.click(button("Ready"));
-    await settle();
-    expect(backend.confirm).not.toHaveBeenCalled();
-    // The keyup went to another window.
+    holdSpace();
     fireEvent.blur(window);
     fireEvent.click(button("Ready"));
     await settle();
     expect(backend.confirm).toHaveBeenCalledTimes(1);
   });
 
-  it("never gates a pointer click, and latches on no key but Enter and Space", async () => {
+  it("never gates a pointer click, repeats of an unrelated key, or an unrelated key's release", async () => {
     const backend = fakeGloves(stepAt(0));
     await renderDialog(backend);
-    fireEvent.keyDown(button("Ready"), { key: "Enter", repeat: true });
+    holdSpace();
     fireEvent.click(button("Ready"), { detail: 1 });
     await settle();
     expect(backend.confirm).toHaveBeenCalledTimes(1);
     await becomes(backend, stepAt(1));
-    // An unrelated key's repeat sets no latch, and its release clears none.
-    await releaseEnter();
-    fireEvent.keyDown(button("Ready"), { key: "x", repeat: true });
+    // Neither a repeat of another key nor its release is a hold of Space or ends one.
+    expect(fireEvent.keyDown(button("Ready"), { key: "x", repeat: true })).toBe(true);
+    fireEvent.keyUp(button("Ready"), { key: "x" });
     fireEvent.click(button("Ready"));
     await settle();
     expect(backend.confirm).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps a held Enter latched through the release of another key", async () => {
+  it("swallows the click of a held Space's release once, and a fresh Enter after it starts the next step", async () => {
     const backend = fakeGloves(stepAt(1));
     await renderDialog(backend);
-    fireEvent.keyDown(button("Ready"), { key: "Enter", repeat: true });
-    fireEvent.keyUp(button("Ready"), { key: "x" });
+    fireEvent.keyDown(button("Ready"), { key: " ", repeat: true });
+    // Enter pressed fresh while Space is still held: its activation is its own.
+    nativeEnter();
     await settle();
+    expect(backend.confirm).toHaveBeenCalledTimes(1);
+    await becomes(backend, stepAt(2));
+    fireEvent.keyUp(button("Ready"), { key: " " });
+    fireEvent.click(button("Ready"));
+    await settle();
+    expect(backend.confirm).toHaveBeenCalledTimes(1);
+    await settle(1);
+    nativeEnter();
+    await settle();
+    expect(backend.confirm).toHaveBeenCalledTimes(2);
+    expect(backend.confirm).toHaveBeenLastCalledWith("tok", "Alex", "c1", "left-2");
+  });
+
+  it("starts a step on a fresh Space while Enter is held, and still ignores Enter's repeats", async () => {
+    const backend = fakeGloves(stepAt(1));
+    await renderDialog(backend);
+    nativeEnter({ repeat: true });
+    // Space pressed and released fresh: it clicks on release.
+    fireEvent.keyDown(button("Ready"), { key: " " });
+    fireEvent.keyUp(button("Ready"), { key: " " });
+    fireEvent.click(button("Ready"));
+    await settle();
+    expect(backend.confirm).toHaveBeenCalledTimes(1);
+    await becomes(backend, stepAt(2));
+    nativeEnter({ repeat: true });
+    await settle();
+    expect(backend.confirm).toHaveBeenCalledTimes(1);
+    await releaseEnter();
+    nativeEnter();
+    await settle();
+    expect(backend.confirm).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not let an earlier hold's delayed reset clear a newer hold", async () => {
+    const backend = fakeGloves(stepAt(1));
+    await renderDialog(backend);
+    holdSpace();
+    // A second hold begins before the first one's reset has run; that reset must leave it alone.
+    fireEvent.keyDown(button("Ready"), { key: " ", repeat: true });
+    await settle();
+    fireEvent.keyUp(button("Ready"), { key: " " });
     fireEvent.click(button("Ready"));
     await settle();
     expect(backend.confirm).not.toHaveBeenCalled();
-    await releaseEnter();
+    await settle(1);
     fireEvent.click(button("Ready"));
     await settle();
     expect(backend.confirm).toHaveBeenCalledTimes(1);

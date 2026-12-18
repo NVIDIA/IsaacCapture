@@ -419,17 +419,30 @@ export function GloveCalibrationDialog({ onClose, controlToken, operatorName, ba
   const readyButton = useRef<HTMLButtonElement | null>(null);
   // Whether the reads are failing now, so a run on screen is not shown as fine while the backend is silent.
   const [readsFailing, setReadsFailing] = useState(false);
-  // The activation key (Enter or Space) held past its first press: its repeats and its release's click must not
-  // start the next step, whichever button it lands on as steps come and go. Fresh presses are never gated.
-  const keyHeld = useRef<string | null>(null);
+  // An activation key (Enter or Space) held past its first press. A browser may repeat the activation of a
+  // focused button for such a hold, and Ready returns with each step, so repeats are not presses. Enter
+  // activates on keydown, so cancelling its repeats is enough; Space activates on release, so the click that
+  // release produces is swallowed once. A fresh press of either key is never gated.
+  const hold = useRef<{ key: string; released: boolean } | null>(null);
+  const swallowClick = useRef(false);
   useEffect(() => {
     /** The matching release ends a hold, after a tick so Space's own click on release still sees it. */
     const released = (event: globalThis.KeyboardEvent) => {
-      if (keyHeld.current === event.key) setTimeout(() => (keyHeld.current = null), 0);
+      const mine = hold.current;
+      if (mine === null || mine.key !== event.key || mine.released) return;
+      mine.released = true;
+      if (event.key === " ") swallowClick.current = true;
+      // Only this hold's reset: a newer hold begun meanwhile is a different object and stays.
+      setTimeout(() => {
+        if (hold.current !== mine) return;
+        hold.current = null;
+        swallowClick.current = false;
+      }, 0);
     };
     /** A release the page never saw (focus or visibility lost) ends the hold at once. */
     const lost = () => {
-      keyHeld.current = null;
+      hold.current = null;
+      swallowClick.current = false;
     };
     const hidden = () => {
       if (document.visibilityState === "hidden") lost();
@@ -443,8 +456,12 @@ export function GloveCalibrationDialog({ onClose, controlToken, operatorName, ba
       document.removeEventListener("visibilitychange", hidden);
     };
   }, []);
-  /** Whether a click is the browser's key activation (detail 0) of a key still held; a pointer click never is. */
-  const heldClick = (event?: MouseEvent<HTMLButtonElement>) => event !== undefined && event.detail === 0 && keyHeld.current !== null;
+  /** Whether a click is the one a held Space's release produced (key activation, detail 0): taken once. */
+  const heldClick = (event?: MouseEvent<HTMLButtonElement>) => {
+    if (event === undefined || event.detail !== 0 || !swallowClick.current) return false;
+    swallowClick.current = false;
+    return true;
+  };
 
   const run = state.kind === "loaded" ? state.value.calibration : null;
   const active = run !== null && run.active;
@@ -675,10 +692,11 @@ export function GloveCalibrationDialog({ onClose, controlToken, operatorName, ba
     const { token } = run.step;
     send("confirm", () => backend.confirm(controlToken, operator, id, token));
   };
-  /** A repeat of a held key is no press: the browser clicks Ready again for each, and Ready returns with each step. */
+  /** A repeat of a held key is no press; a repeat starting a new hold gets its own record. */
   const holdIsNoPress = (event: KeyboardEvent<HTMLButtonElement>) => {
     if (!event.repeat || (event.key !== "Enter" && event.key !== " ")) return;
-    keyHeld.current = event.key;
+    const current = hold.current;
+    if (current === null || current.key !== event.key || current.released) hold.current = { key: event.key, released: false };
     event.preventDefault();
   };
   const cancel = () => {
