@@ -620,10 +620,9 @@ bindings from the selected metadata source.</p></li>
 the preview URDF joint values into <strong>Edit</strong> for the current session only.</p></li>
 </ul>
 <p>Enter an output JSON path in <strong>Metadata Path</strong> and select <strong>Save</strong>. If the
-layout includes <code class="docutils literal notranslate"><span class="pre">WRIST</span></code>, the editor checks that its bind pose is identity
-(zero translation and no rotation) in the saved wrist frame. In the
-viewport, the <strong>Position</strong> and <strong>Rotation</strong> of <code class="docutils literal notranslate"><span class="pre">WRIST</span></code> should match
-<strong>Segments Alignment</strong>. Use <strong>Segments Alignment</strong> to move the whole layout.</p>
+layout includes <code class="docutils literal notranslate"><span class="pre">WRIST</span></code>, it must coincide with Segments Alignment in the
+viewport, so that its saved bind pose is identity. Use <strong>Segments Alignment</strong>
+to move the whole layout.</p>
 <p>If the editor reports errors, select <strong>Cancel</strong> and check <strong>Info</strong> in
 <strong>Edit</strong> mode. <strong>Continue</strong> saves an invalid draft. Resolve all errors and
 check the layout against the <a class="reference internal" href="index.html"><span class="doc">tactile data contract</span></a> before
