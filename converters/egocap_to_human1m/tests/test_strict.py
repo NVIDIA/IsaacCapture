@@ -109,20 +109,24 @@ MALFORMED = {
     "fractional_frame": _bad(frame=3.5),
     "boolean_frame": _bad(frame=True),
     "string_frame": _bad(frame="3"),
-    "mask_two": _bad(left_mask=2),
+    "empty_episode": _bad(episode_id=""),
+    "numeric_episode": _bad(episode_id=7),
+}
+
+BAD_VALUES = {
+    "fractional_mask": _bad(left_mask=0.5),
     "boolean_mask": _bad(left_mask=True),
     "null_mask": _bad(right_mask=None),
     "string_confidence": _bad(left_confidence="0.5"),
     "boolean_confidence": _bad(right_confidence=True),
     "inf_confidence": _bad(left_confidence=float("inf")),
-    "empty_episode": _bad(episode_id=""),
-    "numeric_episode": _bad(episode_id=7),
+    "nan_confidence": _bad(left_confidence=float("nan")),
 }
 
 
 @pytest.mark.parametrize("kind", MALFORMED)
 @pytest.mark.parametrize("operation", ["inspect", "convert"])
-def test_malformed_label_record_is_a_finding(make_take, out_dir, delivery, tmp_path, kind, operation):
+def test_label_record_with_a_bad_key_makes_the_file_unusable(make_take, out_dir, delivery, tmp_path, kind, operation):
     spec = synth.Spec()
     take = make_take(spec)
     records = synth.label_records(spec)
@@ -150,7 +154,22 @@ def test_a_non_object_row_after_valid_rows_is_a_finding(make_take, out_dir, deli
     _blocked(_convert(take, out_dir, delivery), out_dir, "evidence.hand_labels")
 
 
-def test_parquet_labels_with_nan_time_or_bad_mask_are_findings(make_take, out_dir, delivery, labels_path):
+@pytest.mark.parametrize("kind", BAD_VALUES)
+def test_label_record_with_a_bad_value_blocks_only_its_own_take(make_take, out_dir, delivery, tmp_path, kind):
+    spec = synth.Spec()
+    take = make_take(spec)
+    records = synth.label_records(spec)
+    records[4] = {**records[4], **BAD_VALUES[kind]}
+    delivery["hands"]["evidence"] = str(_jsonl(tmp_path / "bad.jsonl", records))
+    report = _convert(take, out_dir, delivery)
+    codes = synth.blocking_codes(report)
+    assert "evidence.missing" in codes and "evidence.hand_labels" not in codes, synth.codes(report)
+    assert not out_dir.exists()
+
+
+def test_parquet_labels_with_nan_time_are_a_file_finding_and_a_range_is_the_writers_to_judge(
+    make_take, out_dir, delivery, labels_path
+):
     spec = synth.Spec()
     take = make_take(spec)
     records = synth.label_records(spec)
@@ -160,7 +179,8 @@ def test_parquet_labels_with_nan_time_or_bad_mask_are_findings(make_take, out_di
     records = synth.label_records(spec)
     records[2]["right_mask"] = 2
     synth.write_labels(labels_path, records)
-    _blocked(_convert(take, out_dir, delivery), out_dir, "evidence.hand_labels")
+    report = _convert(take, out_dir, delivery)
+    assert "evidence.hand_labels" not in synth.blocking_codes(report)
 
 
 def test_integral_float_frame_keys_are_accepted(make_take, out_dir, delivery, tmp_path):

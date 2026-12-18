@@ -45,29 +45,40 @@ def test_accepted_unqualified_camera_is_reported_as_such(make_take, out_dir, del
     assert corr["head_camera"]["timing"] == "qualified"
 
 
+def _continuity_missing(report):
+    return [f for f in report.takes[0].findings if f.code == "continuity.missing"]
+
+
 @pytest.mark.parametrize("mode", ["missing", "unknown"])
-def test_continuity_evidence_is_required_unless_accepted(make_take, out_dir, delivery, mode):
-    take = make_take(synth.Spec(continuity=mode))
-    report = _convert(take, out_dir, delivery)
-    _blocked(report, out_dir, "continuity.missing")
+def test_missing_continuity_is_a_warning_and_assumes_no_restart(make_take, out_dir, delivery, mode):
+    report = _convert(make_take(synth.Spec(continuity=mode)), out_dir, delivery)
+    assert report.ok and "continuity.missing" not in synth.blocking_codes(report)
+    found = _continuity_missing(report)
+    assert {f.detail["source"] for f in found} == {"pico_controller", "manus_glove"}
+    assert all(f.severity == "warning" and not f.blocking for f in found)
+    assert "continuity.accepted" not in synth.codes(report)
+
+
+def test_explicitly_accepted_continuity_is_still_reported_as_accepted(make_take, out_dir, delivery):
     delivery["clock"]["accept_missing_continuity"] = ["pico_controller", "manus_glove"]
-    accepted = _convert(take, out_dir, delivery)
-    assert accepted.ok
-    assert {f.code for f in accepted.takes[0].findings} >= {"continuity.accepted"}
-
-
-def test_continuity_acceptance_is_per_source(make_take, out_dir, delivery):
-    delivery["clock"]["accept_missing_continuity"] = ["pico_controller"]
     report = _convert(make_take(synth.Spec(continuity="missing")), out_dir, delivery)
-    _blocked(report, out_dir, "continuity.missing")
-    assert [f.detail["source"] for f in report.takes[0].findings if f.code == "continuity.missing"] == ["manus_glove"]
+    assert report.ok
+    assert {f.code for f in report.takes[0].findings} >= {"continuity.accepted"}
+
+
+def test_missing_continuity_does_not_hide_a_source_sequence_restart(make_take, out_dir, delivery):
+    spec = synth.Spec(continuity="missing", sequence_reset=("manus_glove", 13))
+    report = _convert(make_take(spec), out_dir, delivery)
+    assert not report.ok and "align.sequence" in synth.blocking_codes(report), synth.codes(report)
+    assert _continuity_missing(report)
 
 
 def test_manifest_is_matched_by_episode_id_not_by_slot(make_take, out_dir, delivery):
     take = make_take(synth.Spec(episode_id="ep-A"), episode="episode_0")
     other = take.parent / ".recording" / "episode_0.json"
     other.write_text(other.read_text().replace("ep-A", "someone-else"))
-    _blocked(_convert(take, out_dir, delivery), out_dir, "continuity.missing")
+    report = _convert(take, out_dir, delivery)
+    assert report.ok and len(_continuity_missing(report)) == 2
 
 
 def test_break_crossed_by_a_bracket_blocks_even_when_short(make_take, out_dir, delivery):

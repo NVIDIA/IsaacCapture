@@ -76,8 +76,6 @@ def test_zero_confidence_label_hides_a_partly_valid_glove(make_take, out_dir, de
     [
         pytest.param(synth.Spec(label_skip_rows=(3,)), id="missing_label"),
         pytest.param(synth.Spec(label_time_shift_row=2), id="wrong_capture_time"),
-        pytest.param(synth.Spec(label_bad_value=1.5), id="confidence_above_one"),
-        pytest.param(synth.Spec(label_bad_value=-0.1), id="confidence_negative"),
         pytest.param(synth.Spec(label_bad_value=float("nan")), id="confidence_nan"),
     ],
 )
@@ -146,3 +144,55 @@ def test_no_confidence_constant_is_accepted_any_more(make_take, out_dir, deliver
     delivery["hands"].pop("evidence")
     report = convert(make_take(), out_dir, metadata=delivery)
     assert not report.ok and not out_dir.exists()
+
+
+def _two_takes_one_label_edit(make_take, delivery, labels_path, edit):
+    """Two takes of one shard group; ``edit`` changes the label record of row 3 of take "b"."""
+    import pyarrow.parquet as pq
+
+    make_take(synth.Spec(episode_id="a"), session="s1")
+    make_take(synth.Spec(episode_id="b"), session="s2")
+    records = pq.read_table(labels_path).to_pylist()
+    (target,) = [r for r in records if r["episode_id"] == "b" and r["frame"] == 3]
+    target.update(edit)
+    synth.write_labels(labels_path, records)
+    delivery["shard"] = {"max_episodes": 2}
+
+
+def test_one_out_of_range_confidence_publishes_both_takes_once_with_a_writer_warning(
+    make_take, out_dir, delivery, labels_path, monkeypatch
+):
+    from data_quality_toolkit.human1m import writer
+
+    _two_takes_one_label_edit(make_take, delivery, labels_path, {"left_confidence": 1.2})
+    opened = []
+    real = writer.begin_shard
+    monkeypatch.setattr(writer, "begin_shard", lambda *a, **k: opened.append(a[0]) or real(*a, **k))
+    report = convert(make_take.archive, out_dir, metadata=delivery)
+    assert report.ok and len(opened) == 1
+    assert sorted(t.episode_id for t in report.takes if t.output) == ["a", "b"]
+    assert any(f.code.startswith("writer.") and f.severity == "warning" for t in report.takes for f in t.findings)
+    assert not any(f.blocking for t in report.takes for f in t.findings)
+
+
+@pytest.mark.parametrize("edit", [{"left_mask": 0.5}, {"left_confidence": float("inf")}])
+def test_a_fractional_mask_or_non_finite_confidence_blocks_only_its_own_take(
+    make_take, out_dir, delivery, labels_path, edit
+):
+    _two_takes_one_label_edit(make_take, delivery, labels_path, edit)
+    report = convert(make_take.archive, out_dir, metadata=delivery)
+    (a,) = [t for t in report.takes if t.episode_id == "a"]
+    (b,) = [t for t in report.takes if t.episode_id == "b"]
+    assert a.output and not b.output
+    assert any(f.code == "evidence.missing" and f.blocking for f in b.findings)
+    assert not any(f.blocking for f in a.findings)
+    assert "evidence.hand_labels" not in synth.blocking_codes(report)
+    ids = [i for s in sorted(out_dir.glob("shard-*")) for i in synth.read_episodes(s).column("episode_id").to_pylist()]
+    assert ids == ["a"]
+
+
+def test_a_label_with_a_bad_key_makes_the_whole_file_unusable_for_every_take(make_take, out_dir, delivery, labels_path):
+    _two_takes_one_label_edit(make_take, delivery, labels_path, {"frame": 3.5})
+    report = convert(make_take.archive, out_dir, metadata=delivery)
+    assert not any(t.output for t in report.takes)
+    assert "evidence.hand_labels" in synth.blocking_codes(report)

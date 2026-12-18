@@ -21,18 +21,17 @@ def test_gaps_declare_only_the_omitted_exposures():
     assert timing.omitted_frames == 3
 
 
-def test_a_rate_off_the_nominal_is_a_warning_not_a_block(make_take, out_dir, delivery):
+def test_the_delivered_rate_is_recorded_and_no_rate_verdict_is_raised(make_take, delivery):
     delivery["overrides"] = {"fps": 24}  # the take's 30 fps exposures against a nominal 24
     report = converter.inspect(make_take(), metadata=delivery)
-    (finding,) = [f for f in report.takes[0].findings if f.code == "capture.irregular_rate"]
-    assert finding.severity == "warning" and not finding.blocking
-    assert finding.detail["nominal_fps"] == 24
-    assert finding.detail["measured_fps"] == pytest.approx(30.0, rel=0.02)
+    assert "capture.irregular_rate" not in synth.codes(report)
+    assert report.takes[0].streams["delivered_fps"] == pytest.approx(30.0, rel=0.02)
 
 
 def test_a_rate_at_the_nominal_raises_no_warning(make_take, delivery):
     report = converter.inspect(make_take(), metadata=delivery)
     assert "capture.irregular_rate" not in synth.codes(report)
+    assert report.takes[0].streams["delivered_fps"] == pytest.approx(30.0, rel=0.02)
 
 
 def _group_with_a_wrong_omitted_count(make_take, delivery, monkeypatch):
