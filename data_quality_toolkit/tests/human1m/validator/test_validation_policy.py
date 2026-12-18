@@ -64,7 +64,8 @@ def _bad_confidence_episode(world, episode_id, bad):
         for field, value in values(i).items():
             written = frame.write(field, 1.5 if bad and i == 1 and field == CONFIDENCE else value)
             assert written is True or (bad and not warn_policy(world))
-        assert frame.end() is True or not warn_policy(world)
+        ended = frame.end()
+        assert ended is True or not warn_policy(world)
     put_videos(episode, 2)
     return episode
 
@@ -76,7 +77,8 @@ def warn_policy(world):
 def test_a_bad_value_is_refused_when_strict(tmp_path):
     world = open_world(tmp_path)
     frame = begin(world).begin_frame(0, 0.0)
-    assert frame.write(CONFIDENCE, 1.5) is False
+    written = frame.write(CONFIDENCE, 1.5)
+    assert written is False
     assert CONFIDENCE not in frame.fields
 
 
@@ -84,7 +86,8 @@ def test_one_bad_episode_among_good_ones_is_written_once_with_its_values_and_war
     world = open_world(tmp_path, validation_policy="warn")
     for n in range(3):
         _bad_confidence_episode(world, f"ep-{n}", bad=n == 1).end_episode()
-    assert finish(world) is not None
+    published = finish(world)
+    assert published is not None
     assert world.blocked() == []
     assert sorted(_stored(world, "episode_index")) == [0, 0, 1, 1, 2, 2]
     assert 1.5 in _stored(world, CONFIDENCE)
@@ -95,7 +98,8 @@ def test_one_bad_episode_among_good_ones_is_written_once_with_its_values_and_war
 def test_a_value_that_cannot_be_stored_is_refused_under_warn(tmp_path):
     world = open_world(tmp_path, validation_policy="warn")
     frame = begin(world).begin_frame(0, 0.0)
-    assert frame.write(CAMERA_POSITION, [1.0, 2.0]) is False
+    written = frame.write(CAMERA_POSITION, [1.0, 2.0])
+    assert written is False
     assert CAMERA_POSITION not in frame.fields
 
 
@@ -107,7 +111,8 @@ def test_a_failed_write_still_blocks_publication_under_warn(tmp_path, monkeypatc
     world = open_world(tmp_path, validation_policy="warn")
     episode = clean_episode(world, 2)
     episode.end_episode()
-    assert world.shard.end_shard() is False
+    ended = world.shard.end_shard()
+    assert ended is False
     assert world.published is None
     assert "writer.io_failed" in {f.code for f in world.findings if f.effect == "publication_blocked"}
 
