@@ -340,16 +340,7 @@ def prepare_take(
         )
     report.frames, report.omissions = plan.frames, plan.omissions
     if plan.frames > 1:
-        measured = (plan.frames - 1) / float(plan.times[-1] - plan.times[0])
-        if abs(measured - plan.fps) > 0.01 * plan.fps:
-            report.add(
-                "capture.irregular_rate",
-                f"the delivered exposures average {measured:.3g} fps against the nominal {plan.fps}; gaps are kept "
-                "in the presentation times and not filled",
-                "warning",
-                measured_fps=measured,
-                nominal_fps=plan.fps,
-            )
+        report.streams["delivered_fps"] = (plan.frames - 1) / float(plan.times[-1] - plan.times[0])
     report.streams["ledger"] = plan.ledger
     if not report.ok:
         return report, None

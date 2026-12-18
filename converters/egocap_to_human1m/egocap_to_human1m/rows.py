@@ -99,7 +99,7 @@ def _clock(take: Take, source: str, delivery: Delivery) -> np.ndarray:
 
 
 def _check_continuity(take: Take, delivery: Delivery, sources: list[str], plan: Plan) -> dict[str, list[int]]:
-    """Break rows per tracking source from the stored manifest; missing evidence blocks unless explicitly accepted."""
+    """Break rows per tracking source from the stored manifest; missing evidence is reported and no restart is assumed."""
     evidence = take.continuity()
     breaks: dict[str, list[int]] = {}
     for name in sources:
@@ -124,10 +124,11 @@ def _check_continuity(take: Take, delivery: Delivery, sources: list[str], plan: 
                 )
             )
         else:
-            plan.problems.append(
+            breaks[name] = []
+            plan.warnings.append(
                 (
                     "continuity.missing",
-                    f"{name} has no qualified continuity evidence in the session manifest",
+                    f"{name} has no qualified continuity evidence in the session manifest; no restart is assumed",
                     {"source": name},
                 )
             )

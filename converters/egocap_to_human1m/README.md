@@ -58,16 +58,17 @@ published delivery.
 ## What conversion does
 
 A take is a native raw recording. Aligned copies, quarantined takes and pending takes are reported and not
-converted. Every take is checked before any video is encoded, including a full pass over the row math; a blocked
-take is reported and left out, and the others continue.
+converted. Each take is prepared before any video is encoded; a take whose evidence is unusable is reported and
+left out, and the others continue.
 
 **Evidence the take must carry.** Each camera and tracking stream used needs a qualified event time in the
-take's `timing` attribute, and each tracking stream needs qualified continuity evidence in the session's
-`.recording/episode_<N>.json` manifest. Times must be strictly increasing, tracking source sequences must
-increase outside a restart, and no tracking bracket may cross a restart, however short. The delivery file can
-accept a stream with unqualified timing (`clock.accept_unqualified`) or without continuity evidence
-(`clock.accept_missing_continuity`); every acceptance is recorded in the report and the correspondence of that
-camera is then reported as `accepted_unqualified`.
+take's `timing` attribute. Times must be strictly increasing, tracking source sequences must increase outside a
+restart, and no tracking bracket may cross a restart, however short. Continuity evidence for each tracking stream
+comes from the session's `.recording/episode_<N>.json` manifest; when a stream has none, the report carries
+`continuity.missing` and no restart is assumed (`clock.accept_missing_continuity` records the acceptance as
+`continuity.accepted` instead). The delivery file can accept a stream with unqualified timing
+(`clock.accept_unqualified`); every acceptance is recorded in the report and the correspondence of that camera is
+then reported as `accepted_unqualified`.
 
 **Alignment.** The reference camera produces one row per exposure. Other cameras are matched one to one to the
 nearest exposure within half a reference period. Tracking is bracketed by the nearest samples around each
@@ -188,7 +189,9 @@ constant stands in for a measured confidence. Visibility and confidence come fro
 (`hands.evidence`, `.parquet` or `.jsonl`) with one record per reference exposure:
 `episode_id, frame, capture_time, left_mask, left_confidence, right_mask, right_confidence`. `frame` is the native
 row of the reference camera and `capture_time` must match that exposure; a delivered exposure without a label,
-with a mismatched time or with an invalid value blocks the take. Geometry is delivered for a side only when the
+with a mismatched time or with a mask that is not an integer or a confidence that is not a finite number blocks
+that take only; a mask or confidence outside the expected range is passed through unchanged and the writer reports
+it as a warning. A record without a usable episode ID, row key or capture time makes the label file unusable. Geometry is delivered for a side only when the
 glove tracked all 21 delivered joints and the labelled confidence is above zero. A zero label confidence, or a
 side whose tracking failed entirely, is delivered as the format's zero sentinel with the mask preserved; a
 tracking failure also forces that row's confidence to zero and is reported (`hand.tracking_failed`). A partly
