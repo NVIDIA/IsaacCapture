@@ -742,9 +742,9 @@ class Human1MFormat:
     def write_attributes(self, episode_dir: Path, attributes: dict[str, object]) -> None:
         """Mark a take recorded from a generated source in its shard's info; nothing else of the attributes has a
         place there. When the take names which sources were generated (``synthetic_sources``), each declared hand
-        device is marked ``mock`` true or false by its own source; otherwise only the take-level marker is written
-        and the devices say nothing. A real or unknown take is left as it is, and repeating the call changes
-        nothing."""
+        device and each camera view is marked ``mock`` true or false by its own source; otherwise only the
+        take-level marker is written and the devices and cameras say nothing. A real or unknown take is left as it
+        is, and repeating the call changes nothing."""
         if attributes.get("synthetic_capture") is not True:
             return
         from data_quality_toolkit.human1m import schema
@@ -772,12 +772,24 @@ class Human1MFormat:
             )
             if devices:
                 marked = {**declared, "hands": {**hands, "devices": devices}}
+        cameras = self._camera_mocks(episode_dir, attributes.get("synthetic_sources"))
+        if cameras:
+            marked = {**(marked or {"version": data_sources.VERSION}), data_sources.CAMERAS: cameras}
         if extensions.get(schema.MOCK_DATA_KEY) is True and marked == declared:
             return
         if marked is not None:
             extensions[data_sources.KEY] = marked
         info[schema.EXTENSION_KEY] = {**extensions, schema.MOCK_DATA_KEY: True}
         write_json_atomic(info_path, info)
+
+    @staticmethod
+    def _camera_mocks(episode_dir: Path, generated: object) -> dict[str, dict[str, bool]]:
+        """Per view ID, whether its camera was a generated source; empty unless the take names its generated
+        sources and its delivery record maps every source to a view."""
+        video_ids = (_read_json(episode_dir / DELIVERY_FILE) or {}).get("video_ids")
+        if not isinstance(generated, list) or not isinstance(video_ids, dict) or not video_ids:
+            return {}
+        return {str(view): {"mock": name in generated} for name, view in video_ids.items()}
 
     def _owned_container(self, pending: Path, manifest: EpisodeManifest) -> None:
         identity = self._marker(pending)

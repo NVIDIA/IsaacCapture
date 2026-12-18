@@ -3,25 +3,28 @@
 
 """How the parts of a Human-1M episode were produced: the ``data_sources`` extension of ``meta/info.json``.
 
-The extension is one object, ``{"version": 1, "hands": ...}``, stored at ``isaac_capture_extensions.data_sources``
-and shared by every episode of the shard. Version 1 knows one category, ``hands``, with three exclusive forms:
-``model`` (a named, versioned reconstruction), ``hardware`` (the devices that supplied the hand poses) and
-``unknown``. A model or a device may state ``"mock": true|false``: the source is generated, not a real model run or
-real equipment; absent means the producer did not say. The value only describes poses that are already
-stored. A reader keeps categories it does not know; a writer refuses to assign them. Importing this module needs
-only the standard library.
+The extension is one object, ``{"version": 1, "hands": ..., "cameras": ...}``, stored at
+``isaac_capture_extensions.data_sources`` and shared by every episode of the shard. Version 1 knows two categories.
+``cameras`` maps a view ID of the shard to what produced that view (``manufacturer``, ``model``,
+``firmware_version``, ``backend`` and ``mock``, each optional); it may stand without ``hands``. ``hands`` has three
+exclusive forms: ``model`` (a named, versioned reconstruction), ``hardware`` (the devices that supplied the hand
+poses) and ``unknown``. A model, a device or a camera may state ``"mock": true|false``: the source is generated,
+not a real model run or real equipment; absent means the producer did not say. The value only describes data
+that is already stored. A reader keeps categories it does not know; a writer refuses to assign them. Importing this
+module needs only the standard library.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 #: Key under ``isaac_capture_extensions`` in ``meta/info.json``.
 KEY = "data_sources"
 VERSION = 1
 HANDS = "hands"
+CAMERAS = "cameras"
 MODEL, HARDWARE, UNKNOWN = "model", "hardware", "unknown"
 TYPES = (MODEL, HARDWARE, UNKNOWN)
 
@@ -32,10 +35,13 @@ _DEVICE_KEYS = {
     "model",
     "firmware_version",
     "plugin_version",
+    "sdk_version",
     "side",
     "device_id",
     "mock",
 }
+_CAMERA_KEYS = {"manufacturer", "model", "firmware_version", "backend", "mock"}
+BACKENDS = ("argus", "sipl")
 _SIDES = ("left", "right")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 
@@ -115,19 +121,43 @@ def check_hands(value: Any) -> None:
         raise DataSourcesError(f"the hands source type must be one of {', '.join(TYPES)}, got {kind!r}")
 
 
-def check(value: Any, *, writing: bool = False) -> None:
+def check_cameras(value: Any, views: Iterable[str] | None = None) -> None:
+    """Raise :class:`DataSourcesError` unless ``value`` is a valid ``cameras`` source.
+
+    ``views``, when given, are the shard's view IDs: every key must be one of them."""
+    if not isinstance(value, Mapping) or not value:
+        raise DataSourcesError("cameras maps at least one view ID to its source")
+    known = None if views is None else set(views)
+    for view, camera in value.items():
+        _text(view, "a camera view ID")
+        if known is not None and view not in known:
+            raise DataSourcesError(f"cameras names {view!r}, which is not a view of the shard")
+        if not isinstance(camera, Mapping):
+            raise DataSourcesError(f"the camera {view!r} must be an object, got {camera!r}")
+        _only(camera, _CAMERA_KEYS, f"the camera {view!r}")
+        _mock(camera, f"the camera {view!r}")
+        for key in _CAMERA_KEYS - {"mock"}:
+            if key in camera:
+                _text(camera[key], f"the camera {key}")
+        if "backend" in camera and camera["backend"] not in BACKENDS:
+            raise DataSourcesError(f"the camera backend must be one of {', '.join(BACKENDS)}")
+
+
+def check(value: Any, *, writing: bool = False, views: Iterable[str] | None = None) -> None:
     """Raise unless ``value`` is a valid ``isaac_capture_extensions.data_sources`` object.
 
-    ``writing`` is for a producer declaring sources: it requires ``hands`` and refuses categories this version does
-    not define, which a reader keeps."""
+    ``writing`` is for a producer declaring sources: it requires ``hands`` or ``cameras`` and refuses categories
+    this version does not define, which a reader keeps. ``views`` are the shard's view IDs the cameras name."""
     if not isinstance(value, Mapping) or "version" not in value:
         raise DataSourcesError("data_sources must be an object with a version")
     version = value["version"]
     if type(version) is not int or version != VERSION:
         raise UnsupportedVersionError(f"data_sources version {version!r} is not supported")
     if writing:
-        _only(value, {"version", HANDS}, "data_sources")
-        if HANDS not in value:
-            raise DataSourcesError("data_sources declares the hands source")
+        _only(value, {"version", HANDS, CAMERAS}, "data_sources")
+        if HANDS not in value and CAMERAS not in value:
+            raise DataSourcesError("data_sources declares the hands or the cameras source")
     if HANDS in value:
         check_hands(value[HANDS])
+    if CAMERAS in value:
+        check_cameras(value[CAMERAS], views)
