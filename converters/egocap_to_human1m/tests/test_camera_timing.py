@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+import asyncio
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -10,6 +11,7 @@ import pytest
 import synth
 import yaml
 import zarr
+from data_quality_toolkit import sdk
 from data_quality_toolkit.human1m.acquisition import CAMERA_TIMING_PATH, read_camera_timing
 from data_quality_toolkit.human1m.reader import open_shard
 
@@ -469,18 +471,81 @@ def test_a_timing_write_failure_blocks_that_take_only(make_take, out_dir, delive
 # --- the benchmark reads the summary -----------------------------------------------------------------------------
 
 
-def test_a_shard_without_the_summary_has_no_camera_rate_and_one_with_it_does(make_take, tmp_path, delivery):
-    take = make_take(_spec())
+def _judge(out, cameras=(HEAD, WRIST), required=False):
+    """Each criterion and the timing gate over the one episode of ``out``'s shard, through the SDK."""
+    prof = sdk.Profile(
+        profile_id="t/v1",
+        camera_streams=tuple(cameras),
+        streams={c: sdk.StreamProfile(required=required, expected_hz=30.0) for c in cameras},
+    )
+    dataset = sdk.open_dataset(out / "shard-0000", prof)
+    (ref,) = dataset.episodes
+    run = {
+        name: asyncio.run(dataset.get_criterion(name).run(episode_id=ref.episode_id))
+        for name in ("minimum_camera_rate", "timestamp_integrity", "no_mock_data")
+    }
+    run["timing"] = asyncio.run(dataset.get_gate("timing").run(episode_id=ref.episode_id))
+    return run
+
+
+def test_converted_shards_are_judged_by_the_benchmark_with_and_without_the_summary(make_take, tmp_path, delivery):
+    spec = _spec(frames=12)
+    take = make_take(spec)
     plain, timed = tmp_path / "plain" / "batch", tmp_path / "timed" / "batch"
     plain.parent.mkdir()
     timed.parent.mkdir()
     _convert(take, plain, delivery, flag=False)
     _convert(take, timed, delivery, flag=True)
-    with open_shard(plain / "shard-0000") as shard, open_shard(timed / "shard-0000") as other:
-        (ref,), (ref2,) = list(shard.episodes()), list(other.episodes())
-        with shard.open_episode(ref) as bare, other.open_episode(ref2) as full:
-            assert bare.camera_timing is None  # the benchmark has nothing to judge a rate from
-            assert {c: t.basis for c, t in full.camera_timing.items()} == {
-                HEAD: "mapped_capture",
-                WRIST: "mapped_capture",
-            }
+
+    bare = _judge(plain)
+    assert bare["minimum_camera_rate"]["status"] == "unavailable"
+    assert bare["timing"]["verdict"] == "Incomplete"
+
+    full = _judge(timed)
+    rate = full["minimum_camera_rate"]
+    assert rate["status"] == "completed" and rate["evidence"]["coverage"]["assessed"] == 2
+    for camera in (HEAD, WRIST):
+        times = _times(spec, camera)
+        got = next(e for e in rate["evidence"]["cameras"] if e["stream"] == camera)
+        assert got["assessed"] and got["basis"] == "mapped_capture" and got["sample_count"] == times.size
+        assert got["measured_hz"] == pytest.approx((times.size - 1) / (times[-1] - times[0]))
+    assert rate["level"] is not None
+
+    for name in ("timestamp_integrity", "no_mock_data"):  # independent of whether the summary exists
+        assert bare[name]["status"] == full[name]["status"] == "completed"
+        assert bare[name]["metrics"] == full[name]["metrics"]
+
+
+def test_a_camera_whose_clock_is_not_qualified_stays_unavailable_with_its_reason(make_take, out_dir, delivery):
+    entries = {**_qualified(HEAD), WRIST: {"qualified": False, "meaning": "frame_ready"}}
+    _convert(make_take(_spec(attrs=_entries(**entries))), out_dir, delivery, accept=[WRIST])
+    cameras = {e["stream"]: e for e in _judge(out_dir)["minimum_camera_rate"]["evidence"]["cameras"]}
+    assert cameras[HEAD]["assessed"] is True
+    assert cameras[WRIST]["assessed"] is False and "frame_ready_time" in cameras[WRIST]["reason"]
+    required = _judge(out_dir, required=True)
+    assert required["timing"]["verdict"] == "Incomplete"
+    assert any(WRIST in gap and "frame_ready_time" in gap for gap in required["timing"]["coverage"]["missing_evidence"])
+
+
+def test_a_damaged_summary_only_affects_the_camera_rate(make_take, out_dir, delivery):
+    _convert(make_take(_spec()), out_dir, delivery)
+    healthy = _judge(out_dir)
+    (out_dir / "shard-0000" / CAMERA_TIMING_PATH).write_bytes(b"not parquet")
+    damaged = _judge(out_dir)
+    assert damaged["minimum_camera_rate"]["status"] == "error"
+    for name in ("timestamp_integrity", "no_mock_data"):
+        assert damaged[name]["status"] == "completed" and damaged[name]["metrics"] == healthy[name]["metrics"]
+
+
+def test_the_summary_is_not_written_when_the_extension_write_fails(make_take, out_dir, delivery, monkeypatch):
+    """``timing.write`` follows ``extension.write`` inside the publish step, so an earlier failure never reaches it."""
+    calls = []
+    real = camera_timing.write
+    monkeypatch.setattr(camera_timing, "write", lambda shard, group: (calls.append(shard), real(shard, group)))
+
+    def fail(shard, group):
+        raise OSError("extension disk full")
+
+    monkeypatch.setattr(sys.modules["egocap_to_human1m.convert"].extension, "write", fail)
+    report = converter.convert(make_take(_spec()), out_dir, metadata=delivery, camera_timing=True)
+    assert not report.ok and calls == []
