@@ -447,12 +447,9 @@ FAILURES: dict[str, dict[str, Any]] = {
         "actions": ("change_settings", "test"),
     },
     client.TLS_FAILED: {
-        "headline": "The secure connection to the storage failed.",
-        "detail": (
-            "The secure connection could not be set up, and not for a bad certificate. Nothing was sent, "
-            "and it is not tried again by itself."
-        ),
-        "found": "The secure connection could not be set up.",
+        "headline": "The secure connection failed.",
+        "detail": "Uploading is on hold until the connection is tested again.",
+        "found": "The secure connection failed.",
         "word": "Not secure",
         "steps": (
             "Check the storage address: it may be an address that does not speak a secure connection.",
