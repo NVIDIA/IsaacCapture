@@ -124,8 +124,9 @@ stream arrays at all, only videos and metadata, has no sample times and fails as
 
 **Writer findings.** The converter opens each shard with the writer's `validation_policy="warn"` at its default
 level: every writer validation finding (for example a frame rate or omitted-exposure count that disagrees with the
-delivered timeline) is a warning in the report and the take is still written with its values. Misuse and real write
-failures (encode, store, publish) fail the take as in any writer use. A successful write is not a quality verdict.
+delivered timeline) is a warning in the report and the take is still written with its values. Misuse, real write
+failures (encode, store, publish) and a media mismatch (a declared view never submitted, or a video whose images
+differ from the reported count or the rows) fail the take as in any writer use. A successful write is not a quality verdict.
 
 **Per-take publication.** Each take is written on its own; a take that cannot be written is reported and left
 out, and the delivery holds every take that was written. Nothing is published when none was.
