@@ -484,17 +484,7 @@ def _legacy_wrist_offsets(take: Take, delivery: Delivery) -> tuple[dict[str, np.
         if take.session_has(name):
             return None, f"{name} is unreadable or not a JSON object"
         return None, Absent(f"{name} is absent")
-    frame = delivery.raw.get("transforms", {}).get("legacy_joint_frame")
-    if frame is None:
-        return None, Absent("transforms.legacy_joint_frame is not stated")
-    try:
-        z_deg = {s: float(frame["z_deg"][s]) for s in SIDES}
-        flip = np.asarray(frame["flip_deg"], dtype=np.float64)
-        if flip.shape != (3,) or not np.isfinite(flip).all() or not np.isfinite(list(z_deg.values())).all():
-            raise ValueError
-    except (TypeError, KeyError, ValueError):
-        return None, "transforms.legacy_joint_frame needs z_deg for left and right and a 3-element flip_deg"
-    out: dict[str, np.ndarray] = {}
+    parts: dict[str, tuple[np.ndarray, np.ndarray]] = {}
     for side in SIDES:
         entry = data.get(side) if isinstance(data.get(side), dict) else {}
         try:
@@ -509,6 +499,20 @@ def _legacy_wrist_offsets(take: Take, delivery: Delivery) -> tuple[dict[str, np.
         base[:3, :3], base[:3, 3] = rot, trans
         if rigid(base) is None:
             return None, f"{side} wrist offset rotation is not a rotation"
+        parts[side] = (base, corr)
+    # The supplied offsets are validated first so a malformed file is never reported as merely absent evidence.
+    frame = delivery.raw.get("transforms", {}).get("legacy_joint_frame")
+    if frame is None:
+        return None, Absent("transforms.legacy_joint_frame is not stated")
+    try:
+        z_deg = {s: float(frame["z_deg"][s]) for s in SIDES}
+        flip = np.asarray(frame["flip_deg"], dtype=np.float64)
+        if flip.shape != (3,) or not np.isfinite(flip).all() or not np.isfinite(list(z_deg.values())).all():
+            raise ValueError
+    except (TypeError, KeyError, ValueError):
+        return None, "transforms.legacy_joint_frame needs z_deg for left and right and a 3-element flip_deg"
+    out: dict[str, np.ndarray] = {}
+    for side, (base, corr) in parts.items():
         correction, joint = np.eye(4), np.eye(4)
         correction[:3, :3] = Rotation.from_euler("xyz", corr, degrees=True).as_matrix()
         joint[:3, :3] = (
