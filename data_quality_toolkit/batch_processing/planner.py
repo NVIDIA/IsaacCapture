@@ -10,12 +10,13 @@ registry, the targets and the options, so a resumed run rebuilds exactly the job
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
 from .artifacts import ArtifactStore, job_key
-from .episodes import Episode, source_revision
+from .episodes import Episode
 from .registry import ArtifactHandle, ProcessDefinition, Registry
 
 
@@ -72,8 +73,10 @@ def job_source(definition: ProcessDefinition, episode: Episode, revision: str | 
 
 
 def current_job_source(definition: ProcessDefinition, episode: Episode) -> str:
-    """``job_source`` recomputed from the files as they are now."""
-    return job_source(definition, episode, source_revision(episode.path))
+    """``job_source`` recomputed from the episode's external dependencies as they are now.
+
+    The episode's own files are checked by the run's shard scope when the shard is released."""
+    return job_source(definition, episode)
 
 
 def build_plan(
@@ -88,8 +91,7 @@ def build_plan(
     episode is touched, so a bad request fails early.
     """
     overrides = overrides or {}
-    ids = [e.episode_id for e in episodes]
-    duplicated = sorted({i for i in ids if ids.count(i) > 1})
+    duplicated = sorted(i for i, n in Counter(e.episode_id for e in episodes).items() if n > 1)
     if duplicated:
         # Jobs are keyed by episode id; two episodes sharing one would silently overwrite each other.
         raise ValueError("ambiguous episode ids: " + ", ".join(duplicated))

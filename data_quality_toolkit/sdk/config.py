@@ -381,7 +381,7 @@ class Configuration:
         )
 
     def preparation_for(self, gate_id: str | None) -> Preparation | None:
-        """The gate's transforming preprocessing, or None when it reads the native episode."""
+        """The gate's transforming preprocessing, or None when it reads the Human-1M episode."""
         config = self.gates.get(gate_id) if gate_id else None
         if config is None or config.processor == PASSTHROUGH.id:
             return None

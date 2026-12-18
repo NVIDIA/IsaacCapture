@@ -8,9 +8,8 @@ description = "Isaac Capture Data Quality SDK and batch application for saved ep
 requires-python = ">=3.12"
 dependencies = [
   "numpy>=1.26",
-  "zarr>=3.0",
+  "pyarrow>=17",
   "jsonschema>=4.21",
-  "pyyaml>=6",
 ]
 
 [project.optional-dependencies]

@@ -4,7 +4,7 @@
 """Per-gate preparation: the step that turns an episode into what a gate's criteria read.
 
 The lifecycle is resolve configuration, prepare the episode once, run the member checks, apply the gate rule. A
-gate that reads the native episode uses the pass-through processor and prepares nothing. A transforming processor
+gate that reads the Human-1M episode uses the pass-through processor and prepares nothing. A transforming processor
 writes a derived product into a directory this module publishes atomically under an identity that covers the
 processor, its effective settings, the contents of every asset it references and the episode revision. Scoring
 thresholds are not part of that identity, so changing one reuses the prepared product.
@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from .errors import ValidationError
-from .readers import reader_for
+from .readers import human1m
 from .refs import EpisodeRef
 from .storage import entry_intact, file_digest, file_entry, key_lock, write_json_durably
 
@@ -52,7 +52,7 @@ class Processor:
     id: str = ""
     version: str = "1"
     path_settings: tuple[str, ...] = ()
-    #: True only for the processor that hands the native episode to the criteria unchanged.
+    #: True only for the processor that hands the Human-1M episode to the criteria unchanged.
     passthrough: bool = False
 
     def parse(self, settings: Mapping[str, Any]) -> dict[str, Any]:
@@ -134,7 +134,7 @@ class Preparation:
                 "preparation": self.digest,
                 "episode": ref.episode_id,
                 "revision": ref.revision,
-                "reader": [ref.reader, reader_for(ref).revision],
+                "reader": [ref.reader, human1m.REVISION],
                 "dependencies": dependencies,
             }
         )[:20]

@@ -67,6 +67,8 @@ class JobContext:
     options: Mapping[str, Any]
     inputs: Mapping[str, ArtifactHandle]
     output_dir: Path
+    #: The run's shared shard opens; a process reads episodes through it when it is set.
+    shards: Any = None
 
 
 @dataclass(frozen=True)

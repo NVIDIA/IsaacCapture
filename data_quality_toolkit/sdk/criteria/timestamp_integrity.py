@@ -1,7 +1,10 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""``timestamp_integrity``: are each stream's timestamps present and advancing?"""
+"""``timestamp_integrity``: are the delivered observation timestamps present and advancing?
+
+It judges the times the delivery assigns to its rows. That describes the delivered data, not when a sensor
+sampled; acquisition integrity needs original source evidence and is a separate check."""
 
 from __future__ import annotations
 
@@ -11,14 +14,17 @@ import numpy as np
 
 from ..descriptors import CriterionDescriptor, MetricSpec
 from ..profile import Profile
-from ..readers.base import EpisodeData
+from ..readers.base import DELIVERED_STREAMS, EpisodeData
 
 DESCRIPTOR = CriterionDescriptor(
     id="timestamp_integrity",
-    version="3.2",
-    purpose="Counts non-finite, repeated and reversed timestamps per stream, in recorded order.",
-    requires=("a timestamp array per stream",),
-    optional=("profile stream list",),
+    version="4.0",
+    purpose=(
+        "Counts non-finite, repeated and reversed delivered observation timestamps per stream, in delivered "
+        "order. Scope: delivered observation time, not acquisition time."
+    ),
+    requires=("a delivered observation timestamp per row",),
+    optional=("profile requirement for the delivered observation stream",),
     metrics={
         "rows": MetricSpec("integer", "Timestamp rows assessed across streams", "rows", "always present", 1),
         "defect_rows": MetricSpec(
@@ -39,10 +45,10 @@ DESCRIPTOR = CriterionDescriptor(
     ),
     score_interpretation=(
         "0.98 means 98% of the assessed timestamp rows are present and advancing; 1 means every row is clean. "
-        "The score counts rows, not time."
+        "The score counts rows, not time, and describes the delivered timestamps only."
     ),
     levels={0: "not met", 2: "assessed; defect rows, if any, are advisory"},
-    parameters={"order": "recorded", "preferred_field": "capture_time", "fallback_field": "receive_time"},
+    parameters={"order": "delivered", "scope": "delivered observation time", "field": "timestamp"},
 )
 
 
@@ -71,6 +77,7 @@ def compute(data: EpisodeData, profile: Profile) -> dict[str, Any]:
                     "required": profile.stream(name).required,
                     "assessed": False,
                     "reason": "the stream has no rows",
+                    "basis": data.bases.get(name),
                 }
             )
             continue
@@ -78,21 +85,21 @@ def compute(data: EpisodeData, profile: Profile) -> dict[str, Any]:
         for key, value in counts.items():
             totals[key] += value
         streams.append(
-            {"stream": name, "assessed": True, "field": data.fields.get(name), **counts}
+            {"stream": name, "assessed": True, "basis": data.bases.get(name), **counts}
             | {"required": profile.stream(name).required}
         )
-    for name in sorted(set(profile.streams) - set(data.timestamps)):
+    for name in sorted((set(profile.streams) & DELIVERED_STREAMS) - set(data.timestamps)):
         if profile.stream(name).required:
             streams.append(
                 {"stream": name, "required": True, "assessed": False, "reason": "required stream not present"}
             )
     assessed = [s for s in streams if s["assessed"]]
-    evidence = {"time_basis": data.time_basis, "streams": streams}
+    evidence = {"scope": "delivered observation time", "streams": streams}
     if not assessed:
         return {
             "status": "unavailable",
             "evidence": evidence,
-            "diagnostic": {"reason": "no stream has timestamps"},
+            "diagnostic": {"reason": "no delivered stream has timestamps"},
         }
     defects = totals["nonfinite_rows"] + totals["repeated_rows"] + totals["reversed_rows"]
     return {
