@@ -51,6 +51,13 @@ with reader.open_shard(shard_path) as shard:  # or: for path in reader.discover_
 - **Videos.** `episode.videos` maps each full feature key to an immutable `VideoRef` (`name`, `filename`, `start_s`,
   `end_s`, `frame_count`, `width`, `height`, `fps`, `codec`). Frame k of every view is the k-th presented image of
   that view's own `[start_s, end_s)` segment; nothing is inferred from frame rate and no frame is decoded.
+- **Camera timing.** A shard may carry `extensions/acquisition/v1/camera_timing.parquet`: per original camera and
+  episode, the number of samples recorded and the capture time of the first and last, with the basis of those times.
+  `episode.camera_timing` maps source name to an immutable `CameraTiming`, is `None` without the file and is empty
+  for an episode the file has no rows for. The file is part of the revision; it is read once per open shard, only on
+  first access. Damage (including something other than a regular file at that path) raises `AcquisitionError` there
+  and nowhere else; see [Camera timing](../extensions.md#camera-timing) for the format. It holds no per-frame data, so it cannot
+  show gaps or jitter, only an average rate over each camera's own span.
 - **Metadata.** `shard.info`, `shard.features` and `shard.tables` (Arrow tables) expose what is stored;
   `episode.metadata`, `calibration`, `annotations` and `capabilities` expose per-episode values. Null calibration
   stays `None`.
@@ -61,5 +68,5 @@ Pictures and presentation times need the optional PyAV module (`pip install av`,
 `reader.discover_episodes(delivery)` returns every episode reference of a delivery and raises `AmbiguousIdentityError` when two shards hold the same episode ID.
 
 Errors name the shard, episode and range: `UnsupportedVersionError` (unknown codebase, format or extension
-version), `ShardFormatError` (missing, unreadable or inconsistent files, including rows that do not belong to the episode), `MediaError` (video file or decoder problems), `AmbiguousIdentityError` (duplicate
+version), `ShardFormatError` (missing, unreadable or inconsistent files, including rows that do not belong to the episode), `MediaError` (video file or decoder problems), `AcquisitionError` (damaged camera timing), `AmbiguousIdentityError` (duplicate
 episode index or ID) and `StaleReferenceError`, all subclasses of `ReaderError`.

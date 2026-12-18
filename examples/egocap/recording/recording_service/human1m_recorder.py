@@ -48,6 +48,7 @@ from egocap.recording.episode_layout import (
 )
 from egocap.recording.episode_store import NumericSourceSpec, VideoSourceSpec
 
+from . import human1m_camera_timing as camera_timing
 from .human1m_align import Aligner, AlignmentError, Row
 from .human1m_encoder import create_human1m_encoder
 from .human1m_fields import (
@@ -144,6 +145,9 @@ class Human1MDataRecorder:
         # Sides whose glove joints and controller wrist pose were used in an accepted row; fixes the hand source.
         self._glove_sides: set[str] = set()
         self._published = False
+        self._timing = (
+            camera_timing.CameraTimingAccumulator(self._views) if inputs.camera_time_basis is not None else None
+        )
         self._encoder_released: dict[str, bool] = {}
 
     @property
@@ -260,6 +264,9 @@ class Human1MDataRecorder:
 
     def append(self, sample: NumericSample | VideoSample) -> None:
         """Consume one sample; every row it completes is delivered before this returns."""
+        if self._timing is not None and isinstance(sample, VideoSample):
+            # Before alignment and before any lag correction: every accepted camera sample, used or not.
+            self._timing.add(sample.source, sample.capture_time)
         try:
             rows = self._aligner.push(sample)
         except AlignmentError as error:
@@ -399,8 +406,10 @@ class Human1MDataRecorder:
                 "the writer blocked publication: "
                 + ("; ".join(f"{f.code}: {f.message}" for f in blocking) or "no verified shard was published")
             )
-        self._published = True
         ledger = self._aligner.ledger()
+        if self._timing is not None:
+            self._write_camera_timing(ledger)
+        self._published = True
         self._write_delivery(ledger)
         return {name: entry.consumed for name, entry in ledger.items()}
 
@@ -413,6 +422,25 @@ class Human1MDataRecorder:
                 devices.append({"type": "glove", "manufacturer": "Manus", "side": side})
                 devices.append({"type": "controller", "manufacturer": "PICO", "side": side})
         return {"hands": {"type": "hardware", "devices": devices}} if devices else None
+
+    def _write_camera_timing(self, ledger: Mapping[str, Any]) -> None:
+        """Write the camera timing summary into the published shard and hold it to what was recorded."""
+        for name, count in self._timing.counts().items():
+            entry = ledger.get(name)
+            if entry is None or entry.consumed != count:
+                raise Human1MError(f"the camera sample count of {name!r} disagrees with the aligner's ledger")
+        rows = self._timing.rows(self._ctx.manifest.episode_id, self._inputs.camera_time_basis)
+        identity = self.container / IDENTITY_FILE
+        shard = self.container / SHARD_DIR
+        camera_timing.seal(identity, shard, rows)
+        qualified = sum(r.basis != "unavailable" for r in rows)
+        omitted = len(self._views) - len(rows)
+        logger.info(
+            "camera timing summary: %d qualified, %d unavailable, %d omitted",
+            qualified,
+            len(rows) - qualified,
+            omitted,
+        )
 
     def _write_delivery(self, ledger: Mapping[str, Any]) -> None:
         record = {
@@ -599,7 +627,12 @@ class Human1MFormat:
         # Built first: its constructor refuses a reference view the take does not record.
         recorder = Human1MDataRecorder(context, inputs)
         context.pending_dir.mkdir()
-        write_json_atomic(context.pending_dir / IDENTITY_FILE, {IDENTITY_ATTR: manifest.episode_id})
+        # The request, when there is one, is in the same atomic write: recovery can tell a missing summary from
+        # none asked for.
+        identity: dict[str, Any] = {IDENTITY_ATTR: manifest.episode_id}
+        if inputs.camera_time_basis is not None:
+            identity[camera_timing.BLOCK] = {"requested": True}
+        write_json_atomic(context.pending_dir / IDENTITY_FILE, identity)
         fsync_tree(context.pending_dir)
         fsync_dir(context.pending_dir.parent)
         return recorder
@@ -634,6 +667,10 @@ class Human1MFormat:
             issues.append("staging was left beside the published shard")
         elif delivery is not None:
             issues.extend(self._compare(pending_dir, delivery, video, required_sources, expected_counts))
+            try:
+                camera_timing.verify(pending_dir / IDENTITY_FILE, shard, shard_identity(shard) or "")
+            except Human1MError as exc:
+                issues.append(str(exc))
         outcome = Outcome.FAILED if issues else Outcome.PASSED
         result = CheckResult("human1m_integrity", outcome, tuple(issues))
         return QualityReport(outcome, tuple(issues), (), (result,))
@@ -845,7 +882,9 @@ class Human1MFormat:
         shard = pending / SHARD_DIR
         if not shard.exists():
             if final.exists() and shard_identity(final) == manifest.episode_id:
-                # The rename already happened; only the container is left to clear.
+                # The rename already happened; only the container is left to clear. What it holds about the
+                # camera timing is checked against the published shard first.
+                camera_timing.verify(pending / IDENTITY_FILE, final, manifest.episode_id)
                 self._destroy_published_container(session_path, pending, final, manifest)
                 return final
             raise FileNotFoundError(f"{shard} is not published")
@@ -854,9 +893,11 @@ class Human1MFormat:
         # Ownership of both the container and the shard is checked right before the rename that publishes it.
         if self._marker(pending) != manifest.episode_id or shard_identity(shard) != manifest.episode_id:
             raise PermissionError(f"{shard} is not owned by episode {manifest.episode_id!r}")
+        camera_timing.verify(pending / IDENTITY_FILE, shard, manifest.episode_id)
         final.parent.mkdir(parents=True, exist_ok=True)
         shard.rename(final)
         fsync_dir(final.parent)
+        camera_timing.published(pending / IDENTITY_FILE, final)
         self._destroy_published_container(session_path, pending, final, manifest)
         return final
 

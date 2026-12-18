@@ -129,13 +129,16 @@ The two criteria judge different evidence and are never substituted for each oth
   provenance, scope) is in the evidence. Per stream, counts non-finite, repeated and reversed timestamps. Score is the
   fraction of clean rows. Level 2 whenever it completes: defects lower the score and are listed in `advisories`,
   never as a lower level. It says nothing about when a sensor sampled.
-- **`minimum_camera_rate` (scope: acquisition):** needs source times measured at acquisition and a configured rate
-  from the profile. A delivery without acquisition evidence is `unavailable` with that reason and the coverage
-  (cameras declared, cameras with acquisition times, cameras assessed); delivered rows, video playback times and
-  nominal frame rates are not substituted. For each declared camera that has acquisition times, the measured rate is
-  `(n - 1) / (last - first)` over those times in acquired order, every row counting toward `n`, or 0 with fewer than two
-  rows or a non-positive span. A camera whose first or last timestamp is not finite has no defined rate and is
-  unassessed.
+- **`minimum_camera_rate` (scope: acquisition):** needs each camera's acquisition timing summary (the optional
+  `camera_timing.parquet` of a shard: samples recorded and first and last capture time; format in
+  [human1m/extensions.md](human1m/extensions.md)) and a configured rate from
+  the profile. A delivery without acquisition evidence is `unavailable` with that reason and the coverage
+  (cameras declared, cameras with qualified acquisition times, cameras assessed); delivered rows, video playback times and
+  nominal frame rates are not substituted. For each declared camera with a qualified summary, the measured rate is
+  `(n - 1) / (last - first)` for `n` samples recorded over the camera's own span, or 0 with fewer than two samples or a
+  non-positive span. A camera whose capture times are not qualified (receive-only or an unknown clock) is unassessed
+  with the summary's reason. The summary gives an average rate: it cannot show gaps, bursts or jitter. Damaged
+  acquisition evidence makes this criterion an error and leaves `timestamp_integrity` unaffected.
   Score is the lowest measured/configured ratio, capped at 1. Level 0 if any camera is strictly below the minimum rate
   threshold (`minimum_rate_threshold` x its configured rate), else level 2. Evidence lists each camera's rates, target,
   threshold and their source. A
@@ -219,7 +222,7 @@ members must be registered at the pinned versions, and a changed behaviour needs
 same criteria over a tree with caching and resume. One adapter, `sdk/readers/human1m.py`, maps the reader to the SDK's evidence, and `sdk/discovery.py` discovers
 deliveries for both the SDK and the batch application. Each shard directory is a shard id, and several episodes may
 share a shard; selecting a shard id runs its episodes in stored order. The timing gate is `Incomplete` for a delivery
-without acquisition evidence, because the camera-rate member cannot be assessed.
+without a camera timing summary, because the camera-rate member cannot be assessed.
 
 The proposed criterion catalog and reference dataset are described in [BENCHMARK_PROPOSAL.md](BENCHMARK_PROPOSAL.md).
 

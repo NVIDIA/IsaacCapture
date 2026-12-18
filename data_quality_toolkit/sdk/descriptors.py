@@ -69,6 +69,9 @@ class CriterionDescriptor:
     levels: dict[int, str] = field(default_factory=lambda: {0: "not met", 2: "met"})
     #: Whether the criterion reads the delivered observation times; one that does not never has them loaded.
     reads_delivered_times: bool = True
+    #: Whether the criterion reads the per-camera acquisition timing summary; only then can damage in it end
+    #: the criterion in ``error``, and no other criterion opens it.
+    reads_camera_timing: bool = False
 
     @property
     def max_level(self) -> int:
