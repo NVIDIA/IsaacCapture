@@ -132,7 +132,9 @@ The launcher uploads one sender profile to the Orin. Pick the one that matches t
   [`configs/three-camera-settings.example.yaml`](configs/three-camera-settings.example.yaml) outside the repository and
   replace every `PLACEHOLDER_...`; each comment says where the value comes from, and `discover` lists the platform files.
 - **Argus:** copy [`configs/three-camera-settings.argus.example.yaml`](configs/three-camera-settings.argus.example.yaml) the
-  same way. Each camera's `device` and `mode` come from a built release on the Orin, and `output.width` and
+  same way. For a head-only station, first delete the `left_wrist` and `right_wrist` stream entries (the template needs
+  three camera devices, a leftover wrist placeholder is refused, and the sender rejects one Argus device on two streams);
+  a one-stream profile is the head camera. Each camera's `device` and `mode` come from a built release on the Orin, and `output.width` and
   `output.height` must be that sensor mode's own size:
 
   ```bash
