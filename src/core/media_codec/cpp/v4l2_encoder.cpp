@@ -7,7 +7,6 @@
 
 #include <algorithm>
 #include <cerrno>
-#include <chrono>
 #include <cstring>
 #include <nvbufsurface.h>
 #include <stdexcept>
@@ -116,7 +115,13 @@ V4L2Encoder::V4L2Encoder(
                 ->warn("Optional encoder control {} unavailable: {}", name, std::strerror(errno));
         }
     };
-    optional_control(encoder->setMaxPerfMode(1), "maximum performance");
+#ifdef V4L2_CID_MPEG_VIDEO_CUDA_MEM_TYPE
+    // The GPU-backed MMAPI encoder on Thor rejects the Tegra clock control.
+    if (!gpu_enabled(*encoder))
+#endif
+    {
+        optional_control(encoder->setMaxPerfMode(1), "maximum performance");
+    }
     optional_control(encoder->setHWPresetType(V4L2_ENC_HW_PRESET_ULTRAFAST), "ultrafast preset");
     optional_control(encoder->setNumReferenceFrames(1), "single reference frame");
     check(encoder->setInsertSpsPpsAtIdrEnabled(true), "SPS/PPS");
@@ -138,7 +143,6 @@ V4L2Encoder::V4L2Encoder(
         buffer.m.planes = planes;
         check(encoder->capture_plane.qBuffer(buffer, nullptr), "queue encoded buffer");
     }
-    worker = std::thread(&V4L2Encoder::dequeue_worker, this);
 }
 
 V4L2Encoder::~V4L2Encoder()
@@ -164,103 +168,14 @@ void V4L2Encoder::set_bitrate(std::uint32_t bitrate)
 
 void V4L2Encoder::cancel() noexcept
 {
-    {
-        std::lock_guard lock(completion_mutex);
-        stopping = true;
-    }
-    completion_changed.notify_all();
-    // Blocking DQBUF holds no MMAPI control mutex. STREAMOFF releases both dequeues
-    // before their thread and borrowed camera input can be destroyed.
     if (encoder)
     {
-        encoder->abort();
-    }
-    if (worker.joinable())
-    {
-        worker.join();
-    }
-    encoder.reset();
-}
-
-void V4L2Encoder::dequeue_worker()
-{
-    for (;;)
-    {
+        if (!watchdog.disarm())
         {
-            std::unique_lock lock(completion_mutex);
-            completion_changed.wait(lock, [&] { return submitted || stopping; });
-            if (stopping)
-            {
-                return;
-            }
-            submitted = false;
+            encoder->abort();
         }
-        v4l2_buffer output{};
-        std::array<v4l2_plane, MAX_PLANES> planes{};
-        output.m.planes = planes.data();
-        output.length = encoder->capture_plane.getNumPlanes();
-        NvBuffer* frame = nullptr;
-        int error = 0;
-        int result;
-        // MMAPI's retry argument is a count, not a timeout. Blocking-mode drivers
-        // can still return EAGAIN; the caller deadline and STREAMOFF bound this wait.
-        do
-        {
-            result = encoder->capture_plane.dqBuffer(output, &frame, nullptr, static_cast<std::uint32_t>(-1));
-        } while (result < 0 && errno == EINTR);
-        if (result < 0)
-        {
-            error = errno;
-        }
-        if (!error)
-        {
-            v4l2_buffer input{};
-            std::array<v4l2_plane, MAX_PLANES> input_planes{};
-            input.m.planes = input_planes.data();
-            input.length = encoder->output_plane.getNumPlanes();
-            do
-            {
-                result = encoder->output_plane.dqBuffer(input, nullptr, nullptr, static_cast<std::uint32_t>(-1));
-            } while (result < 0 && errno == EINTR);
-            if (result < 0)
-            {
-                error = errno;
-            }
-        }
-        {
-            std::lock_guard lock(completion_mutex);
-            completed_buffer = output;
-            completed_planes = planes;
-            completed_frame = frame;
-            completion_error = error;
-            completed = true;
-        }
-        completion_changed.notify_all();
+        encoder.reset();
     }
-}
-
-void V4L2Encoder::wait_for_output(v4l2_buffer& output, v4l2_plane* planes, NvBuffer*& frame)
-{
-    std::unique_lock lock(completion_mutex);
-    completed = false;
-    submitted = true;
-    completion_changed.notify_all();
-    if (!completion_changed.wait_for(lock, std::chrono::seconds(2), [&] { return completed || stopping; }))
-    {
-        throw std::runtime_error("V4L2 encoder: timed out waiting for encoded frame");
-    }
-    if (stopping)
-    {
-        throw std::runtime_error("V4L2 encoder: stopped while waiting for encoded frame");
-    }
-    if (completion_error)
-    {
-        throw std::runtime_error("V4L2 encoder: dequeue failed: " + std::string(std::strerror(completion_error)));
-    }
-    output = completed_buffer;
-    std::copy(completed_planes.begin(), completed_planes.end(), planes);
-    output.m.planes = planes;
-    frame = completed_frame;
 }
 
 void V4L2Encoder::prepare_input(const core::camera::ImageView& image)
@@ -293,7 +208,6 @@ void V4L2Encoder::prepare_input(const core::camera::ImageView& image)
             throw std::runtime_error("Invalid camera DMA-BUF surface");
         }
         input_fd = image.dmabuf;
-
         for (unsigned p = 0; p < 2; ++p)
         {
             input_sizes[p] = surface->surfaceList[0].planeParams.psize[p];
@@ -380,7 +294,6 @@ void V4L2Encoder::prepare_input(const core::camera::ImageView& image)
         }
         converter->copy(source, pitches, conversion_format, image.stream->on_gpu(), input->planes[0].data,
                         input->planes[0].fmt.stride, input->planes[1].data, input->planes[1].fmt.stride);
-
         return;
     }
 
@@ -447,6 +360,7 @@ try
         }
     }
 
+    watchdog.arm();
     check(encoder->output_plane.qBuffer(input, nullptr), "submit input");
 
     NvBuffer* returned = nullptr;
@@ -454,7 +368,14 @@ try
     v4l2_plane output_planes[MAX_PLANES]{};
     output.m.planes = output_planes;
     output.length = encoder->capture_plane.getNumPlanes();
-    wait_for_output(output, output_planes, returned);
+    check(watchdog.retry([&] { return encoder->capture_plane.dqBuffer(output, &returned, nullptr, 0); }),
+          "dequeue encoded frame");
+    check(watchdog.retry([&] { return encoder->output_plane.dqBuffer(input, nullptr, nullptr, 0); }),
+          "release camera input");
+    if (watchdog.disarm())
+    {
+        throw std::runtime_error("V4L2 encoder: timed out waiting for encoded frame");
+    }
     if (!returned || output_planes[0].data_offset >= output_planes[0].bytesused ||
         output_planes[0].bytesused > returned->planes[0].length)
     {
@@ -562,7 +483,6 @@ try
 
     return { metadata.apply(bytes, std::move(storage)), last_keyframe };
 }
-
 catch (...)
 {
     // Stop device reads before the caller unwinds and releases borrowed camera memory.

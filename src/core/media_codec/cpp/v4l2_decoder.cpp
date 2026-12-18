@@ -1,32 +1,26 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+#include "device_watchdog.hpp"
 #include "inc/media_codec/decoder.hpp"
 
 #include <camera/cuda_pool.hpp>
 
 #include <NvVideoDecoder.h>
 #include <algorithm>
-#include <atomic>
-#include <chrono>
-#include <condition_variable>
 #include <cstring>
 #include <cuda.h>
 #include <cudaEGL.h>
 #include <map>
-#include <mutex>
 #include <nvbufsurface.h>
 #include <optional>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace core::media_codec
 {
 namespace
 {
-using namespace std::chrono_literals;
-
 void check(int result, const char* operation)
 {
     if (result < 0)
@@ -98,14 +92,7 @@ struct Decoder::State
         std::uint64_t capture_ns, sequence;
     };
     std::map<std::uint64_t, Metadata> pending;
-    std::mutex wait_mutex;
-    std::condition_variable wait_changed;
-    std::thread watchdog;
-    bool stopping = false;
-    bool waiting = false;
-    std::atomic_bool timed_out = false;
-    std::chrono::steady_clock::time_point wait_deadline;
-
+    DeviceWatchdog watchdog{ [this] { decoder->abort(); } };
 
     explicit State(Codec value) : codec(value)
     {
@@ -113,7 +100,6 @@ struct Decoder::State
 
     ~State()
     {
-        stop_watchdog();
         if (context)
         {
             if (cuCtxPushCurrent(context) == CUDA_SUCCESS)
@@ -128,78 +114,8 @@ struct Decoder::State
         }
     }
 
-    void stop_watchdog()
-    {
-        {
-            std::lock_guard lock(wait_mutex);
-            stopping = true;
-        }
-        wait_changed.notify_all();
-        if (watchdog.joinable())
-        {
-            watchdog.join();
-        }
-    }
-
-    void watch()
-    {
-        std::unique_lock lock(wait_mutex);
-        while (!stopping)
-        {
-            wait_changed.wait(lock, [&] { return stopping || waiting; });
-            if (stopping)
-            {
-                return;
-            }
-            const auto deadline = wait_deadline;
-            if (wait_changed.wait_until(lock, deadline, [&] { return stopping || !waiting || wait_deadline != deadline; }))
-            {
-                continue;
-            }
-            timed_out = true;
-            waiting = false;
-            // STREAMOFF releases blocking MMAPI waits; serialize completion with
-            // finish_wait so reset cannot destroy the device during abort.
-            decoder->abort();
-        }
-    }
-
-    void finish_wait()
-    {
-        std::lock_guard lock(wait_mutex);
-        waiting = false;
-        wait_changed.notify_all();
-        if (timed_out)
-        {
-            throw DecodeError("Jetson decoder timed out");
-        }
-    }
-
-    template <typename Operation>
-    void wait(Operation operation)
-    {
-        {
-            std::lock_guard lock(wait_mutex);
-            timed_out = false;
-            waiting = true;
-            wait_deadline = std::chrono::steady_clock::now() + 2s;
-        }
-        wait_changed.notify_all();
-        try
-        {
-            operation();
-        }
-        catch (...)
-        {
-            finish_wait();
-            throw;
-        }
-        finish_wait();
-    }
-
     void reset()
     {
-        stop_watchdog();
         mappings.clear();
         decoder.reset();
         configured = false;
@@ -220,9 +136,6 @@ struct Decoder::State
         check(decoder->enableMetadataReporting(), "Enable decode error reporting");
         check(decoder->output_plane.setupPlane(V4L2_MEMORY_MMAP, 1, true, false), "Allocate decoder input");
         check(decoder->output_plane.setStreamStatus(true), "Start decoder input");
-        stopping = false;
-        waiting = false;
-        watchdog = std::thread(&State::watch, this);
     }
 
     void configure()
@@ -281,31 +194,39 @@ struct Decoder::State
         configured = true;
     }
 
-    void dequeue(NvV4l2ElementPlane& plane, v4l2_buffer& buffer, NvBuffer*& result)
+    NvBuffer* receive(v4l2_buffer& queued, v4l2_buffer& captured)
     {
-        wait(
-            [&]
+        watchdog.arm();
+        check(decoder->output_plane.qBuffer(queued, nullptr), "Submit encoded access unit");
+        v4l2_event event{};
+        if (!configured)
+        {
+            check(decoder->dqEvent(event, 2000), "Wait for decoder format");
+            if (event.type != V4L2_EVENT_RESOLUTION_CHANGE)
             {
-                while (plane.dqBuffer(buffer, &result, nullptr, 0) < 0)
-                {
-                    if (timed_out)
-                    {
-                        throw DecodeError("Jetson decoder timed out");
-                    }
-                    if (errno != EAGAIN && errno != EINTR)
-                    {
-                        check(-1, "Dequeue decoder buffer");
-                    }
-                    if (&plane == &decoder->capture_plane)
-                    {
-                        v4l2_event event{};
-                        if (decoder->dqEvent(event, 0) == 0 && event.type == V4L2_EVENT_RESOLUTION_CHANGE)
-                        {
-                            configure();
-                        }
-                    }
-                }
-            });
+                throw DecodeError("Unexpected decoder event");
+            }
+            configure();
+        }
+
+        NvBuffer* result = nullptr;
+        check(watchdog.retry(
+                  [&]
+                  {
+                      if (decoder->dqEvent(event, 0) == 0 && event.type == V4L2_EVENT_RESOLUTION_CHANGE)
+                      {
+                          configure();
+                      }
+                      return decoder->capture_plane.dqBuffer(captured, &result, nullptr, 0);
+                  }),
+              "Dequeue decoder output");
+        check(watchdog.retry([&] { return decoder->output_plane.dqBuffer(queued, nullptr, nullptr, 0); }),
+              "Dequeue decoder input");
+        if (watchdog.disarm())
+        {
+            throw DecodeError("Jetson decoder timed out");
+        }
+        return result;
     }
 
     bool copy(NvBuffer& buffer, const Metadata& metadata, const Acquire& acquire)
@@ -433,32 +354,10 @@ bool Decoder::decode(Packet& packet, const Acquire& acquire)
         queued.timestamp.tv_sec = stamp / 1000000;
         queued.timestamp.tv_usec = stamp % 1000000;
         s.pending.emplace(stamp, State::Metadata{ packet.capture_ns, packet.sequence });
-        check(s.decoder->output_plane.qBuffer(queued, nullptr), "Submit encoded access unit");
-        v4l2_event event{};
-        if (!s.configured)
-        {
-            // MMAPI polls only the initial format event; per-frame buffer waits block.
-            s.wait([&] { check(s.decoder->dqEvent(event, 2000), "Wait for decoder format"); });
-            if (event.type != V4L2_EVENT_RESOLUTION_CHANGE)
-            {
-                throw DecodeError("Unexpected decoder event");
-            }
-            s.configure();
-        }
-        else
-        {
-            int status = -1;
-            s.wait([&] { status = s.decoder->dqEvent(event, 0); });
-            if (status == 0 && event.type == V4L2_EVENT_RESOLUTION_CHANGE)
-            {
-                s.configure();
-            }
-        }
-        NvBuffer* returned = nullptr;
         v4l2_buffer captured{};
         v4l2_plane capture_planes[MAX_PLANES]{};
         captured.m.planes = capture_planes;
-        s.dequeue(s.decoder->capture_plane, captured, returned);
+        auto* returned = s.receive(queued, captured);
         v4l2_ctrl_videodec_outputbuf_metadata status{};
         check(s.decoder->getMetadata(captured.index, status), "Read decoder status");
         if (!returned || (captured.flags & V4L2_BUF_FLAG_ERROR) ||
@@ -476,19 +375,22 @@ bool Decoder::decode(Packet& packet, const Acquire& acquire)
         s.pending.erase(found);
         const bool ready = s.copy(*returned, metadata, acquire);
         check(s.decoder->capture_plane.qBuffer(captured, nullptr), "Return decoder output");
-        s.dequeue(s.decoder->output_plane, queued, returned);
         return ready;
     }
     catch (...)
     {
         // A failed dequeue/copy may leave buffers in flight. Recreate the session before reuse.
-        s.stop_watchdog();
+        const bool timed_out = s.watchdog.disarm();
         s.mappings.clear();
         s.decoder.reset();
         s.pending.clear();
         s.previous.reset();
         s.waiting_key = true;
         packet.needs_keyframe = true;
+        if (timed_out)
+        {
+            throw DecodeError("Jetson decoder timed out");
+        }
         throw;
     }
 }
