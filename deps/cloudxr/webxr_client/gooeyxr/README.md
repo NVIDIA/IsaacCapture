@@ -56,6 +56,16 @@ const input = createGooeyInput(root, {
   },
 });
 
+// createGooeyInput installs no XR listeners: without these, rays give hover but never a press.
+for (let i = 0; i < 2; i++) {
+  const controller = renderer.xr.getController(i);
+  controller.addEventListener('selectstart', () => input.pressController(i));
+  controller.addEventListener('selectend', () => input.releaseController(i));
+  // A source that disconnects, or whose slot another source takes, must not keep a press.
+  controller.addEventListener('connected', () => input.cancelController(i));
+  controller.addEventListener('disconnected', () => input.cancelController(i));
+}
+
 renderer.setAnimationLoop(() => {
   input.update(deltaSeconds); // also applies the billboard
   renderer.render(scene, camera);
