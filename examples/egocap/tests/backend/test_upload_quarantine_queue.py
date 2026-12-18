@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""A quarantined take at the head of the queue never freezes the uploads behind it."""
+"""A quarantined take at the head of the queue: a persistent listing omission sets only it aside, a 403 holds."""
 
 from __future__ import annotations
 
@@ -54,12 +54,13 @@ def _omitting_from_listings(station: Station, monkeypatch, marker: str) -> dict[
 
     def listing(self, bucket: str, query: dict[str, str]) -> None:
         if not (seen["on"] and marker in query.get("prefix", "")):
-            return real(self, bucket, query)
+            real(self, bucket, query)
+            return
         answer = self._answer
 
         def without_first_row(status: int, body: bytes = b"", headers=None) -> None:
             seen["lists"] += 1
-            return answer(status, re.sub(rb"<Contents>.*?</Contents>", b"", body, count=1), headers)
+            answer(status, re.sub(rb"<Contents>.*?</Contents>", b"", body, count=1), headers)
 
         # The handler serves a whole connection: put the answer back once this one is given.
         self._answer = without_first_row
@@ -72,7 +73,7 @@ def _omitting_from_listings(station: Station, monkeypatch, marker: str) -> dict[
     return seen
 
 
-def test_a_listing_that_keeps_omitting_a_quarantined_file_sets_only_that_take_aside_and_it_is_sent_again(
+def test_a_persistent_listing_omission_on_the_quarantined_take_sets_only_it_aside_and_siblings_go_on(
     station: Station, monkeypatch
 ):
     first, later = _queue(station)
@@ -83,7 +84,8 @@ def test_a_listing_that_keeps_omitting_a_quarantined_file_sets_only_that_take_as
     _upload(station)
     station.store.on_request = None
     assert seen["lists"] >= 1
-    # Neither a stop nor a hold: the take is said as set aside, and the takes behind it arrived.
+    # Every read of the listing in the round omitted the row. Neither a stop nor a hold:
+    # the take is said as set aside, and the takes behind it arrived.
     assert not set(states) & set(STOPPING)
     described = station.service.describe(True)
     assert described["state"] == "takes_held" and described["headline"] == text.takes_set_aside(1)
@@ -107,12 +109,15 @@ def test_a_listing_that_keeps_omitting_a_quarantined_file_sets_only_that_take_as
     ]
 
 
-def test_a_refused_flagged_folder_holds_the_queue_behind_it_until_the_key_may_write_again(station: Station):
+def test_a_refused_flagged_folder_holds_the_whole_destination_and_later_uploads_wait_until_access_returns(
+    station: Station,
+):
     first, later = _queue(station)
     station.set_up()
     station.store.keys["example-key-id"].no_writing_under = (ASIDE,)
     _upload(station)
-    # Held at the quarantined take at the head: nothing behind it is sent, and a round changes nothing.
+    # The hold is destination-wide by design: later uploads wait, not die.
+    # Nothing behind the head is sent, and a round changes nothing.
     assert station.state() == "held"
     station.service.round()
     assert station.puts("_quarantine", "episode_0/head.mp4") == 1
