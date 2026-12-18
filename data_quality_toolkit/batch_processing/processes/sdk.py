@@ -23,18 +23,14 @@ import json
 from typing import Any
 
 from ...sdk.config import Configuration, criterion_owner, resolve_configuration
-from ...sdk.conversion.artifact import CONVERTER_VERSION
-from ...sdk.conversion.robot import load_robot_profile
 from ...sdk.criteria import CRITERIA
-from ...sdk.criteria.joint_quality import MEMBERS as JOINT_MEMBERS
 from ...sdk.dataset import apply_gate_rule, evaluate_criterion, validate_minimum_levels
 from ...sdk.descriptors import RESULT_SCHEMA_VERSION, CriterionDescriptor, GateDescriptor
 from ...sdk.errors import EvidenceUnavailable, ValidationError
 from ...sdk.gates import GATES
-from ...sdk.gates.joint_quality import DESCRIPTOR as JOINT_GATE
 from ...sdk.preparation import Preparation
 from ...sdk.profile import Profile
-from ...sdk.readers import READERS
+from ...sdk.readers.human1m import REVISION as READER_REVISION
 from ..registry import JobContext, Payload, ProcessDefinition, ProcessResult, ProcessUnavailable
 
 RESULT_FILE = "result.json"
@@ -44,39 +40,14 @@ PREPARED_TYPE = "prepared"
 EVIDENCE_TYPE = "prepared_evidence"
 
 
-#: Processes that depend on the robot profile file; per-episode calibration is part of the episode revision.
-_ROBOT_DEPENDENT = frozenset({*JOINT_MEMBERS, JOINT_GATE.id})
-
-
-def _robot_identity(profile: Profile) -> str:
-    """Digest of the robot profile and URDF files the profile points at, which the profile digest cannot see."""
-    path = (profile.joint_quality or {}).get("robot_profile")
-    if not path:
-        return "none"
-    try:
-        return load_robot_profile(path).digest
-    except ValidationError:
-        return "unreadable"
-
-
 def _revision(descriptor: CriterionDescriptor | GateDescriptor, profile: Profile) -> str:
-    """Implementation revision: descriptor version, gate rule id and version (gates), readers, profile digest.
-
-    Joint-quality processes also carry the robot identity and the converter version, so a changed robot file or
-    converter never reuses their products.
-    """
-    readers = ".".join(sorted(r.revision for r in READERS.values()))
+    """Implementation revision: descriptor version, gate rule (gates), reader adapter and profile digest."""
     gate_rule = (
         f"+{descriptor.gate_rule_id}-{descriptor.gate_rule_version}"
         if isinstance(descriptor, GateDescriptor)
         else ""
     )
-    robot = (
-        f"+robot-{_robot_identity(profile)}+converter-{CONVERTER_VERSION}"
-        if descriptor.id in _ROBOT_DEPENDENT
-        else ""
-    )
-    return f"{descriptor.id}-{descriptor.version}{gate_rule}+{readers}+profile-{profile.digest[:12]}{robot}"
+    return f"{descriptor.id}-{descriptor.version}{gate_rule}+{READER_REVISION}+profile-{profile.digest[:12]}"
 
 
 def _metadata(result: dict[str, Any]) -> dict[str, Any]:
@@ -153,7 +124,7 @@ def _criterion_process(
 ) -> ProcessDefinition:
     """One criterion as a process: the episode reference in, the SDK result envelope out.
 
-    With a ``preparation`` the criterion requires its product and reads that instead of the native episode.
+    With a ``preparation`` the criterion requires its product and reads that instead of the Human-1M episode.
     """
     requires = () if preparation is None else (prepare_name(preparation.gate_id),)
 
@@ -164,7 +135,10 @@ def _criterion_process(
             handle = context.inputs[requires[0]]
             evidence = handle.manifest["metadata"]["evidence"]
             prepare = lambda: preparation.load(context.episode, handle.directory, evidence)  # noqa: E731
-        return _publish(context, evaluate_criterion(descriptor, compute, context.episode, profile, prepare))
+        return _publish(
+            context,
+            evaluate_criterion(descriptor, compute, context.episode, profile, prepare, context.shards),
+        )
 
     return ProcessDefinition(
         name=descriptor.id,

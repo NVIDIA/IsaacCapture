@@ -23,3 +23,7 @@ class UnevenCadenceError(ValidationError):
 
 class EvidenceUnavailable(SdkError):
     """The episode lacks evidence a criterion requires; the result is ``unavailable``, not an error."""
+
+
+class StaleReference(SdkError):
+    """A reference names evidence that has changed or moved since it was frozen; discover the dataset again."""

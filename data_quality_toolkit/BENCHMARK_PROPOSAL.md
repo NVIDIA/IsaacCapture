@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 # Data Quality Toolkit: benchmark proposal
 
 **Status: proposal for public review.** This document proposes a catalog of data-quality criteria grouped into seven
-gates, and a small public reference dataset for reproducing their results. Two of the criteria and one gate are
+gates, and a small public reference dataset for reproducing their results. Three of the criteria and two gates are
 implemented in the revision under review. Everything else is proposed. No reference dataset has been released, and no
 claim here should be read as a published benchmark.
 
@@ -15,12 +15,14 @@ claim here should be read as a published benchmark.
 
 | Item | Status in the revision under review |
 | --- | --- |
-| `timestamp_integrity` (version 3.2) | Implemented |
-| `minimum_camera_rate` (version 2.2) | Implemented |
-| `timing` gate (version 3.2, gate rule `timing_gate_rule` 3.0) | Implemented, with exactly those two members |
-| The other criteria and six gates | Proposed; descriptors, formulas and rubrics may change in review |
+| `timestamp_integrity` (version 4.0) | Implemented |
+| `minimum_camera_rate` (version 3.0) | Implemented, but the Human-1M adapter supplies no acquisition timestamps, so it is `unavailable` on every Human-1M delivery |
+| `timing` gate (version 4.0, gate rule `timing_gate_rule` 4.0) | Implemented, with exactly those two members; on Human-1M deliveries it is `Incomplete` because `minimum_camera_rate` is unavailable |
+| `no_mock_data` | Implemented; judges the shard's own `recorded_with_mock_data` entry and reads no timestamps |
+| `real_data` gate | Implemented, with that one member; `Incomplete` when the member is unavailable or errors |
+| The other criteria and five gates | Proposed; descriptors, formulas and rubrics may change in review |
 | Reference dataset, manifest, expected results and comparison command | Proposed; nothing is published |
-| Native saved-episode reader, batch command line, profile format, result schema | Implemented |
+| Human-1M reader adapter, batch command line, profile format, result schema | Implemented |
 
 The implemented command line can already run the implemented gate; the benchmark-specific parts (fixtures, expected
 results, comparison tool) do not exist yet and are labelled as proposed where they appear.
@@ -179,7 +181,7 @@ representative episodes before release. Status is as of the revision under revie
 | `sample_gap` | Fraction of adjacent intervals within the source’s gap budget (profile default for tracking sources: a gap of at least 1.0 s fails). Return longest gap and its location. Unavailable if no timestamps or no gap budget. | milliseconds | F(adjacent intervals within gap budget, assessed adjacent intervals) | Share of intervals free of excessive gaps |
 | `timing_jitter` | Fraction of intervals within the cadence jitter budget at the selected stage. Return interval-deviation quantiles in milliseconds. Label the timing basis and report playback deviation from the declared grid when a fixed cadence is required. Unavailable if no timestamps or no configured rate. | milliseconds | F(intervals within deviation budget, assessed intervals) | Share of intervals meeting cadence stability limits |
 | `video_presentation_continuity` | For each required view, compare successive presentation timestamps in the episode segment with the playback interval budget. Report duplicate times, gaps and the worst interval. Use a fixed grid only when the profile requires one. Missing timestamps leave playback timing unavailable. | milliseconds, interval count | min(F(advancing intervals within budget, assessed intervals)) across views | Weakest playback continuity across required views |
-| `timestamp_integrity` | Fraction of samples with present, advancing capture timestamps. Return missing, repeated and reversed counts. Unavailable if no stream has timestamps. | sample count, seconds | F(rows with valid advancing timestamps, assessed rows) | Share of recorded rows with clean capture timing |
+| `timestamp_integrity` | Fraction of delivered observation rows with present, advancing timestamps (scope: delivered observation time, not acquisition). Return missing, repeated and reversed counts. Unavailable if no delivered stream has timestamps. Acquisition timing is assessed by separate checks that need original source evidence. | sample count, seconds | F(rows with valid advancing timestamps, assessed rows) | Share of delivered rows with clean delivered timing |
 | `clock_mapping_health` | Fraction of time a source has a verified mapping into the session clock. Report mapping discontinuities, offset changes and uncertainty over the retained history; a mapping is verified when its uncertainty is within the budget (default 5 ms, a policy choice and a profile field) and no discontinuity or in-episode source restart is recorded. Reads the per-source clock-mapping history and continuity record. Unavailable if no verified clock-mapping record. | seconds, uncertainty in milliseconds | F(time with verified clock mapping, assessed mapping time) | Share of time mapped reliably into the session clock |
 | `timestamp_sync` | Fraction of eligible paired samples within the skew budget. Return offset, skew distribution and unmatched coverage. Unavailable if no independently comparable timestamps or no defined pairing. | milliseconds, pair count | F(pairs within skew budget, eligible pairs) | Share of paired samples whose recorded timestamps meet the skew budget |
 | `capture_latency` | Fraction of samples within capture-to-receipt delay budget. Return median and p95 delay from verified timestamps; capture time is verified only when the source's recorded timing evidence marks it qualified, and an unqualified source, such as a tracking source with no configured device-to-host latency, is unassessed. Unavailable if no verified capture meaning or no comparable capture and receipt timestamps. | milliseconds | F(delays within budget, samples with verified capture and receipt times) | Share of comparable samples delivered on time |
@@ -230,24 +232,27 @@ representative episodes before release. Status is as of the revision under revie
 
 ## 5. The implemented timing criteria in detail
 
-**`timestamp_integrity` 3.2.** Reads each stream's capture timestamps in recorded order (receive timestamps when a
-stream has no capture timestamps; the evidence names the field). A row is a defect if it is non-finite, equals the
+**`timestamp_integrity` 4.0.** Reads the delivered observation timestamps in delivered order (scope: delivered
+observation time, not acquisition time; the evidence gives each stream's basis). A row is a defect if it is non-finite, equals the
 previous finite timestamp, or is earlier than it. Score `1 - defect_rows / rows`, pooled over streams that have rows.
 Level 2 whenever the criterion completes: defects lower the score and are listed as an advisory, never as a lower
 level. Unavailable (null score and level) when no stream has timestamps.
 
-**`minimum_camera_rate` 2.2.** For each declared camera that is present, the measured rate is
-`(n - 1) / (last - first)` over its timestamps as recorded, with every row counting toward `n`, so a camera that
+
+**`minimum_camera_rate` 3.0.** An acquisition check: it needs source times measured at acquisition and a profile rate,
+and is unavailable, with coverage, for a delivery that carries neither (delivered rows, playback times and nominal
+frame rates are not substituted). For each declared camera with acquisition times, the measured rate is
+`(n - 1) / (last - first)` over those times in acquired order, with every row counting toward `n`, so a camera that
 starts late is measured over its own span. With fewer than two rows, or a non-positive span, the measured rate is 0;
 if the first or last timestamp is not finite the rate is undefined and the camera is unassessed. The ratio is the
 measured rate divided by the camera's configured rate, and the score is the lowest ratio, capped at 1. The level is
 0 when any camera's measured rate is **strictly below** the minimum rate threshold times its configured rate (default
-0.86), otherwise 2, so a camera exactly at the threshold is level 2. Camera names and configured rates come from the profile, or when it
-gives none from the recording's own configuration file; a camera with neither is unassessed, and so is a selected camera absent from the recording; if no camera can be
-assessed the result is unavailable. Evidence lists each camera's measured and configured rate, ratio, interval count,
-span, and the source (profile, or configuration file with its digest) of the camera list, the target and the threshold.
+0.86), otherwise 2, so a camera exactly at the threshold is level 2. Camera names and configured rates come from the profile only; a camera without a configured rate is unassessed, and so is
+a declared camera with no acquisition times. If no camera can be assessed the result is unavailable, with coverage.
+Evidence lists each camera's measured and configured rate, ratio, interval count and span, the scope (acquisition),
+and the profile source of the camera list, the target and the threshold.
 
-**`timing` gate 3.2.** Composite is the lower of the two member scores. Verdict: `Incomplete` if a member is
+**`timing` gate 4.0.** Composite is the lower of the two member scores. Verdict: `Incomplete` if a member is
 unavailable or errored, or a required stream or camera cannot be assessed, even when the other member is at level 0
 (`failed_criteria` still lists it, so a station can reject at once); else `Not Ready` if a member is at level 0;
 else `Ready`. Members below a profile must-have minimum are listed in `must_have_unmet`. When a member is unavailable the composite is null and
@@ -327,15 +332,15 @@ produced with.
 {
   "dataset": "timing-reference-v0",
   "pins": {
-    "reader": "native-2",
-    "criteria": {"timestamp_integrity": "3.2", "minimum_camera_rate": "2.2"},
-    "gate": {"id": "timing", "version": "3.2", "gate_rule": "timing_gate_rule 3.0"},
-    "result_schema_version": 3
+    "reader": "human1m-2",
+    "criteria": {"timestamp_integrity": "4.0", "minimum_camera_rate": "3.0"},
+    "gate": {"id": "timing", "version": "4.0", "gate_rule": "timing_gate_rule 4.0"},
+    "result_schema_version": 4
   },
   "fixtures": [
     {
       "id": "syn-threshold-259",
-      "layout": "native",
+      "layout": "human1m",
       "license": "CC-BY-4.0",
       "provenance": "synthetic: 259 timestamps over 5 s, 60 Hz target, minimum rate threshold 0.86",
       "profile": "profiles/timing-example.json",
@@ -365,7 +370,7 @@ advisories, coverage, and the gate composite, verdict, failed criteria and limit
 ```json
 {
   "episode_id": "syn-threshold-259",
-  "gate": {"id": "timing", "version": "3.2"},
+  "gate": {"id": "timing", "version": "4.0"},
   "profile": "benchmark-example/v1",
   "profile_digest": "3f9a1c5d7b20",
   "status": "completed",

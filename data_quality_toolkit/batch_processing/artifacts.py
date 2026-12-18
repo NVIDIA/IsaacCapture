@@ -113,7 +113,7 @@ class ArtifactStore:
         """An exclusive lock for one key, so two publishers of the same product cannot interleave."""
         return key_lock(self._locks, key)
 
-    def publish(
+    def prepare(
         self,
         staged: Path,
         *,
@@ -124,10 +124,10 @@ class ArtifactStore:
         outputs: Sequence[str] = (),
         details: Mapping[str, Any],
     ) -> ArtifactHandle:
-        """Validate the staged payloads, write the manifest and publish the directory atomically.
+        """Validate the staged payloads and write the manifest; the handle is rooted at ``staged``.
 
-        If another publisher already completed this key, the staged copy is dropped and the existing, identical
-        product is returned. Raises ``ValueError`` for a payload that is missing or escapes the directory.
+        Nothing is visible to ``lookup`` until ``commit``. Raises ``ValueError`` for a payload that is missing
+        or escapes the directory.
         """
         entries = [self._payload_entry(staged, payload) for payload in result.payloads]
         missing = sorted(set(outputs) - {p.type for p in result.payloads})
@@ -144,17 +144,30 @@ class ArtifactStore:
             **details,
         }
         write_json_durably(staged / MANIFEST_NAME, manifest)
-        final = self.directory(episode_id, process, key)
-        with self._key_lock(key):
-            existing = self.lookup(episode_id, process, key, outputs)
+        return ArtifactHandle(process, key, staged, manifest)
+
+    def commit(self, prepared: ArtifactHandle, outputs: Sequence[str] = ()) -> ArtifactHandle:
+        """Publish a prepared product atomically.
+
+        If another publisher already completed this key, the staged copy is dropped and the existing, identical
+        product is returned.
+        """
+        episode_id = prepared.manifest["episode_id"]
+        final = self.directory(episode_id, prepared.process, prepared.key)
+        with self._key_lock(prepared.key):
+            existing = self.lookup(episode_id, prepared.process, prepared.key, outputs)
             if existing is not None:
-                shutil.rmtree(staged, ignore_errors=True)
+                shutil.rmtree(prepared.directory, ignore_errors=True)
                 return existing
             final.parent.mkdir(parents=True, exist_ok=True)
             # A leftover directory without a valid manifest is an interrupted publish; it is replaced.
             shutil.rmtree(final, ignore_errors=True)
-            os.rename(staged, final)
-        return ArtifactHandle(process, key, final, manifest)
+            os.rename(prepared.directory, final)
+        return ArtifactHandle(prepared.process, prepared.key, final, prepared.manifest)
+
+    def publish(self, staged: Path, *, outputs: Sequence[str] = (), **fields: Any) -> ArtifactHandle:
+        """``prepare`` then ``commit``."""
+        return self.commit(self.prepare(staged, outputs=outputs, **fields), outputs)
 
     @staticmethod
     def _payload_entry(staged: Path, payload: Payload) -> dict[str, Any]:

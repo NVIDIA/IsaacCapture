@@ -1,7 +1,11 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""``minimum_camera_rate``: is each camera at or above the minimum rate threshold?"""
+"""``minimum_camera_rate``: did each camera sample at or above the minimum rate threshold?
+
+An acquisition check: it needs times measured at the source and a configured rate per camera. Delivered row times,
+video playback times and nominal frame rates are not acquisition evidence, so a delivery without it is
+``unavailable``, never scored from them."""
 
 from __future__ import annotations
 
@@ -16,13 +20,13 @@ from ..readers.base import EpisodeData
 
 DESCRIPTOR = CriterionDescriptor(
     id="minimum_camera_rate",
-    version="2.2",
-    purpose="Level 0 when a camera's average rate over the episode is below the minimum rate threshold.",
-    requires=("a timestamp array per camera", "a configured rate per camera"),
-    optional=(
-        "profile camera list and minimum rate threshold",
-        "recorded configuration declaring cameras and rates",
+    version="3.0",
+    purpose=(
+        "Level 0 when a camera's average acquisition rate, from source timestamps, is below the minimum rate "
+        "threshold. Unavailable without acquisition evidence."
     ),
+    requires=("acquisition source timestamps per camera", "a configured rate per camera (profile)"),
+    optional=("profile minimum rate threshold",),
     metrics={
         "cameras_assessed": MetricSpec(
             "integer", "Cameras with a measured and a configured rate", "cameras", "always present", 0
@@ -40,8 +44,9 @@ DESCRIPTOR = CriterionDescriptor(
         ),
     },
     score_formula=(
-        "A camera's measured rate is (n - 1) / (last - first) over its timestamps in recorded order, every row "
-        "counting toward n; with fewer than two rows or a non-positive span it is 0, and with a non-finite "
+        "A camera's measured rate is (n - 1) / (last - first) over its acquisition source timestamps in acquired "
+        "order, every row counting toward n; with fewer than two rows or a non-positive span it is 0, and with a "
+        "non-finite "
         "first or last timestamp the camera is unassessed. Its ratio is measured / configured. score = the "
         "lowest ratio, capped at 1. Level 0 if any camera's measured rate is strictly below rate_threshold x "
         "its configured rate, else level 2. A camera without a configured rate is unassessed."
@@ -51,13 +56,18 @@ DESCRIPTOR = CriterionDescriptor(
         "assessed camera met or exceeded its target."
     ),
     levels={0: "a camera is below the minimum rate threshold", 2: "every assessed camera meets the threshold"},
-    parameters={"measure": "(n - 1) / (last - first)", "below_threshold": "strictly less than"},
-    min_coverage="at least one camera with a timestamp array and a configured rate",
+    parameters={
+        "measure": "(n - 1) / (last - first)",
+        "below_threshold": "strictly less than",
+        "scope": "acquisition",
+    },
+    min_coverage="at least one camera with acquisition source times and a configured rate",
+    reads_delivered_times=False,
 )
 
 
 def _measured_rate(times: np.ndarray) -> tuple[float, int, float] | None:
-    """Rate, interval count and span of a camera's timestamps taken exactly as recorded.
+    """Rate, interval count and span of a camera's source timestamps taken exactly as acquired.
 
     Every row counts, finite or not, and the span runs from the first row to the last. The rate is 0 with fewer
     than two rows or a non-positive span, and undefined (``None``) when the first or last timestamp is not finite.
@@ -73,39 +83,29 @@ def _measured_rate(times: np.ndarray) -> tuple[float, int, float] | None:
     return (times.size - 1) / span, int(times.size) - 1, span
 
 
-def _cameras(data: EpisodeData, profile: Profile) -> tuple[list[str], str]:
-    """The cameras to measure and where that list came from: the profile, else the recorded configuration."""
-    if profile.camera_streams is not None:
-        return list(profile.camera_streams), f"profile:{profile.profile_id}"
-    if data.recorded_config is not None:
-        return list(data.recorded_config.cameras), _config_source(data)
-    return [], "none"
-
-
-def _config_source(data: EpisodeData) -> str:
-    """Provenance of a value taken from the recorded configuration: its location and content digest."""
-    config = data.recorded_config
-    return f"recorded_config:{config.path}@{config.sha256[:12]}"
+_NO_ACQUISITION = (
+    "the delivery carries no acquisition evidence (original source timestamps) for the declared cameras; a rate "
+    "is not derived from delivered rows, playback times or nominal frame rates"
+)
 
 
 def compute(data: EpisodeData, profile: Profile) -> dict[str, Any]:
     """The fields of a completed or unavailable result for one episode."""
     threshold = profile.minimum_rate_threshold
-    names, camera_source = _cameras(data, profile)
+    names = list(profile.camera_streams or ())
+    camera_source = f"profile:{profile.profile_id}"
     cameras: list[dict[str, Any]] = []
     for name in names:
         stream = profile.stream(name)
         entry: dict[str, Any] = {"stream": name, "required": stream.required, "camera_source": camera_source}
-        if name not in data.timestamps:
-            cameras.append({**entry, "assessed": False, "reason": "declared camera not present in the episode"})
+        if name not in data.acquisition:
+            cameras.append({**entry, "assessed": False, "reason": "no acquisition source times for this camera"})
             continue
-        target, target_source = stream.expected_hz, f"profile:{profile.profile_id}"
-        if target is None and data.recorded_config is not None and name in data.recorded_config.rates:
-            target, target_source = data.recorded_config.rates[name], _config_source(data)
+        target = stream.expected_hz
         if target is None:
             cameras.append({**entry, "assessed": False, "reason": "no configured rate"})
             continue
-        measured = _measured_rate(data.timestamps[name])
+        measured = _measured_rate(data.acquisition[name])
         if measured is None:
             cameras.append({**entry, "assessed": False, "reason": "first or last timestamp is not finite"})
             continue
@@ -114,29 +114,35 @@ def compute(data: EpisodeData, profile: Profile) -> dict[str, Any]:
             {
                 **entry,
                 "assessed": True,
-                "field": data.fields.get(name),
+                "basis": data.acquisition_bases.get(name),
                 "measured_hz": rate,
                 "configured_hz": float(target),
-                "target_source": target_source,
+                "target_source": f"profile:{profile.profile_id}",
                 "ratio": min(rate / target, 1.0),
                 "intervals": intervals,
                 "span_s": span,
                 "below_threshold": bool(rate < threshold * target),
             }
         )
+    assessed = [c for c in cameras if c["assessed"]]
     evidence = {
-        "time_basis": data.time_basis,
+        "scope": "acquisition",
         "rate_threshold": threshold,
         "rate_threshold_source": f"profile:{profile.profile_id}",
+        "coverage": {
+            "cameras_declared": len(names),
+            "with_acquisition_times": sum(n in data.acquisition for n in names),
+            "assessed": len(assessed),
+        },
         "cameras": cameras,
     }
-    assessed = [c for c in cameras if c["assessed"]]
     if not assessed:
-        reason = (
-            "no camera streams are declared by the profile or the recorded configuration"
-            if not names
-            else "no declared camera has timestamps and a configured rate"
-        )
+        if not names:
+            reason = "no camera streams are declared by the profile"
+        elif not any(n in data.acquisition for n in names):
+            reason = _NO_ACQUISITION
+        else:
+            reason = "no declared camera has acquisition times and a configured rate"
         return {"status": "unavailable", "evidence": evidence, "diagnostic": {"reason": reason}}
     lowest = min(c["ratio"] for c in assessed)
     return {
