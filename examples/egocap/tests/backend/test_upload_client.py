@@ -95,7 +95,7 @@ def test_a_code_that_is_not_a_plain_word_is_not_passed_on():
 def test_the_clients_own_failures_have_their_kinds():
     address = "https://storage.example.com"
     cases = [
-        (botocore.exceptions.SSLError(endpoint_url=address, error="x"), uc.CERTIFICATE),
+        (botocore.exceptions.SSLError(endpoint_url=address, error="x"), uc.TLS_FAILED),
         (botocore.exceptions.EndpointConnectionError(endpoint_url=address), uc.UNREACHABLE),
         (botocore.exceptions.ConnectTimeoutError(endpoint_url=address), uc.UNREACHABLE),
         (botocore.exceptions.ReadTimeoutError(endpoint_url=address), uc.UNREACHABLE),
