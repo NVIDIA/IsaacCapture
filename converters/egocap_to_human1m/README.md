@@ -29,6 +29,9 @@ egocap-to-human1m inspect /archive/session
 egocap-to-human1m convert /archive/session --metadata delivery.yaml --output /exports/batch
 ```
 
+Add `--camera-timing` to `convert` to write each shard's optional camera timing summary (off by default); the
+format and the qualification rule are in [`extensions.md`](../../data_quality_toolkit/human1m/extensions.md).
+
 The same operations exist in Python and return the same report:
 
 ```python
