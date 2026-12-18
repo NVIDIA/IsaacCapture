@@ -173,8 +173,7 @@ class Document:
                     "segments",
                     row,
                     "pose",
-                    "WRIST bind pose must be identity. Match its Position and "
-                    "Rotation to Segments Alignment.",
+                    "WRIST bind pose must coincide with Segments Alignment, which will make its saved pose identity.",
                 )
         for row, taxel in enumerate(self.taxels):
             if error := pose_error(taxel.pose):

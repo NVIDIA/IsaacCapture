@@ -178,10 +178,9 @@ Save the layout
   the preview URDF joint values into **Edit** for the current session only.
 
 Enter an output JSON path in **Metadata Path** and select **Save**. If the
-layout includes ``WRIST``, the editor checks that its bind pose is identity
-(zero translation and no rotation) in the saved wrist frame. In the
-viewport, the **Position** and **Rotation** of ``WRIST`` should match
-**Segments Alignment**. Use **Segments Alignment** to move the whole layout.
+layout includes ``WRIST``, it must coincide with Segments Alignment in the
+viewport, so that its saved bind pose is identity. Use **Segments Alignment**
+to move the whole layout.
 
 If the editor reports errors, select **Cancel** and check **Info** in
 **Edit** mode. **Continue** saves an invalid draft. Resolve all errors and
