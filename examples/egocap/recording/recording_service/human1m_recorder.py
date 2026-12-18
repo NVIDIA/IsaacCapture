@@ -739,8 +739,9 @@ class Human1MFormat:
     # -- late attributes, locate, publish, remove ---------------------------------------------------------------
     def write_attributes(self, episode_dir: Path, attributes: dict[str, object]) -> None:
         """Mark a take recorded from a generated source in its shard's info; nothing else of the attributes has a
-        place there. The sealed glove declaration is dropped, since generated data does not establish hardware. A
-        real or unknown take is left as it is, and repeating the call changes nothing."""
+        place there. The sealed hand-source devices are marked ``mock``, since generated data does not establish
+        hardware; the take records only that some source was generated, so every declared device is marked. A real
+        or unknown take is left as it is, and repeating the call changes nothing."""
         if attributes.get("synthetic_capture") is not True:
             return
         from data_quality_toolkit.human1m import schema
@@ -751,10 +752,18 @@ class Human1MFormat:
             raise Human1MError(f"the shard's info file cannot be read: {info_path}")
         from data_quality_toolkit.human1m import data_sources
 
-        extensions = info.get(schema.EXTENSION_KEY) or {}
-        if extensions.get(schema.MOCK_DATA_KEY) is True and data_sources.KEY not in extensions:
+        extensions = dict(info.get(schema.EXTENSION_KEY) or {})
+        declared = extensions.get(data_sources.KEY)
+        marked = declared
+        if isinstance(declared, dict) and isinstance(declared.get("hands"), dict):
+            hands = declared["hands"]
+            devices = [{**d, "mock": True} for d in hands.get("devices", []) if isinstance(d, dict)]
+            if devices:
+                marked = {**declared, "hands": {**hands, "devices": devices}}
+        if extensions.get(schema.MOCK_DATA_KEY) is True and marked == declared:
             return
-        extensions = {k: v for k, v in extensions.items() if k != data_sources.KEY}
+        if marked is not None:
+            extensions[data_sources.KEY] = marked
         info[schema.EXTENSION_KEY] = {**extensions, schema.MOCK_DATA_KEY: True}
         write_json_atomic(info_path, info)
 

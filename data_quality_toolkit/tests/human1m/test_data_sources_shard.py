@@ -163,3 +163,14 @@ def test_a_declaration_built_from_other_mappings_and_sequences_is_stored_as_plai
     assert json.loads(info_path(published).read_text())[schema.EXTENSION_KEY][ds.KEY] == {"version": 1, **plain}
     with reader.open_shard(published) as shard:
         assert shard.data_sources == plain
+
+
+def test_a_mock_device_is_stored_and_read_back(tmp_path):
+    hands = {"type": "hardware", "devices": [{"type": "glove", "side": "left", "mock": True}]}
+    published = build(tmp_path, sources={"hands": hands})
+    assert json.loads(info_path(published).read_text())[schema.EXTENSION_KEY][ds.KEY] == {
+        "version": 1,
+        "hands": hands,
+    }
+    with reader.open_shard(published) as shard:
+        assert shard.data_sources == {"hands": hands}
