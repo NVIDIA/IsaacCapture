@@ -791,14 +791,32 @@ def test_transport_failures_and_mismatches_share_one_allowance(station: Station,
     assert station.state() == "up_to_date" and station.puts("episode_0/head.mp4") == 1
     # 3 refused, 1 behind, 1 whole.
     assert _lists(station) - before == 5
-    # With the allowance spent, one more refusal stops uploading instead of starting a fresh count.
-    add_take(session, 1, "kept")
-    before = _lists(station)
-    station.store.fail(5, status=503, code="SlowDown", matches=lambda m, p: m == "GET" and "list-type=2" in p)
-    station.store.omit_from_listings = (1, "episode_1/head.mp4")
+
+
+def test_rereads_do_not_start_a_fresh_allowance_of_tries(station: Station):
+    session = make_session(station.out)
+    add_take(session, 0, "kept")
+    station.set_up()
+    reads = [0]
+
+    def count(method: str, path: str) -> None:
+        if method == "GET" and "list-type=2" in path:
+            reads[0] += 1
+
+    station.store.on_request = count
+    # Three refused reads, one that answers but lags, then two more refused: the fifth failure of the
+    # allowance ends it. Were each reread to start afresh, a seventh read would follow.
+    station.store.fail(
+        5,
+        status=503,
+        code="SlowDown",
+        matches=lambda m, p: m == "GET" and "list-type=2" in p and reads[0] != 4,
+    )
+    station.store.omit_from_listings = (1, "episode_0/head.mp4")
     station.service.upload_now()
     station.service.round()
-    assert station.state() == "stopped" and _lists(station) - before == 5
+    assert station.state() == "stopped" and reads[0] == 6
+    assert not any(".upload-records/" in name for name in station.sent())
 
 
 # --- refusals that need someone to act -----------------------------------------------------------------------

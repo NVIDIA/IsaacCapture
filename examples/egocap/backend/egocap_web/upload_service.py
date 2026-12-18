@@ -1507,8 +1507,9 @@ class UploadService:
 
         A storage that lost track of a file in parts is not tried again here: the file is started over by its
         own caller. Every other failure, and the last of the tries, is raised. ``own_thread`` False is for a
-        caller that already runs on a spawned thread, which its own caller waits for in steps. ``used`` is a
-        count of tries shared by several calls, so that together they make no more than the allowance.
+        caller that already runs on a spawned thread, which its own caller waits for in steps. ``used`` holds the
+        number of the next try, shared by several calls so that together their retries stay within the
+        allowance; a call that succeeds spends none, so successful mismatch reads are additional.
         """
         attempts = self._settings.attempts
         attempt = used[0] if used else 1
