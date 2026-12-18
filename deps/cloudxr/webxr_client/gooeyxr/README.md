@@ -7,8 +7,8 @@ SPDX-License-Identifier: Apache-2.0
 
 GooeyXR is a simple, high-performance GUI library based on [three.js](https://threejs.org), for
 WebXR apps. You describe a panel of widgets once; GooeyXR lays it out in world-space meters and draws it
-as a few batched meshes, so widget count does not become draw-call count. The same pointer code drives a
-desktop mouse and XR controllers.
+as batched meshes, so most widgets share draw calls instead of adding one each (exceptions under
+[Rendering notes](#rendering-notes)). The same pointer code drives a desktop mouse and XR controllers.
 
 This directory is the **runtime source** of the library: the TypeScript in `src/`, the bundled font,
 and the licence notices. Apps import it directly; there is no separate build step and nothing is
@@ -137,7 +137,9 @@ current `direction`.
 ### Dynamic text
 
 `DynamicText` is for content that changes often, such as a counter, a readout or a status word.
-Only a slot's own vertex data is rewritten on `set()`: no layout, no `render()`, no rebuild.
+`set()` needs no layout, no `render()` and no rebuild: it rewrites the slot's own vertex data, and a
+numeric slot whose used width changes also moves the label's later runs and rewrites their static glyph
+transforms.
 
 | Template part          | Slot             | Accepts                                       |
 | ---------------------- | ---------------- | --------------------------------------------- |
@@ -213,10 +215,13 @@ own rays.
 
 ## Rendering notes
 
-- **Batching.** Container and button fills share one `BatchedMesh` per scene, and every glyph
-  shares another, as do polygons. Mutations such as `setColor`, `setVisible` and `DynamicText.set()`
-  write per-instance data directly, with no geometry or material rebuild. `Icon` and `CanvasSurface`
-  are the exceptions: each is its own draw call.
+- **Batching.** Batches belong to the outermost object below the scene (the `root.object3D` of a
+  root added directly to it), not to the scene itself. Container and button fills share one
+  `BatchedMesh` there, static glyphs share one per font atlas, and polygons share another.
+  Mutations such as `setColor`, `setVisible` and `DynamicText.set()` write per-instance data
+  directly, with no geometry or material rebuild. Not batched together: each `DynamicText` slot is
+  its own small mesh (one draw call per slot), and each `Icon` and `CanvasSurface` is its own draw
+  call. A root's handle is likewise not part of the shared batches.
 - **Translucent fills.** A fill with alpha below 1 goes to a second shared batch that exists only once
   a tree uses one, costing one more draw call plus blending. Text, icons and children stay opaque.
   Keep translucent fills to panels that sit behind their own content.
@@ -238,7 +243,10 @@ own rays.
   eyes in a headset; desktop results do not prove the XR framebuffer path.
 - **Teardown.** `panel.destroy()` frees a panel's batch slots, but the shared batch meshes stay
   allocated. When the last panel in a group is gone, call `releaseUnusedBatches(group)` before
-  removing the group from the scene. It is for teardown, never per frame.
+  removing the group from the scene. Pass the object the batches hang from: `root.object3D` for a
+  root that is a direct child of the scene, as in the Quick start, or the enclosing group when
+  several roots share one. Passing `scene` there frees nothing, because the batches belong to the
+  object below it. It is for teardown, never per frame.
 
 ## License
 
