@@ -17,7 +17,8 @@ hand-tracking guide. Build with ``BUILD_PLUGIN_OMNIGLOVE=ON``; CMake uses
 the same pinned SDK release as the hand plugin.
 The SDK release must provide POSE_DATA tactile regions, stream timestamps,
 device tokens and the BONE read API; header/runtime ABI must agree. The
-plugin and its layout exporter install under ``install/plugins/omniglove``.
+plugin, layout exporter and reference layouts install under
+``install/plugins/omniglove``.
 Python export additionally requires Isaac Capture and NumPy.
 
 Live publication requires a compatible OpenXR runtime/headset and the original
@@ -29,15 +30,12 @@ Prepare a device layout
 
 Prepare these inputs separately for each glove after calibrating it:
 
-- **Layout JSON.** Obtain the hand-specific tactile geometry and calibration
-  assets for your glove model from AgiLink, or use your own measured layout.
-  The SDK's `tactile layout tables`_ give the channel order for each hand.
-  Use that order in the external version-1 JSON, with 746 taxel bind poses,
-  21 ordered OpenXR joint IDs and segment bind poses, ``joint_corrections``,
-  and four linear blend skinning indices and weights per taxel. Use the
-  OpenXR wrist frame. The fixture in
-  :code-file:`tests/python/plugins/omniglove/test_export.py` shows the JSON
-  fields and array shapes. Use real geometry and binding data for live operation.
+- **Layout JSON.** Select the reference layout for your hand from
+  ``layouts/left-layout.json`` or ``layouts/right-layout.json``. Use a measured
+  layout when you need verified point positions and axes. Custom version-1
+  layouts use the SDK's `tactile layout tables`_, the OpenXR wrist frame,
+  21 ordered OpenXR joints, 746 taxel bind poses, ``joint_corrections`` and
+  four skinning indices and weights per taxel.
 - **Device identity and BONE.** Discover the calibrated glove using the
   `SDK C API`_. Pass its complete ``omniglove_device_opaque_token()`` value
   to ``--device-token``. Use ``omniglove_device_bone_read()`` on the same
@@ -52,11 +50,12 @@ Prepare these inputs separately for each glove after calibrating it:
 
 .. code-block:: bash
 
-   python src/plugins/omniglove/tools/prepare_tactile.py /path/to/layout.json \
+   python install/plugins/omniglove/tools/prepare_tactile.py \
+     install/plugins/omniglove/layouts/left-layout.json \
      --output /path/to/left-config \
      --device-token 'EXACT_SDK_DISCOVERY_TOKEN' --calibration-id 'my-revision' \
      --newtons-per-lsb 0.00980665 --bone-file /path/to/raw-bone-v4.bin \
-     --geometry-verified --axes-verified
+     --allow-estimated-layout
 
 The exporter rebases the segment axes onto this HandTracker's conversion
 without changing taxel poses.
@@ -65,9 +64,10 @@ The exporter writes ``joint_convention: omniglove-openxr-v2``, including the
 handed thumb roll in PR #1445. Configurations exported with the earlier v1
 convention must be regenerated from the original external layout.
 
-Verification flags are operator assertions. Preliminary estimated layouts
-require ``--allow-estimated-layout``. Without a matching complete raw BONE v4
-snapshot, ``--allow-unverified-calibration`` must be explicit. With a snapshot,
+Use ``--allow-estimated-layout`` with a bundled reference layout. Set the
+verification flags only after checking the geometry and force axes on the glove.
+Without a matching complete raw BONE v4 snapshot, pass
+``--allow-unverified-calibration``. With a snapshot,
 startup and connection-generation changes compare its bytes against the
 device. This checks bone geometry, not force calibration or the full IK/sensor
 calibration. Re-export the layout and configuration after changing calibration.
@@ -154,7 +154,6 @@ mismatch, or an OpenXR collection creation or write error, suspends that
 side's tactile output until it can revalidate and publish. Check the device
 status and plugin log. If the layout belongs to another device or calibration,
 rebuild the config for the current glove and follow :ref:`omniglove-layout-changes`.
-Estimated force axes and nominal geometry remain experimental. Verify taxel
-order, geometry, outward normals and tangents on the current glove. Use a
-known reference load to assess force accuracy. See
+Verify taxel order, geometry, outward normals and tangents on the current glove.
+Use a known reference load to assess force accuracy. See
 :code-file:`src/plugins/omniglove/README.md` for plugin configuration.

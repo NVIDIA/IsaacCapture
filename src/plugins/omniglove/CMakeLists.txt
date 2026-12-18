@@ -45,3 +45,8 @@ install(FILES tools/prepare_tactile.py
     DESTINATION plugins/omniglove/tools
     COMPONENT omniglove
 )
+
+install(FILES layouts/left-layout.json layouts/right-layout.json
+    DESTINATION plugins/omniglove/layouts
+    COMPONENT omniglove
+)

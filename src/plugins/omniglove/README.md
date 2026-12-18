@@ -22,14 +22,18 @@ can delay that glove's tactile recovery while hand tracking and the other
 glove's tactile publication continue. Failed BONE reads are retried while
 the affected tactile source is inactive.
 
-Prepare the SDK's personal hand calibration separately, then export an external
-version-1 layout (ordered 21 joints, segment/taxel bind poses, joint corrections
-and LBS weights) with `tools/prepare_tactile.py`. Vendor assets and personal
-calibration files are not bundled. Use the factory-calibrated force values;
-this plugin does not write calibration or firmware.
+Prepare the SDK's personal hand calibration separately, then use
+`tools/prepare_tactile.py` to generate a configuration for each glove. The
+installed `layouts/left-layout.json` and `layouts/right-layout.json` provide
+reference layouts for the SDK's 746-channel order. They derive from
+OmniGlove Toolbox v1.0.3 (revision
+`a0249567b8a468c42dda5308d51d23514adaca3e`) with the Isaac Capture thumb-pad
+channel correction. Use the current glove's device token and BONE snapshot
+to generate its configuration.
 
 ```bash
-python src/plugins/omniglove/tools/prepare_tactile.py /path/to/layout.json \
+python install/plugins/omniglove/tools/prepare_tactile.py \
+  install/plugins/omniglove/layouts/right-layout.json \
   --output /path/to/right-config \
   --device-token 'EXACT_SDK_DISCOVERY_TOKEN' --calibration-id 'my-revision' \
   --newtons-per-lsb 0.00980665 --bone-file /path/to/raw-bone-v4.bin \
@@ -42,8 +46,8 @@ python src/plugins/omniglove/tools/prepare_tactile.py /path/to/layout.json \
 
 The example scale is valid when one SDK count is confirmed to be one gram-force.
 The default local force is `(0, 0, -raw * newtons_per_lsb)` N; shear is unmeasured.
-Use `--geometry-verified --axes-verified` for a measured layout instead of the
-estimated-layout flag. Without a complete raw BONE snapshot, explicit
+Use `--geometry-verified --axes-verified` after checking geometry and force axes
+on the glove. Without a complete raw BONE snapshot, explicit
 `--allow-unverified-calibration` is required. BONE comparison checks bone
 configuration, not all personal calibration parameters or factory force accuracy.
 Re-export after calibration changes. If `metadata.bin` changes, stop the

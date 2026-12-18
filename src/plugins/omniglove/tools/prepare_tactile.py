@@ -144,7 +144,7 @@ def main() -> None:
     parser.add_argument(
         "layout",
         type=Path,
-        help="External version-1 layout JSON; vendor assets are not bundled",
+        help="Version-1 layout JSON for the selected hand",
     )
     parser.add_argument(
         "--output", type=Path, required=True, help="New local configuration directory"
