@@ -4,6 +4,7 @@
 import json
 import subprocess
 import sys
+from collections import UserDict
 
 import pytest
 import synth
@@ -302,3 +303,58 @@ def test_failed_read_back_publishes_nothing_and_leaks_no_values(shard, tmp_path,
     report = sources.edit(shard, output, MODEL, apply=True)
     assert not report.ok and not output.exists() and _no_staging(tmp_path)
     assert "secret-model-name" not in report.to_json() and "HaMeR" not in report.to_json()
+
+
+def _all_plain(value):
+    if isinstance(value, dict):
+        return all(_all_plain(v) for v in value.values())
+    if isinstance(value, list):
+        return all(_all_plain(v) for v in value)
+    return type(value) in (str, int, float, bool, type(None))
+
+
+def test_edit_accepts_a_userdict_assignment_in_dry_run_and_apply(labeled, tmp_path):
+    _write_info(labeled, lambda info: info[EXT]["data_sources"].update(MODEL))
+    assignment = {"hands": UserDict({"type": "unknown"})}
+    assert sources.edit(labeled, tmp_path / "dry", assignment).ok and not (tmp_path / "dry").exists()
+    output = tmp_path / "applied"
+    assert sources.edit(labeled, output, assignment, apply=True).ok
+    assert _declared(output) == {"hands": {"type": "unknown"}, "objects": {"type": "x"}}
+    assert synth.read_info(output)[EXT]["data_sources"]["version"] == 1
+
+
+def test_edit_userdict_assignment_on_a_shard_without_a_declaration(shard, tmp_path):
+    output = tmp_path / "o"
+    assert sources.edit(shard, output, {"hands": UserDict({"type": "unknown"})}, apply=True).ok
+    assert _declared(output) == {"hands": {"type": "unknown"}}
+    assert synth.read_info(output)[EXT]["data_sources"]["version"] == 1
+
+
+def test_edit_accepts_a_tuple_of_hardware_devices(shard, tmp_path):
+    devices = ({"type": "glove", "side": "left"}, UserDict({"type": "glove", "side": "right"}))
+    assignment = {"hands": {"type": "hardware", "devices": devices}}
+    assert sources.edit(shard, tmp_path / "dry", assignment).ok and not (tmp_path / "dry").exists()
+    output = tmp_path / "applied"
+    assert sources.edit(shard, output, assignment, apply=True).ok
+    assert _declared(output) == {
+        "hands": {
+            "type": "hardware",
+            "devices": [{"type": "glove", "side": "left"}, {"type": "glove", "side": "right"}],
+        }
+    }
+
+
+def test_check_returns_plain_dicts_and_lists():
+    value = {"hands": UserDict({"type": "hardware", "devices": ({"type": "glove"}, UserDict({"type": "tracker"}))})}
+    checked = sources.check(value)
+    assert type(checked) is dict and _all_plain(checked)
+    assert type(checked["hands"]) is dict and type(checked["hands"]["devices"]) is list
+    assert all(type(d) is dict for d in checked["hands"]["devices"])
+    json.dumps(checked)
+
+
+def test_check_refuses_an_invalid_assignment_with_the_data_sources_prefix():
+    with pytest.raises(ValueError, match="^data_sources: "):
+        sources.check({"hands": {"type": "model", "name": "x"}})
+    with pytest.raises(ValueError, match="^data_sources: "):
+        sources.check({"hands": {"type": "hardware", "devices": ()}})
