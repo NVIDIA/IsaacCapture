@@ -37,7 +37,7 @@
  * operator types. The folder typed last is remembered in this browser. The backend never replaces a file in that
  * folder unasked, so the tool asks first. No key is bound to these either.
  */
-import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { missingCredentials, reasonSentence } from "./calibrationApi";
 import type { CalibrationDialogProps } from "./calibrationTypes";
 import {
@@ -72,6 +72,12 @@ import { PendingTakesContext, WaitingTake } from "./WaitingTake";
 /** How often the state is read while the dialog is open: fast enough for a timed step's progress to move, and
  * well inside the time the backend allows a calibration to go unasked after. */
 export const GLOVE_REFRESH_MS = 500;
+
+/** How long the backend lets a calibration go unasked after before it cancels it (its `LEASE_SECONDS`). */
+export const GLOVE_LEASE_SECONDS = 20;
+
+/** Said over a calibration while reads of it fail: the backend cancels a run nobody asks after. */
+export const READS_LOST_NOTE = `The backend is not answering. If this lasts about ${GLOVE_LEASE_SECONDS} seconds the calibration is cancelled and nothing is saved.`;
 
 /** The calls the dialog makes; the page uses the real ones and tests pass fakes. Each names the page's operator,
  * and each answers with the state as it stands for that operator. */
@@ -415,6 +421,19 @@ export function GloveCalibrationDialog({ onClose, controlToken, operatorName, ba
   const followed = useRef<string | null>(null);
   // The Ready button, while a step waits for the operator.
   const readyButton = useRef<HTMLButtonElement | null>(null);
+  // Whether the reads are failing now, so a run on screen is not shown as fine while the backend is silent.
+  const [readsFailing, setReadsFailing] = useState(false);
+  // Whether a key was held past its first press: that hold must not start the next step, whichever
+  // button it lands on as steps come and go. Cleared by the release.
+  const keyHeld = useRef(false);
+  useEffect(() => {
+    /** The release ends a hold; after a tick, so Space's own click on release still sees it. */
+    const released = () => {
+      if (keyHeld.current) setTimeout(() => (keyHeld.current = false), 0);
+    };
+    window.addEventListener("keyup", released, true);
+    return () => window.removeEventListener("keyup", released, true);
+  }, []);
 
   const run = state.kind === "loaded" ? state.value.calibration : null;
   const active = run !== null && run.active;
@@ -457,12 +476,14 @@ export function GloveCalibrationDialog({ onClose, controlToken, operatorName, ba
         (next) => {
           if (controller.signal.aborted) return;
           take(next);
+          setReadsFailing(false);
           timer = setTimeout(read, GLOVE_REFRESH_MS);
         },
         (error: unknown) => {
           if (controller.signal.aborted) return;
           // A state already shown stays: one refused read must not blank a calibration in progress.
           setState((shown) => (shown.kind === "loaded" ? shown : { kind: "error", message: errorMessage(error) }));
+          setReadsFailing(true);
           timer = setTimeout(read, GLOVE_REFRESH_MS);
         },
       );
@@ -556,6 +577,7 @@ export function GloveCalibrationDialog({ onClose, controlToken, operatorName, ba
   const [resolving, setResolving] = useState(false);
 
   const start = () => {
+    if (keyHeld.current) return;
     if (controlToken === null || operator === "" || resolving) return;
     send(
       "start",
@@ -635,10 +657,18 @@ export function GloveCalibrationDialog({ onClose, controlToken, operatorName, ba
     );
   };
   const ready = () => {
+    // A click made by a key held down across steps: a step starts on a fresh press only.
+    if (keyHeld.current) return;
     if (controlToken === null || run === null || run.step === null) return;
     const { id } = run;
     const { token } = run.step;
     send("confirm", () => backend.confirm(controlToken, operator, id, token));
+  };
+  /** A repeat of a held key is no press: the browser clicks Ready again for each, and Ready returns with each step. */
+  const holdIsNoPress = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (!event.repeat) return;
+    keyHeld.current = true;
+    event.preventDefault();
   };
   const cancel = () => {
     if (controlToken === null || run === null) return;
@@ -734,7 +764,7 @@ export function GloveCalibrationDialog({ onClose, controlToken, operatorName, ba
           <div className="settings-actions glovecal-actions">
             {waiting && (
               // Held, not disabled, while the press is on its way: disabling the focused button would drop focus out of the dialog.
-              <button ref={readyButton} type="button" className="settings-primary glovecal-ready" aria-disabled={sending !== null} aria-busy={sending === "confirm"} aria-keyshortcuts={TAKE_KEYS.start} onClick={ready}>
+              <button ref={readyButton} type="button" className="settings-primary glovecal-ready" aria-disabled={sending !== null} aria-busy={sending === "confirm"} aria-keyshortcuts={TAKE_KEYS.start} onClick={ready} onKeyDown={holdIsNoPress}>
                 {sending === "confirm" ? "Starting…" : "Ready"}
               </button>
             )}
@@ -746,6 +776,11 @@ export function GloveCalibrationDialog({ onClose, controlToken, operatorName, ba
             <KeyHint k={TAKE_KEYS.discard} />
           </div>
           <p className="settings-note glovecal-keys">{GLOVE_KEYS_NOTE}</p>
+          {readsFailing && (
+            <p className="settings-note tone-warning" role="alert">
+              {READS_LOST_NOTE}
+            </p>
+          )}
           {refusal !== null && (
             <p className="settings-note tone-warning" role="alert">
               {said(refusal)}
@@ -833,6 +868,7 @@ export function GloveCalibrationDialog({ onClose, controlToken, operatorName, ba
               aria-busy={sending === "start"}
               aria-keyshortcuts={startByKey ? TAKE_KEYS.start : undefined}
               onClick={gloves.can_save ? start : undefined}
+              onKeyDown={holdIsNoPress}
             >
               {sending === "start" ? "Starting…" : last !== null && last.phase !== "saved" ? "Try again" : calibrated ? "Calibrate again" : "Start calibration"}
             </button>
