@@ -311,7 +311,7 @@ devices:
     name: AGILINK OmniGlove
     url: https://www.agilink-ai.com/omni-gloveuzj.html
     group: peripheral
-    modes: High-fidelity finger tracking
+    modes: High-fidelity finger tracking, optional tactile input
     since: main
     company:
       name: AGILINK
@@ -321,6 +321,8 @@ devices:
       setup:
         - label: AGILINK Omniglove docs
           url: https://www.agilink-ai.com/omni-glovernr/25.html
+        - label: OmniGlove tactile docs
+          doc: /device/tactile/omniglove
         - label: AGILINK Omniglove Plugin
           url: https://github.com/NVIDIA/IsaacCapture/tree/main/src/plugins/omniglove
       requirements:

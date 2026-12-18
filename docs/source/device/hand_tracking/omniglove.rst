@@ -159,6 +159,13 @@ incompatible SDK sample contracts stop the plugin with an error.
 Follow :doc:`/conformance/setup`, :doc:`/conformance/hand` and
 :doc:`/conformance/submit` for recording, review and submission.
 
+Tactile input
+-------------
+
+The same plugin can optionally publish scalar tactile forces and per-device
+layout metadata. See :doc:`/device/tactile/omniglove` for configuration,
+calibration requirements and the standard ``TactileTracker`` interface.
+
 Troubleshooting
 ---------------
 
