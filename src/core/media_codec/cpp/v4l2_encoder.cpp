@@ -389,9 +389,24 @@ try
         throw std::runtime_error("Invalid encoded frame extent");
     }
 
-    // Only explicitly classified inter frames bypass parameter-set inspection.
-    // Drivers that omit frame flags retain the conservative parsing path below.
-    if ((output.flags & (V4L2_BUF_FLAG_PFRAME | V4L2_BUF_FLAG_BFRAME)) && !(output.flags & V4L2_BUF_FLAG_KEYFRAME))
+    bool inter_frame =
+        (output.flags & (V4L2_BUF_FLAG_PFRAME | V4L2_BUF_FLAG_BFRAME)) && !(output.flags & V4L2_BUF_FLAG_KEYFRAME);
+    // Orin R36.4.3 can omit P/B flags. Its output metadata avoids scanning
+    // and copying the compressed payload just to classify those frames.
+    if (!(output.flags & (V4L2_BUF_FLAG_KEYFRAME | V4L2_BUF_FLAG_PFRAME | V4L2_BUF_FLAG_BFRAME)) &&
+        output_metadata_available)
+    {
+        v4l2_ctrl_videoenc_outputbuf_metadata frame_metadata{};
+        if (encoder->getMetadata(output.index, frame_metadata) == 0)
+        {
+            inter_frame = !frame_metadata.KeyFrame;
+        }
+        else
+        {
+            output_metadata_available = false;
+        }
+    }
+    if (inter_frame)
     {
         storage.assign(returned->planes[0].data + output_planes[0].data_offset,
                        returned->planes[0].data + output_planes[0].bytesused);
