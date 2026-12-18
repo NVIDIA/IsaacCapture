@@ -1544,18 +1544,23 @@ def _info_with(tmp_path, extensions: dict) -> Path:
     return path
 
 
-def test_a_synthetic_take_drops_the_glove_declaration_and_keeps_the_mock_marker(tmp_path):
-    hands = {"version": 1, "hands": {"type": "hardware", "devices": [_glove("left")]}}
+def test_a_synthetic_take_marks_every_declared_device_mock_and_keeps_the_mock_marker(tmp_path):
+    hands = {"version": 1, "hands": {"type": "hardware", "devices": [_glove("left"), _controller("left")]}}
     path = _info_with(tmp_path, {"recorded_with_mock_data": True, "data_sources": hands, "other": 1})
     fmt().write_attributes(tmp_path, {"synthetic_capture": True})
     once = path.read_bytes()
-    assert json.loads(once)["isaac_capture_extensions"] == {"recorded_with_mock_data": True, "other": 1}
+    marked = [{**_glove("left"), "mock": True}, {**_controller("left"), "mock": True}]
+    assert json.loads(once)["isaac_capture_extensions"] == {
+        "recorded_with_mock_data": True,
+        "data_sources": {"version": 1, "hands": {"type": "hardware", "devices": marked}},
+        "other": 1,
+    }
     fmt().write_attributes(tmp_path, {"synthetic_capture": True})
     assert path.read_bytes() == once
 
 
 @pytest.mark.parametrize("attributes", [{"synthetic_capture": False}, {}])
-def test_a_take_not_marked_synthetic_keeps_its_glove_declaration(tmp_path, attributes):
+def test_a_take_not_marked_synthetic_leaves_its_declaration_unmarked(tmp_path, attributes):
     path = _info_with(tmp_path, {"data_sources": {"version": 1, "hands": {"type": "unknown"}}})
     before = path.read_bytes()
     fmt().write_attributes(tmp_path, attributes)

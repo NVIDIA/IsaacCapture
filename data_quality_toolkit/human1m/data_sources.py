@@ -6,8 +6,10 @@
 The extension is one object, ``{"version": 1, "hands": ...}``, stored at ``isaac_capture_extensions.data_sources``
 and shared by every episode of the shard. Version 1 knows one category, ``hands``, with three exclusive forms:
 ``model`` (a named, versioned reconstruction), ``hardware`` (the devices that supplied the hand poses) and
-``unknown``. The value only describes poses that are already stored. A reader keeps categories it does not know;
-a writer refuses to assign them. Importing this module needs only the standard library.
+``unknown``. A model or a device may state ``"mock": true|false``: the source is generated, not a real model run or
+real equipment; absent means the producer did not say. The value only describes poses that are already
+stored. A reader keeps categories it does not know; a writer refuses to assign them. Importing this module needs
+only the standard library.
 """
 
 from __future__ import annotations
@@ -23,7 +25,7 @@ HANDS = "hands"
 MODEL, HARDWARE, UNKNOWN = "model", "hardware", "unknown"
 TYPES = (MODEL, HARDWARE, UNKNOWN)
 
-_MODEL_KEYS = {"type", "name", "version", "provider", "checkpoint_sha256"}
+_MODEL_KEYS = {"type", "name", "version", "provider", "checkpoint_sha256", "mock"}
 _DEVICE_KEYS = {
     "type",
     "manufacturer",
@@ -32,6 +34,7 @@ _DEVICE_KEYS = {
     "plugin_version",
     "side",
     "device_id",
+    "mock",
 }
 _SIDES = ("left", "right")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -56,8 +59,14 @@ def _only(value: Mapping[Any, Any], allowed: set[str], what: str) -> None:
         raise DataSourcesError(f"{what} has unsupported keys: {', '.join(extra)}")
 
 
+def _mock(value: Mapping[str, Any], what: str) -> None:
+    if "mock" in value and type(value["mock"]) is not bool:
+        raise DataSourcesError(f"{what} mock must be true or false")
+
+
 def _check_model(value: Mapping[str, Any]) -> None:
     _only(value, _MODEL_KEYS, "a model hand source")
+    _mock(value, "the model")
     _text(value.get("name"), "the model name")
     if "version" not in value:
         raise DataSourcesError("a model hand source states its version, or null when it has none")
@@ -81,7 +90,8 @@ def _check_hardware(value: Mapping[str, Any]) -> None:
             raise DataSourcesError(f"a device must be an object, got {device!r}")
         _only(device, _DEVICE_KEYS, "a device")
         _text(device.get("type"), "the device type")
-        for key in _DEVICE_KEYS - {"type", "side"}:
+        _mock(device, "the device")
+        for key in _DEVICE_KEYS - {"type", "side", "mock"}:
             if key in device:
                 _text(device[key], f"the device {key}")
         if "side" in device and device["side"] not in _SIDES:

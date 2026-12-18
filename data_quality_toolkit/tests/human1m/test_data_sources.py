@@ -139,3 +139,17 @@ def test_hands_is_validated_inside_the_extension():
 def test_a_non_string_key_gives_a_controlled_error_not_a_type_error(hands):
     with pytest.raises(DataSourcesError):
         ds.check(extension(hands=hands), writing=True)
+
+
+@pytest.mark.parametrize("mock", [True, False])
+def test_a_model_or_a_device_may_state_mock_as_a_bool(mock):
+    ds.check_hands({**MODEL, "mock": mock})
+    ds.check_hands({"type": "hardware", "devices": [{**DEVICE, "mock": mock}]})
+
+
+@pytest.mark.parametrize("mock", [1, "true", None])
+def test_mock_that_is_not_a_bool_is_refused_on_a_model_and_a_device(mock):
+    with pytest.raises(DataSourcesError, match="mock must be true or false"):
+        ds.check_hands({**MODEL, "mock": mock})
+    with pytest.raises(DataSourcesError, match="mock must be true or false"):
+        ds.check_hands({"type": "hardware", "devices": [{**DEVICE, "mock": mock}]})
