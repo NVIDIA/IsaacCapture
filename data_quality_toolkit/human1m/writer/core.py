@@ -252,6 +252,7 @@ class ShardWriter:
         (self.staging / ".rows").mkdir()
         (self.staging / ".rows" / ".owner").write_text(self._owner)
         self.extra, self.declared = tables.calibration_columns(self.config.calibration_features)
+        self.data_sources: dict[str, Any] | None = None
         self.unwritten = 0
         #: ``(width, height, codec)`` of each camera, set by its first usable verified file in episode order.
         self.geometry: dict[str, tuple[int, int, str]] = {}
@@ -481,7 +482,11 @@ class ShardWriter:
         return episode
 
     def end_shard(
-        self, on_complete: Callable[[], None] | None = None, *, wait_for_validation: bool | None = None
+        self,
+        on_complete: Callable[[], None] | None = None,
+        *,
+        wait_for_validation: bool | None = None,
+        data_sources: Mapping[str, Any] | None = None,
     ) -> bool:
         """Verify and publish the shard.
 
@@ -498,6 +503,10 @@ class ShardWriter:
         Completion reports a terminal outcome, including failure; an exception from the callback is logged.
         Do not call ``end_shard`` or ``discard`` from a handler or ``on_complete``.
 
+        ``data_sources`` (``{"hands": {...}}``, see ``human1m.data_sources``) declares how the stored hand poses of
+        every episode in the shard were produced. It is validated and copied before anything closes and stored in
+        ``meta/info.json``; an invalid value raises ``UsageError``.
+
         Returns ``False`` only when it waited and the shard was not published as verified (a finding with
         effect ``publication_blocked``); otherwise ``True``. Without waiting, ``True`` does not mean publication
         succeeded. Raises
@@ -510,8 +519,9 @@ class ShardWriter:
         if wait_for_validation is not None and not isinstance(wait_for_validation, bool):
             raise UsageError("wait_for_validation must be a bool")
         wait = on_complete is None if wait_for_validation is None else bool(wait_for_validation)
+        declared = checks.take_data_sources(data_sources)
         with self._close_lock:
-            done = self._close_admission()
+            done = self._close_admission(declared)
             self.validator.close_admission()
             if on_complete is None and wait:
                 self._finish(done)
@@ -589,13 +599,16 @@ class ShardWriter:
             raise UsageError("shutdown cannot be requested from a handler or on_complete; signal another thread")
 
     @_admitted
-    def _close_admission(self) -> threading.Event:
-        """Stop admission and queue the shard close; the caller waits for the returned event."""
+    def _close_admission(self, declared: dict[str, Any] | None = None) -> threading.Event:
+        """Stop admission and queue the shard close; the caller waits for the returned event.
+
+        ``declared`` is the shard's ``data_sources`` snapshot, kept only by the call that closes."""
         if self._closed or self._cancelled:
             raise UsageError("the shard is already closing or discarded")
         if self._open is not None:
             raise UsageError("end the open episode before ending the shard")
         self._closed = True
+        self.data_sources = declared
         done = self._close_done = threading.Event()
         self._tasks.put(("shard", done))
         return done

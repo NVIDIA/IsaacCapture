@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from .. import schema
+from .. import data_sources, schema
 from . import _columns
 from .errors import ShardFormatError
 
@@ -353,5 +353,7 @@ class Episode:
             "reference_view": self.reference_view,
             "annotation_tier": self.raw.get("annotation_tier"),
             "unavailable_fields": sorted(self.unavailable),
-            "extensions": dict(self.shard.info.get(schema.EXTENSION_KEY) or {}),
+            "extensions": {
+                k: v for k, v in (self.shard.info.get(schema.EXTENSION_KEY) or {}).items() if k != data_sources.KEY
+            },
         }

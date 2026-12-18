@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from .. import schema
+from .. import data_sources, schema
 from ..types import ShardConfig
 from . import media
 from .checks import Issue, is_int, is_real, is_rigid
@@ -760,6 +760,8 @@ class ShardSink:
             extensions[schema.UNAVAILABLE_COLUMN] = schema.UNAVAILABLE_FIELDS_VERSION
         if shard.config.recorded_with_mock_data:
             extensions[schema.MOCK_DATA_KEY] = True
+        if shard.data_sources is not None:
+            extensions[data_sources.KEY] = shard.data_sources
         if extensions:
             info[schema.EXTENSION_KEY] = extensions
         (root / "meta").mkdir(exist_ok=True)

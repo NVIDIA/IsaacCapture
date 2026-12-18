@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import copy
 import math
 import numbers
 from collections.abc import Mapping
@@ -13,7 +14,7 @@ from typing import Any
 
 import numpy as np
 
-from .. import schema
+from .. import data_sources, schema
 
 
 @dataclass(frozen=True)
@@ -208,3 +209,15 @@ def check_metadata(metadata: Mapping[str, Any], collection: bool) -> tuple[list[
     if isinstance(env, str) and not any(env.endswith(f" - {c}") for c in schema.ENVIRONMENT_CATEGORIES):
         errors.append("environment must read '<description> - <category>' with a documented category")
     return findings, errors
+
+
+def take_data_sources(value: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """A validated private copy of the shard's ``data_sources`` (``{"hands": ...}``); ``UsageError`` if invalid."""
+    if value is None:
+        return None
+    try:
+        declared = {"version": data_sources.VERSION, **copy.deepcopy(dict(value))}
+        data_sources.check(declared, writing=True)
+    except (data_sources.DataSourcesError, TypeError, ValueError, copy.Error) as error:
+        raise UsageError(f"data_sources: {error}") from None
+    return declared
