@@ -14,3 +14,6 @@ SPDX-License-Identifier: Apache-2.0
 
 - Managed helper lifetime belongs to the backend: share room identities, serialize replacement with final shutdown, and never put tokens in process arguments.
 - Run Go checks from the helper module directory; run repository-relative edits/build commands from the repository root.
+
+- Keep SPDX license identifiers on their own comment line so compliance scanners recognize them.
+- Compliance reports must replace superseded blocker statements and distinguish scan coverage from approval.
