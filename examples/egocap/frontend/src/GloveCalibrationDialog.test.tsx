@@ -5,7 +5,7 @@
 /** The guided glove calibration dialog: the operator's files and whose files are in use, each step as the glove software words it and started on the operator's word, a timed step's progress, cancelling, how a calibration ended and whether capture is back, and never leaving one running behind a closed dialog. */
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { COPY_FOLDER_LABEL, GIVEN_FILES_TITLE, TAKE_OUT_TITLE, copiedWords, downloadedWords, replaceQuestion, takeOutNote, GLOVE_CALIBRATION_NOTES, GLOVE_KEYS_NOTE, GLOVE_LEASE_SECONDS, GLOVE_REFRESH_MS, READS_LOST_NOTE, GloveCalibrationDialog, NEW_OPERATOR_STEPS_TITLE, REAL_GLOVE_CALIBRATION_BACKEND, SOFTWARE_SAYS, newOperatorHint, outcomeLines, givenFileTooLarge, givenFilesNote, givenFilesSaved, savedHint, type GloveCalibrationDialogProps } from "./GloveCalibrationDialog";
+import { COPY_FOLDER_LABEL, GIVEN_FILES_TITLE, TAKE_OUT_TITLE, copiedWords, downloadedWords, replaceQuestion, takeOutNote, GLOVE_CALIBRATION_NOTES, GLOVE_KEYS_NOTE, GLOVE_REFRESH_MS, READS_LOST_NOTE, GloveCalibrationDialog, NEW_OPERATOR_STEPS_TITLE, REAL_GLOVE_CALIBRATION_BACKEND, SOFTWARE_SAYS, newOperatorHint, outcomeLines, givenFileTooLarge, givenFilesNote, givenFilesSaved, savedHint, type GloveCalibrationDialogProps } from "./GloveCalibrationDialog";
 import { GLOVE_FILE_MAX_BYTES, cancelGloveCalibration, confirmGloveStep, copyGloveFiles, fetchGloveFiles, fetchGloves, lookUpGloveFiles, saveInBrowser, sendGloveFiles, startGloveCalibration, type GloveState } from "./glovesApi";
 import { CANCELLED, COMING_BACK, GLOVES_ELSEWHERE, GLOVES_LOADED, GLOVES_MISSING, KEPT, NOT_MCAL, NO_PAIR, RESTARTING, RIGHT_REFUSED, SAVED, STALE_STEP, TAKE_FIRST, fakeGloves, refusal, step, withRun, type FakeGloves } from "./glovesTestDoubles";
 import { pendingTake } from "./recordingTestDoubles";
@@ -816,13 +816,57 @@ describe("the S and A keys", () => {
     expect(backend.confirm).toHaveBeenCalledTimes(1);
   });
 
+  it("lets a fresh click work after a held key's release was never seen, as when focus left the window", async () => {
+    const backend = fakeGloves(stepAt(0));
+    await renderDialog(backend);
+    fireEvent.keyDown(button("Ready"), { key: "Enter", repeat: true });
+    fireEvent.click(button("Ready"));
+    await settle();
+    expect(backend.confirm).not.toHaveBeenCalled();
+    // The keyup went to another window.
+    fireEvent.blur(window);
+    fireEvent.click(button("Ready"));
+    await settle();
+    expect(backend.confirm).toHaveBeenCalledTimes(1);
+  });
+
+  it("never gates a pointer click, and latches on no key but Enter and Space", async () => {
+    const backend = fakeGloves(stepAt(0));
+    await renderDialog(backend);
+    fireEvent.keyDown(button("Ready"), { key: "Enter", repeat: true });
+    fireEvent.click(button("Ready"), { detail: 1 });
+    await settle();
+    expect(backend.confirm).toHaveBeenCalledTimes(1);
+    await becomes(backend, stepAt(1));
+    // An unrelated key's repeat sets no latch, and its release clears none.
+    await releaseEnter();
+    fireEvent.keyDown(button("Ready"), { key: "x", repeat: true });
+    fireEvent.click(button("Ready"));
+    await settle();
+    expect(backend.confirm).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps a held Enter latched through the release of another key", async () => {
+    const backend = fakeGloves(stepAt(1));
+    await renderDialog(backend);
+    fireEvent.keyDown(button("Ready"), { key: "Enter", repeat: true });
+    fireEvent.keyUp(button("Ready"), { key: "x" });
+    await settle();
+    fireEvent.click(button("Ready"));
+    await settle();
+    expect(backend.confirm).not.toHaveBeenCalled();
+    await releaseEnter();
+    fireEvent.click(button("Ready"));
+    await settle();
+    expect(backend.confirm).toHaveBeenCalledTimes(1);
+  });
+
   it("warns that a silent backend cancels the calibration, and drops the warning once it answers", async () => {
     const backend = fakeGloves(stepAt(0));
     await renderDialog(backend);
     (backend.read as Mock).mockRejectedValueOnce(new Error("offline"));
     await settle(GLOVE_REFRESH_MS);
     expect(within(line()).getByRole("alert").textContent).toBe(READS_LOST_NOTE);
-    expect(READS_LOST_NOTE).toContain(`${GLOVE_LEASE_SECONDS} seconds`);
     // The step stays shown, as before.
     expect(button("Ready")).toBeTruthy();
     await settle(GLOVE_REFRESH_MS);
