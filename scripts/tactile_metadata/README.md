@@ -115,18 +115,25 @@ invalid and outlined in red.
 Set Rows, Columns, Area Width, Area Height, Center Position, and Rotation.
 **Capture URDF Surface Pose** copies a clicked surface position and orientation
 into those fields without creating taxels. **Capture Segment Pose** copies the
-complete pose of a clicked Editing segment. **Add Taxels** then creates the
-row-major planar grid and copies the four Segment/Weight fields above the
-capture buttons into every new Taxel. Taxels are squares with side length
+pose of a clicked Editing segment. A finger joint's +Z usually runs along the
+bone. Move the grid to the sensing surface and adjust **Rotation** so +Z points
+outward along the surface normal and +X follows the calibrated tangent.
+Neither capture action changes the bindings.
+
+To bind the whole grid at creation, set the **Segment** and **Weight** fields
+under **Binding**. **Add Taxels** copies those values into every new taxel in
+row-major order. Taxels are squares with side length
 0.002 m. A taxel with any validation error uses `ERROR_COLOR`;
 `SELECTED_COLOR` overrides it while that taxel is selected.
 
-To bind taxels:
+To bind unassigned taxels or replace existing bindings in the viewport, follow
+these steps.
 
 1. Select **Start Binding to Segments** and select taxels in the scene.
 2. Select **Select Segments** and choose one to four segments.
-3. Select **Complete**. The first Segment receives weight one; later Segments
-   receive weight zero.
+3. Select **Complete** to overwrite the selected taxels' bindings and weights.
+   The segment with the lowest selected index receives weight 1 and the others
+   receive weight 0.
 
 At most one binding-step button is enabled at a time.
 
@@ -174,8 +181,9 @@ the 3D viewport. It cannot be moved.
 ## Save and load
 
 Enter **Metadata Path**, then use **Load** or **Save**. Saving validates the
-current document. If errors remain, the editor asks whether to continue; invalid
-drafts can still be written.
+current document. If present, the `WRIST` bind pose must be identity in the
+saved wrist frame. Its viewport pose must therefore match **Segments Alignment**.
+Check **Info** in **Edit** mode for errors. **Continue** saves an invalid draft.
 
 **New** resets the document and initializes all OpenXR HandJoint segments in the
 neutral pose for **Hand Side**. The left-hand defaults are mirrored before
