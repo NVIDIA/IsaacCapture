@@ -26,7 +26,7 @@ cmake --install build --component realhand_ffg_glove
 
 Install the built Isaac Capture package using the
 [source-build guide](https://nvidia.github.io/IsaacCapture/main/development/build_from_source/index.html#install-the-isaaccapture-pip-package),
-then install the self-contained example with `uv pip install -e ./examples/realhand_ffg_glove`.
+then install the self-contained example with `uv pip install -e ./examples/devices/realhand_ffg_glove`.
 
 ## Calibrate, Then Run
 

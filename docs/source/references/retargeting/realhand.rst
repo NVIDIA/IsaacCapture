@@ -17,7 +17,7 @@ Capture package, then install the example:
 
 .. code-block:: console
 
-   $ uv pip install -e ./examples/realhand_hands
+   $ uv pip install -e ./examples/devices/realhand_hands
 
 In-tree installation and tests are opt-in with
 ``-DBUILD_EXAMPLE_REALHAND_HANDS=ON``. Robot model files are installed in this

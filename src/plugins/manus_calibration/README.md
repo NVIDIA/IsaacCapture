@@ -20,7 +20,7 @@ vendor SDK's build setup (the `ManusSDK::ManusSDK` imported target and its rpath
 `src/plugins/manus/CMakeLists.txt`) and installs with the `manus` component next to `manus_hand_plugin`,
 which ships the same vendor library. The Python supervisor, wire protocol and file storage that drive it are a
 standard-library-only package in [`python/`](python/), reusable by any UI or server; the browser page in
-`examples/manus_calibration` is one client of it.
+`examples/devices/manus_calibration` is one client of it.
 
 ## Process contract
 

@@ -216,7 +216,10 @@ def test_joint_velocity_limit_uses_graph_time(fps):
 def test_command_builds_without_other_realhand_packages(model, mode, tmp_path):
     env = os.environ.copy()
     env["PYTHONPATH"] = os.pathsep.join(
-        (str(repo_root() / "examples/realhand_hands/python"), env.get("PYTHONPATH", ""))
+        (
+            str(repo_root() / "examples/devices/realhand_hands/python"),
+            env.get("PYTHONPATH", ""),
+        )
     )
     result = subprocess.run(
         [

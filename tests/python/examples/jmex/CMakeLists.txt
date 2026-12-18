@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 j-mex. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 #
-# The j-mex G1 retargeting example's Python tests; examples/jmex/README.md says what they need.
+# The j-mex G1 retargeting example's Python tests; examples/devices/jmex/README.md says what they need.
 
 file(GLOB TEST_FILES
     RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}"
