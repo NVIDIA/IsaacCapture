@@ -36,7 +36,7 @@ verify controller input, hand tracking and frame pacing on the device.
 ```ts
 import { createContainer, createGooeyInput, loadFont, COLLISION_LAYER } from './src/index.js';
 
-await loadFont(); // text needs a font before any label is created
+await loadFont(undefined, {}); // Regular only; text needs a font before any label is created
 
 const root = createContainer(scene, { position: [0, 1.4, -1], billboard: 'yaw', handle: true });
 const panel = root.addPanel({ padding: 0.03, gap: 0.02, backgroundColor: '#1e2230', borderRadius: 0.02 });
@@ -63,7 +63,8 @@ renderer.setAnimationLoop(() => {
 ```
 
 Import from `./src/index.js` (or the path your bundler resolves it to). `loadFont` also accepts
-your own font: `loadFont('/fonts/My.ttf', { 700: '/fonts/My-Bold.ttf' })`.
+your own font: `loadFont('/fonts/My.ttf', { 700: '/fonts/My-Bold.ttf' })`. A host that serves all
+three bundled Inter assets can call `loadFont()` for Regular, Medium and Bold.
 
 ## Conventions
 
@@ -81,7 +82,7 @@ your own font: `loadFont('/fonts/My.ttf', { 700: '/fonts/My-Bold.ttf' })`.
 | Export                                         | Purpose                                                                         |
 | ---------------------------------------------- | ------------------------------------------------------------------------------- |
 | `createContainer(parent, params)`              | Creates the root `Container` under any `Object3D`, normally your scene.         |
-| `loadFont(url?, weights?)`                     | Loads the bundled Inter (Regular, Medium, Bold) or your own font. Await it first. |
+| `loadFont(url?, weights?)`                     | Loads the bundled Inter (Regular, Medium, Bold) or your own font; `loadFont(undefined, {})` loads Regular only. Await it first. |
 | `createGooeyInput(root, options)`              | Routes mouse and XR pointers into the panel's hover, press and drag handling.   |
 | `registerIcon(name, texture)` / `hasIcon(name)` | Registers a three.js texture under a name for `addIcon`.                        |
 | `wrapText(text, fontSize, maxWidth)`           | The wrapping used by `addTextBlock`, if you only want the lines.                |
@@ -221,8 +222,10 @@ own rays.
   Keep translucent fills to panels that sit behind their own content.
 - **`CanvasSurface.update()` is not cheap.** It re-uploads the canvas as a texture, so call it only
   after you have redrawn, never unconditionally every frame.
-- **Fonts.** `loadFont()` with no arguments loads three Inter faces. A client that only uses regular
-  text can skip the others with `loadFont(undefined, {})`.
+- **Fonts.** `loadFont()` with no arguments fetches three Inter faces, so the host must serve all
+  three assets or the awaited load can reject. A client that bundles only Regular, as this web
+  client's webpack config does (it inlines Regular and does not emit Medium or Bold), calls
+  `loadFont(undefined, {})`.
 - **Lighting.** Every GooeyXR surface is unlit and needs no scene lights.
 - **Sharing the context.** If another pass draws on the same WebGL context first (a video pass,
   for example), hand the renderer back using public three.js APIs only: save the render target
