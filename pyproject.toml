@@ -83,7 +83,8 @@ retargeters-lite = [
 ]
 grounding = [
     "scipy>=1.15.0",
-    "torch>=2.7.0",
+    # Keep the Torch bound aligned with src/core/python/requirements-grounding.txt.
+    "torch>=2.7.0,<2.16",
     "trimesh",
     "viser",
     "pin>=4.1",
