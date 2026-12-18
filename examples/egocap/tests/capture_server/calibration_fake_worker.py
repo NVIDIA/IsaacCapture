@@ -13,6 +13,7 @@ command the worker reads, so a test can count what reached it. Run as ``python c
 ``slow_confirm``   seconds to wait before accepting a confirmed step (still honors cancel).
 ``slow_cancel``    seconds to take stopping after a cancel.
 ``fail_at_step``   ``[side, index]``: report a failed result at that step after accepting it.
+``exit_at_confirm`` exit code: the process dies at once on reading the first confirm, with no result (a crash).
 ``unreleased``     true: every result reports ``released: false`` (the SDK could not be shut down).
 """
 
@@ -115,6 +116,8 @@ def prompt(channel: Channel, attempt: str, side: str, index: int, step: dict) ->
 def confirm(channel: Channel, attempt: str, token: str, step: dict) -> None:
     while True:
         command = channel.read("confirm")
+        if SCENARIO.get("exit_at_confirm") is not None:
+            os._exit(SCENARIO["exit_at_confirm"])
         if command["token"] != token:
             channel.send(
                 {
