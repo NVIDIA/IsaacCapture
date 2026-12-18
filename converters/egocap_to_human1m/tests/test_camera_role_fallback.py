@@ -154,3 +154,31 @@ def test_a_camera_the_delivery_views_leave_out_gets_no_finding(make_take, delive
     report = converter.inspect(take, metadata=delivery)
     found = [f.detail["camera"] for f in report.takes[0].findings if f.code == "camera_roles.fallback"]
     assert HEAD not in found
+
+
+def _corrupt_roles(take):
+    synth.set_writable(take.parent)
+    (take.parent / "camera_roles.json").write_text("{not json")
+
+
+def test_an_unreadable_role_record_is_reported_and_never_triggers_the_fallback(make_take, delivery):
+    take = _take(make_take, (HEAD, WRIST_L), role_map={"ego": HEAD})
+    _corrupt_roles(take)
+    roles, _, problems = _roles(_no_views(delivery), take)
+    assert roles == {}
+    assert any("camera_roles.json is unreadable" in p for p in problems)
+    report = converter.inspect(take, metadata=_no_views(delivery))
+    assert "camera_roles.fallback" not in synth.codes(report)
+    assert any("camera_roles.json is unreadable" in f.message for f in report.takes[0].findings)
+
+
+def test_an_absent_role_record_still_falls_back_without_a_problem(make_take, delivery):
+    take = _take(make_take, (HEAD, WRIST_L))
+    roles, _, problems = _roles(_no_views(delivery), take)
+    assert roles == {"ego": HEAD, "wrist_left": WRIST_L}
+    assert problems == []
+
+
+def test_a_valid_role_record_is_no_problem(make_take, delivery):
+    take = _take(make_take, (HEAD, WRIST_L), role_map={"ego": HEAD})
+    assert _roles(_no_views(delivery), take)[2] == []
