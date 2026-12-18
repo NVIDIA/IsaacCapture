@@ -46,7 +46,7 @@ def test_no_extrinsics_file_anywhere_is_absent(make_take, delivery):
 
 @pytest.mark.parametrize(
     "content",
-    ["{not json", "[1, 2, 3]", "17", json.dumps({"unrelated": 1}), json.dumps({"T_headset_camera": [[1.0]]})],
+    ["{not json", "[1, 2, 3]", "17", json.dumps({"unrelated": 1}), json.dumps({"T_headset_camera": synth.HEAD_T_CAMERA.tolist()})],
     ids=["invalid_json", "list", "scalar", "missing_key", "only_legacy_key"],
 )
 def test_an_existing_extrinsics_file_that_is_unusable_blocks(make_take, delivery, out_dir, content):

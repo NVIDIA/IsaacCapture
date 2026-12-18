@@ -375,6 +375,8 @@ def view_ids(
 def head_T_camera(delivery: Delivery, take: Take) -> tuple[np.ndarray | None, str, str | None]:
     """The camera pose in the headset frame, its source, and why it is unusable (None when usable)."""
     value = delivery.head_T_camera
+    if isinstance(value, str) and value != "from_session":
+        return None, "delivery", f"head_T_camera must be from_session or a rigid 4x4 transform, not {value!r}"
     if isinstance(value, str) or value is None:
         name = "head_camera_extrinsics.json"
         data = take.session_json(name)
@@ -467,6 +469,8 @@ def controller_T_glove(delivery: Delivery, take: Take | None = None) -> tuple[di
     if supplied is not None and not isinstance(supplied, Mapping):
         return None, "controller_T_glove must map left and right to rigid 4x4 transforms"
     if all(delivery.controller_T_glove.get(s) is None for s in SIDES):
+        if delivery.controller_T_glove:
+            return None, "controller_T_glove needs a rigid 4x4 for left and right"
         return None, Absent("controller_T_glove is not supplied")
     out = {s: rigid(delivery.controller_T_glove.get(s)) for s in SIDES}
     if any(m is None for m in out.values()):
@@ -488,9 +492,12 @@ def _legacy_wrist_offsets(take: Take, delivery: Delivery) -> tuple[dict[str, np.
     session and must be stated by the delivery under ``transforms.legacy_joint_frame``."""
     from scipy.spatial.transform import Rotation
 
-    data = take.session_json("wrist_calibration_offsets.json")
+    name = "wrist_calibration_offsets.json"
+    data = take.session_json(name)
     if not isinstance(data, dict):
-        return None, Absent("wrist_calibration_offsets.json is absent or unreadable")
+        if take.session_has(name):
+            return None, f"{name} is unreadable or not a JSON object"
+        return None, Absent(f"{name} is absent")
     frame = delivery.raw.get("transforms", {}).get("legacy_joint_frame")
     if frame is None:
         return None, Absent("transforms.legacy_joint_frame is not stated")
