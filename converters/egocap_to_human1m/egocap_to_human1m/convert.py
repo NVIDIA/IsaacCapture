@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from . import camera_timing as timing
-from . import extension, hands, rows, video
+from . import extension, hands, rows, sources, video
 from . import metadata as meta
 from .native import discover, sha256_file
 from .prepare import Prepared, prepare_take
@@ -98,13 +98,17 @@ def convert(
     *,
     metadata: str | Path | Mapping[str, Any],
     camera_timing: bool = False,
+    data_sources: Mapping[str, Any] | None = None,
 ) -> Report:
     """Run inspection, alignment and writing, then publish the takes that were written.
 
     With ``camera_timing`` each shard also carries the optional camera timing summary of its takes.
 
     Each take is written on its own merits: a take that cannot be written is reported with its findings and left
-    out, and the delivery holds every take that was written. Nothing is published when none was."""
+    out, and the delivery holds every take that was written. Nothing is published when none was.
+
+    ``data_sources`` (``{"hands": ...}``, see :mod:`.sources`) is declared on every shard written; every take of
+    one conversion shares it, so it never splits a group. Nothing is inferred when it is omitted."""
     if metadata is None:
         raise ValueError("convert needs delivery metadata")
     output = Path(output)
@@ -113,6 +117,8 @@ def convert(
     if not output.parent.is_dir():
         raise FileNotFoundError(f"the parent of {output} is not a directory")
     video.tool("ffmpeg"), video.tool("ffprobe")
+    if data_sources is not None:
+        sources.check(data_sources)
     delivery = meta.load(metadata)
     if delivery.missing_view == "omit":
         video.require_timed()
@@ -144,7 +150,7 @@ def convert(
     try:
         written: list[tuple[Path, list[Prepared]]] = []
         for group in _group(ready, delivery.max_episodes_per_shard):
-            _publish_group(group, staging, written, delivery, report, camera_timing)
+            _publish_group(group, staging, written, delivery, report, camera_timing, data_sources)
         if not written:
             return report
         _write_delivery_record(staging, report, delivery, written)
@@ -164,6 +170,7 @@ def _publish_group(
     delivery: meta.Delivery,
     report: Report,
     with_timing: bool = False,
+    data_sources: Mapping[str, Any] | None = None,
 ) -> None:
     """Write ``group`` as one shard. A shard that failed to write is discarded and, if it held several takes, each
     is retried alone so one take's failure never costs another its delivery; a failed single take keeps its
@@ -172,7 +179,7 @@ def _publish_group(
     marks = [len(item.report.findings) for item in group]
     scratch = Report("convert")
     try:
-        _write_shard(group, shard_dir, delivery, scratch)
+        _write_shard(group, shard_dir, delivery, scratch, data_sources)
         if scratch.ok and all(item.report.ok for item in group):
             extension.write(shard_dir, group)
             if with_timing:
@@ -189,7 +196,7 @@ def _publish_group(
         for item, mark in zip(group, marks, strict=True):
             del item.report.findings[mark:]
         for item in group:
-            _publish_group([item], staging, written, delivery, report, with_timing)
+            _publish_group([item], staging, written, delivery, report, with_timing, data_sources)
         return
     group[0].report.findings.extend(scratch.findings)
 
@@ -241,7 +248,13 @@ def _write_delivery_record(staging: Path, report: Report, delivery: meta.Deliver
         os.fsync(handle.fileno())
 
 
-def _write_shard(group: Sequence[Prepared], shard_dir: Path, delivery: meta.Delivery, report: Report) -> None:
+def _write_shard(
+    group: Sequence[Prepared],
+    shard_dir: Path,
+    delivery: meta.Delivery,
+    report: Report,
+    data_sources: Mapping[str, Any] | None = None,
+) -> None:
     """Write ``group`` through the public writer; on any refusal discard the shard and block the take."""
     from data_quality_toolkit.human1m import schema
     from data_quality_toolkit.human1m.writer import begin_shard
@@ -267,7 +280,7 @@ def _write_shard(group: Sequence[Prepared], shard_dir: Path, delivery: meta.Deli
         for item in group:
             current = item
             _write_take(shard, item, delivery, encoders)
-        ok = shard.end_shard()
+        ok = shard.end_shard(data_sources=data_sources)
         _attribute(collector.snapshot(), group, report)
         if not ok:
             report.add("writer.not_published", "the writer did not publish the shard")
