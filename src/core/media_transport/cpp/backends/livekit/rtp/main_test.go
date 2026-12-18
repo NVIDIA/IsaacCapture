@@ -312,13 +312,13 @@ func TestReplacementAndRetirementCloseReaders(t *testing.T) {
 	old, current := &webrtc.TrackRemote{}, &webrtc.TrackRemote{}
 	closed := 0
 	b := &bridge{tracks: map[string]*webrtc.TrackRemote{"left": old}, plis: map[string]func(){}, sinks: map[string]*sink{
-		"left": {close: func() { closed++ }}, "right": {close: func() { closed++ }},
+		"left": {track: old, close: func() { closed++ }}, "right": {close: func() { closed++ }},
 	}}
 	b.registerTrack("left", current, func() {})
 	if closed != 1 || len(b.sinks) != 1 {
 		t.Fatal("replacement reused old sockets")
 	}
-	b.sinks["left"] = &sink{close: func() { closed++ }}
+	b.sinks["left"] = &sink{track: current, close: func() { closed++ }}
 	b.retireTrack("left", old)
 	if closed != 1 {
 		t.Fatal("retired reader closed replacement")
@@ -375,5 +375,90 @@ func TestRetiredSinkCannotRequestSuccessorKeyframe(t *testing.T) {
 	b.requestKeyframe("left", current)
 	if calls != 1 {
 		t.Fatal("current sink lost feedback")
+	}
+}
+
+func TestRetirementPreservesUnboundReplacementReader(t *testing.T) {
+	old := &webrtc.TrackRemote{}
+	closed := false
+	replacement := &sink{queue: make(chan accessUnit, 1), close: func() { closed = true }}
+	b := &bridge{tracks: map[string]*webrtc.TrackRemote{"left": old}, plis: map[string]func(){}, sinks: map[string]*sink{"left": replacement}}
+	b.retireTrack("left", old)
+	if closed || b.sinks["left"] != replacement {
+		t.Fatal("old track closed a reader that has not received its frames")
+	}
+	current := &webrtc.TrackRemote{}
+	b.registerTrack("left", current, func() {})
+	b.deliver("left", current, accessUnit{data: []byte{1}})
+	if len(replacement.queue) != 1 {
+		t.Fatal("replacement did not receive successor video")
+	}
+	b.retireTrack("left", current)
+	if !closed {
+		t.Fatal("owner retirement did not close its reader")
+	}
+}
+
+func TestPaddingPreservesFragmentAssembly(t *testing.T) {
+	var a assembler
+	packets := []*rtp.Packet{
+		{Header: rtp.Header{SequenceNumber: 1, Timestamp: 1}, Payload: []byte{0x7c, 0x85, 1}},
+		{Header: rtp.Header{SequenceNumber: 2, Timestamp: 99, Padding: true}},
+		{Header: rtp.Header{SequenceNumber: 3, Timestamp: 1, Marker: true}, Payload: []byte{0x7c, 0x45, 2}},
+	}
+	for i, p := range packets {
+		data, lost, err := a.push(p)
+		if lost || err != nil {
+			t.Fatalf("padding caused loss at %d: %v", i, err)
+		}
+		if i == 2 && !isIDR(data) {
+			t.Fatal("padding interrupted IDR")
+		}
+	}
+}
+
+func TestPaddingThroughPacketQueue(t *testing.T) {
+	drops := 0
+	q := newPacketQueue(func() { drops++ })
+	var a assembler
+	for _, p := range []*rtp.Packet{
+		{Header: rtp.Header{SequenceNumber: 1, Timestamp: 1, Marker: true}, Payload: []byte{0x65, 1}},
+		{Header: rtp.Header{SequenceNumber: 2, Timestamp: 1, Padding: true}},
+		{Header: rtp.Header{SequenceNumber: 3, Timestamp: 2, Marker: true}, Payload: []byte{0x41, 2}},
+	} {
+		q.push(p, time.Now())
+		for packets := q.pop(false); len(packets) > 0; packets = q.pop(false) {
+			q.prepare(&a, packets[0].Timestamp)
+			for _, packet := range packets {
+				if _, lost, err := a.push(packet); lost || err != nil {
+					t.Fatalf("padding marked corruption: %v", err)
+				}
+			}
+		}
+	}
+	if drops != 0 {
+		t.Fatalf("padding requested %d keyframes", drops)
+	}
+}
+
+func TestKeyframeRequestRetainsTrailingRetry(t *testing.T) {
+	sent := make(chan time.Time, 4)
+	requests := newKeyframeRequests(func() { sent <- time.Now() }, 30*time.Millisecond)
+	defer requests.close()
+	requests.request()
+	var first time.Time
+	select {
+	case first = <-sent:
+	case <-time.After(time.Second):
+		t.Fatal("initial PLI missing")
+	}
+	requests.request()
+	select {
+	case second := <-sent:
+		if second.Sub(first) < 25*time.Millisecond {
+			t.Fatal("PLI rate limit bypassed")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("rate-limited PLI was discarded")
 	}
 }

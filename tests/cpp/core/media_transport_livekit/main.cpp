@@ -26,7 +26,9 @@ void require(bool value)
 
 void test(bool malformed)
 {
-    const auto path = "/tmp/media-livekit-test-" + std::to_string(getpid()) + ".sock";
+    char directory[] = "/tmp/media-livekit-test-XXXXXX";
+    require(mkdtemp(directory) != nullptr);
+    const auto path = std::string(directory) + "/video.sock";
     const int listener = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     require(listener >= 0);
 
@@ -34,13 +36,16 @@ void test(bool malformed)
     {
         int fd;
         std::string path;
+        std::string directory;
 
         ~Cleanup()
         {
             close(fd);
             unlink(path.c_str());
+            if (!directory.empty())
+                rmdir(directory.c_str());
         }
-    } cleanup{ listener, path };
+    } cleanup{ listener, path, directory };
 
     sockaddr_un address{};
     address.sun_family = AF_UNIX;
@@ -57,7 +62,7 @@ void test(bool malformed)
                 require(poll(&ready, 1, 3000) == 1);
                 const int client = accept(listener, nullptr, nullptr);
                 require(client >= 0);
-                Cleanup connection{ client, "" };
+                Cleanup connection{ client, "", "" };
                 timeval timeout{ 3, 0 };
                 setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
                 std::string request;
@@ -108,22 +113,23 @@ void test(bool malformed)
         });
     auto transport = core::media_transport::make_transport("livekit");
     std::unique_ptr<core::media_transport::Subscriber> subscriber;
+    core::media_transport::EncodedFrame frame;
+    bool ready = false;
     bool rejected = false;
     try
     {
         subscriber = transport->subscriber({ "unix:" + path, "" }, "publisher", "head/left");
+        ready = subscriber->next(frame, std::chrono::seconds(3));
     }
-    catch (const std::exception&)
+    catch (const std::runtime_error& error)
     {
-        rejected = true;
+        rejected = std::string(error.what()) == "Invalid RTP access unit or missing video descriptor";
     }
     if (!malformed)
     {
         require(!rejected);
         require(subscriber->config().width == 640 && subscriber->config().height == 480 &&
                 subscriber->config().bitrate_bps == 15000000);
-        core::media_transport::EncodedFrame frame;
-        const bool ready = subscriber->next(frame, std::chrono::milliseconds(1));
         require(ready && frame.generation == 7654 && frame.sequence == 0x100000002ULL && frame.capture_ns == 123000 &&
                 frame.keyframe && frame.data == std::vector<std::uint8_t>({ 1, 2, 3 }));
         subscriber->request_keyframe();
@@ -132,9 +138,9 @@ void test(bool malformed)
         {
             subscriber->next(frame, std::chrono::seconds(1));
         }
-        catch (const std::runtime_error&)
+        catch (const std::runtime_error& error)
         {
-            restarted = true;
+            restarted = std::string(error.what()) == "LiveKit publication restarted; reconnect the camera group";
         }
         require(restarted);
     }
