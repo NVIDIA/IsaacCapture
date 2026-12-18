@@ -9,7 +9,6 @@ import sys
 import warnings
 
 import numpy as np
-import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 import synth
@@ -124,42 +123,6 @@ def test_the_native_glove_extension_equals_the_source_row_for_row(bare_take, con
 def test_info_declares_the_extension(converted, out_dir):
     info = json.loads((out_dir / "shard-0000" / "meta" / "info.json").read_text())
     assert info["isaac_capture_extensions"]["native_glove"] == 1  # next to the writer's availability extension
-    record = json.loads((out_dir / "delivery.json").read_text())
-    assert f"shard-0000/{EXTENSION}" in record["outputs"]
-
-
-def test_validate_accepts_the_delivery_with_and_without_the_source(bare_take, converted, out_dir):
-    assert converter.validate(out_dir).ok
-    report = converter.validate(out_dir, source=bare_take)
-    assert report.ok, synth.codes(report)
-
-
-def test_validate_rejects_a_tampered_extension(bare_take, converted, out_dir, tmp_path):
-    copy = tmp_path / "copy"
-    shutil.copytree(out_dir, copy)
-    path = copy / "shard-0000" / EXTENSION
-    table = pq.read_table(path)
-    times = table["capture_time"].to_numpy().copy()
-    times[0] += 1.0
-    table = table.set_column(table.schema.get_field_index("capture_time"), "capture_time", pa.array(times))
-    pq.write_table(table, path)
-    report = converter.validate(copy, source=bare_take)
-    assert not report.ok
-    assert "verify.native_glove" in synth.blocking_codes(report)
-
-
-def test_validate_rejects_a_missing_extension_and_an_undeclared_one(bare_take, converted, out_dir, tmp_path):
-    missing = tmp_path / "missing"
-    shutil.copytree(out_dir, missing)
-    (missing / "shard-0000" / EXTENSION).unlink()
-    assert "verify.native_glove" in synth.blocking_codes(converter.validate(missing, source=bare_take))
-    undeclared = tmp_path / "undeclared"
-    shutil.copytree(out_dir, undeclared)
-    info_path = undeclared / "shard-0000" / "meta" / "info.json"
-    info = json.loads(info_path.read_text())
-    info.pop("isaac_capture_extensions")
-    info_path.write_text(json.dumps(info))
-    assert "verify.native_glove" in synth.blocking_codes(converter.validate(undeclared))
 
 
 # --- partial evidence -----------------------------------------------------------------------------------------------
@@ -260,14 +223,6 @@ def test_different_declarations_do_not_share_a_shard(make_take, out_dir, deliver
 def _declared(shard):
     table = synth.read_episodes(shard)
     return table.column("unavailable_fields").to_pylist() if "unavailable_fields" in table.column_names else [[]]
-
-
-def test_the_published_takes_of_a_mixed_batch_validate(make_take, out_dir, delivery):
-    _batch(make_take, corrupt=synth.Spec(episode_id="corrupt", identity_head_row=4))
-    _convert(make_take.archive, out_dir, delivery)
-    good = [make_take.archive / "s1" / "episode_0", make_take.archive / "s2" / "episode_0"]
-    report = converter.validate(out_dir, source=good)
-    assert report.ok, synth.codes(report)
 
 
 def test_several_corrupt_siblings_each_report_their_own_findings(make_take, out_dir, delivery):

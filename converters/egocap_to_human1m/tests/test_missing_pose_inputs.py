@@ -120,13 +120,6 @@ def test_the_native_glove_extension_exists_only_with_a_glove_stream(case, out_di
         assert "native_glove" not in info.get("isaac_capture_extensions", {})
 
 
-def test_validate_passes_with_and_without_the_source(case, out_dir):
-    _, take, _, _, _ = case
-    assert converter.validate(out_dir).ok
-    report = converter.validate(out_dir, source=take)
-    assert report.ok, synth.codes(report)
-
-
 # --- the evidence that still blocks ---------------------------------------------------------------------------------
 
 
@@ -184,5 +177,3 @@ def test_a_take_without_pose_inputs_beside_a_normal_take_publishes_separately(ma
         i: s.name for s in out_dir.glob("shard-*") for i in synth.read_episodes(s).column("episode_id").to_pylist()
     }
     assert shards["normal"] != shards["bare"]
-    good = [make_take.archive / "s1" / "episode_0", make_take.archive / "s2" / "episode_0"]
-    assert converter.validate(out_dir, source=good).ok

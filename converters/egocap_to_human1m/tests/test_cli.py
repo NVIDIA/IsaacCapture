@@ -31,14 +31,16 @@ def delivery_file(tmp_path, delivery):
     return path
 
 
-def test_cli_convert_validate_exit_zero_and_json(run, take, delivery_file, out_dir):
+def test_cli_convert_exit_zero_and_json(run, take, delivery_file, out_dir):
     done = run("convert", take, "--metadata", delivery_file, "--output", out_dir)
     assert done.returncode == 0, done.stderr
     report = json.loads(done.stdout)
     assert report["ok"] is True and report["operation"] == "convert"
-    checked = run("validate", out_dir, "--source", take)
-    assert checked.returncode == 0, checked.stderr
-    assert json.loads(checked.stdout)["operation"] == "validate"
+    assert (out_dir / "delivery.json").is_file()
+
+
+def test_cli_has_no_validate_command(run, out_dir):
+    assert run("validate", out_dir).returncode == 2
 
 
 def test_cli_inspect_exit_codes(run, take, delivery_file):
