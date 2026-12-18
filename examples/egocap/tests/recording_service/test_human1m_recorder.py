@@ -1544,10 +1544,11 @@ def _info_with(tmp_path, extensions: dict) -> Path:
     return path
 
 
-def test_a_synthetic_take_marks_every_declared_device_mock_and_keeps_the_mock_marker(tmp_path):
+def test_a_synthetic_take_marks_each_declared_device_by_its_own_source_and_keeps_the_mock_marker(tmp_path):
     hands = {"version": 1, "hands": {"type": "hardware", "devices": [_glove("left"), _controller("left")]}}
     path = _info_with(tmp_path, {"recorded_with_mock_data": True, "data_sources": hands, "other": 1})
-    fmt().write_attributes(tmp_path, {"synthetic_capture": True})
+    attributes = {"synthetic_capture": True, "synthetic_sources": [MANUS, PICO]}
+    fmt().write_attributes(tmp_path, attributes)
     once = path.read_bytes()
     marked = [{**_glove("left"), "mock": True}, {**_controller("left"), "mock": True}]
     assert json.loads(once)["isaac_capture_extensions"] == {
@@ -1555,8 +1556,37 @@ def test_a_synthetic_take_marks_every_declared_device_mock_and_keeps_the_mock_ma
         "data_sources": {"version": 1, "hands": {"type": "hardware", "devices": marked}},
         "other": 1,
     }
-    fmt().write_attributes(tmp_path, {"synthetic_capture": True})
+    fmt().write_attributes(tmp_path, attributes)
     assert path.read_bytes() == once
+
+
+@pytest.mark.parametrize(
+    ("attributes", "glove_mock", "controller_mock"),
+    [
+        ({"synthetic_capture": True, "synthetic_sources": [PICO]}, False, True),
+        ({"synthetic_capture": True, "synthetic_sources": [MANUS]}, True, False),
+        ({"synthetic_capture": True, "synthetic_sources": ["cam"]}, False, False),
+    ],
+)
+def test_a_device_is_marked_mock_only_when_its_own_source_was_generated(
+    tmp_path, attributes, glove_mock, controller_mock
+):
+    hands = {"version": 1, "hands": {"type": "hardware", "devices": [_glove("left"), _controller("left")]}}
+    path = _info_with(tmp_path, {"data_sources": hands})
+    fmt().write_attributes(tmp_path, attributes)
+    extensions = json.loads(path.read_text())["isaac_capture_extensions"]
+    glove, controller = extensions["data_sources"]["hands"]["devices"]
+    assert (glove["mock"], controller["mock"]) == (glove_mock, controller_mock)
+    assert extensions["recorded_with_mock_data"] is True
+
+
+def test_a_synthetic_take_that_names_no_sources_leaves_the_devices_unspecified(tmp_path):
+    hands = {"version": 1, "hands": {"type": "hardware", "devices": [_glove("left"), _controller("left")]}}
+    path = _info_with(tmp_path, {"data_sources": hands})
+    fmt().write_attributes(tmp_path, {"synthetic_capture": True})
+    extensions = json.loads(path.read_text())["isaac_capture_extensions"]
+    assert extensions["data_sources"] == hands
+    assert extensions["recorded_with_mock_data"] is True
 
 
 @pytest.mark.parametrize("attributes", [{"synthetic_capture": False}, {}])
