@@ -128,6 +128,17 @@ V4L2Encoder::V4L2Encoder(
     check(encoder->setIDRInterval(options.idr_frames ? options.idr_frames : fps), "IDR interval");
     check(encoder->setIFrameInterval(options.idr_frames ? options.idr_frames : fps), "I frame interval");
     check(encoder->setNumBFrames(0), "disable frame reordering");
+    const auto optional_control = [](int result, const char* name)
+    {
+        if (result < 0)
+        {
+            isaaccapture::Logger::get("isaaccapture.media_bridge.encoder")
+                ->warn("Optional encoder control {} unavailable: {}", name, std::strerror(errno));
+        }
+    };
+    optional_control(encoder->setMaxPerfMode(1), "maximum performance");
+    optional_control(encoder->setHWPresetType(V4L2_ENC_HW_PRESET_ULTRAFAST), "ultrafast preset");
+    optional_control(encoder->setNumReferenceFrames(1), "single reference frame");
     check(encoder->setInsertSpsPpsAtIdrEnabled(true), "SPS/PPS");
     // JetPack 6.2 accepts the range control but can still emit limited-range VUI.
     // Normalize the compressed SPS with the bounded SPS metadata writer; verify emitted flags, not ioctl success.
@@ -178,8 +189,6 @@ void V4L2Encoder::cancel() noexcept
         // Close the device even if stream-off fails before the caller releases its lease.
         encoder.reset();
     }
-
-    prepared = false;
 }
 
 void V4L2Encoder::prepare_input(const core::camera::ImageView& image)
@@ -189,7 +198,6 @@ void V4L2Encoder::prepare_input(const core::camera::ImageView& image)
         throw std::logic_error("Encoder is closed");
     }
 
-    prepared = false;
     if (!image.stream || image.stream->width != width || image.stream->height != height)
     {
         throw std::runtime_error("Camera dimensions changed; restart sender");
@@ -213,7 +221,7 @@ void V4L2Encoder::prepare_input(const core::camera::ImageView& image)
             throw std::runtime_error("Invalid camera DMA-BUF surface");
         }
         input_fd = image.dmabuf;
-        prepared = true;
+
         for (unsigned p = 0; p < 2; ++p)
         {
             input_sizes[p] = surface->surfaceList[0].planeParams.psize[p];
@@ -300,7 +308,7 @@ void V4L2Encoder::prepare_input(const core::camera::ImageView& image)
         }
         converter->copy(source, pitches, conversion_format, image.stream->on_gpu(), input->planes[0].data,
                         input->planes[0].fmt.stride, input->planes[1].data, input->planes[1].fmt.stride);
-        prepared = true;
+
         return;
     }
 
@@ -322,8 +330,6 @@ void V4L2Encoder::prepare_input(const core::camera::ImageView& image)
         }
         dest.bytesused = rows * dest.fmt.stride;
     }
-
-    prepared = true;
 }
 
 EncodedAccessUnit V4L2Encoder::encode(const camera::ImageView& image,
@@ -333,10 +339,6 @@ EncodedAccessUnit V4L2Encoder::encode(const camera::ImageView& image,
 try
 {
     prepare_input(image);
-    if (!prepared)
-    {
-        throw std::logic_error("Encoder requires prepared input");
-    }
 
     if (force_keyframe)
     {
@@ -374,7 +376,7 @@ try
     }
 
     check(encoder->output_plane.qBuffer(input, nullptr), "submit input");
-    prepared = false;
+
     NvBuffer* returned = nullptr;
     v4l2_buffer output{};
     v4l2_plane output_planes[MAX_PLANES]{};
@@ -385,6 +387,18 @@ try
         output_planes[0].bytesused > returned->planes[0].length)
     {
         throw std::runtime_error("Invalid encoded frame extent");
+    }
+
+    // Only explicitly classified inter frames bypass parameter-set inspection.
+    // Drivers that omit frame flags retain the conservative parsing path below.
+    if ((output.flags & (V4L2_BUF_FLAG_PFRAME | V4L2_BUF_FLAG_BFRAME)) && !(output.flags & V4L2_BUF_FLAG_KEYFRAME))
+    {
+        storage.assign(returned->planes[0].data + output_planes[0].data_offset,
+                       returned->planes[0].data + output_planes[0].bytesused);
+        check(encoder->capture_plane.qBuffer(output, nullptr), "return encoded buffer");
+        dequeue(encoder->output_plane, input, returned, "reclaim input");
+        last_keyframe = false;
+        return { std::move(storage), false };
     }
 
     auto& bytes = encoded_bytes;

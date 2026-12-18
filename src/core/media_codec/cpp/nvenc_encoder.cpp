@@ -66,7 +66,7 @@ struct NvencEncoder::State
     NV_ENC_CONFIG config{};
     NV_ENC_INITIALIZE_PARAMS init{};
     std::unique_ptr<PixelConverter> converter;
-    bool prepared = false;
+
     bool last_keyframe = false;
 
     State(std::uint32_t w, std::uint32_t h, std::uint32_t rate, std::uint32_t bps, EncoderOptions opts)
@@ -247,7 +247,7 @@ NvencEncoder::~NvencEncoder() = default;
 void NvencEncoder::prepare_input(const core::camera::ImageView& image)
 {
     auto& s = *state;
-    s.prepared = false;
+
     if (!image.stream || image.stream->width != s.width || image.stream->height != s.height)
     {
         throw std::invalid_argument("NVENC: camera dimensions do not match encoder");
@@ -310,7 +310,6 @@ void NvencEncoder::prepare_input(const core::camera::ImageView& image)
     // The registered NV12 surface is device memory. GPU inputs never pass through host pixels.
     s.converter->copy(source, pitches, format, image.stream->on_gpu(), reinterpret_cast<void*>(s.pixels), s.pitch,
                       reinterpret_cast<void*>(s.pixels + s.pitch * s.height), s.pitch, true);
-    s.prepared = true;
 }
 
 EncodedAccessUnit NvencEncoder::encode(const camera::ImageView& image,
@@ -320,11 +319,7 @@ EncodedAccessUnit NvencEncoder::encode(const camera::ImageView& image,
 {
     prepare_input(image);
     auto& s = *state;
-    if (!s.prepared)
-    {
-        throw std::logic_error("NVENC: prepare_input must precede encode");
-    }
-    s.prepared = false;
+
     s.last_keyframe = false;
     ContextScope scope(s.context);
     NV_ENC_MAP_INPUT_RESOURCE map{};
