@@ -48,6 +48,17 @@ def station(tmp_path: Path, stand_in: StandIn) -> Station:
     return Station(tmp_path, stand_in)
 
 
+@pytest.fixture(autouse=True)
+def _no_waiting_between_listings(monkeypatch):
+    """Listings are read again without the real waits; the waits themselves are tested by name."""
+    monkeypatch.setattr(service_module, "_RECHECK_SECONDS", (0.0, 0.0))
+
+
+def _lists(station: Station) -> int:
+    """How many listings the storage was asked for."""
+    return sum(1 for method, path, _headers in station.store.requests if method == "GET" and "list-type=2" in path)
+
+
 def _recordings(station: Station) -> dict[str, str]:
     """Every recorded file with its digest, leaving out upload's own ledger."""
     return {name: digest for name, digest in qc_takes.tree(station.out).items() if not name.startswith(".egocap/")}
@@ -633,6 +644,110 @@ def test_with_a_key_that_may_list_names_and_sizes_are_compared(station: Station)
         and station.puts("episode_1/head.mp4") == 2
         and station.puts("episode_0/head.mp4") == 1
     )
+
+
+def test_a_listing_that_lags_once_is_read_again_and_nothing_is_sent_twice(station: Station, caplog):
+    session = make_session(station.out)
+    add_take(session, 0, "kept")
+    station.set_up()
+    before = _lists(station)
+    station.store.omit_from_listings = (1, "episode_0/head.mp4")
+    station.service.upload_now()
+    with caplog.at_level(logging.INFO):
+        station.service.round()
+    assert station.state() == "up_to_date" and station.puts("episode_0/head.mp4") == 1
+    # Two reads of the take's listing, and the take's own record was written after them.
+    assert _lists(station) - before == 2
+    assert any(".upload-records/" in name for name in station.sent())
+    assert "list_objects_v2, read 1, 1 page(s), 1 absent, 0 of the wrong size," in caplog.text
+    assert "agreed on read 2" in caplog.text
+    # Nothing that names the destination or the key is logged.
+    assert "example-bucket" not in caplog.text and "example-secret-value" not in caplog.text
+
+
+def test_a_listing_in_another_order_with_extra_objects_agrees(station: Station, monkeypatch):
+    session = make_session(station.out)
+    add_take(session, 0, "kept")
+    station.set_up()
+    real = client.Storage._call
+
+    def reordered(self, operation, **arguments):
+        answer = real(self, operation, **arguments)
+        if operation == "list_objects_v2":
+            extra = {"Key": arguments["Prefix"] + "stray.bin", "Size": 3}
+            answer["Contents"] = [extra, *reversed(answer.get("Contents", []))]
+        return answer
+
+    monkeypatch.setattr(client.Storage, "_call", reordered)
+    before = _lists(station)
+    station.service.upload_now()
+    station.service.round()
+    assert station.state() == "up_to_date" and _lists(station) - before == 1
+
+
+def test_a_file_that_stays_absent_is_read_for_a_bounded_number_of_times_and_the_take_goes_again(
+    station: Station, monkeypatch
+):
+    session = make_session(station.out)
+    add_take(session, 0, "kept")
+    station.set_up()
+    waits: list[float] = []
+    monkeypatch.setattr(service_module, "_RECHECK_SECONDS", (0.5, 2.0))
+    monkeypatch.setattr(station.service, "_sleep", lambda seconds, epoch: waits.append(seconds))
+    before = _lists(station)
+    station.store.omit_from_listings = (3, "episode_0/head.mp4")
+    station.service.upload_now()
+    station.service.round()
+    # The first read and two more, after 0.5 and 2 seconds; the take is set aside, as before.
+    assert waits == [0.5, 2.0] and _lists(station) - before == 3
+    assert station.state() == "takes_held"
+    # Its progress was forgotten: it is sent again whole once the listing is whole.
+    station.service.upload_now()
+    station.service.round()
+    assert station.state() == "up_to_date" and station.puts("episode_0/head.mp4") == 2
+
+
+def test_a_file_of_the_wrong_size_that_stays_so_is_read_for_a_bounded_number_of_times(station: Station):
+    session = make_session(station.out)
+    add_take(session, 0, "kept")
+    station.set_up()
+    kept = FOLDERS["kept_folder"]
+
+    def shorten(method: str, path: str) -> None:
+        if method == "GET" and "list-type=2" in path:
+            station.store.objects[(BUCKET, f"{kept}/{FILED}/{session.name}/episode_0/head.mp4")] = b"shorter"
+
+    station.store.on_request = shorten
+    before = _lists(station)
+    station.service.upload_now()
+    station.service.round()
+    assert station.state() == "takes_held" and _lists(station) - before == 3
+
+
+def test_stopping_cuts_the_rereading_of_a_listing_short_and_forgets_nothing(station: Station, monkeypatch):
+    session = make_session(station.out)
+    add_take(session, 0, "kept")
+    station.set_up()
+    waits: list[float] = []
+    real_sleep = station.service._sleep
+
+    def stopped(seconds: float, epoch: int) -> None:
+        waits.append(seconds)
+        raise service_module._Stopped
+
+    monkeypatch.setattr(station.service, "_sleep", stopped)
+    before = _lists(station)
+    station.store.omit_from_listings = (1, "episode_0/head.mp4")
+    station.service.upload_now()
+    station.service.round()
+    # One read, one wait that was cut, no further read, and the take is not set aside or marked damaged.
+    assert len(waits) == 1 and _lists(station) - before == 1
+    assert station.state() != "takes_held"
+    assert not any(".upload-records/" in name for name in station.sent())
+    monkeypatch.setattr(station.service, "_sleep", real_sleep)
+    station.service.upload_now()
+    station.service.round()
+    assert station.state() == "up_to_date" and station.puts("episode_0/head.mp4") == 1
 
 
 # --- refusals that need someone to act -----------------------------------------------------------------------

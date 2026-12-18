@@ -482,15 +482,30 @@ class Storage:
 
     def sizes(self, prefix: str) -> dict[str, int]:
         """Every object under ``prefix`` with its size, by name."""
+        return self.listing(prefix)[0]
+
+    def listing(self, prefix: str) -> tuple[dict[str, int], int]:
+        """Every object under ``prefix`` with its size, by name, and how many pages it took to read.
+
+        A page that says more follows but names no way to it, or names one already used, is a listing that
+        cannot be trusted to be whole: it is raised as such, never returned part-read or followed in a loop.
+        """
         found: dict[str, int] = {}
+        used: set[str] = set()
         token: str | None = None
+        pages = 0
         while True:
             more = {"ContinuationToken": token} if token else {}
             answer = self._call("list_objects_v2", Prefix=prefix, **more)
+            pages += 1
             found.update({str(entry["Key"]): int(entry["Size"]) for entry in answer.get("Contents", [])})
+            if not answer.get("IsTruncated"):
+                return found, pages
             token = answer.get("NextContinuationToken")
-            if not answer.get("IsTruncated") or not token:
-                return found
+            if not token or token in used:
+                logger.warning("the storage's listing is not whole: no usable continuation after page %d", pages)
+                raise StorageError(UNEXPECTED, "ListingIncomplete")
+            used.add(token)
 
 
 def certificate_days_left(settings: UploadSettings, ca_file: Path | None, timeout: float = 5.0) -> int | None:
