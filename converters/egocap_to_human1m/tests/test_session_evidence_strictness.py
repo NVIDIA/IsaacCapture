@@ -110,6 +110,23 @@ def test_a_present_wrist_offsets_file_that_is_unusable_blocks(make_take, deliver
     assert "evidence.missing" in synth.blocking_codes(report)
 
 
+def test_empty_wrist_offsets_block_even_when_the_joint_frame_is_omitted(make_take, delivery):
+    delivery["transforms"].update(convention=meta.LEGACY_CONVENTION, controller_T_glove="from_session")
+    delivery["transforms"].pop("legacy_joint_frame", None)
+    take = make_take(synth.Spec(legacy_extrinsics=True))
+    synth.set_writable(take.parent)
+    (take.parent / "wrist_calibration_offsets.json").write_text("{}")
+    reason = meta.controller_T_glove(meta.load(delivery), Take(take))[1]
+    assert reason and not isinstance(reason, meta.Absent)
+
+
+def test_valid_wrist_offsets_with_an_omitted_joint_frame_stay_unavailable(make_take, delivery):
+    delivery["transforms"].update(convention=meta.LEGACY_CONVENTION, controller_T_glove="from_session")
+    delivery["transforms"].pop("legacy_joint_frame", None)
+    take = make_take(synth.Spec(legacy_extrinsics=True, legacy_wrist_offsets=True))
+    assert isinstance(meta.controller_T_glove(meta.load(delivery), Take(take))[1], meta.Absent)
+
+
 def test_a_controller_offset_mapping_without_left_and_right_blocks(make_take, delivery, out_dir):
     delivery["transforms"]["controller_T_glove"] = {"Left": [[1.0]], "Right": [[1.0]]}
     reason = meta.controller_T_glove(meta.load(delivery))[1]
