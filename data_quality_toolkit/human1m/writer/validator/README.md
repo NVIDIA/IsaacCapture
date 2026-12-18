@@ -50,7 +50,7 @@ Invalid API configuration, arguments or call order raise; recording-data and hea
 
 **Raised, with no finding.** `UsageError` (a `ValueError`) marks a call the application should not make, whatever the data.
 
-- Configuration: a malformed shard configuration, an unsupported `validation_level`, a bad `capture_policy` entry, or a non-callable callback.
+- Configuration: a malformed shard configuration, an unsupported `validation_level` or `validation_policy`, a bad `capture_policy` entry, or a non-callable callback.
 - Call order: beginning an episode or frame while one is open, ending the shard while an episode is open, writing a field twice, using a closed shard, episode or finished frame, or shutting down from the callback.
 - Arguments: an unknown view or field name, a wrong argument type, a `frame_index` that is not the next consecutive output index, or a missing, doubled or contradictory video submission (no reservation, already submitted, both or neither of `frame_count` and `failure_reason`, an invalid count).
 - Destination: a shard destination or `.partial` directory that already exists, or whose parent is not a directory.
