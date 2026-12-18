@@ -399,7 +399,7 @@ def finalize_episode(episode: EpisodeWriter) -> None:
             no_data.add(video_id)
             block(
                 "episode.required_source", f"{video_id} was not submitted",
-                video_id=video_id, observed=0, expected=1, unit="data items",
+                hard=True, video_id=video_id, observed=0, expected=1, unit="data items",
             )  # fmt: skip
             continue
         shard.validator.await_video(episode, video_id)
@@ -498,7 +498,7 @@ def finalize_episode(episode: EpisodeWriter) -> None:
             block(
                 "video.frame_count_mismatch",
                 f"{video_id}: decoded {info.frames} images, {entry['frames']} reported",
-                "video", video_id=video_id, observed=info.frames, expected=entry["frames"], unit="frames",
+                "video", hard=True, video_id=video_id, observed=info.frames, expected=entry["frames"], unit="frames",
             )  # fmt: skip
         for issue in media.encoder_findings(entry["path"], video_id, info.packets):
             shard.emit_issue(issue, episode)
@@ -509,7 +509,7 @@ def finalize_episode(episode: EpisodeWriter) -> None:
                 "video.frame_parity",
                 f"{video_id} decodes {count} images for {frames} observation rows"
                 + (f"; compared with {others}" if others else ""),
-                video_id=video_id, observed=count, expected=frames, unit="frames",
+                hard=True, video_id=video_id, observed=count, expected=frames, unit="frames",
             )  # fmt: skip
     shard.validator.episode_verified(episode, stamps, decoded)
     tier, per_frame = _annotations(episode, stamps, block)

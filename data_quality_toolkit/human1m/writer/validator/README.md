@@ -25,8 +25,9 @@ shard = begin_shard(destination, config, validation_level="capture", on_validati
 
 Pass `validation_policy="warn"` to run the same checks but turn every validation finding, blocking or not, into a
 warning that continues, keeping the value. Only validation findings change: misuse (`UsageError`), values that cannot
-be stored, and real write failures (encode, store, read back, publish) behave the same in both policies and still
-fail. The default, `"strict"`, refuses and blocks as listed below.
+be stored, real write failures (encode, store, read back, publish) and the media correspondence that makes an episode
+readable (a declared view never submitted, and a video whose decoded images differ from the count reported or from the
+episode's rows) behave the same in both policies and still block publication. The default, `"strict"`, refuses and blocks as listed below.
 
 Levels are cumulative and fixed for the shard's life. An unsupported value raises `UsageError` before anything is created, so no staging directory is left behind. Each rule code has exactly one minimum level; it runs once when the shard's level meets or exceeds that minimum and its evidence is available. A rule's severity and effect do not change with the level.
 
