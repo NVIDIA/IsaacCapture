@@ -22,13 +22,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("source", nargs="+")
     p.add_argument("--metadata", required=True)
     p.add_argument("--output", required=True)
+    p.add_argument("--camera-timing", action="store_true", help="add each shard's camera timing summary (default off)")
     args = parser.parse_args(argv)
     try:
         if args.command == "inspect":
             report = inspect(args.source[0] if len(args.source) == 1 else args.source, metadata=args.metadata)
         else:
             report = convert(
-                args.source[0] if len(args.source) == 1 else args.source, args.output, metadata=args.metadata
+                args.source[0] if len(args.source) == 1 else args.source,
+                args.output,
+                metadata=args.metadata,
+                camera_timing=args.camera_timing,
             )
     except (ValueError, OSError, RuntimeError) as error:
         print(f"egocap-to-human1m: {type(error).__name__}: {error}", file=sys.stderr)

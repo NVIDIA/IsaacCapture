@@ -14,6 +14,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from . import camera_timing as timing
 from . import extension, hands, rows, video
 from . import metadata as meta
 from .native import discover, sha256_file
@@ -92,9 +93,15 @@ class _Collector:
 
 
 def convert(
-    source: str | Path | Sequence[str | Path], output: str | Path, *, metadata: str | Path | Mapping[str, Any]
+    source: str | Path | Sequence[str | Path],
+    output: str | Path,
+    *,
+    metadata: str | Path | Mapping[str, Any],
+    camera_timing: bool = False,
 ) -> Report:
     """Run inspection, alignment and writing, then publish the takes that were written.
+
+    With ``camera_timing`` each shard also carries the optional camera timing summary of its takes.
 
     Each take is written on its own merits: a take that cannot be written is reported with its findings and left
     out, and the delivery holds every take that was written. Nothing is published when none was."""
@@ -137,7 +144,7 @@ def convert(
     try:
         written: list[tuple[Path, list[Prepared]]] = []
         for group in _group(ready, delivery.max_episodes_per_shard):
-            _publish_group(group, staging, written, delivery, report)
+            _publish_group(group, staging, written, delivery, report, camera_timing)
         if not written:
             return report
         _write_delivery_record(staging, report, delivery, written)
@@ -156,6 +163,7 @@ def _publish_group(
     written: list[tuple[Path, list[Prepared]]],
     delivery: meta.Delivery,
     report: Report,
+    with_timing: bool = False,
 ) -> None:
     """Write ``group`` as one shard. A shard that failed to write is discarded and, if it held several takes, each
     is retried alone so one take's failure never costs another its delivery; a failed single take keeps its
@@ -167,6 +175,8 @@ def _publish_group(
         _write_shard(group, shard_dir, delivery, scratch)
         if scratch.ok and all(item.report.ok for item in group):
             extension.write(shard_dir, group)
+            if with_timing:
+                timing.write(shard_dir, group)
     except Exception as error:  # noqa: BLE001 - one take's failure must not stop the others
         scratch.add("convert.failed", f"{type(error).__name__}: {error}")
     if scratch.ok and all(item.report.ok for item in group):
@@ -179,7 +189,7 @@ def _publish_group(
         for item, mark in zip(group, marks, strict=True):
             del item.report.findings[mark:]
         for item in group:
-            _publish_group([item], staging, written, delivery, report)
+            _publish_group([item], staging, written, delivery, report, with_timing)
         return
     group[0].report.findings.extend(scratch.findings)
 

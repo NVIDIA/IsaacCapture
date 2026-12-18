@@ -157,6 +157,11 @@ class Take:
     def shape(self, source: str, name: str) -> tuple[int, ...]:
         return tuple(self.group[source][name].shape)
 
+    def endpoints(self, source: str, name: str) -> tuple[float, float]:
+        """The first and last stored values of a non-empty one-dimensional array, read without loading the rest."""
+        array = self.group[source][name]
+        return float(array[0]), float(array[array.shape[0] - 1])
+
     def has(self, source: str, name: str) -> bool:
         return source in self.group and name in self.group[source]
 
