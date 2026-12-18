@@ -319,7 +319,6 @@ EncodedAccessUnit NvencEncoder::encode(const camera::ImageView& image,
 {
     prepare_input(image);
     auto& s = *state;
-
     s.last_keyframe = false;
     ContextScope scope(s.context);
     NV_ENC_MAP_INPUT_RESOURCE map{};
@@ -371,7 +370,6 @@ EncodedAccessUnit NvencEncoder::encode(const camera::ImageView& image,
     storage.assign(bytes, bytes + output.bitstreamSizeInBytes);
     return { std::move(storage), s.last_keyframe };
 }
-
 
 void NvencEncoder::set_bitrate(std::uint32_t bitrate)
 {

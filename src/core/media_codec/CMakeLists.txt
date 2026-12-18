@@ -28,10 +28,18 @@ endif()
 if(BUILD_MEDIA_CODEC_DECODER)
     string(TOUPPER "${MEDIA_CODEC_DECODER_BACKEND}" _media_codec_decoder_backend)
     if(_media_codec_decoder_backend STREQUAL "AUTO")
+        set(_media_codec_decoder_backend NVDEC)
         if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
-            set(_media_codec_decoder_backend V4L2)
-        else()
-            set(_media_codec_decoder_backend NVDEC)
+            # R38's V4L2 wrapper can hold the first picture until more input arrives.
+            # Look for the target driver, excluding unversioned SDK link stubs.
+            find_file(_media_cuvid_runtime libnvcuvid.so.1
+                PATHS "/usr/lib/${CMAKE_LIBRARY_ARCHITECTURE}/nvidia"
+                      "/usr/lib/${CMAKE_LIBRARY_ARCHITECTURE}/tegra"
+                      "/usr/lib/${CMAKE_LIBRARY_ARCHITECTURE}"
+                NO_DEFAULT_PATH NO_CACHE)
+            if(NOT _media_cuvid_runtime)
+                set(_media_codec_decoder_backend V4L2)
+            endif()
         endif()
     endif()
     if(NOT _media_codec_decoder_backend MATCHES "^(NVDEC|V4L2)$")

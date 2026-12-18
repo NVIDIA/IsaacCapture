@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "device_watchdog.hpp"
 #include "inc/media_codec/encoder.hpp"
 #include "pixel_converter.hpp"
 #include "video_metadata.hpp"
@@ -10,12 +11,8 @@
 #include <camera/camera_reader.hpp>
 
 #include <NvVideoEncoder.h>
-#include <array>
-#include <condition_variable>
 #include <cstdint>
 #include <memory>
-#include <mutex>
-#include <thread>
 #include <vector>
 
 namespace core::media_codec
@@ -39,20 +36,9 @@ public:
 private:
     void prepare_input(const camera::ImageView& image);
     void cancel() noexcept;
-    void dequeue_worker();
-    void wait_for_output(v4l2_buffer& output, v4l2_plane* planes, NvBuffer*& frame);
 
-    std::mutex completion_mutex;
-    std::condition_variable completion_changed;
-    std::thread worker;
-    bool stopping = false;
-    bool submitted = false;
-    bool completed = false;
-    int completion_error = 0;
-    v4l2_buffer completed_buffer{};
-    std::array<v4l2_plane, MAX_PLANES> completed_planes{};
-    NvBuffer* completed_frame = nullptr;
     std::unique_ptr<NvVideoEncoder> encoder;
+    DeviceWatchdog watchdog{ [this] { encoder->abort(); } };
     std::uint32_t width;
     std::uint32_t height;
     bool direct_dmabuf;

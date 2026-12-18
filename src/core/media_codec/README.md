@@ -9,9 +9,15 @@ Link `media_codec::media_codec`. Enable `BUILD_MEDIA_CODEC_ENCODER` and/or
 `BUILD_MEDIA_CODEC_DECODER` for the operations the application needs.
 
 `MEDIA_CODEC_ENCODER_BACKEND=AUTO` selects Jetson V4L2 on aarch64 and Video Codec
-SDK NVENC elsewhere. `MEDIA_CODEC_DECODER_BACKEND=AUTO` selects Jetson V4L2 on
-aarch64 and SDK NVDEC elsewhere. Select NVENC/NVDEC explicitly for ARM systems
-with discrete GPUs. There is no FFmpeg or software codec fallback.
+SDK NVENC elsewhere. `MEDIA_CODEC_DECODER_BACKEND=AUTO` uses SDK NVDEC on
+aarch64 when the target system provides `libnvcuvid.so.1`, and V4L2 otherwise.
+Other architectures use NVDEC. On ARM with a discrete GPU, select NVENC and
+NVDEC explicitly. There is no FFmpeg or software codec fallback.
+
+Tested Jetson configurations use V4L2 for encoding. Orin (R36.4.3) also uses
+V4L2 for decoding. Thor (R38.4.0) uses NVDEC because its V4L2 decoder can
+stall on the first access unit. When cross-compiling for Thor without driver
+libraries in the sysroot, set `-DMEDIA_CODEC_DECODER_BACKEND=NVDEC`.
 
 For SDK builds, `MEDIA_CODEC_SDK_ROOT` can point to an unpacked header directory
 containing `nvEncodeAPI.h`, `nvcuvid.h` and `cuviddec.h`. This skips downloading
