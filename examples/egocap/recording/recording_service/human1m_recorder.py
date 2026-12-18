@@ -139,6 +139,8 @@ class Human1MDataRecorder:
         self._encoders: dict[str, Any] = {}
         self._frames: dict[str, int] = {}
         self._rows = 0
+        # Sides whose glove joints and controller wrist pose were used in an accepted row; fixes the hand source.
+        self._glove_sides: set[str] = set()
         self._published = False
         self._encoder_released: dict[str, bool] = {}
 
@@ -298,6 +300,7 @@ class Human1MDataRecorder:
                 frame, row, "observation.state.camera_rotation", Rotation.from_matrix(camera[:3, :3]).as_quat()
             )
             camera_inverse = None  # computed once, and only if a hand has geometry
+            tracked: set[str] = set()
             for side in SIDES:
                 confidence = 1.0 if label is None else label.confidence[side]
                 try:
@@ -317,6 +320,7 @@ class Human1MDataRecorder:
                 else:
                     if camera_inverse is None:
                         camera_inverse = np.linalg.inv(camera)
+                    tracked.add(side)
                     chain = camera_inverse @ pose_at(pico, f"{side}_pose") @ self._glove[side]
                     positions, rotations = in_camera(chain, joints, self._basis)
                 self._write(frame, row, f"observation.state.hand_{side}_cam", positions)
@@ -330,6 +334,7 @@ class Human1MDataRecorder:
             frame.discard()
             raise
         self._rows += 1
+        self._glove_sides |= tracked
         for name, image in {self._reference: exposure, **row.views}.items():
             self._write_image(name, image)
 
@@ -383,7 +388,7 @@ class Human1MDataRecorder:
                 raise Human1MError(f"the writer refused the video of {name}: {self._refusals()}")
         episode_ended = self._episode.end_episode()
         # end_shard() still runs when the episode was not accepted, so the writer closes and drains.
-        published = self._shard.end_shard()
+        published = self._shard.end_shard(data_sources=self._data_sources())
         blocking = [f for f in self.findings if f.effect == "publication_blocked"]
         if not episode_ended and not blocking:
             raise Human1MError("the writer did not accept the episode: " + self._refusals())
@@ -396,6 +401,16 @@ class Human1MDataRecorder:
         ledger = self._aligner.ledger()
         self._write_delivery(ledger)
         return {name: entry.consumed for name, entry in ledger.items()}
+
+    def _data_sources(self) -> dict[str, Any] | None:
+        """The hardware that supplied each tracked side's hands (glove joints and the controller's wrist pose), or
+        ``None`` when no hand was tracked."""
+        devices = []
+        for side in SIDES:
+            if side in self._glove_sides:
+                devices.append({"type": "glove", "manufacturer": "Manus", "side": side})
+                devices.append({"type": "controller", "manufacturer": "PICO", "side": side})
+        return {"hands": {"type": "hardware", "devices": devices}} if devices else None
 
     def _write_delivery(self, ledger: Mapping[str, Any]) -> None:
         record = {
@@ -724,7 +739,8 @@ class Human1MFormat:
     # -- late attributes, locate, publish, remove ---------------------------------------------------------------
     def write_attributes(self, episode_dir: Path, attributes: dict[str, object]) -> None:
         """Mark a take recorded from a generated source in its shard's info; nothing else of the attributes has a
-        place there. A real or unknown take is left as it is, and repeating the call changes nothing."""
+        place there. The sealed glove declaration is dropped, since generated data does not establish hardware. A
+        real or unknown take is left as it is, and repeating the call changes nothing."""
         if attributes.get("synthetic_capture") is not True:
             return
         from data_quality_toolkit.human1m import schema
@@ -733,9 +749,12 @@ class Human1MFormat:
         info = _read_json(info_path)
         if info is None:
             raise Human1MError(f"the shard's info file cannot be read: {info_path}")
+        from data_quality_toolkit.human1m import data_sources
+
         extensions = info.get(schema.EXTENSION_KEY) or {}
-        if extensions.get(schema.MOCK_DATA_KEY) is True:
+        if extensions.get(schema.MOCK_DATA_KEY) is True and data_sources.KEY not in extensions:
             return
+        extensions = {k: v for k, v in extensions.items() if k != data_sources.KEY}
         info[schema.EXTENSION_KEY] = {**extensions, schema.MOCK_DATA_KEY: True}
         write_json_atomic(info_path, info)
 

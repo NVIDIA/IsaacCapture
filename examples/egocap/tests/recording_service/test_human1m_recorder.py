@@ -280,6 +280,7 @@ class FakeShard:
         self.episode = FakeEpisode(self, blocked_attempts)
         self.findings, self.ended, self.discarded = findings, False, False
         self.discard_script, self.discard_calls, self.end_shard_calls = [], 0, 0
+        self.declared = None
 
     def reject(self):
         """Deliver the finding of a refused call, unless the script says none has arrived yet."""
@@ -294,8 +295,9 @@ class FakeShard:
             return None
         return self.episode
 
-    def end_shard(self):
+    def end_shard(self, **declared):
         self.ended = True
+        self.declared = declared
         self.end_shard_calls += 1
         for finding in self.findings:
             self.on_validation(finding)
@@ -554,7 +556,7 @@ def test_a_blocking_finding_with_a_true_end_shard_still_fails_the_seal(tmp_path)
     recorder, holder = scripted(tmp_path, findings=(blocking,))
     recorder.start()
     feed(recorder, rows=2)
-    holder.shard.end_shard = lambda: (holder.shard.on_validation(blocking), True)[1]
+    holder.shard.end_shard = lambda **_: (holder.shard.on_validation(blocking), True)[1]
     with pytest.raises(Human1MError, match="video.bad: frames disagree"):
         recorder.seal()
     assert not (recorder.container / DELIVERY_FILE).exists()
@@ -1495,3 +1497,66 @@ def test_the_camera_inverse_is_computed_once_per_row_for_both_hands(tmp_path, mo
     recorder.seal()
     assert len(holder.shard.episode.frames) == ROWS
     assert len(calls) == ROWS
+
+
+def _glove(side: str) -> dict:
+    return {"type": "glove", "manufacturer": "Manus", "side": side}
+
+
+def _controller(side: str) -> dict:
+    return {"type": "controller", "manufacturer": "PICO", "side": side}
+
+
+def _sealed_declaration(tmp_path, confidence: dict[str, float]) -> dict:
+    """What the take declared at end_shard when the label carried these per-side confidences."""
+    evidence = HandEvidence({"left": 1, "right": 1}, confidence)
+    inputs = dataclasses.replace(full_inputs(), hand_evidence=lambda view, continuity, sequence: evidence)
+    recorder, holder = scripted(tmp_path, inputs=inputs)
+    recorder.start()
+    feed(recorder)
+    recorder.seal()
+    return holder.shard.declared["data_sources"]
+
+
+@pytest.mark.parametrize(
+    ("confidence", "sides"),
+    [
+        ({"left": 0.9, "right": 0.8}, ("left", "right")),
+        ({"left": 0.0, "right": 0.8}, ("right",)),
+        ({"left": 0.9, "right": 0.0}, ("left",)),
+    ],
+)
+def test_the_hardware_is_declared_for_exactly_the_sides_that_had_joints(tmp_path, confidence, sides):
+    devices = [d for s in sides for d in (_glove(s), _controller(s))]
+    hands = {"type": "hardware", "devices": devices}
+    assert _sealed_declaration(tmp_path, confidence) == {"hands": hands}
+
+
+def test_no_declaration_is_made_when_no_hand_was_tracked(tmp_path):
+    assert _sealed_declaration(tmp_path, {"left": 0.0, "right": 0.0}) is None
+
+
+def _info_with(tmp_path, extensions: dict) -> Path:
+    meta = tmp_path / SHARD_DIR / "meta"
+    meta.mkdir(parents=True)
+    path = meta / "info.json"
+    path.write_text(json.dumps({"isaac_capture_extensions": extensions, "fps": 30}))
+    return path
+
+
+def test_a_synthetic_take_drops_the_glove_declaration_and_keeps_the_mock_marker(tmp_path):
+    hands = {"version": 1, "hands": {"type": "hardware", "devices": [_glove("left")]}}
+    path = _info_with(tmp_path, {"recorded_with_mock_data": True, "data_sources": hands, "other": 1})
+    fmt().write_attributes(tmp_path, {"synthetic_capture": True})
+    once = path.read_bytes()
+    assert json.loads(once)["isaac_capture_extensions"] == {"recorded_with_mock_data": True, "other": 1}
+    fmt().write_attributes(tmp_path, {"synthetic_capture": True})
+    assert path.read_bytes() == once
+
+
+@pytest.mark.parametrize("attributes", [{"synthetic_capture": False}, {}])
+def test_a_take_not_marked_synthetic_keeps_its_glove_declaration(tmp_path, attributes):
+    path = _info_with(tmp_path, {"data_sources": {"version": 1, "hands": {"type": "unknown"}}})
+    before = path.read_bytes()
+    fmt().write_attributes(tmp_path, attributes)
+    assert path.read_bytes() == before
