@@ -1018,6 +1018,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         calibration_dir=calibration_dir,
         camera_setup=app.state.operator_settings_store.current,
         finished=moves_finished,
+        # What the recorder's own video source has observed: shown beside each camera, never used as a gate.
+        video_readiness=livekit_source.readiness,
     )
     app.state.station_service = station_service
     monitor.set_station_label(station_service.label())

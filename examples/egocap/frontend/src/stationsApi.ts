@@ -43,6 +43,21 @@ export interface StationCamera {
   device: string | null;
   /** The role this run was started with for it; null for none. */
   launched_role: string | null;
+  /** What the recorder's video source has observed of it in the video room; absent when it observed nothing
+   * (no recordable stream, or a backend that does not say). */
+  video?: CameraVideo;
+}
+
+/** What was observed of one camera in the video room. Every field is null while no room is joined, which says
+ * nothing of whether the camera is missing. */
+export interface CameraVideo {
+  /** Whether the camera's track is subscribed; false while a requested subscription is not yet confirmed, which
+   * does not by itself show a fault at the sender. */
+  subscribed: boolean | null;
+  /** The frames received in this join. */
+  frames_received: number | null;
+  /** Seconds since the frame count was last seen to grow; null until a frame has arrived. */
+  last_frame_age_s: number | null;
 }
 
 /** What the backend says of the roles against the run that is up and against the lens files. */
@@ -131,6 +146,19 @@ export interface TrackingDevice {
   name: string;
 }
 
+/** What was observed of the video room as a whole; fields are null while no room is joined. */
+export interface RoomVideo {
+  joined?: boolean;
+  /** Whether the join found a checked first frame of every camera and a usable clock mapping. */
+  prepared?: boolean;
+  feeding?: boolean;
+  stage?: string | null;
+  /** What the join is waiting for, or null. */
+  waiting?: string | null;
+  /** Why the cameras' clocks cannot be mapped yet, or null. */
+  timing_problem?: string | null;
+}
+
 /** `GET /api/stations`, and the reply to every registry change. */
 export interface StationListing {
   stations: StationRecord[];
@@ -146,6 +174,8 @@ export interface StationListing {
   locked_reason: string | null;
   /** Set when the saved registry could not be read. */
   warning?: string;
+  /** The video room's state, once for all cameras; absent from a backend that does not stand in the room. */
+  video?: RoomVideo;
   /** Every camera the run bridges, then every other one the session offers or a station names; absent from a
    * backend that lists none. */
   cameras?: StationCamera[];
