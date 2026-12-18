@@ -115,8 +115,12 @@ no hand geometry, and a recorded stream that is not delivered (a different glove
 `source.not_delivered`. An extrinsics file that exists but is not a rigid transform still blocks. A take with no
 stream arrays at all, only videos and metadata, has no sample times and fails as `source.no_streams`.
 
-**Writer validation.** `shard.validation` selects the writer's level: `audit` (default), `capture`, `integrity`
-or `none`, which runs no writer rule. The converter's own verification is not affected.
+**Writer validation.** `shard.validation` selects the writer's level: `audit` (default), `capture` or
+`integrity`. `shard.validation_policy` is `strict` (default) or `warn`; under `warn` the writer reports its
+recoverable quality findings (a frame rate or omitted-exposure count that disagrees with the delivered timeline,
+keyframe spacing, encoder quality) as warnings in the report and the take still publishes. Refusals, unreadable or
+inconsistent output and write or publication failures still fail the take. The converter's own verification is
+not affected.
 
 **Per-take publication.** Each take is written and verified on its own; a take that fails is reported and left
 out, and the delivery holds every take that passed. Nothing is published when none pass.

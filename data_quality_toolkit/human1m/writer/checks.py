@@ -107,19 +107,24 @@ def shape_evidence(name: Any, value: Any, declared: Mapping[str, Any]) -> dict[s
 def check_value(name: str, value: Any, declared: Mapping[str, Any], *, semantic: bool = True) -> np.ndarray | str:
     """The accepted copy of ``value`` as float64/int64, or a message saying why it is refused.
 
-    ``semantic=False`` keeps only what storing needs (a known field, numeric, the right shape)."""
+    ``semantic=False`` refuses only what cannot be stored: an unknown field, a non-number or a wrong shape."""
     spec = field_spec(name, declared)
     if spec is None:
         return f"unknown observation field {name!r}"
-    shape, kind = spec
+    shape, _ = spec
     try:
         arr = np.array(value, dtype=np.float64, copy=True)
     except (TypeError, ValueError):
         return f"{name} is not numeric"
     if arr.shape != shape:
         return f"{name} must have shape {shape}, got {arr.shape}"
-    if not semantic:
-        return arr
+    problem = semantic_problem(name, arr, declared) if semantic else None
+    return problem or arr
+
+
+def semantic_problem(name: str, arr: np.ndarray, declared: Mapping[str, Any]) -> str | None:
+    """Why the stored-shape ``arr`` is not a valid ``name`` value, or ``None``."""
+    _, kind = field_spec(name, declared)  # type: ignore[misc]
     if not np.all(np.isfinite(arr)):
         return f"{name} holds a non-finite value"
     if kind == "mask" and arr not in (0, 1):
@@ -132,7 +137,7 @@ def check_value(name: str, value: Any, declared: Mapping[str, Any], *, semantic:
         return "observation.state.camera_rotation must be a unit quaternion"
     if kind == "rigid" and not is_rigid(arr):
         return f"{name} is not a rigid 4x4 transform"
-    return arr
+    return None
 
 
 def normalize_unavailable(names: Any) -> frozenset[str]:

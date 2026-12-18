@@ -23,6 +23,10 @@ shard = begin_shard(destination, config, validation_level="capture", on_validati
 | `capture` | Integrity plus recording-health rules: free space at open, open-file progress, pose and hand quality, clock mapping and alignment, capture cadence and coverage, and take duration. Findings arrive as soon as their evidence exists, including when a video is submitted. | Live recording, where the operator needs early warning. |
 | `audit` | Capture plus independent readback of the stored tables: the schema, the per-episode row counts, the stored numeric fields, and the data file's indices, episode bounds, file references, dictionary indices, subtask assignment and annotation tier. | Delivery verification. |
 
+Pass `validation_policy="warn"` to run the same checks but report each failed one as a warning and keep the
+value; the shard still publishes. A value that cannot be stored, misuse, and failures to encode, store, read back
+or publish stay errors. The default, `"strict"`, refuses and blocks as listed below.
+
 Levels are cumulative and fixed for the shard's life. An unsupported value raises `UsageError` before anything is created, so no staging directory is left behind. Each rule code has exactly one minimum level; it runs once when the shard's level meets or exceeds that minimum and its evidence is available. A rule's severity and effect do not change with the level.
 
 Omitting the callback changes no decision: rejections and publication gates behave as always.

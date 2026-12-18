@@ -260,7 +260,13 @@ def _write_shard(group: Sequence[Prepared], shard_dir: Path, delivery: meta.Deli
         "calibration_features": features,
         schema.MOCK_DATA_KEY: any(p.take.mock for p in group),
     }
-    shard = begin_shard(shard_dir, config, validation_level=delivery.validation_level, on_validation=collector)
+    shard = begin_shard(
+        shard_dir,
+        config,
+        validation_level=delivery.validation_level,
+        validation_policy=delivery.validation_policy,
+        on_validation=collector,
+    )
     if shard is None:
         raise RuntimeError(f"the writer refused to open {shard_dir}: {collector.rejections()}")
     encoders: dict[str, video.Encoder] = {}

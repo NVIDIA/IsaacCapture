@@ -13,18 +13,32 @@ from dataclasses import dataclass
 
 LEVELS = ("integrity", "capture", "audit")
 DEFAULT_LEVEL = "integrity"
-#: Runs no rule and emits no finding; a shard is published whatever it holds. Not part of the cumulative ``LEVELS``.
-NONE_LEVEL = "none"
-#: Findings that report a failure to store or publish, not a judgement of the content; they stay on at level none.
-OPERATIONAL_CODES = frozenset(
+POLICIES = ("strict", "warn")
+#: Blocking findings that stay blocking under ``validation_policy="warn"``: failures to encode, store or publish, and
+#: output that is missing, unreadable or inconsistent with what was accepted.
+FATAL_CODES = frozenset(
     {
         "writer.io_failed",
         "video.capture_failed",
-        "shard.discard",
-        "shard.publish",
+        "video.missing",
+        "video.unreadable",
+        "video.interval",
+        "video.codec.unrecognized",
+        "video.frame_count_mismatch",
+        "video.frame_parity",
+        "frame.abandoned",
+        "episode.required_source",
+        "episode.timestamp_integrity",
+        "episode.persisted_count",
         "shard.empty",
         "shard.incomplete",
-        "frame.abandoned",
+        "shard.publish",
+        "shard.discard",
+        "shard.verify",
+        "shard.schema",
+        "audit.read_failed",
+        "audit.index_mismatch",
+        "audit.reference_mismatch",
     }
 )
 
@@ -63,10 +77,8 @@ class Rule:
 
 def level_rank(level: str) -> int:
     """The position of ``level`` in the cumulative order; ``ValueError`` for anything unsupported."""
-    if level == NONE_LEVEL:
-        return -1
     if not isinstance(level, str) or level not in LEVELS:
-        raise ValueError(f"validation_level must be one of {(NONE_LEVEL, *LEVELS)}, got {level!r}")
+        raise ValueError(f"validation_level must be one of {LEVELS}, got {level!r}")
     return LEVELS.index(level)
 
 
@@ -130,6 +142,17 @@ _r(
     "Episode, ``video_id`` and ``field`` of the first problem.",
     "observed 0; expected > 0.",
     why="Nothing is written, and ``begin_episode`` can be called again with a corrected declaration.",
+)
+_r(
+    "episode.unavailable_fields",
+    "integrity",
+    _W,
+    "decl:warn",
+    "The episode declares fields unavailable and the shard uses ``validation_policy='warn'``; they are stored as null.",
+    "``unavailable_fields`` of ``begin_episode``.",
+    "One finding per episode that declares any; never emitted when strict.",
+    "Episode; ``observed`` lists the field names.",
+    "",
 )
 _r(
     "episode.duplicate",
