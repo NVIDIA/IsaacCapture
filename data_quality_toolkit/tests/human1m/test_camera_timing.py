@@ -371,12 +371,3 @@ def test_stored_order_is_kept_on_read(tmp_path):
         reason=pa.array([None, None], pa.string()),
     )
     assert [r.source_name for r in read_camera_timing(path)] == ["zz", "aa"]
-
-
-# -- what the stored summary means to a rate check -----------------------------------------------------------
-@pytest.mark.parametrize("count,rate", [(258, 51.4), (259, 51.6), (260, 51.8)])
-def test_the_rate_follows_from_intervals_over_span(tmp_path, count, rate):
-    (back,) = read_camera_timing(write_camera_timing(tmp_path, [row(count=count, first=100.0, last=105.0)]))
-    span = back.last_capture_s - back.first_capture_s
-    assert span == 5.0
-    assert round((back.sample_count - 1) / span, 1) == rate

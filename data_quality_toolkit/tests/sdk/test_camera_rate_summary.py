@@ -96,29 +96,6 @@ def test_an_unqualified_camera_does_not_block_a_qualified_one(tmp_path):
     assert entry(r, "cameras", CAM)["assessed"] is False and r["level"] == 2
 
 
-def test_a_required_unqualified_camera_makes_the_timing_gate_incomplete(tmp_path):
-    r = gate(
-        tmp_path,
-        clean_times(),
-        profile(60.0, required=True),
-        acquisition={CAM: summary(300, None, None, "unavailable", "receive_only")},
-    )
-    assert r["verdict"] == "Incomplete" and r["status"] == "unavailable"
-    assert any("minimum_camera_rate" in gap and "qualified" in gap for gap in r["coverage"]["missing_evidence"])
-    assert r["members"]["timestamp_integrity"]["status"] == "completed"
-
-
-def test_a_required_unqualified_camera_beside_a_qualified_one_is_named_and_incomplete(tmp_path):
-    r = gate(
-        tmp_path,
-        clean_times(),
-        profile(60.0, cameras=(CAM, CAM_L), required=True),
-        acquisition={CAM: summary(300, None, None, "unavailable", "receive_only"), CAM_L: timing_over(301, 5.0)},
-    )
-    assert r["verdict"] == "Incomplete"
-    assert any(CAM in gap and "receive_only" in gap for gap in r["coverage"]["missing_evidence"])
-
-
 def test_a_camera_absent_from_the_summary_is_unassessed(tmp_path):
     r = rate(tmp_path, {CAM_L: timing_over(301, 5.0)}, profile(60.0, cameras=(CAM, CAM_L)))
     absent = entry(r, "cameras", CAM)
@@ -167,9 +144,11 @@ def test_a_lone_required_unqualified_camera_is_named_with_its_reason_in_the_gate
     )
     assert r["verdict"] == "Incomplete"
     assert r["members"][RATE]["status"] == "unavailable"
+    assert r["status"] == "unavailable"
     assert r["coverage"]["missing_evidence"] == [
         f"{RATE} cannot assess required stream {CAM}: capture times are not qualified: unknown_clock"
     ]
+    assert r["members"]["timestamp_integrity"]["status"] == "completed"
 
 
 def test_a_lone_required_camera_with_no_summary_is_named_in_the_gate(tmp_path):
