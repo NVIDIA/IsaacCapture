@@ -258,6 +258,14 @@ def rigid(value: Any, shape: tuple[int, ...] = (4, 4)) -> np.ndarray | None:
     return array
 
 
+ROLES_FILE = "camera_roles.json"
+
+
+def _roles_unreadable(take: Take) -> bool:
+    """Whether the session has a ``camera_roles.json`` that cannot be read, as opposed to none at all."""
+    return take.session_json(ROLES_FILE) is None and take.session_has(ROLES_FILE)
+
+
 def camera_roles(
     delivery: Delivery, take: Take, *, fallback: bool = True
 ) -> tuple[dict[str, str], dict[str, str], list[str]]:
@@ -266,9 +274,12 @@ def camera_roles(
     The session's recorded roles are authoritative. The delivery's ``cameras.roles`` (camera -> role) may only
     name a role the session does not record for a camera it does not record; anything that contradicts the
     record, names an unsupported role or binds one role to two cameras is a problem and is not applied."""
-    recorded = (take.session_json("camera_roles.json") or {}).get("camera_roles") or {}
+    record = take.session_json(ROLES_FILE)
+    recorded = (record or {}).get("camera_roles") or {}
     roles = {r: c for r, c in recorded.items() if isinstance(r, str) and isinstance(c, str)}
     problems: list[str] = []
+    if _roles_unreadable(take):
+        problems.append(f"camera_roles: {ROLES_FILE} is unreadable or not a JSON object")
     for camera, role in delivery.roles.items():
         if role not in ROLE_VIEWS:
             problems.append(
@@ -282,7 +293,7 @@ def camera_roles(
             continue
         else:
             roles[role] = camera
-    if fallback:
+    if fallback:  # role_fallbacks infers nothing when the record is unreadable
         roles.update(role_fallbacks(delivery, take, roles))
     by_camera = {c: r for r, c in roles.items()}
     if len(by_camera) != len(roles):
@@ -297,6 +308,8 @@ def role_fallbacks(delivery: Delivery, take: Take, roles: dict[str, str]) -> dic
     not contradict the delivery (a declared view other than the role's view, or a declared reference other than
     this ego camera, or a camera that ``cameras.views`` leaves out). Anything stated explicitly wins, and a role
     with no such stream stays unknown."""
+    if _roles_unreadable(take):
+        return {}
     taken = set(roles.values())
     out: dict[str, str] = {}
     for role, camera in FALLBACK_CAMERAS.items():
