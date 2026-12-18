@@ -4,6 +4,8 @@
 import asyncio
 import queue
 import unittest
+from functools import partial
+from itertools import permutations, product
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -285,7 +287,8 @@ class EditorTests(unittest.TestCase):
                 editor._write_save.assert_not_called()
                 editor.server.gui.add_modal.assert_called_once_with("Save Metadata")
                 warning = editor.server.gui.add_html.call_args.args[0]
-                self.assertIn("Segment 1: WRIST bind pose must be identity", warning)
+                self.assertIn("Segment 1: WRIST", warning)
+                self.assertIn("identity", warning)
 
     def test_wrist_error_clears_when_pose_is_corrected(self):
         editor = self.make_editor()
@@ -407,6 +410,127 @@ class EditorTests(unittest.TestCase):
             self.assertIn("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;", rendered)
             self.assertNotIn(payload, rendered)
 
+    def make_pose_editor(self, editing, kind, rows):
+        editor = self.make_editor()
+        editor.mode_edit = SimpleNamespace(value=editing)
+        values = editor._values(kind) if editing else editor.preview_document.segments
+        values.append(Segment("INDEX_TIP") if kind == "segments" else Taxel())
+        editor.selected_kind, editor.selected_rows = kind, rows.copy()
+        editor.selection_folder = object()
+        for name in (
+            "selection_summary",
+            "selection_names",
+            "selection_segment_editor",
+            "selection_taxel_editor",
+            "selection_segment_joint",
+            "selection_scale_widget",
+            "selection_delete",
+        ):
+            setattr(editor, name, self.make_input(editor))
+        editor.selection_position_widgets = [
+            self.make_input(editor, 0.0) for _ in range(3)
+        ]
+        editor.selection_rotation_widgets = [
+            self.make_input(editor, 0.0) for _ in range(3)
+        ]
+        editor.selection_taxel_binding_widgets = [
+            (self.make_input(editor), self.make_input(editor)) for _ in range(4)
+        ]
+        editor._update_preview_error = Mock()
+
+        def xyz():
+            return [self.make_input(editor, 0.0) for _ in range(3)]
+
+        editor.segment_widgets = [(None, xyz(), xyz()) for _ in values]
+        editor.taxel_widgets = {i: (xyz(), xyz(), ()) for i in range(len(values))}
+        editor.taxel_page = 0
+        editor.preview_segment_widgets = [(xyz(), xyz()) for _ in values]
+        editor._sync_selection()
+        editor._watch_rotation(
+            editor._selected_row_widgets(0)[1],
+            partial(editor._set_paged_taxel_pose_rotation, 0)
+            if kind == "taxels"
+            else partial(editor._set_pose_rotation, kind, 0, preview=not editing),
+        )
+        editor._watch_rotation(
+            editor.selection_rotation_widgets, editor._set_selection_rotation
+        )
+        return editor
+
+    def test_rotation_fields_match_the_pose_in_every_input_order(self):
+        for editing, kind in (
+            (True, "segments"),
+            (True, "taxels"),
+            (False, "segments"),
+        ):
+            editor = self.make_pose_editor(editing, kind, [0])
+            obj = editor._selection_values()[0]
+            obj.pose[:3] = [0.01, 0.02, -0.03]
+            row = editor._selected_row_widgets(0)[1]
+            inspector = editor.selection_rotation_widgets
+            targets = ((0, 120, 0), (17.25, -123.5, 40), (18, 90, 32), (-9, -90, 77))
+            for source, target, order in product(
+                (row, inspector), targets, permutations(range(3))
+            ):
+                with self.subTest(
+                    editing=editing,
+                    kind=kind,
+                    target=target,
+                    order=order,
+                    inspector=source is inspector,
+                ):
+                    angles = [10.0, 20.0, 30.0]
+                    editor._set_values(row, angles)
+                    editor._set_pose_rotation(kind, 0, angles, preview=not editing)
+                    for axis in order:
+                        angles[axis] = target[axis]
+                        source[axis].value = target[axis]
+                        self.dispatch(source[axis], client=object())
+                        self.drain_events(editor)
+                        self.assertEqual([w.value for w in row], angles)
+                        self.assertEqual([w.value for w in inspector], angles)
+                        np.testing.assert_allclose(
+                            geo.matrix(obj.pose),
+                            geo.transform((0.01, 0.02, -0.03), angles),
+                            atol=1e-12,
+                        )
+
+    def test_preview_refresh_updates_the_inspector_before_the_next_edit(self):
+        editor = self.make_pose_editor(False, "segments", [0])
+        editor.preview_joint_widgets = {}
+        segment = editor.preview_document.segments[0]
+        segment.pose = geo.pose(geo.transform((0, 0, 0), (12, 34, 56)))
+        editor._sync_preview_values()
+
+        y = editor.selection_rotation_widgets[1]
+        y.value = 123
+        self.dispatch(y, client=object())
+        self.drain_events(editor)
+        np.testing.assert_allclose(
+            geo.matrix(segment.pose),
+            geo.transform((0, 0, 0), (12, 123, 56)),
+            atol=1e-12,
+        )
+
+    def test_group_rotation_replaces_previous_angles_about_the_center(self):
+        editor = self.make_pose_editor(True, "segments", [0, 1])
+        values = editor._selection_values()
+        values[0].pose = geo.pose(geo.transform((0.1, 0, 0), (10, 20, 30)))
+        values[1].pose[0] = 0.3
+        original = [geo.matrix(value.pose) for value in values]
+        center = np.array([0.2, 0, 0])
+        widgets = editor.selection_rotation_widgets
+        for axis, angle in ((2, 35), (1, 110), (0, -10), (1, 0), (2, 0), (0, 0)):
+            widgets[axis].value = angle
+            self.dispatch(widgets[axis], client=object())
+            self.drain_events(editor)
+            expected = geo.transform(center, [w.value for w in widgets])
+            expected[:3, 3] -= expected[:3, :3] @ center
+            for obj, start in zip(values, original):
+                np.testing.assert_allclose(
+                    geo.matrix(obj.pose), expected @ start, atol=1e-12
+                )
+
     def test_list_pose_edits_refresh_selection_before_further_inspector_edits(self):
         for editing, kind in (
             (True, "segments"),
@@ -415,55 +539,19 @@ class EditorTests(unittest.TestCase):
         ):
             for rows in ([0], [0, 1]):
                 with self.subTest(editing=editing, kind=kind, rows=rows):
-                    editor = self.make_editor()
-                    editor.mode_edit = SimpleNamespace(value=editing)
-                    values = (
-                        editor._values(kind)
-                        if editing
-                        else editor.preview_document.segments
-                    )
-                    values.append(
-                        Segment("INDEX_TIP") if kind == "segments" else Taxel()
-                    )
-                    editor.selected_kind, editor.selected_rows = kind, rows.copy()
-                    editor.selection_folder = object()
-                    for name in (
-                        "selection_summary",
-                        "selection_names",
-                        "selection_segment_editor",
-                        "selection_taxel_editor",
-                        "selection_segment_joint",
-                        "selection_scale_widget",
-                        "selection_delete",
-                    ):
-                        setattr(editor, name, self.make_input(editor))
-                    editor.selection_position_widgets = [
-                        self.make_input(editor, 0.0) for _ in range(3)
-                    ]
-                    editor.selection_rotation_widgets = [
-                        self.make_input(editor, 0.0) for _ in range(3)
-                    ]
-                    editor.selection_taxel_binding_widgets = [
-                        (self.make_input(editor), self.make_input(editor))
-                        for _ in range(4)
-                    ]
-                    editor._update_preview_error = Mock()
-                    editor._sync_selected_list_values = Mock()
-                    editor._sync_selection()
-
-                    if editing:
-                        editor._set_pose_component(kind, 0, 0, 0.02)
-                        editor._set_pose_rotation(kind, 0, 2, 30.0)
-                    else:
-                        editor._set_preview_pose(0, 0, 0.02, False)
-                        editor._set_preview_pose(0, 2, 30.0, True)
+                    editor = self.make_pose_editor(editing, kind, rows)
+                    values = editor._selection_values()
+                    editor._set_pose_component(kind, 0, 0, 0.02, preview=not editing)
+                    angles = (0.0, 0.0, 30.0)
+                    editor._set_values(editor._selected_row_widgets(0)[1], angles)
+                    editor._set_pose_rotation(kind, 0, angles, preview=not editing)
 
                     position = editor.selection_position_widgets[0].value
                     rotation = editor.selection_rotation_widgets[2].value
                     self.assertAlmostEqual(position, 0.02 / len(rows))
                     self.assertAlmostEqual(rotation, 30.0 if len(rows) == 1 else 0.0)
                     editor._set_selection_position(0, position + 0.001)
-                    editor._set_selection_rotation(2, rotation + 1.0)
+                    editor._set_selection_rotation((0.0, 0.0, rotation + 1.0))
                     center = np.mean([values[row].pose[:3] for row in rows], axis=0)
                     self.assertAlmostEqual(center[0], position + 0.001)
                     self.assertAlmostEqual(
