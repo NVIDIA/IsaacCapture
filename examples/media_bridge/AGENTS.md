@@ -9,3 +9,5 @@ SPDX-License-Identifier: Apache-2.0
 - Report local handoff timing separately from clock-qualified or optical latency.
 - Match sensor controls and codec settings before claiming a same-board performance comparison.
 - Independent layer builds may share FetchContent source trees, but must use separate dependency binary directories.
+- SDK and toolchain setup instructions must show environment exports and file/version checks before consuming them; distinguish host and client architectures.
+- When restacking this layer, update sample configuration schemas, backend paths and process ownership to match the new production base.

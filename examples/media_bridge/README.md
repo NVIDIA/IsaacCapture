@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 
 # Media bridge end-to-end testing
 
-This fifth layer is a testing aid, outside the proposed merge stack. The compact
+This layer is a testing aid, outside the proposed merge stack. The compact
 plugin instructions remain in [the plugin README](../../src/plugins/media_bridge/README.md).
 The production receiver publishes cameras; this separate viewer consumes them.
 [Implementation notes](DEVELOPMENT.md) describe the backend and codec boundaries.
@@ -39,6 +39,7 @@ cd "$IC_DIR"
 cmake -S . -B build-media-bridge -DCMAKE_BUILD_TYPE=Release \
   -DBUILD_PLUGINS=ON \
   -DBUILD_PLUGIN_MEDIA_BRIDGE_SENDER=ON -DBUILD_PLUGIN_MEDIA_BRIDGE_RECEIVER=OFF \
+  -DBUILD_MEDIA_TRANSPORT_TCP=ON -DBUILD_EXAMPLE_MEDIA_BRIDGE=OFF \
   -DBUILD_EXAMPLES=OFF -DBUILD_VIZ=OFF -DBUILD_TESTING=OFF \
   -DBUILD_PYTHON_BINDINGS=OFF -DENABLE_CLOUDXR_BUNDLE_CHECK=OFF
 cmake --build build-media-bridge --target media_bridge_sender --parallel 4
@@ -68,6 +69,7 @@ cd "$IC_DIR"
 cmake -S . -B build-media-bridge -DCMAKE_BUILD_TYPE=Release \
   -DBUILD_PLUGINS=ON \
   -DBUILD_PLUGIN_MEDIA_BRIDGE_SENDER=OFF -DBUILD_PLUGIN_MEDIA_BRIDGE_RECEIVER=ON \
+  -DBUILD_MEDIA_TRANSPORT_TCP=ON \
   -DBUILD_EXAMPLE_MEDIA_BRIDGE=ON -DBUILD_EXAMPLES=OFF -DBUILD_VIZ=OFF \
   -DBUILD_TESTING=OFF -DBUILD_PYTHON_BINDINGS=OFF -DENABLE_CLOUDXR_BUNDLE_CHECK=OFF
 cmake --build build-media-bridge --parallel 4 \
@@ -92,19 +94,61 @@ CUDA/OpenGL window must run in the host's graphical desktop session.
 Skip this for TCP. Install the unmodified LiveKit C++ SDK 1.13.1 matching **each
 machine's architecture and Ubuntu version**, then set `LiveKit_DIR` to its
 `lib/cmake/LiveKit` directory. An x86-64 host SDK cannot be used on a Jetson.
-Reconfigure the existing build on each machine with:
+On an **x86-64 Ubuntu 24.04 host**, if the SDK was unpacked under
+`~/media-bridge-deps`, set and verify the path in the terminal where you will run
+CMake:
+
+```bash
+export LiveKit_DIR="$HOME/media-bridge-deps/livekit-sdk-ubuntu-24.04-x64-1.13.1/lib/cmake/LiveKit"
+ls "$LiveKit_DIR/LiveKitConfig.cmake"
+```
+
+If that file is missing, or you are configuring the **Jetson client**, locate the
+SDK installed for that machine instead:
+
+```bash
+find "$HOME/media-bridge-deps" -name LiveKitConfig.cmake
+```
+
+Set `LiveKit_DIR` to the directory containing the matching file, excluding
+`LiveKitConfig.cmake` itself. If no file is found, install/unpack the matching
+SDK before continuing. Do not use the host's x64 SDK path on the Jetson.
+The export applies only to the current terminal; repeat it in a new terminal.
+
+After the file check succeeds, reconfigure the existing build on each machine:
 
 ```bash
 cmake -S "$IC_DIR" -B "$IC_DIR/build-media-bridge" \
   -DBUILD_MEDIA_TRANSPORT_LIVEKIT=ON -DLiveKit_DIR="${LiveKit_DIR:?Set SDK path}"
 ```
 
-On the host, install the Go version declared by
-[go.mod](../../src/core/media_transport/cpp/livekit/rtp/go.mod), put `go` on PATH,
-then enable the helper and rebuild:
+On the **host**, the RTP helper also needs the Go toolchain version declared by
+[go.mod](../../src/core/media_transport/cpp/backends/livekit/rtp/go.mod). This is separate
+from the LiveKit C++ SDK. If Go is not installed, obtain the matching Linux archive
+for your host architecture from [Go downloads](https://go.dev/dl/) and unpack it
+under `~/media-bridge-deps` (the archive creates a `go` directory).
+
+In the same terminal used for CMake, expose that installation and verify it:
 
 ```bash
-cmake -S "$IC_DIR" -B "$IC_DIR/build-media-bridge" -DBUILD_MEDIA_LIVEKIT_RTP=ON
+export PATH="$HOME/media-bridge-deps/go/bin:$PATH"
+command -v go
+go version
+awk '$1 == "go" {print "Required Go version: " $2}' \
+  "$IC_DIR/src/core/media_transport/cpp/backends/livekit/rtp/go.mod"
+```
+
+If Go is installed elsewhere, use its `bin` directory instead. Do not continue
+until `go version` succeeds and matches the required version. Repeat the PATH
+export in new terminals. The helper uses the local toolchain rather than
+implicitly downloading another version.
+
+Reconfigure with the verified executable and rebuild. The LiveKit backend
+automatically enables its receive helper when Go is found:
+
+```bash
+cmake -S "$IC_DIR" -B "$IC_DIR/build-media-bridge" \
+  -DBUILD_MEDIA_TRANSPORT_LIVEKIT=ON -DGO_EXECUTABLE="$(command -v go)"
 cmake --build "$IC_DIR/build-media-bridge" --parallel 4 \
   --target media_bridge_receiver media_bridge_livekit_rtp media_bridge_camera_viewer
 ```
@@ -353,43 +397,43 @@ YAML
 : "${CLIENT_IP:?Set CLIENT_IP from the network section}"
 mkdir -p "$HOME/media-bridge-test"
 cat > "$HOME/media-bridge-test/receiver.yaml" <<YAML
-backend: tcp
-url: "tcp://$CLIENT_IP:17600/host-camera"
 cameras:
-  - group: remote-head
+  remote-head:
+    backend: media-bridge
+    transport: tcp
+    url: "tcp://$CLIENT_IP:17600/host-camera"
     publisher: client-camera
-    tracks: [head/left, head/right]
+    camera: head
+    streams: left,right
 YAML
 ```
 
-**LiveKit:** first keep the RTP helper running in **host terminal 1**:
+**LiveKit:** the backend starts and stops its RTP helper automatically. Allow the
+configured signaling/media ports through the SFU host firewall (8443/TCP,
+7881/TCP, 7882/UDP for the service example). In the host receiver terminal:
 
 ```bash
 export IC_DIR="$HOME/IsaacCapture"
 export HOST_BUNDLE="$HOME/media-bridge-livekit/host"
 source "$HOST_BUNDLE/connection.env"
 export SSL_CERT_FILE="$HOST_BUNDLE/ca.crt"
-"$IC_DIR/build-media-bridge/src/core/media_transport/cpp/livekit/rtp/media_bridge_livekit_rtp" \
-  --url "$LIVEKIT_URL" --token-file "$HOST_BUNDLE/video.token" \
-  --socket "$XDG_RUNTIME_DIR/media-bridge-rtp.sock" \
-  --publisher client-camera --tracks head/left,head/right
-```
-
-Allow the configured LiveKit signaling/media ports through the SFU host firewall
-(8443/TCP, 7881/TCP, 7882/UDP for the service example). In **host terminal 2**:
-
-```bash
-export IC_DIR="$HOME/IsaacCapture"
 mkdir -p "$HOME/media-bridge-test"
 cat > "$HOME/media-bridge-test/receiver.yaml" <<YAML
-backend: livekit
-url: "unix:$XDG_RUNTIME_DIR/media-bridge-rtp.sock"
 cameras:
-  - group: remote-head
+  remote-head:
+    backend: media-bridge
+    transport: livekit
+    url: "$LIVEKIT_URL"
+    token_file: "$HOST_BUNDLE/video.token"
     publisher: client-camera
-    tracks: [head/left, head/right]
+    camera: head
+    streams: left,right
 YAML
 ```
+
+Do not also start a standalone RTP helper with the same subscriber identity.
+Manual helper operation remains a debugging option in the
+[backend README](../../src/core/media_transport/cpp/backends/livekit/README.md).
 
 **Shared receiver command**, in the terminal where its configuration was created:
 
@@ -398,8 +442,9 @@ YAML
   --config="$HOME/media-bridge-test/receiver.yaml"
 ```
 
-Wait for `Publishing camera remote-head`. This process has no window. It owns
-NVDEC and publishes the remote camera's CUDA images for local readers.
+Wait for the CameraHost log describing camera `remote-head` and its streams.
+This process has no window. It owns NVDEC and publishes the remote camera's
+CUDA images for local readers. A camera that is off remains pending until frames arrive.
 
 ## Start the test viewer — another host terminal
 
@@ -409,9 +454,9 @@ export IC_DIR="$HOME/IsaacCapture"
   remote-head 3600
 ```
 
-This uses CameraReader and displays every stream in the group. TCP therefore
-uses two host terminals (receiver, viewer); LiveKit uses three (RTP helper,
-receiver, viewer). The 3600-second duration applies only to this test viewer;
+This uses CameraReader and displays every stream in the group. Both TCP and
+LiveKit use two host terminals (receiver, viewer); LiveKit manages its helper
+process automatically. The 3600-second duration applies only to this test viewer;
 plugins continue until Ctrl-C. No clock-probe process is needed.
 
 The viewer logs frame rate, skipped frame sets and **local receiver-ready-to-reader

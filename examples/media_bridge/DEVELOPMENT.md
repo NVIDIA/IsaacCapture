@@ -53,15 +53,15 @@ libraries. `MEDIA_CODEC_DECODER_BACKEND=AUTO` selects Jetson `V4L2` on aarch64
 and SDK `NVDEC` elsewhere; select `NVDEC` explicitly on ARM discrete-GPU systems.
 The Jetson implementation decodes 8-bit H.264/HEVC without B-frame reordering,
 imports decoded surfaces through CUDA/EGL, and copies them device-to-device into
-bounded, independently owned CUDA leases before returning surfaces to the decoder.
+caller-owned CUDA destinations before returning surfaces to the decoder.
 It preserves source timestamps, resets on sequence gaps, and skips publication
-under lease pressure while keeping reference state. Decoder waits have deadlines;
+when no destination is available while keeping reference state. Decoder waits have deadlines;
 errors invalidate the session and require a new keyframe. AV1 on Jetson is not
 implemented in this backend.
 
 NVDEC uses pinned NVIDIA Video Codec SDK headers and loads the NVIDIA driver’s
-`libnvcuvid.so.1` only when a decoder is constructed. Output is owned CUDA NV12
-with camera stream metadata. The caller retains leases through GPU consumption.
+`libnvcuvid.so.1` only when a decoder is constructed. Output is CUDA NV12 written into a caller-provided destination with camera
+stream metadata. The decoder completes its writes before publication.
 H.264/HEVC encoding and H.264/HEVC/AV1 decoding depend on hardware support.
 Colour signalling is preserved without FFmpeg; unsupported formats fail explicitly.
 
@@ -86,6 +86,7 @@ This descriptor is backend-specific and does not change the camera interface.
 The helper's `MBR1` local framing is documented beside `writeAU` in `rtp/main.go`.
 Its arrival-time field is reserved as zero; no profiling protocol is required.
 
-Enable `BUILD_MEDIA_TRANSPORT_LIVEKIT` for native publication/subscription and
-`BUILD_MEDIA_LIVEKIT_RTP` for the host helper. Credentials, SFU provisioning and
+Enable `BUILD_MEDIA_TRANSPORT_LIVEKIT` for native publication/subscription.
+The receive helper is built automatically when Go is found and is owned by
+the backend at runtime. Credentials, SFU provisioning and
 certificate management remain external to this library.
