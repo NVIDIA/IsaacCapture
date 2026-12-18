@@ -174,9 +174,10 @@ uv run python tools/start_system.py --orin user@192.0.2.10 --open \
 Drop `EGOCAP_CAPTURE_PLUGINS=manus` for a station without gloves. `--orin` takes `user@IPv4`; a hostname is rejected
 because the bridge finds the sender's chrony by address. The launcher first stops any earlier sender and, under SIPL, `nvargus-daemon` (under Argus you stop it first, as above), then
 deploys and builds the sender on the Orin from the committed source (the deploy refuses a checkout with uncommitted
-changes to `argus_sender`) under the release name `egocap-start`; the deploy also refuses a release directory that
-already exists, and a refused deploy leaves the daemon stopped until `reset` or a reboot. **Run it with
-`--skip-deploy` the second time** to reuse that release, or pass a new `--release NAME` to deploy again. It then
+changes to `argus_sender`) under the release name `egocap-start`; the launcher deploys with `--replace`, so a rerun stops the sender and
+replaces the existing release before rebuilding it (a direct `deploy_sender.py ... deploy` refuses an existing release
+without `--replace`), and a failed deploy leaves the daemon stopped until `reset` or a reboot. **Run it with
+`--skip-deploy`** to reuse the release without rebuilding; a new `--release NAME` is not needed to deploy again. It then
 starts each service in order, prints the page address and the recording control token (and opens the page with
 `--open`), and sets up time sync. By default the page is at `http://127.0.0.1:8010/`. `--seconds` (default one hour)
 limits how long the sender runs; when it ends, the whole stack stops.
