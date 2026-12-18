@@ -12,12 +12,6 @@ MIDDLE_METACARPAL MIDDLE_PROXIMAL MIDDLE_INTERMEDIATE MIDDLE_DISTAL MIDDLE_TIP
 RING_METACARPAL RING_PROXIMAL RING_INTERMEDIATE RING_DISTAL RING_TIP
 LITTLE_METACARPAL LITTLE_PROXIMAL LITTLE_INTERMEDIATE LITTLE_DISTAL LITTLE_TIP""".split()
 IDENTITY_POSE = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]
-IDENTITY_MATRIX = [
-    [1.0, 0.0, 0.0, 0.0],
-    [0.0, 1.0, 0.0, 0.0],
-    [0.0, 0.0, 1.0, 0.0],
-    [0.0, 0.0, 0.0, 1.0],
-]
 # Neutral right-hand OpenXR poses in wrist coordinates; left-hand mirroring is
 # applied before conversion into visualization space.
 # fmt: off
@@ -84,6 +78,17 @@ def pose_error(values: object) -> str:
     return ""
 
 
+def _same_pose(a: list[float], b: list[float]) -> bool:
+    """Compare poses within 1e-6 meters and 1e-6 radians."""
+    if math.dist(a[:3], b[:3]) > 1e-6:
+        return False
+    # The absolute normalized dot product is cos(half the angle) for either sign of q.
+    q, r = a[3:], b[3:]
+    dot = sum(x * y for x, y in zip(q, r))
+    norms = math.hypot(*q) * math.hypot(*r)
+    return norms > 0 and abs(dot) >= norms * math.cos(1e-6 / 2)
+
+
 class Document:
     """Editor-native data. Poses and semantic bindings never use FlatBuffer row indices."""
 
@@ -91,7 +96,8 @@ class Document:
         self.segments: list[Segment] = []
         self.taxels: list[Taxel] = []
         self.q: dict[str, float] = {}
-        self.alignment: list[list[float]] = [row.copy() for row in IDENTITY_MATRIX]
+        # Keep the wrist-to-viewport transform in the same XYZ/XYZW form as the poses.
+        self.alignment: list[float] = IDENTITY_POSE.copy()
 
     def clone(self) -> Document:
         return copy.deepcopy(self)
@@ -159,6 +165,17 @@ class Document:
                 issue("segments", row, "joint", "HandJoint is already used")
             if error := pose_error(segment.pose):
                 issue("segments", row, "pose", error)
+            # Removing the viewport alignment on save must leave WRIST at identity.
+            elif segment.joint == "WRIST" and not _same_pose(
+                segment.pose, self.alignment
+            ):
+                issue(
+                    "segments",
+                    row,
+                    "pose",
+                    "WRIST bind pose must be identity. Match its Position and "
+                    "Rotation to Segments Alignment.",
+                )
         for row, taxel in enumerate(self.taxels):
             if error := pose_error(taxel.pose):
                 issue("taxels", row, "pose", error)

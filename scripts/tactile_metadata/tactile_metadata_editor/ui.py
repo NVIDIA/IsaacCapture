@@ -52,7 +52,7 @@ class Editor:
 
     def __init__(self, state: State, args):
         self.state = state
-        self.document.alignment = geo.VISUALIZATION_FROM_HAND.tolist()
+        self.document.alignment = geo.pose(geo.VISUALIZATION_FROM_HAND)
         self.preview_document = self._preview_from(self.document)
         self.live_document: Document | None = None
         self.live_metadata_key = ""
@@ -420,7 +420,9 @@ class Editor:
                 self._update_preview_error()
                 errors = self.info.value
             else:
-                errors = self._document_error_html()
+                issues = self.document.validate()
+                self._sync_segment_validation_widgets(issues)
+                errors = self._document_error_html(issues)
             if message and message != errors:
                 self.info.value = f"{message}<br>{errors}" if errors else message
             elif errors:
@@ -465,9 +467,7 @@ class Editor:
         self._reset_live_metadata()
         self._set_pick_mode(None)
         self.metadata_path.value = self.state.path
-        position, rotation = geo.components(
-            np.asarray(self.document.alignment, dtype=float)
-        )
+        position, rotation = geo.components(geo.matrix(self.document.alignment))
         self._set_values(self.segment_position, position)
         self._set_values(self.segment_rotation, rotation)
         urdf_position, urdf_rotation = geo.components(self.urdf_alignment)
@@ -488,7 +488,7 @@ class Editor:
 
     def _new(self) -> None:
         document = Document()
-        document.alignment = geo.VISUALIZATION_FROM_HAND.tolist()
+        document.alignment = geo.pose(geo.VISUALIZATION_FROM_HAND)
         document.segments = geo.default_segments(self.hand_side.value)
         self.state.document = document
         self.state.saved = None
@@ -519,8 +519,9 @@ class Editor:
         modal = self.server.gui.add_modal("Save Metadata")
         with modal:
             self.server.gui.add_markdown(
-                f"Metadata contain errors, are you sure to save? ({len(issues)} error(s))"
+                f"Found {len(issues)} validation error(s). Save as a draft?"
             )
+            self.server.gui.add_html(self._document_error_html(issues[:1]))
             save_button = self.server.gui.add_button("Continue")
             cancel_button = self.server.gui.add_button("Cancel")
 
@@ -579,27 +580,14 @@ class Editor:
             [widget.value for widget in self.segment_position],
             [widget.value for widget in self.segment_rotation],
         )
-        delta = geo.realign(self.document, alignment)
-        saved = self.state.saved
-        if saved is not None:
-            geo.apply_delta(saved.segments, list(range(len(saved.segments))), delta)
-            geo.apply_delta(saved.taxels, list(range(len(saved.taxels))), delta)
-            saved.alignment = alignment.tolist()
-        preview = self.preview_document
-        geo.apply_delta(preview.segments, list(range(len(preview.segments))), delta)
-        preview.alignment = alignment.tolist()
-        if self.live_document is not None:
-            geo.apply_delta(
-                self.live_document.segments,
-                list(range(len(self.live_document.segments))),
-                delta,
-            )
-            geo.apply_delta(
-                self.live_document.taxels,
-                list(range(len(self.live_document.taxels))),
-                delta,
-            )
-            self.live_document.alignment = alignment.tolist()
+        for document in (
+            self.document,
+            self.state.saved,
+            self.preview_document,
+            self.live_document,
+        ):
+            if document is not None:
+                geo.realign(document, alignment)
         for segment, (_, positions, rotations) in zip(
             self.document.segments, self.segment_widgets
         ):
@@ -1126,22 +1114,22 @@ class Editor:
         )
         widget.visible = bool(messages)
 
-    def _sync_segment_validation_widgets(self) -> None:
-        issues = self.document.validate()
-        for row, segment in enumerate(self.document.segments):
-            row_issues = [
-                issue
-                for issue in issues
-                if issue["kind"] == "segments" and issue["row"] == row
-            ]
-            self.segment_item_folders[row].label = f"{row}: {segment.joint}"
+    def _sync_segment_validation_widgets(self, issues: list[dict]) -> None:
+        by_row: dict[int, list[dict]] = {}
+        for issue in issues:
+            if issue["kind"] == "segments":
+                by_row.setdefault(issue["row"], []).append(issue)
+        for row, widget in enumerate(self.segment_error_widgets):
+            row_issues = by_row.get(row, [])
+            if not row_issues and not widget.visible:
+                continue
             self.segment_widgets[row][0].label = (
                 "⚠ Name"
                 if any(issue["field"] == "joint" for issue in row_issues)
                 else "Name"
             )
             self._set_error_widget(
-                self.segment_error_widgets[row],
+                widget,
                 [issue["message"] for issue in row_issues],
             )
 
@@ -1199,7 +1187,7 @@ class Editor:
 
     def _set_segment_joint(self, row: int, value: str) -> None:
         self.document.segments[row].joint = value
-        self._sync_segment_validation_widgets()
+        self.segment_item_folders[row].label = f"{row}: {value}"
         self._sync_taxel_binding_widgets(range(len(self.document.taxels)))
         self._sync_new_taxel_binding_widgets()
         self._sync_selection()
@@ -1399,10 +1387,11 @@ class Editor:
             else ""
         )
 
-    def _document_error_html(self) -> str:
+    @staticmethod
+    def _document_error_html(issues: list[dict]) -> str:
         messages = []
         labels = {"segments": "Segment", "taxels": "Taxel"}
-        for issue in self.document.validate():
+        for issue in issues:
             label = labels.get(issue["kind"], issue["kind"].title())
             location = f"{label} {issue['row']}" if issue["row"] is not None else label
             messages.append(html.escape(f"{location}: {issue['message']}"))
@@ -1534,9 +1523,7 @@ class Editor:
                     self.binding_source_live.disabled = False
             hand = frame.get("hand")
             updated = (
-                geo.hand_segments(
-                    hand, np.asarray(self.document.alignment, dtype=float)
-                )
+                geo.hand_segments(hand, geo.matrix(self.document.alignment))
                 if hand is not None
                 else []
             )
@@ -1585,7 +1572,14 @@ class Editor:
             return
         phase = event.phase
         position = np.asarray(event.target.position, dtype=float)
-        self.events.put(lambda: self._apply_selection_gizmo_event(phase, position))
+
+        def apply():
+            self._apply_selection_gizmo_event(phase, position)
+
+        if phase == "end":
+            self.events.put(lambda: self._run_action(apply))
+        else:
+            self.events.put(apply)
 
     def _apply_selection_gizmo_event(self, phase: str, position: np.ndarray) -> None:
         values = self._selection_values()

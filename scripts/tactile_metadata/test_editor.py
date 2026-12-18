@@ -7,12 +7,18 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import numpy as np
 
 from tactile_metadata_editor import geometry as geo, storage
-from tactile_metadata_editor.document import JOINTS, Segment, State, Taxel
+from tactile_metadata_editor.document import (
+    IDENTITY_POSE,
+    JOINTS,
+    Segment,
+    State,
+    Taxel,
+)
 from tactile_metadata_editor.ui import ERROR_COLOR, TAXEL_COLOR, Editor
 
 
@@ -37,6 +43,7 @@ class EditorTests(unittest.TestCase):
         editor.preview_document = editor._preview_from(editor.document)
         editor.binding_source_live = SimpleNamespace(value=False)
         editor.info = SimpleNamespace(value="")
+        editor.segment_error_widgets = []
         editor.binding_phase, editor.pick_mode = None, None
         editor.events = queue.SimpleQueue()
         editor.server = SimpleNamespace(
@@ -257,11 +264,67 @@ class EditorTests(unittest.TestCase):
                     editor.server.gui.add_slider.call_args.args[-1], expected
                 )
 
+    def test_save_prompts_for_displaced_or_rotated_wrist(self):
+        for position, rotation in (
+            ((0.005, 0, 0), (0, 0, 0)),
+            ((0, 0, 0), (0, 0, 10)),
+        ):
+            with self.subTest(position=position, rotation=rotation):
+                editor = self.make_editor()
+                editor.document.segments.insert(0, Segment("PALM"))
+                editor.document.segments[1].pose = geo.pose(
+                    geo.transform(position, rotation)
+                )
+                geo.realign(editor.document, geo.VISUALIZATION_FROM_HAND)
+                editor.metadata_path = SimpleNamespace(value="draft.json")
+                editor.server.gui = MagicMock()
+                editor._write_save = Mock()
+
+                editor._save()
+
+                editor._write_save.assert_not_called()
+                editor.server.gui.add_modal.assert_called_once_with("Save Metadata")
+                warning = editor.server.gui.add_html.call_args.args[0]
+                self.assertIn("Segment 1: WRIST bind pose must be identity", warning)
+
+    def test_wrist_error_clears_when_pose_is_corrected(self):
+        editor = self.make_editor()
+        editor.mode_edit = SimpleNamespace(value=True)
+        editor.selected_kind = None
+        widget = SimpleNamespace(visible=False, content="")
+        editor.segment_error_widgets = [widget]
+        editor.segment_widgets = [(self.make_input(editor), (), ())]
+
+        for offset in (0.005, 0.0):
+            editor._run_action(
+                lambda value: editor._set_pose_component("segments", 0, 0, value),
+                offset,
+            )
+            self.assertEqual(widget.visible, offset != 0.0)
+            self.assertEqual("WRIST" in editor.info.value, offset != 0.0)
+
+    def test_aligned_wrist_saves_as_identity_with_either_quaternion_sign(self):
+        editor = self.make_editor()
+        geo.realign(editor.document, geo.transform((0.12, 0.03, -0.04), (10, 20, 30)))
+        wrist = editor.document.segments[0]
+        wrist.pose[3:] = [-value for value in wrist.pose[3:]]
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "metadata.json"
+            editor.metadata_path = SimpleNamespace(value=str(path))
+
+            editor._save()
+
+            loaded = storage.load(path, IDENTITY_POSE)
+            self.assertFalse(loaded.validate())
+            np.testing.assert_allclose(
+                geo.matrix(loaded.segments[0].pose), np.eye(4), atol=1e-12
+            )
+
     def test_load_preserves_current_alignment_and_visible_poses(self):
         editor = self.make_editor()
-        editor.document.alignment = geo.transform(
-            (0.12, 0.03, -0.04), (10.0, 20.0, 30.0)
-        ).tolist()
+        editor.document.alignment = geo.pose(
+            geo.transform((0.12, 0.03, -0.04), (10.0, 20.0, 30.0))
+        )
         expected = editor.document.clone()
         editor._sync_document = Mock()
         with TemporaryDirectory() as directory:
@@ -282,11 +345,51 @@ class EditorTests(unittest.TestCase):
             )
         editor._sync_document.assert_called_once()
 
+    def test_alignment_preserves_bindings_across_editor_and_live_documents(self):
+        editor = self.make_live_editor({})
+        editor.document.taxels[0].pose[0] = 0.02
+        editor.state.replace(editor.document)
+        editor.receiver.latest = {
+            "metadata": storage.metadata(editor.document),
+            "hand": {
+                "positions": [[0.4, -0.1, 0.2] for _ in JOINTS],
+                "orientations": [[0.0, 0.6, 0.0, 0.8] for _ in JOINTS],
+                "is_valid": [True for _ in JOINTS],
+            },
+        }
+        editor._update_live()
+        editor.segment_widgets, editor.taxel_widgets = [], {}
+        position, rotation = (0.1, 0.2, -0.3), (20, -10, 30)
+        editor.segment_position = [self.make_input(editor, x) for x in position]
+        editor.segment_rotation = [self.make_input(editor, x) for x in rotation]
+
+        editor._update_segment_alignment()
+        editor._update_live()
+
+        docs = (
+            editor.document,
+            editor.state.saved,
+            editor.live_document,
+            editor.preview_document,
+        )
+        self.assertEqual(len({id(doc.alignment) for doc in docs}), len(docs))
+        for doc in docs:
+            self.assertEqual(len(doc.alignment), 7)
+            np.testing.assert_allclose(
+                geo.matrix(doc.alignment), geo.transform(position, rotation)
+            )
+            self.assertFalse(doc.validate())
+            if doc.taxels:
+                restored = storage.parse(storage.metadata(doc), IDENTITY_POSE)
+                np.testing.assert_allclose(
+                    restored.taxels[0].pose[:3], [0.02, 0, 0], atol=1e-12
+                )
+
     def test_error_html_escapes_external_text(self):
         editor = self.make_editor()
         payload = '<img src=x onerror="alert(1)">'
         editor.document.taxels[0].segments[0] = payload
-        validation = editor._document_error_html()
+        validation = editor._document_error_html(editor.document.validate())
 
         editor.preview_error = editor.info
         editor._rendered_preview_taxels = Mock(return_value=([], [payload], 0))

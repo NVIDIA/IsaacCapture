@@ -40,10 +40,7 @@ def _joint_name(value: object) -> str:
     return f"INVALID_HAND_JOINT_{value}"
 
 
-def parse(
-    value: object,
-    alignment: np.ndarray | list[list[float]] | None = None,
-) -> Document:
+def parse(value: object, alignment: list[float] | None = None) -> Document:
     if not isinstance(value, dict):
         raise ValueError("Expected a TactileMetadata object")
     geometry, source = value.get("geometry_mapping"), value.get("segment_source")
@@ -61,11 +58,11 @@ def parse(
     if len({len(taxel_rows), len(index_rows), len(weight_rows)}) != 1:
         raise ValueError("All taxel arrays must have the same length")
 
-    transform = np.asarray(
-        VISUALIZATION_FROM_HAND if alignment is None else alignment, dtype=float
-    )
     document = Document()
-    document.alignment = transform.tolist()
+    document.alignment = (
+        pose(VISUALIZATION_FROM_HAND) if alignment is None else alignment.copy()
+    )
+    transform = matrix(document.alignment)
     names = [_joint_name(joint) for joint in joints]
     document.segments = [
         Segment(joint, pose(transform @ matrix(_pose_row(row))))
@@ -106,7 +103,7 @@ def _json_pose(values: list[float]) -> dict:
 
 
 def metadata(document: Document) -> dict:
-    inverse = np.linalg.inv(np.asarray(document.alignment, dtype=float))
+    inverse = np.linalg.inv(matrix(document.alignment))
     joints = [segment.joint for segment in document.segments]
     indices = {joint: row for row, joint in enumerate(joints)}
     segment_poses = [
@@ -143,10 +140,7 @@ def metadata(document: Document) -> dict:
     }
 
 
-def load(
-    path: str | Path,
-    alignment: np.ndarray | list[list[float]] | None = None,
-) -> Document:
+def load(path: str | Path, alignment: list[float] | None = None) -> Document:
     with Path(path).expanduser().resolve().open() as stream:
         return parse(json.load(stream), alignment)
 
