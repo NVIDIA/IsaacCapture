@@ -102,7 +102,7 @@ benchmark has no file for returns `unavailable` ("not configured by profile ..."
   and field.
 - **Preparation.** Every gate has a preprocessing stage: resolve configuration, prepare the episode once, run the
   member checks, apply the gate rule. Omitting `preprocessing` selects the pass-through processor, which hands the
-  native episode to the criteria. A gate registers its processors (`sdk.preparation.Processor`: `parse`, `assets`,
+  Human-1M episode to the criteria. A gate registers its processors (`sdk.preparation.Processor`: `parse`, `assets`,
   `episode_dependencies`, `build`, `load`) with `register_gate(descriptor, rule, GateSettings(...))`, and the file
   selects one with `"preprocessing": {"processor": "<id>", ...}`. The product is built once per episode and
   identity, published atomically, and shared by a whole-gate run and a direct criterion run. `Processor.assets`

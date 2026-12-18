@@ -89,7 +89,7 @@ class Processor:
 
 
 class PassThrough(Processor):
-    """The native episode, unchanged."""
+    """The Human-1M episode, unchanged."""
 
     id = "passthrough"
     passthrough = True
