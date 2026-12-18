@@ -63,9 +63,10 @@ left out, and the others continue.
 
 **Evidence the take must carry.** Each camera and tracking stream used needs a qualified event time in the
 take's `timing` attribute. Times must be strictly increasing, tracking source sequences must increase outside a
-restart, and no tracking bracket may cross a restart, however short. Continuity evidence for each tracking stream
-comes from the session's `.recording/episode_<N>.json` manifest; when a stream has none, the report carries
-`continuity.missing` and no restart is assumed (`clock.accept_missing_continuity` records the acceptance as
+restart, and no tracking bracket may cross a restart the manifest records, however short. Continuity evidence for each tracking stream
+comes from the session's `.recording/episode_<N>.json` manifest; when a stream has no usable entry (absent,
+malformed or explicitly unknown), the report carries `continuity.missing`, the stream's break list is empty and no
+restart is assumed, so the restart check cannot fire for it (`clock.accept_missing_continuity` records the acceptance as
 `continuity.accepted` instead). The delivery file can accept a stream with unqualified timing
 (`clock.accept_unqualified`); every acceptance is recorded in the report and the correspondence of that camera is
 then reported as `accepted_unqualified`.
