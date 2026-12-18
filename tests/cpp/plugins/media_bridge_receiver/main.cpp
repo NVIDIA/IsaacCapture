@@ -130,6 +130,11 @@ TEST_CASE("TCP receiver owns published CUDA slots", "[gpu][media_bridge]")
                            { "streams", "left,right" } };
         auto backend = plugins::media_bridge::receiver_backend();
         auto opened = backend.open(std::span(&config, 1));
+        const auto open_deadline = std::chrono::steady_clock::now() + 5s;
+        while (!opened[0].source && std::chrono::steady_clock::now() < open_deadline)
+        {
+            opened = backend.open(std::span(&config, 1));
+        }
         if (!opened[0].source)
             throw std::runtime_error(opened[0].absent);
         const auto path = "/tmp/media-receiver-test-" + std::to_string(getpid()) + ".sock";
@@ -321,3 +326,71 @@ TEST_CASE("Synthetic GPU stereo survives actual sender and receiver", "[gpu][med
         std::rethrow_exception(reference_failure);
 }
 #endif
+
+TEST_CASE("Camera discovery retains a silent TCP subscription", "[gpu][media_bridge]")
+{
+    int devices = 0;
+    if (cudaGetDeviceCount(&devices) != cudaSuccess || !devices)
+    {
+        SKIP("CUDA device unavailable");
+    }
+    auto transport = mt::make_transport("tcp");
+    std::unique_ptr<mt::Publisher> publisher;
+    unsigned port = 0;
+    for (unsigned attempt = 0; attempt < 40 && !publisher; ++attempt)
+    {
+        port = 20000 + (getpid() + attempt) % 30000;
+        try
+        {
+            publisher = transport->publisher({ "tcp-listen://127.0.0.1:" + std::to_string(port) + "/client-camera", {} },
+                                             { "head/left", 320, 240, 30, 1000000 });
+        }
+        catch (const std::exception&)
+        {
+        }
+    }
+    REQUIRE(publisher);
+    camera::CameraConfig config;
+    config.id = "remote-head";
+    config.backend = "media-bridge";
+    config.options = { { "transport", "tcp" },
+                       { "url", "tcp://127.0.0.1:" + std::to_string(port) + "/receiver" },
+                       { "publisher", "client-camera" },
+                       { "camera", "head" },
+                       { "streams", "left" } };
+    auto backend = plugins::media_bridge::receiver_backend();
+    auto opened = backend.open(std::span(&config, 1));
+    REQUIRE_FALSE(opened[0].source);
+    REQUIRE(opened[0].absent == "Waiting for decodable camera frames");
+    REQUIRE(publisher->feedback().ready);
+    // Exceed the former initial-frame deadline without new subscriptions/keyframe requests.
+    const auto silent_until = std::chrono::steady_clock::now() + 6s;
+    while (std::chrono::steady_clock::now() < silent_until)
+    {
+        opened = backend.open(std::span(&config, 1));
+        REQUIRE_FALSE(opened[0].source);
+        REQUIRE(opened[0].absent == "Waiting for decodable camera frames");
+        const auto feedback = publisher->feedback();
+        REQUIRE(feedback.ready);
+        REQUIRE_FALSE(feedback.keyframe_requested);
+    }
+    mt::EncodedFrame frame;
+    frame.data.assign(fixture, fixture + sizeof(fixture) - 1);
+    frame.sequence = 1;
+    frame.keyframe = true;
+    REQUIRE(publisher->publish(std::move(frame)));
+    const auto deadline = std::chrono::steady_clock::now() + 3s;
+    do
+    {
+        opened = backend.open(std::span(&config, 1));
+    } while (!opened[0].source && std::chrono::steady_clock::now() < deadline);
+    REQUIRE(opened[0].source);
+    REQUIRE(opened[0].source->describe().streams.front().width == 320);
+    opened.clear();
+    const auto closed = std::chrono::steady_clock::now() + 2s;
+    while (publisher->feedback().ready && std::chrono::steady_clock::now() < closed)
+    {
+        std::this_thread::sleep_for(10ms);
+    }
+    REQUIRE_FALSE(publisher->feedback().ready);
+}

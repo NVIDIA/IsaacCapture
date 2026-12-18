@@ -13,6 +13,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <fstream>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -49,7 +50,6 @@ struct Stream
     std::optional<camera::WritableImage> slot;
     mt::EncodedFrame encoded;
     std::uint64_t generation = 0;
-    std::chrono::steady_clock::time_point last_frame = std::chrono::steady_clock::now();
 };
 
 class RemoteCamera final : public camera::CameraSource
@@ -60,7 +60,7 @@ public:
                  const std::string& publisher,
                  const std::vector<std::string>& tracks,
                  std::shared_ptr<mt::Transport> transport)
-        : transport_(std::move(transport))
+        : transport_(std::move(transport)), tracks_(tracks)
     {
         description_.id = group;
         for (const auto& track : tracks)
@@ -70,7 +70,11 @@ public:
             subscriber->request_keyframe();
             streams_.push_back({ std::move(subscriber), std::move(decoder), {} });
         }
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    }
+
+    bool prepare()
+    {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(200);
         while (std::chrono::steady_clock::now() < deadline)
         {
             for (std::size_t i = 0; i < streams_.size(); ++i)
@@ -87,8 +91,8 @@ public:
             for (std::size_t i = 0; i < streams_.size(); ++i)
             {
                 auto stream = streams_[i].image->stream;
-                const auto& track = tracks[i];
-                stream.id = group + track.substr(track.find('/'));
+                const auto& track = tracks_[i];
+                stream.id = description_.id + track.substr(track.find('/'));
                 stream.frame_rate = streams_[i].subscriber->config().fps;
                 description_.streams.push_back(std::move(stream));
             }
@@ -96,9 +100,9 @@ public:
             {
                 stream.image.reset();
             }
-            return;
+            return true;
         }
-        throw std::runtime_error("Timed out waiting for decodable camera frames");
+        return false;
     }
 
     ~RemoteCamera() override
@@ -212,13 +216,8 @@ private:
         auto& frame = stream.encoded;
         if (!stream.subscriber->next(frame, std::chrono::milliseconds(100)))
         {
-            if (std::chrono::steady_clock::now() - stream.last_frame >= std::chrono::seconds(5))
-            {
-                throw std::runtime_error("No video frames for five seconds: " + stream.subscriber->config().track);
-            }
             return;
         }
-        stream.last_frame = std::chrono::steady_clock::now();
         std::optional<mc::Image> decoded;
         mc::Packet packet{ frame.data, frame.capture_ns, frame.sequence, frame.keyframe };
         stream.decoder->decode(packet,
@@ -334,6 +333,7 @@ private:
     }
 
     std::shared_ptr<mt::Transport> transport_;
+    std::vector<std::string> tracks_;
     camera::GroupDescription description_;
     std::vector<Stream> streams_;
     std::atomic<bool> lost_ = false;
@@ -347,7 +347,8 @@ camera::Backend receiver_backend()
 {
     return {
         "media-bridge", "remote video published as local cameras",
-        [](std::span<const camera::CameraConfig> configs)
+        [pending = std::make_shared<std::map<std::string, std::unique_ptr<RemoteCamera>>>()](
+            std::span<const camera::CameraConfig> configs) mutable
         {
             std::vector<camera::OpenedCamera> opened;
             for (const auto& config : configs)
@@ -404,15 +405,30 @@ camera::Backend receiver_backend()
                         options.fail("cannot read token_file");
                     }
                 }
-                auto transport = std::shared_ptr<mt::Transport>(mt::make_transport(backend));
                 try
                 {
-                    opened.push_back(
-                        { std::make_unique<RemoteCamera>(config.id, connection, publisher, tracks, std::move(transport)),
-                          {} });
+                    auto& source = (*pending)[config.id];
+                    if (!source)
+                    {
+                        auto transport = std::shared_ptr<mt::Transport>(mt::make_transport(backend));
+                        source = std::make_unique<RemoteCamera>(
+                            config.id, connection, publisher, tracks, std::move(transport));
+                    }
+                    // Discovery retries must retain subscriptions while a camera is off.
+                    // The backend owns pending sources; CameraHost owns prepared sources.
+                    if (source->prepare())
+                    {
+                        opened.push_back({ std::move(source), {} });
+                        pending->erase(config.id);
+                    }
+                    else
+                    {
+                        opened.push_back({ {}, "Waiting for decodable camera frames" });
+                    }
                 }
                 catch (const std::exception& error)
                 {
+                    pending->erase(config.id);
                     opened.push_back({ {}, error.what() });
                 }
             }
