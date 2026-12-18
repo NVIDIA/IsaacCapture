@@ -91,6 +91,8 @@ REFUSAL_WAIT_S = 1.0
 #: How long a frame may wait for the writer to have capacity before the take fails.
 FRAME_WAIT_S = 10.0
 _FRAME_POLL_S = 0.005
+# The recording source that feeds each declared hand-device type.
+_DEVICE_SOURCES = {"glove": "manus_glove", "controller": "pico_controller"}
 #: Geometry of a hand that carries none.
 _NO_POSITIONS = np.zeros((21, 3))
 _NO_ROTATIONS = np.zeros((21, 4))
@@ -739,9 +741,10 @@ class Human1MFormat:
     # -- late attributes, locate, publish, remove ---------------------------------------------------------------
     def write_attributes(self, episode_dir: Path, attributes: dict[str, object]) -> None:
         """Mark a take recorded from a generated source in its shard's info; nothing else of the attributes has a
-        place there. The sealed hand-source devices are marked ``mock``, since generated data does not establish
-        hardware; the take records only that some source was generated, so every declared device is marked. A real
-        or unknown take is left as it is, and repeating the call changes nothing."""
+        place there. When the take names which sources were generated (``synthetic_sources``), each declared hand
+        device is marked ``mock`` true or false by its own source; otherwise only the take-level marker is written
+        and the devices say nothing. A real or unknown take is left as it is, and repeating the call changes
+        nothing."""
         if attributes.get("synthetic_capture") is not True:
             return
         from data_quality_toolkit.human1m import schema
@@ -757,7 +760,16 @@ class Human1MFormat:
         marked = declared
         if isinstance(declared, dict) and isinstance(declared.get("hands"), dict):
             hands = declared["hands"]
-            devices = [{**d, "mock": True} for d in hands.get("devices", []) if isinstance(d, dict)]
+            generated = attributes.get("synthetic_sources")
+            devices = (
+                [
+                    {**d, "mock": _DEVICE_SOURCES.get(d.get("type")) in generated}
+                    for d in hands.get("devices", [])
+                    if isinstance(d, dict)
+                ]
+                if isinstance(generated, list)
+                else []
+            )
             if devices:
                 marked = {**declared, "hands": {**hands, "devices": devices}}
         if extensions.get(schema.MOCK_DATA_KEY) is True and marked == declared:

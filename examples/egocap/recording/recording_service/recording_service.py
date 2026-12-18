@@ -1782,6 +1782,11 @@ class RecordingService:
                     if take.mock_sources is None
                     else any(take.written.get(s, 0) > 0 for s in take.mock_sources)
                 ),
+                synthetic_sources=(
+                    None
+                    if take.mock_sources is None
+                    else sorted(s for s in take.mock_sources if take.written.get(s, 0) > 0)
+                ),
                 duration_seconds=take.duration(),
                 evidence=take.evidence_record(),
                 storage_phase="SEALED",
@@ -2045,6 +2050,7 @@ class RecordingService:
             "capture_qc_exempt": m.capture_checks_exempt,
             # Whether the capture was synthetic (a mock or a replay), stated only when it was known.
             **({"synthetic_capture": m.synthetic_capture} if m.synthetic_capture is not None else {}),
+            **({"synthetic_sources": m.synthetic_sources} if m.synthetic_sources is not None else {}),
             # That the take is a practice take, stated only on one that is: no other episode gets the word.
             **({"practice": True} if m.practice else {}),
             "config_digest": m.config_digest,
