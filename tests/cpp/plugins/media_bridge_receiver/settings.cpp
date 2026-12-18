@@ -18,6 +18,10 @@ TEST_CASE("Receiver requires explicit matching identities and stream names", "[s
                        { "publisher", "sender" },
                        { "camera", "head" },
                        { "streams", "left,right" } };
+    SECTION("Unknown transport is a configuration error")
+    {
+        config.options["transport"] = "not-a-backend";
+    }
     SECTION("Publisher is required")
     {
         config.options.erase("publisher");
