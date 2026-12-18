@@ -39,14 +39,14 @@ def hands_unknown() -> dict[str, Any]:
 
 
 def check(value: Mapping[str, Any]) -> dict[str, Any]:
-    """The value as the writer will store it, or ``ValueError`` if it is not a valid declaration."""
-    from data_quality_toolkit.human1m import data_sources
+    """The value as the writer will store it (plain dicts and lists), or ``ValueError`` if it is not valid."""
+    from data_quality_toolkit.human1m.writer import checks
 
-    declared = {"version": data_sources.VERSION, **value}
     try:
-        data_sources.check(declared, writing=True)
-    except data_sources.DataSourcesError as error:
-        raise ValueError(f"data_sources: {error}") from error
+        declared = checks.take_data_sources(value)
+    except checks.UsageError as error:
+        raise ValueError(str(error)) from error
+    assert declared is not None
     return declared
 
 
