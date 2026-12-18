@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import logging
 import ssl
+import subprocess
+import sys
 from pathlib import Path
 
 import botocore.exceptions
@@ -228,7 +230,7 @@ def test_a_drop_that_ends_is_sent_again_and_the_take_is_uploaded(station: Statio
     ("inner", "headline"),
     [
         (VERIFY, "The storage's certificate could not be verified."),
-        (PROTOCOL, "The secure connection to the storage failed."),
+        (PROTOCOL, "The secure connection failed."),
     ],
     ids=["verification", "protocol"],
 )
@@ -244,3 +246,17 @@ def test_a_certificate_or_protocol_failure_in_a_send_is_tried_once_and_held(
     assert sum(one.calls for one in made) == 1
     logged = " ".join(record.getMessage() for record in caplog.records)
     assert HOST not in logged and "mismatch" not in logged and "UNSUPPORTED" not in logged
+
+
+def test_without_urllibs_hostname_module_the_uploader_still_imports_and_python_verification_errors_hold():
+    code = (
+        "import ssl, sys, botocore.exceptions as b, botocore.httpsession, botocore.session\n"
+        "sys.modules['urllib3.util.ssl_match_hostname'] = None\n"
+        "from egocap_web import upload_client as c\n"
+        "u = 'https://storage.example.com'\n"
+        "v = c.classify(b.SSLError(endpoint_url=u, error=ssl.SSLCertVerificationError(1, 'x')))\n"
+        "o = c.classify(b.SSLError(endpoint_url=u, error=ValueError('x')))\n"
+        "print(v.kind, o.kind)\n"
+    )
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert done.stdout.split() == [client.CERTIFICATE, client.TLS_FAILED]

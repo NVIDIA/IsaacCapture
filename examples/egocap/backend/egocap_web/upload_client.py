@@ -44,7 +44,11 @@ import botocore.exceptions
 import botocore.httpsession
 import botocore.session
 from botocore import UNSIGNED
-from urllib3.util.ssl_match_hostname import CertificateError as HostnameMismatch
+
+try:
+    from urllib3.util.ssl_match_hostname import CertificateError as HostnameMismatch
+except ImportError:  # a urllib3 without it: only Python's own verification error is then recognised
+    HostnameMismatch = ssl.SSLCertVerificationError
 
 from .upload_keychain import AccessKey
 from .upload_kinds import (
