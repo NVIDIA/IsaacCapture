@@ -1112,11 +1112,28 @@ class EpisodeWriter:
         problem = check_source_timing(source_timing, float(timestamp)) if source_timing is not None else None
         if problem:
             self._flag("timing.invalid", problem, phase="observation", **located)
-            source_timing = None
+            # Only reached under ``warn``: keep the valid entries and drop each invalid one.
+            source_timing = self._valid_timing(source_timing, float(timestamp), located)
         if not self.shard.reserve_slot():
             raise BlockingIOError("the observation buffer is full")
         self._frame = FrameWriter(self, frame_index, float(timestamp), dict(source_timing or {}))
         return self._frame
+
+    def _valid_timing(self, source_timing: Any, timestamp: float, located: dict[str, Any]) -> dict[str, Any]:
+        """The entries of ``source_timing`` that pass, reporting each further invalid one."""
+        if not isinstance(source_timing, Mapping):
+            return {}
+        kept: dict[str, Any] = {}
+        reported = 0  # the caller already reported the first invalid entry
+        for key, entry in source_timing.items():
+            problem = check_source_timing({key: entry}, timestamp)
+            if problem is None:
+                kept[key] = entry
+                continue
+            reported += 1
+            if reported > 1:
+                self._flag("timing.invalid", problem, phase="observation", **located)
+        return kept
 
     def frame_done(self, frame: FrameWriter, kept: bool) -> None:
         self._frame = None
