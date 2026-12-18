@@ -405,12 +405,13 @@ camera::Backend receiver_backend()
                         options.fail("cannot read token_file");
                     }
                 }
+                auto& source = (*pending)[config.id];
+                // Invalid backend selection is configuration failure, not a retriable camera outage.
+                auto transport = source ? nullptr : std::shared_ptr<mt::Transport>(mt::make_transport(backend));
                 try
                 {
-                    auto& source = (*pending)[config.id];
                     if (!source)
                     {
-                        auto transport = std::shared_ptr<mt::Transport>(mt::make_transport(backend));
                         source = std::make_unique<RemoteCamera>(
                             config.id, connection, publisher, tracks, std::move(transport));
                     }
