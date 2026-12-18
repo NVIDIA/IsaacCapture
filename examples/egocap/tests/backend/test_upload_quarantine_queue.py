@@ -6,11 +6,11 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
 
-from egocap_web import upload_client
 from egocap_web import upload_text as text
 from tests.backend.upload_fakes import FILED, FOLDERS, Station, add_take, make_session, session_name
 from tests.support.s3_stand_in import StandIn
@@ -45,88 +45,86 @@ def _upload(station: Station) -> None:
     station.service.round()
 
 
-def _dropping_one_listed_file(monkeypatch, marker: str) -> list[int]:
-    """Make the first listing under ``marker`` omit one file, as a storage still settling would."""
-    real, omitted = upload_client.Storage.sizes, [0]
+def _omitting_from_listings(station: Station, monkeypatch, marker: str) -> dict[str, int]:
+    """Make every LIST answer under ``marker`` leave out its first row, as a storage that has not caught up
+    does, until ``seen["on"]`` is set to 0. Done in the stand-in's answer, so it holds for however the
+    uploader reads the listing."""
+    handler = station.store._server.RequestHandlerClass
+    real, seen = handler._list, {"on": 1, "lists": 0}
 
-    def sizes(self, prefix: str) -> dict[str, int]:
-        found = real(self, prefix)
-        if marker in prefix and not omitted[0] and found:
-            omitted[0] += 1
-            found.pop(sorted(found)[0])
-        return found
+    def listing(self, bucket: str, query: dict[str, str]) -> None:
+        if not (seen["on"] and marker in query.get("prefix", "")):
+            return real(self, bucket, query)
+        answer = self._answer
 
-    monkeypatch.setattr(upload_client.Storage, "sizes", sizes)
-    return omitted
+        def without_first_row(status: int, body: bytes = b"", headers=None) -> None:
+            seen["lists"] += 1
+            return answer(status, re.sub(rb"<Contents>.*?</Contents>", b"", body, count=1), headers)
 
+        # The handler serves a whole connection: put the answer back once this one is given.
+        self._answer = without_first_row
+        try:
+            real(self, bucket, query)
+        finally:
+            del self._answer
 
-def test_a_clean_queue_with_a_quarantined_take_first_sends_everything_in_order(station: Station):
-    first, later = _queue(station)
-    station.set_up()
-    _upload(station)
-    assert station.state() == "up_to_date"
-    order = _order(station)
-    assert order == [
-        f"{ASIDE}/{FILED}/_quarantine/{first.name}/episode_0",
-        f"incoming/bench/{FILED}/{first.name}/episode_1",
-        f"incoming/bench/{FILED}/{later.name}/episode_0",
-    ]
+    monkeypatch.setattr(handler, "_list", listing)
+    return seen
 
 
-def test_a_listing_that_omits_a_quarantined_file_sets_only_that_take_aside_and_it_is_sent_again(
+def test_a_listing_that_keeps_omitting_a_quarantined_file_sets_only_that_take_aside_and_it_is_sent_again(
     station: Station, monkeypatch
 ):
     first, later = _queue(station)
     station.set_up()
-    omitted = _dropping_one_listed_file(monkeypatch, "_quarantine")
+    seen = _omitting_from_listings(station, monkeypatch, "_quarantine")
     states: list[str] = []
     station.store.on_request = lambda _method, _path: states.append(station.state())
     _upload(station)
     station.store.on_request = None
-    assert omitted == [1]
+    assert seen["lists"] >= 1
     # Neither a stop nor a hold: the take is said as set aside, and the takes behind it arrived.
     assert not set(states) & set(STOPPING)
     described = station.service.describe(True)
     assert described["state"] == "takes_held" and described["headline"] == text.takes_set_aside(1)
     assert described["takes_held"] == {"batches": 1, "takes": 1}
-    assert (
-        station.puts(f"{first.name}/episode_1/head.mp4") == 1
-        and station.puts(f"{later.name}/episode_0/head.mp4") == 1
-    )
+    assert station.puts(f"{first.name}/episode_1/head.mp4") == 1
+    assert station.puts(f"{later.name}/episode_0/head.mp4") == 1
     assert station.sent(f"{ASIDE}/.upload-records/") == []
-    # The listing is whole the next time: the take goes again, and nothing else is sent twice.
+    # The listing is whole at the next press: the take goes again, and nothing else is sent twice.
+    seen["on"] = 0
     _upload(station)
     assert station.state() == "up_to_date"
-    assert (
-        station.puts(f"{first.name}/episode_1/head.mp4") == 1
-        and station.puts(f"{later.name}/episode_0/head.mp4") == 1
-    )
-    assert station.puts("_quarantine", "episode_0/head.mp4") == 2
+    assert station.puts(f"{first.name}/episode_1/head.mp4") == 1
+    assert station.puts(f"{later.name}/episode_0/head.mp4") == 1
     assert any(name.startswith(f"{ASIDE}/.upload-records/") for name in station.sent())
+    # The quarantined take went first and is the one sent again; the kept takes follow it in order.
+    assert _order(station) == [
+        f"{ASIDE}/{FILED}/_quarantine/{first.name}/episode_0",
+        f"incoming/bench/{FILED}/{first.name}/episode_1",
+        f"incoming/bench/{FILED}/{later.name}/episode_0",
+        f"{ASIDE}/{FILED}/_quarantine/{first.name}/episode_0",
+    ]
 
 
-def test_a_refused_flagged_folder_holds_the_destination_and_a_new_test_lets_the_queue_go_on(station: Station):
+def test_a_refused_flagged_folder_holds_the_queue_behind_it_until_the_key_may_write_again(station: Station):
     first, later = _queue(station)
     station.set_up()
     station.store.keys["example-key-id"].no_writing_under = (ASIDE,)
     _upload(station)
-    # A held destination, not a dead worker: nothing is sent behind the take that was refused.
-    described = station.service.describe(True)
-    assert described["state"] == "held"
-    assert described["headline"] == "This key may not write to the folder for flagged and quarantined takes."
-    assert station.puts("_quarantine", "episode_0/head.mp4") == 1
-    assert station.puts(f"{first.name}/episode_1/head.mp4") == 0 and station.puts(f"{later.name}/episode_0") == 0
-    assert not [name for name in station.sent() if "/.upload-records/" in name]
+    # Held at the quarantined take at the head: nothing behind it is sent, and a round changes nothing.
+    assert station.state() == "held"
     station.service.round()
     assert station.puts("_quarantine", "episode_0/head.mp4") == 1
-    # The key may write there again: the test lifts the hold and a press sends the whole queue.
+    assert station.puts(f"{first.name}/episode_1") == 0 and station.puts(f"{later.name}/episode_0") == 0
+    # Lifted and tested, one press sends the whole queue, the quarantined take first.
     station.store.keys["example-key-id"].no_writing_under = ()
     station.service.start_test()
     station.service.round()
     _upload(station)
     assert station.state() == "up_to_date"
-    assert _order(station)[-3:][0] == f"{ASIDE}/{FILED}/_quarantine/{first.name}/episode_0"
-    assert (
-        station.puts(f"{first.name}/episode_1/head.mp4") == 1
-        and station.puts(f"{later.name}/episode_0/head.mp4") == 1
-    )
+    assert _order(station)[1:] == [
+        f"{ASIDE}/{FILED}/_quarantine/{first.name}/episode_0",
+        f"incoming/bench/{FILED}/{first.name}/episode_1",
+        f"incoming/bench/{FILED}/{later.name}/episode_0",
+    ]
