@@ -150,6 +150,9 @@ _ASIDE_REASONS = {DISK: "a file that could not be read", client.DAMAGED: "files 
 #: How many different takes may fail so one after the other, with nothing sent between them, before the
 #: cause is taken to be this computer's disk or the storage, and uploading stops as it would for either.
 _ASIDE_IN_A_ROW = 3
+# Seconds waited before each further reading of a listing that differs from what was sent, which a storage
+# can serve out of date for a moment after a write.
+_RECHECK_SECONDS = (0.5, 2.0)
 #: A key the storage will not take: not tried again, by a test either, until another key is entered.
 _KEY_KINDS = frozenset({client.KEY_UNKNOWN, client.KEY_EXPIRED})
 
@@ -2018,6 +2021,7 @@ class UploadService:
         here = settings.destination_digest()
         done = sent_there(self._ledger.entry(tree.session_id, tree.section, tree.location), here, tree.task)
         listed: list[dict[str, Any]] = []
+        sent_now = 0
         saved_at = time.monotonic()
         for name, path in self._files_of(tree):
             self._gate(epoch)
@@ -2032,6 +2036,7 @@ class UploadService:
             else:
                 digest = self._send_file(storage, object_name(prefix, name), path, found.st_size, settings, epoch)
                 done[name] = [found.st_size, found.st_mtime_ns, digest]
+                sent_now += 1
                 due = time.monotonic() - saved_at >= _PROGRESS_SAVE_SECONDS
                 self._note(tree, part_way(tree.episode_id, done, here, tree.task), save=due)
                 saved_at = time.monotonic() if due else saved_at
@@ -2040,7 +2045,7 @@ class UploadService:
             # Nothing of it could be listed to be sent: a take is never called uploaded with no file in it.
             return self._hold_tree(tree, UNLISTED)
         if may_list:
-            self._compare_listing(storage, prefix, listed, tree, here, epoch)
+            self._compare_listing(storage, prefix, listed, tree, here, epoch, sent_now)
         total = sum(file["bytes"] for file in listed)
         manifest = json.dumps(
             {"take": tree.place, "files": listed, "bytes": total}, indent=1, sort_keys=True
@@ -2148,14 +2153,42 @@ class UploadService:
         tree: _Tree,
         destination: str,
         epoch: int,
+        sent_now: int,
     ) -> None:
-        """With a key that may list, compare the names and sizes at the storage with what was sent; a
-        difference forgets the take's progress, so that it is sent again whole. ``destination`` is the digest
-        of where it was sent, which its record keeps."""
-        found = self._retrying(lambda: storage.sizes(f"{prefix}/"), epoch)
-        if any(found.get(f"{prefix}/{file['name']}") != file["bytes"] for file in listed):
-            self._note(tree, part_way(tree.episode_id, {}, destination, tree.task))
-            raise client.StorageError(client.DAMAGED, "ListingDiffers")
+        """With a key that may list, compare the names and sizes at the storage with what was sent.
+
+        A listing that differs is read again a few times, after short waits that a stop cuts short, before
+        it is believed: the files were all accepted, and a listing can be behind. Only a difference that
+        stays forgets the take's progress, so that it is sent again whole. Reading is all a recheck does.
+        ``destination`` is the digest of where it was sent, which its record keeps; ``sent_now`` is how many
+        of the files this run sent, the rest having been sent by an earlier one.
+        """
+        reads = 0
+        while True:
+            found, pages = self._retrying(lambda: storage.listing(f"{prefix}/"), epoch)
+            reads += 1
+            absent = sum(f"{prefix}/{file['name']}" not in found for file in listed)
+            wrong = sum(found.get(f"{prefix}/{file['name']}", file["bytes"]) != file["bytes"] for file in listed)
+            if not absent and not wrong:
+                if reads > 1:
+                    logger.info("the storage's listing agreed on read %d", reads)
+                return
+            # Counts only: no name, address or key goes to the log.
+            logger.warning(
+                "the storage's listing differs from what was sent (list_objects_v2, read %d, %d page(s), "
+                "%d absent, %d of the wrong size, %d sent now, %d sent earlier)",
+                reads,
+                pages,
+                absent,
+                wrong,
+                sent_now,
+                len(listed) - sent_now,
+            )
+            if reads > len(_RECHECK_SECONDS):
+                break
+            self._sleep(_RECHECK_SECONDS[reads - 1], epoch)
+        self._note(tree, part_way(tree.episode_id, {}, destination, tree.task))
+        raise client.StorageError(client.DAMAGED, "ListingDiffers")
 
     def _read(self, path: Path, offset: int, length: int) -> bytes:
         """``length`` bytes of a recording's file from ``offset``; the file is opened for reading only."""
