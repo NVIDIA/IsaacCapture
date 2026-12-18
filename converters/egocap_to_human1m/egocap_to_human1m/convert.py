@@ -18,7 +18,7 @@ from . import extension, hands, rows, video
 from . import metadata as meta
 from .native import discover, sha256_file
 from .prepare import Prepared, prepare_take
-from .reports import Report
+from .reports import Report, TakeReport
 
 DELIVERY_FILE = "delivery.json"
 #: Header of the converter's delivery record, checked by ``validate``. A live recorder's take ledger is a
@@ -122,6 +122,7 @@ def convert(
             prepared.append(item)
     if not report.takes:
         report.add("source.empty", "no finalized takes were found")
+    _warn_on_shared_ids(report, prepared)
     seen: dict[str, Prepared] = {}
     for item in prepared:
         if item.episode_id in seen:
@@ -188,13 +189,32 @@ def _publish_group(
     group[0].report.findings.extend(scratch.findings)
 
 
+def _warn_on_shared_ids(report: Report, prepared: list[Prepared]) -> None:
+    """Warn when discovered takes resolve to one episode ID. Prepared pairs are already blocked as
+    ``episode_id.duplicate``; this covers pairs with a take that failed preparation."""
+    ready = {id(item.report) for item in prepared}
+    first: dict[str, TakeReport] = {}
+    for take in report.takes:
+        if not take.episode_id:
+            continue
+        other = first.setdefault(take.episode_id, take)
+        if other is not take and not (id(take) in ready and id(other) in ready):
+            report.add(
+                "episode_id.collision",
+                f"takes {other.source} and {take.source} share episode ID {take.episode_id}",
+                "warning",
+            )
+
+
 def _write_delivery_record(staging: Path, report: Report, delivery: meta.Delivery, written: list) -> None:
     episodes = {}
     for shard_dir, group in written:
         for index, item in enumerate(group):
-            episodes[item.episode_id] = {"source": str(item.take.path), "shard": shard_dir.name, "index": index}
-    for take in report.takes:
-        take.output = episodes.get(take.episode_id or "", {})
+            episodes[item.episode_id] = item.report.output = {
+                "source": str(item.take.path),
+                "shard": shard_dir.name,
+                "index": index,
+            }
     report.shards = [d.name for d, _ in written]
     outputs = {p.relative_to(staging).as_posix(): sha256_file(p) for p in sorted(staging.rglob("*")) if p.is_file()}
     record = report.to_dict()
