@@ -26,9 +26,10 @@ published to npm.
   are all under `src/`. Inter is under the SIL Open Font License 1.1, see
   [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md).
 
-Developed against three.js 0.185. Other versions have not been tested. Behaviour in a live headset
-session depends on the host's own XR wiring; verify controller input, hand tracking and frame
-pacing on the device.
+The upstream library is developed against three.js 0.185. The web client that vendors this copy pins
+`three` to `^0.184.0` and its lockfile resolves 0.184.0; that is the version it builds with. No
+other version is claimed. Behaviour in a live headset session depends on the host's own XR wiring;
+verify controller input, hand tracking and frame pacing on the device.
 
 ## Quick start
 
