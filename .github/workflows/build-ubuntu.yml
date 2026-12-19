@@ -189,6 +189,7 @@ jobs:
     - name: Build
       run: cmake --build "${BUILD_DIR}" --parallel "$(nproc)"
 
+    # Keep driver-free codec and TCP checks independent of optional backend jobs.
     - name: Compile media codecs and TCP plugins
       if: ${{ matrix.build_type == 'Release' && matrix.python_version == '3.11' && matrix.arch == 'x64' }}
       run: |
