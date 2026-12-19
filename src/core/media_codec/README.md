@@ -14,10 +14,15 @@ aarch64 when the target system provides `libnvcuvid.so.1`, and V4L2 otherwise.
 Other architectures use NVDEC. On ARM with a discrete GPU, select NVENC and
 NVDEC explicitly. There is no FFmpeg or software codec fallback.
 
-Tested Jetson configurations use V4L2 for encoding. Orin (R36.4.3) also uses
-V4L2 for decoding. Thor (R38.4.0) uses NVDEC because its V4L2 decoder can
-stall on the first access unit. When cross-compiling for Thor without driver
-libraries in the sysroot, set `-DMEDIA_CODEC_DECODER_BACKEND=NVDEC`.
+The Thor driver (R38.4.0) provides both `libnvidia-encode.so.1` and
+`libnvcuvid.so.1`. Keep V4L2 encoding for Argus on both Thor and Orin.
+Only the V4L2 encoder accepts the camera's DMA-BUF input directly, so
+`AUTO` cannot select the SDK encoder based on library presence alone.
+
+Orin (R36.4.3) also uses V4L2 for decoding. Thor uses NVDEC because its
+R38.4.0 V4L2 decoder can stall on the first access unit. When cross-compiling
+for Thor without driver libraries in the sysroot, set
+`-DMEDIA_CODEC_DECODER_BACKEND=NVDEC`.
 
 For SDK builds, `MEDIA_CODEC_SDK_ROOT` can point to an unpacked header directory
 containing `nvEncodeAPI.h`, `nvcuvid.h` and `cuviddec.h`. This skips downloading
