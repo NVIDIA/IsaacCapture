@@ -46,7 +46,7 @@
 
 
 
-    <script src="../_static/documentation_options.js?v=20b08e1d"></script>
+    <script src="../_static/documentation_options.js?v=5165c444"></script>
     <script src="../_static/doctools.js?v=9bcbadda"></script>
     <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../_static/clipboard.min.js?v=a7894cd8"></script>
@@ -65,7 +65,7 @@
 
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="docsearch:language" content="en"/>
-  <meta name="docsearch:version" content="1.9.x" />
+  <meta name="docsearch:version" content="1.8.x" />
   
     
     <script src="../_static/searchtools.js"></script>
@@ -392,9 +392,6 @@
 <li class="toctree-l1"><a class="reference internal" href="../references/device_provider_monitoring.html">Device provider monitoring</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../references/televiz.html">Televiz</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../references/camera_streaming.html">Camera Streaming</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../references/human1m_user_guide.html">Writing a Human-1M dataset in Python</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../references/human1m_validation.html">Human-1M writer validation</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../references/human1m_writer.html">Human-1M shard writer</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../references/pose_provider.html">Pose Provider</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../references/mcap_record_replay.html">MCAP Recording &amp; Replay</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../references/cloudxr.html">CloudXR Service</a></li>
@@ -891,13 +888,12 @@ downloaded from <code class="docutils literal notranslate"><span class="pre">nvi
 <td><p><code class="docutils literal notranslate"><span class="pre">32</span></code></p></td>
 <td><p>Reconstruction batch size. RT-DETR uses <code class="docutils literal notranslate"><span class="pre">rtdetr_</span><wbr><span class="pre">config.</span><wbr><span class="pre">batch_</span><wbr><span class="pre">size</span></code>.</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--backbone_compile</span></code></p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">off</span></code></p></td>
-<td><p>Use <code class="docutils literal notranslate"><span class="pre">block</span></code> to compile each DINOv3 transformer block or <code class="docutils literal notranslate"><span class="pre">whole</span></code>
-to compile the backbone as one graph. Only full inference batches
-use compiled code. Warm-up can outweigh the gain on short runs.
-Outputs can differ from eager execution; check against an eager run.
-The release profile only supports <code class="docutils literal notranslate"><span class="pre">off</span></code>.</p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--dino_compile</span></code></p></td>
+<td><p>off</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">torch.compile</span></code> each DINOv3 block for full-size inference batches.
+Speeds up long videos; warm-up can outweigh the gain on short ones.
+Output can differ from eager by up to ~1e-2, so validate once against
+an eager run.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--device</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">cuda</span></code></p></td>
@@ -927,63 +923,52 @@ Only used with <code class="docutils literal notranslate"><span class="pre">--po
 <td><p>Local SOMA-X hand asset folder (see <a class="reference internal" href="#model-weights">Model weights</a> for the required
 files; the default checkpoint uses the MHR identity model).</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--mhr_presorted_sparse</span></code> / <code class="docutils literal notranslate"><span class="pre">--no-mhr_presorted_sparse</span></code></p></td>
-<td><p>on</p></td>
-<td><p>Temporary workaround: coalesce the MHR pose-corrective sparse matrix
-once at model load instead of sorting it on every SOMA call, avoiding a
-CCCL 3.0.1 <code class="docutils literal notranslate"><span class="pre">cub::DeviceMergeSort</span></code> race (<code class="docutils literal notranslate"><span class="pre">NVIDIA/cccl#5297</span></code>) on
-<code class="docutils literal notranslate"><span class="pre">sm_90+</span></code> GPUs under PyTorch CUDA 13.0 builds. Intended to be removed
-once fixed upstream in a later <code class="docutils literal notranslate"><span class="pre">py-soma-x</span></code> release (coalesced MHR
-sparse weights) or a PyTorch build with CCCL <code class="docutils literal notranslate"><span class="pre">&gt;=</span> <span class="pre">3.0.3</span></code> / CUDA
-<code class="docutils literal notranslate"><span class="pre">13.1+</span></code>. Pass <code class="docutils literal notranslate"><span class="pre">--no-mhr_presorted_sparse</span></code> to retain the original
-TorchScript forward.</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--no_save_videos</span></code></p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--no_save_videos</span></code></p></td>
 <td><p>off</p></td>
 <td><p>Skip the <code class="docutils literal notranslate"><span class="pre">.mp4</span></code> overlays.</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--no_mesh</span></code></p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--no_mesh</span></code></p></td>
 <td><p>off</p></td>
 <td><p>Skip mesh rendering in overlays. Meshes are rendered only for
 <code class="docutils literal notranslate"><span class="pre">PINHOLE</span></code> input and are skipped automatically for other camera models.</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--draw_skeleton</span></code> / <code class="docutils literal notranslate"><span class="pre">--no-draw_skeleton</span></code></p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--draw_skeleton</span></code> / <code class="docutils literal notranslate"><span class="pre">--no-draw_skeleton</span></code></p></td>
 <td><p>on</p></td>
 <td><p>Draw the 2D joint skeleton overlay.</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--save_crop_overlays</span></code></p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--save_crop_overlays</span></code></p></td>
 <td><p>off</p></td>
 <td><p>Save <code class="docutils literal notranslate"><span class="pre">crop_overlay_&lt;hand&gt;.mp4</span></code>, a debugging aid for box and crop
 alignment. The crop follows the raw boxes, so it can look jittery even
 when the hand is smoothed. Only for <code class="docutils literal notranslate"><span class="pre">PINHOLE</span></code> input without
 <code class="docutils literal notranslate"><span class="pre">--perspective_cropping</span></code>.</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--save_images</span></code></p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--save_images</span></code></p></td>
 <td><p>off</p></td>
 <td><p>Save per-frame <code class="docutils literal notranslate"><span class="pre">.jpg</span></code> outputs.</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--save_npzs</span></code></p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--save_npzs</span></code></p></td>
 <td><p>off</p></td>
 <td><p>Save per-frame full SOMA <code class="docutils literal notranslate"><span class="pre">.npz</span></code> outputs.</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--per_frame_results</span></code></p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--per_frame_results</span></code></p></td>
 <td><p>off</p></td>
 <td><p>Write one result <code class="docutils literal notranslate"><span class="pre">.npz</span></code> per frame under <code class="docutils literal notranslate"><span class="pre">&lt;video&gt;/&lt;hand&gt;/results/</span></code>
 instead of one file per hand.</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--perf_output</span></code></p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--perf_output</span></code></p></td>
 <td><p>Per video</p></td>
 <td><p>Where to write performance metrics. Defaults to
 <code class="docutils literal notranslate"><span class="pre">&lt;output_dir&gt;/&lt;video_stem&gt;/perf.json</span></code>; pass one path to collect a
 whole run in one file.</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--max_seconds</span></code></p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--max_seconds</span></code></p></td>
 <td><p>Full video</p></td>
 <td><p>Only process the first N seconds of each video.</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--frame_batch_size</span></code></p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--frame_batch_size</span></code></p></td>
 <td><p>Whole clip</p></td>
-<td><p>Decode this many frames at a time to bound decoded-image memory.
+<td><p>Decode this many frames at a time to cap memory on long videos.
 Disables overlay rendering; predictions and smoothing still cover the
 whole clip. Rejected with live RT-DETR box smoothing; with
 <code class="docutils literal notranslate"><span class="pre">bbox_smoothing:</span> <span class="pre">false</span></code>, live tracking runs within each batch. For
@@ -992,34 +977,6 @@ whole-clip tracking, use saved boxes from <code class="docutils literal notransl
 </tbody>
 </table>
 </div>
-</section>
-<section id="three-stage-video-queues">
-<h3>Three-stage video queues<a class="headerlink" href="#three-stage-video-queues" title="Link to this heading">#</a></h3>
-<p>For throughput across independent videos on CUDA, the
-<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/python/isaaccapture_egopost/inference/scripts/run_egohand_three_stage.py" rel="noopener noreferrer" target="_blank">three-stage driver</a>
-keeps the v1 mono model loaded. While the model processes one video’s hand
-crops, the first stage can prepare the next video. See the
-<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/python/isaaccapture_egopost/inference/scripts/README.md" rel="noopener noreferrer" target="_blank">queue format and options</a>.</p>
-<p>Use <code class="docutils literal notranslate"><span class="pre">--mode</span> <span class="pre">thr</span></code> (default) to share one model across threads. Benchmark
-<code class="docutils literal notranslate"><span class="pre">proc</span></code> if you need separate stage processes: it adds startup and data
-transfers. Put <code class="docutils literal notranslate"><span class="pre">--backbone_compile</span></code> before the queue driver’s <code class="docutils literal notranslate"><span class="pre">--</span></code>.</p>
-<p>When several workers share the same ordered queue, give them one fresh
-<code class="docutils literal notranslate"><span class="pre">--claim_dir</span></code> per run. A claim marks a queue index as taken even if the
-video fails. Use a new directory for retries and reruns.</p>
-<div class="admonition warning">
-<p class="admonition-title">Warning</p>
-<p>Long recordings can exhaust memory. Chunked decoding and the 4 GiB source
-frame cache budget do not cap the hand crops, 3D results, or memory used
-by other videos in flight. At 30 fps with both hands in every frame,
-ten minutes of crops alone take about 6.6 GiB, even with saved boxes.</p>
-</div>
-<p>Splitting a continuous recording into independent queue items can change
-the result. Tracking cannot interpolate a missing box from a detection in
-the next item, and 3D smoothing loses motion context across the cut. To
-preserve that context, <a class="reference internal" href="#run-detection-separately">run detection separately</a> and use the original
-<code class="docutils literal notranslate"><span class="pre">run_</span><wbr><span class="pre">egohand_</span><wbr><span class="pre">inference_</span><wbr><span class="pre">pipeline.</span><wbr><span class="pre">py</span></code> with <code class="docutils literal notranslate"><span class="pre">saved_bboxes.yaml</span></code> and
-<code class="docutils literal notranslate"><span class="pre">--frame_batch_size</span></code>. This limits image memory, not the size of the final
-results. The queue driver does not support <code class="docutils literal notranslate"><span class="pre">--frame_batch_size</span></code>.</p>
 </section>
 <section id="postprocessing">
 <h3>Postprocessing<a class="headerlink" href="#postprocessing" title="Link to this heading">#</a></h3>
@@ -1816,7 +1773,6 @@ those materials. Use the software and external materials at your own risk.</p>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#one-or-two-hands">One or two hands</a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#camera-input-formats">Camera input formats</a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#command-line-reference">Command-line reference</a></li>
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#three-stage-video-queues">Three-stage video queues</a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#postprocessing">Postprocessing</a><ul class="nav section-nav flex-column">
 <li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#adaptive-hand-smoothing">Adaptive hand smoothing</a></li>
 <li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#d-quality-control">3D quality control</a></li>
@@ -1923,7 +1879,7 @@ those materials. Use the software and external materials at your own risk.</p>
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 18, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 19, 2026.
       <br/>
     
   </p>

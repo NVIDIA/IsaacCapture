@@ -684,9 +684,9 @@ a background thread after every accepted write, rule, finding handler and the pu
 handling has finished; every finding, including a failure, is delivered before it, and none follows.
 Completion reports a terminal outcome, including failure; an exception from the callback is logged.
 Do not call <code class="docutils literal notranslate"><span class="pre">end_shard</span></code> or <code class="docutils literal notranslate"><span class="pre">discard</span></code> from a handler or <code class="docutils literal notranslate"><span class="pre">on_complete</span></code>.</p>
-<p><code class="docutils literal notranslate"><span class="pre">data_sources</span></code> (<code class="docutils literal notranslate"><span class="pre">{&quot;hands&quot;:</span> <span class="pre">{...}}</span></code>, see <code class="docutils literal notranslate"><span class="pre">human1m.data_sources</span></code>) declares how the stored hand poses of
-every episode in the shard were produced. It is validated and copied before anything closes and stored in
-<code class="docutils literal notranslate"><span class="pre">meta/info.json</span></code>; an invalid value raises <code class="docutils literal notranslate"><span class="pre">UsageError</span></code>.</p>
+<p><code class="docutils literal notranslate"><span class="pre">data_sources</span></code> (<code class="docutils literal notranslate"><span class="pre">{&quot;hands&quot;:</span> <span class="pre">{...},</span> <span class="pre">&quot;cameras&quot;:</span> <span class="pre">{view_id:</span> <span class="pre">{...}}}</span></code>, see <code class="docutils literal notranslate"><span class="pre">human1m.data_sources</span></code>) declares
+how the stored hand poses and videos of every episode in the shard were produced. It is validated
+and copied before anything closes and stored in <code class="docutils literal notranslate"><span class="pre">meta/info.json</span></code>; an invalid value raises <code class="docutils literal notranslate"><span class="pre">UsageError</span></code>.</p>
 <p>Returns <code class="docutils literal notranslate"><span class="pre">False</span></code> only when it waited and the shard was not published as verified (a finding with
 effect <code class="docutils literal notranslate"><span class="pre">publication_blocked</span></code>); otherwise <code class="docutils literal notranslate"><span class="pre">True</span></code>. Without waiting, <code class="docutils literal notranslate"><span class="pre">True</span></code> does not mean publication
 succeeded. Raises
@@ -1203,7 +1203,7 @@ the shard as verified.</p>
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 18, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 19, 2026.
       <br/>
     
   </p>

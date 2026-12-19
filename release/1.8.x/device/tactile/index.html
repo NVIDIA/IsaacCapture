@@ -59,7 +59,7 @@
 
     <link rel="index" title="Index" href="../../genindex.html" />
     <link rel="search" title="Search" href="../../search.html" />
-    <link rel="next" title="OGLO Tactile Glove Plugin" href="oglo.html" />
+    <link rel="next" title="Tactile Metadata Editor" href="metadata_editor.html" />
     <link rel="prev" title="Generic Joint-Space Device" href="../joint_space/index.html" />
 
 
@@ -432,6 +432,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../cameras/index.html">Cameras</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../joint_space/index.html">Joint-space devices</a></li>
 <li class="toctree-l1 current active has-children"><a class="current reference internal" href="#">Tactile devices</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="metadata_editor.html">Tactile Metadata Editor</a></li>
 <li class="toctree-l2"><a class="reference internal" href="oglo.html">OGLO Tactile Glove Plugin</a></li>
 </ul>
 </details></li>
@@ -707,6 +708,10 @@ rotation only, without adding the pose translation.</p>
 </section>
 <section id="publishing-and-consuming">
 <h2><a class="toc-backref" href="#id7" role="doc-backlink">Publishing and consuming</a><a class="headerlink" href="#publishing-and-consuming" title="Link to this heading">#</a></h2>
+<p>Use the <a class="reference internal" href="metadata_editor.html"><span class="doc">Tactile Metadata Editor</span></a> to create and validate a glove’s binding layout
+before publishing it alongside the force stream.</p>
+<div class="toctree-wrapper compound">
+</div>
 <p>A C++ plugin publishes serialized samples with <code class="docutils literal notranslate"><span class="pre">SchemaPusher</span></code>; a Python
 producer can use <code class="docutils literal notranslate"><span class="pre">TensorPushTracker</span></code>. The paired streams are:</p>
 <div class="highlight-text notranslate"><div class="highlight"><pre><span></span>&lt;collection_id&gt;           tensor "tactile"  -&gt; TactileDataArray
@@ -772,11 +777,11 @@ automatically publish the common force-and-layout contract described above.</p>
       </div>
     </a>
     <a class="right-next"
-       href="oglo.html"
+       href="metadata_editor.html"
        title="next page">
       <div class="prev-next-info">
         <p class="prev-next-subtitle">next</p>
-        <p class="prev-next-title">OGLO Tactile Glove Plugin</p>
+        <p class="prev-next-title">Tactile Metadata Editor</p>
       </div>
       <i class="fa-solid fa-angle-right"></i>
     </a>
@@ -893,7 +898,7 @@ automatically publish the common force-and-layout contract described above.</p>
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 18, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 19, 2026.
       <br/>
     
   </p>

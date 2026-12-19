@@ -132,6 +132,8 @@ haptics) stay hand-written — see :doc:`../references/generated_trackers`.
 
 A device that describes itself once (a layout, a calibration) rather than in every frame declares
 that description as the tracker's ``metadata``; see :ref:`tracker-metadata`.
+For a tactile glove, use the :doc:`Tactile Metadata Editor <tactile/metadata_editor>` to prepare
+and preview the static layout before publishing it with the force stream.
 
 For what the generator emits, which trackers it covers today, and which shapes are not supported
 yet, see :doc:`../references/generated_trackers`.

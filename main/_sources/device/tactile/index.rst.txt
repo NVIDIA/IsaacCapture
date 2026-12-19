@@ -181,6 +181,14 @@ rotation only, without adding the pose translation.
 Publishing and consuming
 ------------------------
 
+Use the :doc:`metadata_editor` to create and validate a glove's binding layout
+before publishing it alongside the force stream.
+
+.. toctree::
+   :hidden:
+
+   metadata_editor
+
 A C++ plugin publishes serialized samples with ``SchemaPusher``; a Python
 producer can use ``TensorPushTracker``. The paired streams are:
 
