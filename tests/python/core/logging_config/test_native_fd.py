@@ -11,6 +11,11 @@ would move them out from under it.
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
 
 from conftest import capture_logs, clean_env, read, read_all, run_python, session_logs
 
@@ -233,3 +238,32 @@ with _native_api.capture_native_output():
     assert len(files) == 1
     assert oct(files[0].stat().st_mode)[-3:] == "600"
     assert "vendor noise" in read(files[0])
+
+
+@pytest.mark.parametrize("retry_after_warning", [False, True])
+def test_sink_failure_clears_an_inherited_capture_path(tmp_path, retry_after_warning):
+    log_dir = tmp_path / "not-a-directory"
+    log_dir.write_text("not a directory", encoding="utf-8")
+    old_capture = tmp_path / "old-session.native.log"
+    old_capture.write_text("old session\n", encoding="utf-8")
+    old_capture.chmod(0o600)
+    # Startup needs a fresh interpreter; a source file keeps the probe linted.
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(Path(__file__).with_name("native_capture_failure.py")),
+            "retry" if retry_after_warning else "initial",
+            str(old_capture),
+        ],
+        env=clean_env(log_dir, ISAACCAPTURE_NATIVE_CAPTURE_FILE=str(old_capture)),
+        capture_output=True,
+        text=True,
+        timeout=180,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == {"capture": None, "path": None}
+    assert result.stderr.count("Native output capture disabled:") == 1
+    assert log_dir.read_text(encoding="utf-8") == "not a directory"
+    assert old_capture.read_text(encoding="utf-8") == "old session\n"
