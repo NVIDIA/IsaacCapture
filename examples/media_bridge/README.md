@@ -76,15 +76,16 @@ cmake --build build-media-bridge --parallel 4 \
   --target media_bridge_receiver media_bridge_camera_viewer
 ```
 
-The encoder defaults to Jetson V4L2 on aarch64 and Video Codec SDK NVENC elsewhere.
-The decoder similarly selects Jetson V4L2 or SDK NVDEC. Use
-`-DMEDIA_CODEC_DECODER_BACKEND=NVDEC` on an ARM discrete-GPU receiver, or
-`-DMEDIA_CODEC_DECODER_BACKEND=V4L2` for a Jetson receiver with matching JetPack
-Multimedia API installed. The Jetson decoder supports 8-bit H.264/HEVC without
-B-frame reordering; receiver configuration and CameraReader consumers stay the same.
-Use `-DMEDIA_CODEC_ENCODER_BACKEND=NVENC` explicitly on an ARM discrete-GPU
-machine. GPU input stays on the GPU; host-memory camera input is uploaded. The
-public sender command and YAML are the same for both hardware backends.
+Build both TCP endpoints from the same revision. Protocol version 2 uses idle
+heartbeats to distinguish a quiet camera from a lost sender.
+
+With automatic codec selection, Jetson uses V4L2 for encoding. The Orin
+(R36.4.3) uses V4L2 for decoding and the Thor (R38.4.0) uses the native NVDEC
+runtime. Leave the decoder on `AUTO` for these boards. A discrete GPU on ARM
+needs `-DMEDIA_CODEC_ENCODER_BACKEND=NVENC` and `-DMEDIA_CODEC_DECODER_BACKEND=NVDEC`.
+See the [codec build notes](../../src/core/media_codec/README.md) for SDK and
+cross-compilation requirements. The sender command and YAML stay the same.
+GPU input stays on the GPU. The encoder uploads host-memory camera input.
 
 The viewer additionally needs SDL2, GLEW and OpenGL development packages. Its
 CUDA/OpenGL window must run in the host's graphical desktop session.
