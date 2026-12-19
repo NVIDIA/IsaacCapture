@@ -44,9 +44,8 @@ struct EncodedFrame
     std::uint64_t sequence = 0; ///< Strictly increasing source ordinal per
                                 ///< publication; gaps signal lost references.
     bool keyframe = false; ///< Independently decodable, including sequence/parameter headers.
-    // LiveKit publications reconnect independently: paired tracks can temporarily
-    // belong to different camera opens even while their subscriber sockets survive.
-    // Share this epoch across paired tracks and change it when reopening the source.
+    // Assign a new generation each time the source opens and share it across paired tracks.
+    // Tracks can reconnect independently, so receivers must reject mismatched generations.
     std::uint64_t generation = 0;
 };
 
