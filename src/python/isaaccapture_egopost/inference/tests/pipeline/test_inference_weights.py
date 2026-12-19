@@ -16,7 +16,11 @@ import pytest
 import torch
 
 from inference.pipeline import inference_weights as iw
-from inference.pipeline.predictor import EgoHandPredictor, PendingEgoHandPredictor
+from inference.pipeline.predictor import (
+    EgoHandPredictor,
+    PendingEgoHandPredictor,
+    load_egohand_model,
+)
 
 
 def _fake_checkpoint(path):
@@ -82,6 +86,70 @@ def test_export_round_trip_is_bitwise_and_drops_training_state(tmp_path):
     reference = iw.read_checkpoint(ckpt)
     assert reference.cfg == cfg
     assert reference.checkpoint_fields == source.checkpoint_fields
+
+
+@pytest.mark.parametrize("export", [False, True])
+def test_soma_worker_skips_only_backbone_weights(tmp_path, monkeypatch, export):
+    ckpt = tmp_path / "test.ckpt"
+    _, tensors = _fake_checkpoint(ckpt)
+    if export:
+        iw.export_inference_weights(ckpt, tmp_path / "export", source_sha256=False)
+    source = iw.read_checkpoint(tmp_path / "export" if export else ckpt)
+    if export:
+        monkeypatch.setattr(
+            source, "load_state_dict", lambda: pytest.fail("full export read")
+        )
+    selected = source.load_without_backbone()
+    assert selected.keys() == tensors.keys() - {"backbone.encoder.w"}
+    for key, tensor in selected.items():
+        assert torch.equal(tensor, tensors[key])
+    assert source.state_dict_keys() == tensors.keys()
+
+
+def test_soma_loading_keeps_camera_and_non_backbone_checks(tmp_path, monkeypatch):
+    from egohand.models import egohand
+
+    ckpt = tmp_path / "test.ckpt"
+    _fake_checkpoint(ckpt)
+    source = iw.read_checkpoint(ckpt)
+    source.cfg["freeze_backbone"] = True
+    checked = []
+
+    class Decoder(torch.nn.Module):
+        def __init__(self, cfg):
+            super().__init__()
+            assert cfg.backbone is None and not cfg.freeze_backbone
+            self.hand_head = torch.nn.Linear(2, 1, bias=False)
+
+        def validate_camera_depth_checkpoint(self, view):
+            checked.append(view["egohand_camera_depth_mode"])
+
+    monkeypatch.setattr(egohand, "EgoHand", Decoder)
+    weights = source.load_state_dict()
+    weights.clear()
+    weights.update(
+        {"backbone.encoder.w": torch.ones(3), "hand_head.weight": torch.ones(1, 2)}
+    )
+    model, _ = load_egohand_model(source, tmp_path, load_backbone=False)
+    assert torch.equal(model.hand_head.weight, weights["hand_head.weight"])
+    assert checked == ["s"]
+    assert source.cfg["freeze_backbone"] and source.cfg["backbone"]
+    weights["backbone_extra.weight"] = torch.ones(2)
+    with pytest.raises(RuntimeError, match="unexpected key"):
+        load_egohand_model(source, tmp_path, load_backbone=False)
+    del weights["backbone_extra.weight"], weights["hand_head.weight"]
+    with pytest.raises(RuntimeError, match="missing key"):
+        load_egohand_model(source, tmp_path, load_backbone=False)
+
+
+@pytest.mark.parametrize(
+    "option", [{"backbone_compile": "block"}, {"backbone_bf16_weights": True}]
+)
+def test_soma_loading_rejects_backbone_options_before_io(option):
+    with pytest.raises(ValueError, match="load_backbone"):
+        EgoHandPredictor.from_checkpoint(
+            "unused", "unused", 1, load_backbone=False, **option
+        )
 
 
 def test_export_rejects_unknown_format(tmp_path):
@@ -445,11 +513,13 @@ def test_load_in_background_passes_on_every_from_checkpoint_argument(
         batch_size=4,
         device="cpu",
         use_perspective_cropping=True,
+        backbone_compile="whole",
         some_future_option=7,
     )
     loaded = pending.result()
     assert seen["batch_size"] == 4 and seen["device"] == "cpu"
     assert seen["use_perspective_cropping"] is True
+    assert seen["backbone_compile"] == "whole"
     assert seen["some_future_option"] == 7
     pending._thread.join()
     assert pending not in predictor_module._PENDING_LOADS
