@@ -78,9 +78,9 @@ class Subscriber
 public:
     virtual ~Subscriber() = default;
     virtual const VideoConfig& config() const = 0;
-    /// Read the next access unit into reusable caller storage. Return false on
-    /// timeout while a camera is idle. Backends must detect loss of contact
-    /// with the publisher and throw so the caller can resubscribe.
+    /// Read the next access unit into reusable caller storage. Return false
+    /// if the timeout expires without a frame. After losing contact with the
+    /// publisher, resume delivery when it returns or throw so the caller can resubscribe.
     virtual bool next(EncodedFrame& frame, std::chrono::milliseconds timeout) = 0;
     virtual void request_keyframe() = 0;
 };
