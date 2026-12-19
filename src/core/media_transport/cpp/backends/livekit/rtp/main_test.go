@@ -14,6 +14,7 @@ import (
 	"io"
 	"net"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -385,15 +386,19 @@ func TestRetiredSinkCannotRequestSuccessorKeyframe(t *testing.T) {
 func TestRetirementPreservesUnboundReplacementReader(t *testing.T) {
 	old := &webrtc.TrackRemote{}
 	closed := false
-	replacement := &sink{queue: make(chan accessUnit, 1), close: func() { closed = true }}
+	replacement := &sink{queue: make(chan accessUnit, 1), waitKey: true, close: func() { closed = true }}
 	b := &bridge{tracks: map[string]*webrtc.TrackRemote{"left": old}, plis: map[string]func(){}, sinks: map[string]*sink{"left": replacement}}
+	b.deliver("left", old, accessUnit{data: []byte{0x41, 2}})
+	if replacement.track != nil || len(replacement.queue) != 0 {
+		t.Fatal("late inter frame bound the replacement reader")
+	}
 	b.retireTrack("left", old)
 	if closed || b.sinks["left"] != replacement {
 		t.Fatal("old track closed a reader that has not received its frames")
 	}
 	current := &webrtc.TrackRemote{}
 	b.registerTrack("left", current, func() {})
-	b.deliver("left", current, accessUnit{data: []byte{1}})
+	b.deliver("left", current, accessUnit{flags: 1, data: []byte{0x65, 1}})
 	if len(replacement.queue) != 1 {
 		t.Fatal("replacement did not receive successor video")
 	}
@@ -423,6 +428,7 @@ func TestPaddingPreservesFragmentAssembly(t *testing.T) {
 
 func TestPaddingThroughPacketQueue(t *testing.T) {
 	drops := 0
+	var units [][]byte
 	q := newPacketQueue(func() { drops++ })
 	a := assembler{have: true, next: 1, timestamp: 0xffffffff}
 	for _, p := range []*rtp.Packet{
@@ -434,14 +440,66 @@ func TestPaddingThroughPacketQueue(t *testing.T) {
 		for packets := q.pop(false); len(packets) > 0; packets = q.pop(false) {
 			q.prepare(&a, packets[0].Timestamp)
 			for _, packet := range packets {
-				if _, lost, err := a.push(packet); lost || err != nil {
+				data, lost, err := a.push(packet)
+				if lost || err != nil {
 					t.Fatalf("padding marked corruption: %v", err)
+				}
+				if data != nil {
+					units = append(units, data)
 				}
 			}
 		}
 	}
 	if drops != 0 {
 		t.Fatalf("padding requested %d keyframes", drops)
+	}
+	if len(units) != 2 || !bytes.Equal(units[1], []byte{0, 0, 0, 1, 0x41, 2}) {
+		t.Fatalf("missing predictive frame after padding: %x", units)
+	}
+}
+
+func TestKeyframeRecoveryCancelsPendingRetry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		sends := 0
+		r := newKeyframeRequests(func() { sends++ }, 250*time.Millisecond)
+		defer r.close()
+		r.request()
+		synctest.Wait()
+		r.request()
+		synctest.Wait() // Trailing request is armed.
+		time.Sleep(100 * time.Millisecond)
+		r.cancel()
+		time.Sleep(300 * time.Millisecond)
+		synctest.Wait()
+		if sends != 1 {
+			t.Fatalf("sent %d requests for a resolved loss", sends)
+		}
+		r.request()
+		synctest.Wait()
+		if sends != 2 {
+			t.Fatal("cancel suppressed the next independent loss")
+		}
+	})
+}
+
+func TestSubscriptionStartsAtSPS(t *testing.T) {
+	for _, payloads := range [][][]byte{
+		{{0x67, 1}, {0x68, 2}, {0x65, 3}},
+		{{0x78, 0, 2, 0x67, 1, 0, 2, 0x68, 2}, {0x65, 3}},
+		{{0x7c, 0x87, 1}, {0x7c, 0x47, 2}, {0x68, 2}, {0x65, 3}},
+	} {
+		a := assembler{startup: true}
+		reset := assembler{}
+		for i, payload := range payloads {
+			p := &rtp.Packet{Header: rtp.Header{SequenceNumber: uint16(i + 10), Timestamp: 7, Marker: i == len(payloads)-1}, Payload: payload}
+			data, lost, err := a.push(p)
+			if err != nil || lost || isIDR(data) != p.Marker {
+				t.Fatalf("first intact IDR lost at packet %d: %x %v", i, data, err)
+			}
+			if d, _, _ := reset.push(p); d != nil {
+				t.Fatal("startup shortcut used after loss")
+			}
+		}
 	}
 }
 

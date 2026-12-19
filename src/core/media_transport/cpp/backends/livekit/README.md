@@ -5,7 +5,6 @@ SPDX-License-Identifier: Apache-2.0
 
 # LiveKit video backend
 
-
 Build with `-DBUILD_MEDIA_TRANSPORT_LIVEKIT=ON` and `-DLiveKit_DIR=...` pointing to
 an unmodified LiveKit C++ SDK 1.13.1 installation for the machine's architecture.
 The backend automatically builds its receive helper when Go is found. Install the
@@ -69,27 +68,14 @@ Set the camera's `url` to `unix:/absolute/path/to/media-bridge-rtp.sock`. In thi
 mode the receiver neither starts nor stops the external helper. Do not run an
 external and automatically managed helper with the same participant identity.
 
-## Optional Go toolchain
+## Backend tests
 
-The RTP helper is a separate executable, built when the backend finds Go.
-TCP and the C++ LiveKit sender do not require Go. The helper uses LiveKit's public
-Go SDK to obtain encoded RTP access units for native GPU decoding without SDK
-patches. Its `go.mod` and `go.sum` pin the dependency graph. Install the Go version
-specified there; builds use the installed toolchain and do not download a replacement.
+Run `go test -race ./...` in `rtp/` with the Go version in `go.mod`. The build
+uses the installed toolchain and the pinned modules.
 
-
-Run `go test -race ./...` in `rtp/` to check reassembly, bounded fragments, loss
-recovery and socket lifetimes. The socket must be an absolute filesystem path;
-abstract Unix addresses are rejected. It is created with owner-only permissions.
-Publication replacement closes attached readers, and the native receiver also
-checks the shared camera acquisition generation before pairing eyes.
-
-## Optional SFU integration test
-
-With `BUILD_TESTING=ON`, build `media_transport_livekit_integration_test`.
-Create publisher and subscriber tokens in a dedicated test room using the LiveKit
-CLI. The publisher identity must be `bridge-test-publisher`; the subscriber must
-have a different identity. Run with trusted TLS and the paths to those token files:
+For a real SFU test, enable `BUILD_TESTING` and build `media_transport_livekit_integration_test`.
+Use a dedicated room, trusted TLS and separate token files for publisher
+`bridge-test-publisher` and a subscriber with a different identity.
 
 ```bash
 export MEDIA_LIVEKIT_TEST_URL="$LIVEKIT_URL"
@@ -98,7 +84,4 @@ export MEDIA_LIVEKIT_TEST_SUBSCRIBE_TOKEN_FILE=/absolute/path/to/test-subscriber
 ctest --test-dir build-media-bridge --output-on-failure -R '^media_transport_livekit_integration$'
 ```
 
-The test uses the real Native SDK publisher, SFU and managed Go receiver, checks
-frame metadata and keyframe feedback, and recreates the publication. It needs no
-camera or GPU. Without these environment settings, CTest reports it as skipped.
-The deterministic Go tests separately exercise packet loss and reader recovery.
+CTest skips this test when the variables are unset.

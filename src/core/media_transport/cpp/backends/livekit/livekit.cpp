@@ -229,6 +229,16 @@ public:
         std::shared_ptr<RoomEntry> entry;
         {
             std::lock_guard lock(mutex);
+            std::erase_if(rooms,
+                          [](const auto& item)
+                          {
+                              const auto& candidate = item.second;
+                              // A publisher can own the entry while still waiting for its identity lock.
+                              if (candidate.use_count() != 1)
+                                  return false;
+                              std::unique_lock prune(candidate->mutex, std::try_to_lock);
+                              return prune.owns_lock() && candidate->room.expired();
+                          });
             auto& slot = rooms[{ connection.url, connection.token }];
             if (!slot)
                 slot = std::make_shared<RoomEntry>();
