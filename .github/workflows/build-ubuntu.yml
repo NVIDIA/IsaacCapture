@@ -189,6 +189,7 @@ jobs:
     - name: Build
       run: cmake --build "${BUILD_DIR}" --parallel "$(nproc)"
 
+    # Keep driver-free codec and TCP checks independent of optional backend jobs.
     - name: Compile media codecs and TCP plugins
       if: ${{ matrix.build_type == 'Release' && matrix.python_version == '3.11' && matrix.arch == 'x64' }}
       run: |
@@ -202,8 +203,9 @@ jobs:
           -DBUILD_PLUGIN_MEDIA_BRIDGE_RECEIVER=ON \
           -DMEDIA_CODEC_ENCODER_BACKEND=NVENC -DMEDIA_CODEC_DECODER_BACKEND=NVDEC
         cmake --build build-media-ci --parallel "$(nproc)" \
-          --target media_codec media_codec_tests media_bridge_sender media_bridge_receiver media_bridge_receiver_test media_bridge_settings_test
-        ctest --test-dir build-media-ci --output-on-failure -R "^media_bridge_settings$"
+          --target media_codec media_codec_tests media_codec_wait_tests media_bridge_sender \
+          media_bridge_receiver media_bridge_receiver_test media_bridge_settings_test
+        ctest --test-dir build-media-ci --output-on-failure -R "^(media_codec_wait|media_bridge_settings)$"
 
     - name: ccache stats
       run: |
