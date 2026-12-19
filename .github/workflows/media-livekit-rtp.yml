@@ -1,0 +1,91 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+name: LiveKit RTP helper
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/media-livekit-rtp.yml'
+      - 'src/core/media_transport/cpp/backends/livekit/**'
+      - 'tests/cpp/core/media_transport_livekit_process/**'
+  push:
+    branches: [main, 'release/*.*.x']
+    paths:
+      - '.github/workflows/media-livekit-rtp.yml'
+      - 'src/core/media_transport/cpp/backends/livekit/**'
+      - 'tests/cpp/core/media_transport_livekit_process/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  helper:
+    name: Go RTP (${{ matrix.arch }})
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-22.04-arm' || 'ubuntu-22.04' }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+    env:
+      GOTOOLCHAIN: local
+      GOFLAGS: -mod=readonly
+      CGO_ENABLED: '1'
+    defaults:
+      run:
+        shell: bash
+        working-directory: src/core/media_transport/cpp/backends/livekit/rtp
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: src/core/media_transport/cpp/backends/livekit/rtp/go.mod
+          cache-dependency-path: src/core/media_transport/cpp/backends/livekit/rtp/go.sum
+      - name: Check formatting
+        run: |
+          unformatted=$(gofmt -l .)
+          if [[ -n "$unformatted" ]]; then
+            printf '%s\n' "$unformatted"
+            exit 1
+          fi
+      - name: Verify dependencies
+        run: |
+          go mod download
+          go mod verify
+      - name: Static analysis
+        run: go vet ./...
+      - name: Race tests
+        run: go test -race -count=1 -timeout=5m ./...
+      - name: Build CMake helper target
+        run: |
+          # Exercise the production target without the unrelated C++ SDK/GPU build.
+          fixture="$RUNNER_TEMP/livekit-rtp-cmake"
+          mkdir -p "$fixture"
+          cat > "$fixture/CMakeLists.txt" <<'CMAKE'
+          cmake_minimum_required(VERSION 3.24)
+          project(LiveKitRtpCI LANGUAGES CXX)
+          add_subdirectory("$ENV{GITHUB_WORKSPACE}/src/core/media_transport/cpp/backends/livekit/rtp" rtp)
+          CMAKE
+          cmake -S "$fixture" -B "$fixture/build"
+          cmake --build "$fixture/build" --target media_bridge_livekit_rtp
+          "$fixture/build/rtp/media_bridge_livekit_rtp" --help
+      - name: Native helper lifecycle tests
+        run: |
+          source_root="$GITHUB_WORKSPACE/src/core/media_transport/cpp"
+          c++ -std=c++20 -pthread -Wall -Wextra -Werror \
+            -I"$source_root/inc" -I"$source_root/backends" \
+            "$GITHUB_WORKSPACE/tests/cpp/core/media_transport_livekit_process/main.cpp" \
+            "$source_root/backends/livekit/helper_process.cpp" \
+            -o "$RUNNER_TEMP/media_transport_livekit_process_test"
+          timeout 45s "$RUNNER_TEMP/media_transport_livekit_process_test"
+      - name: Verify module files remain unchanged
+        if: always()
+        run: git diff --exit-code -- go.mod go.sum

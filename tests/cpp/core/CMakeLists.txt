@@ -46,3 +46,7 @@ if(BUILD_MEDIA_TRANSPORT_LIVEKIT)
         add_subdirectory(media_transport_livekit_integration)
     endif()
 endif()
+
+if(TARGET media_transport_livekit)
+    add_subdirectory(media_transport_livekit_process)
+endif()
