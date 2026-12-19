@@ -90,14 +90,13 @@ int main()
             }
             require(rejected_empty, "Publisher accepted an empty AU");
             subscriber->request_keyframe();
-            bool feedback_seen = false;
             unsigned received = 0;
             const auto deadline = std::chrono::steady_clock::now() + 20s;
             std::uint64_t previous = 0;
             std::uint64_t sequence = (1ULL << 32);
             for (; received < 10 && std::chrono::steady_clock::now() < deadline; ++sequence)
             {
-                feedback_seen |= publisher->feedback().keyframe_requested;
+                (void)publisher->feedback();
                 mt::EncodedFrame frame;
                 frame.data.assign(fixture, fixture + sizeof(fixture) - 1);
                 frame.capture_ns = 123456000 + sequence * 1000;
@@ -121,6 +120,8 @@ int main()
             }
             require(received == 10, "Timed out receiving published frames");
             // Repeated IDRs can suppress SFU PLI forwarding; keep sending predictive frames while checking feedback.
+            (void)publisher->feedback(); // Drain startup requests before testing a fresh round trip.
+            bool feedback_seen = false;
             subscriber->request_keyframe();
             const auto feedback_deadline = std::chrono::steady_clock::now() + 3s;
             while (!feedback_seen && std::chrono::steady_clock::now() < feedback_deadline)

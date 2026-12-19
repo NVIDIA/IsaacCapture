@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -85,6 +86,7 @@ func stripTrailer(data []byte) (accessUnit, error) {
 
 // SampleBuilder emits NAL partitions; only the RTP marker completes an H.264 AU.
 type assembler struct {
+	startup    bool
 	dep        codecs.H264Packet
 	data       []byte
 	timestamp  uint32
@@ -96,6 +98,27 @@ type assembler struct {
 	nalHeader  byte
 }
 
+// The bridge puts parameter sets before the slices of each IDR. A later
+// slice can start a packet too, so only an SPS can establish the first AU.
+func startsWithSPS(payload []byte) bool {
+	if len(payload) < 2 || payload[0]&0x80 != 0 {
+		return false
+	}
+	switch payload[0] & 31 {
+	case 7: // Single NAL
+		return true
+	case 24: // STAP-A
+		if len(payload) < 5 {
+			return false
+		}
+		n := int(binary.BigEndian.Uint16(payload[1:3]))
+		return n >= 2 && n <= len(payload)-3 && payload[3]&0x9f == 7
+	case 28: // FU-A start
+		return len(payload) >= 3 && payload[1] == 0x87
+	}
+	return false
+}
+
 func (a *assembler) push(p *rtp.Packet) ([]byte, bool, error) {
 	// Padding consumes sequence numbers but carries no video or AU boundary.
 	if len(p.Payload) == 0 {
@@ -104,8 +127,14 @@ func (a *assembler) push(p *rtp.Packet) ([]byte, bool, error) {
 		}
 		return nil, false, nil
 	}
-	// A NAL partition head is not proof of an AU start. After startup/reset,
-	// discard through a marker, then require contiguous packets from that boundary.
+	// Only the first non-padding packet of a fresh subscription gets this
+	// shortcut. After any loss or reset require a confirmed marker boundary.
+	if a.startup {
+		a.startup = false
+		if startsWithSPS(p.Payload) {
+			a.have, a.next = true, p.SequenceNumber
+		}
+	}
 	if !a.have {
 		if p.Marker {
 			a.have, a.next, a.timestamp = true, p.SequenceNumber+1, p.Timestamp
@@ -310,13 +339,14 @@ func (q *packetQueue) prepare(a *assembler, timestamp uint32) {
 
 // Coalesce requests during the interval, retaining one trailing recovery request.
 type keyframeRequests struct {
-	pending chan struct{}
+	pending atomic.Bool
+	changed chan struct{}
 	stop    chan struct{}
 	done    chan struct{}
 }
 
 func newKeyframeRequests(send func(), interval time.Duration) *keyframeRequests {
-	r := &keyframeRequests{make(chan struct{}, 1), make(chan struct{}), make(chan struct{})}
+	r := &keyframeRequests{changed: make(chan struct{}, 1), stop: make(chan struct{}), done: make(chan struct{})}
 	go func() {
 		defer close(r.done)
 		timer := time.NewTimer(time.Hour)
@@ -328,32 +358,46 @@ func newKeyframeRequests(send func(), interval time.Duration) *keyframeRequests 
 			select {
 			case <-r.stop:
 				return
-			case <-r.pending:
+			case <-r.changed:
+				if !r.pending.Load() {
+					timer.Stop()
+					due = nil
+					continue
+				}
 				if due != nil {
 					continue
 				}
 				if remaining := interval - time.Since(last); remaining > 0 {
 					timer.Reset(remaining)
 					due = timer.C
-				} else {
-					send()
-					last = time.Now()
+					continue
 				}
 			case <-due:
+				due = nil
+			}
+			// An IDR can arrive while both the timer and a queued wake-up are ready.
+			if r.pending.Swap(false) {
 				send()
 				last = time.Now()
-				due = nil
 			}
 		}
 	}()
 	return r
 }
-func (r *keyframeRequests) request() {
+
+func (r *keyframeRequests) setPending(wanted bool) {
+	if r.pending.Swap(wanted) == wanted {
+		return
+	}
 	select {
-	case r.pending <- struct{}{}:
+	case r.changed <- struct{}{}:
 	default:
 	}
 }
+
+func (r *keyframeRequests) request() { r.setPending(true) }
+func (r *keyframeRequests) cancel()  { r.setPending(false) }
+
 func (r *keyframeRequests) close() {
 	close(r.stop)
 	<-r.done
@@ -386,7 +430,6 @@ func (b *bridge) deliver(name string, track *webrtc.TrackRemote, a accessUnit) {
 	if s == nil || b.tracks[name] != track {
 		return
 	}
-	s.track = track
 	if a.flags&2 != 0 {
 		s.waitKey = true
 	}
@@ -397,6 +440,9 @@ func (b *bridge) deliver(name string, track *webrtc.TrackRemote, a accessUnit) {
 		a.flags |= 2
 		s.waitKey = false
 	}
+	// A late predictive frame from a retiring subscription must not bind a
+	// replacement reader. A late IDR is indistinguishable until the track changes.
+	s.track = track
 	select {
 	case s.queue <- a:
 	default:
@@ -486,6 +532,9 @@ func (b *bridge) serve(ctx context.Context, c net.Conn) {
 		case <-disconnected:
 			return
 		case a := <-s.queue:
+			if a.flags&1 != 0 {
+				requests.cancel()
+			}
 			c.SetWriteDeadline(time.Now().Add(time.Second))
 			if writeAU(c, a) != nil {
 				return
@@ -583,7 +632,7 @@ func (b *bridge) readPackets(name string, track *webrtc.TrackRemote, read func()
 	q := newPacketQueue(func() { discontinuity = true; waiting = true; request() })
 	count := 0
 	report := time.Now()
-	var assembly assembler
+	assembly := assembler{startup: true}
 	for {
 		b.mu.Lock()
 		current := b.tracks[name] == track
@@ -650,6 +699,7 @@ func (b *bridge) readPackets(name string, track *webrtc.TrackRemote, read func()
 			if isIDR(a.data) {
 				a.flags |= 1
 				waiting = false
+				requests.cancel()
 			}
 			if waiting {
 				request()
