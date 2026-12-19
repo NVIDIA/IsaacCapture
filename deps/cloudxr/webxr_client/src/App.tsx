@@ -41,7 +41,11 @@ import { v5 } from 'uuid';
 
 import { checkCapabilities } from '@helpers/BrowserCapabilities';
 import { HeadsetControlChannel, streamPhaseForStatus } from '@helpers/controlChannel';
-import { getDeviceProfile, resolveDeviceProfileId } from '@helpers/DeviceProfiles';
+import {
+  detectBrowserDeviceProfileId,
+  getDeviceProfile,
+  resolveDeviceProfileId,
+} from '@helpers/DeviceProfiles';
 import { loadIWERIfNeeded } from '@helpers/LoadIWER';
 import { MetricsAccumulator } from '@helpers/metricsAccumulator';
 import type {
@@ -461,8 +465,6 @@ function AppContent() {
     }
     saveStoredTeleopPath(resolvedPath);
 
-    // URL query params (URL_PARAMS) are applied inside initialize() and win over stored values.
-    ui.initialize(resolvedPath);
     const doConnect = async () => {
       const config = ui.getConfiguration();
       const resolutionError = getResolutionValidationError(config.perEyeWidth, config.perEyeHeight);
@@ -483,17 +485,19 @@ function AppContent() {
       }
     };
 
-    ui.setupConnectButtonHandler(doConnect, (error: Error) => {
-      setErrorMessage(`Failed to start XR session: ${error}`);
+    let cancelled = false;
+    void detectBrowserDeviceProfileId().then(profileId => {
+      if (cancelled) return;
+      ui.initialize(resolvedPath, profileId);
+      ui.setupConnectButtonHandler(doConnect, (error: Error) => {
+        setErrorMessage(`Failed to start XR session: ${error}`);
+      });
+      setCloudXR2DUI(ui);
     });
 
-    setCloudXR2DUI(ui);
-
-    // Cleanup function
     return () => {
-      if (ui) {
-        ui.cleanup();
-      }
+      cancelled = true;
+      ui.cleanup();
     };
   }, [store]);
 

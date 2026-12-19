@@ -216,16 +216,44 @@ export function getDeviceProfile(id: DeviceProfileId): DeviceProfile {
  * "Quest Pro", "Quest" — but Quest 3, Quest 3S and Quest 3S Xbox Edition all report
  * "Quest 3", so 3-vs-3S is not distinguishable (and our quest3/quest3s profiles are
  * identical anyway). The only split that matters is hardware AV1 support: Quest 3/3S have
- * it (→ quest3, AV1); Quest 2 / Quest 1 / Quest Pro do not (→ quest2, H.265). Pico →
- * pico4ultra; non-headset (desktop/emulator) → custom. `ua` is injectable for testing.
+ * it (→ quest3, AV1); Quest 2 / Quest 1 / Quest Pro do not (→ quest2, H.265).
+ * PICO falls back to 4 Ultra when the browser does not identify Space Pro.
+ * Non-headset browsers use Custom.
  */
-export function detectDeviceProfileId(ua: string = navigator.userAgent): DeviceProfileId {
+export function detectDeviceProfileId(
+  ua: string = navigator.userAgent,
+  model = ''
+): DeviceProfileId {
   switch (detectHeadset(ua)) {
     case 'quest':
       return /\bQuest 3\b/.test(ua) ? 'quest3' : 'quest2';
     case 'pico':
-      return 'pico4ultra';
+      return /\bSpace[ -]*Pro\b/i.test(ua) || /^(?:PICO[ -]*)?Space[ -]*Pro$/i.test(model.trim())
+        ? 'picospacepro'
+        : 'pico4ultra';
     default:
       return 'custom';
+  }
+}
+
+type BrowserIdentity = Pick<Navigator, 'userAgent'> & {
+  userAgentData?: {
+    getHighEntropyValues(hints: string[]): Promise<{ model?: string }>;
+  };
+};
+
+/** Consult the model client hint when PICO Browser does not name the model in its user-agent. */
+export async function detectBrowserDeviceProfileId(
+  browser: BrowserIdentity = navigator
+): Promise<DeviceProfileId> {
+  const { userAgent, userAgentData } = browser;
+  const profile = detectDeviceProfileId(userAgent);
+  if (profile !== 'pico4ultra' || !userAgentData) return profile;
+
+  try {
+    const { model } = await userAgentData.getHighEntropyValues(['model']);
+    return detectDeviceProfileId(userAgent, model);
+  } catch {
+    return profile;
   }
 }

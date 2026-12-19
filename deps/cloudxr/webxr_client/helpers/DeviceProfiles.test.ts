@@ -15,7 +15,12 @@
  * limitations under the License.
  */
 
-import { DEVICE_PROFILES, getDeviceProfile, resolveDeviceProfileId } from './DeviceProfiles';
+import {
+  detectBrowserDeviceProfileId,
+  DEVICE_PROFILES,
+  getDeviceProfile,
+  resolveDeviceProfileId,
+} from './DeviceProfiles';
 
 describe('device profile defaults', () => {
   it('enables automatic refresh only for the PICO 4 Ultra profile', () => {
@@ -46,5 +51,31 @@ describe('device profile defaults', () => {
         expect(kbps).toBeLessThanOrEqual(100000);
       }
     }
+  });
+});
+
+describe('PICO browser profile detection', () => {
+  const userAgent = 'Mozilla/5.0 (Linux; Android 14; K) Chrome/125.0.0.0 PicoBrowser/4.0';
+
+  it.each([
+    ['PICO Space Pro', 'picospacepro'],
+    ['PICO 4 Ultra', 'pico4ultra'],
+    ['', 'pico4ultra'],
+  ])('uses the browser model hint %j to select %s', async (model, expected) => {
+    const getHighEntropyValues = jest.fn().mockResolvedValue({ model });
+
+    await expect(
+      detectBrowserDeviceProfileId({ userAgent, userAgentData: { getHighEntropyValues } })
+    ).resolves.toBe(expected);
+    expect(getHighEntropyValues).toHaveBeenCalledWith(['model']);
+  });
+
+  it('keeps the 4 Ultra fallback when the browser withholds its model', async () => {
+    const getHighEntropyValues = jest.fn().mockRejectedValue(new Error('Model unavailable'));
+
+    await expect(
+      detectBrowserDeviceProfileId({ userAgent, userAgentData: { getHighEntropyValues } })
+    ).resolves.toBe('pico4ultra');
+    await expect(detectBrowserDeviceProfileId({ userAgent })).resolves.toBe('pico4ultra');
   });
 });
