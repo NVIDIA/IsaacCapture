@@ -987,3 +987,14 @@ Dockerfiles for the declared build dependencies. This release distributes
 source code, not built Docker images. Components fetched during a user build
 may also be needed at runtime; fetching them at build time does not make them
 build-only dependencies.
+
+# Optional External Models (User-Fetched, Not Distributed)
+
+The following optional model is **not bundled and not automatically downloaded**
+by this release. Users who opt in to `track_cleanup.mediapipe_check` retrieve
+the file themselves under the upstream terms below (see also the
+[NOTICE AND DISCLAIMER](README.md#license)).
+
+| Model | Expected SHA-256 | License | Source | Upstream license |
+|-------|------------------|---------|--------|------------------|
+| `handpose_estimation_mediapipe_2023feb.onnx` (Google MediaPipe hand-landmark model converted to ONNX by OpenCV Zoo) | `db0898ae717b76b075d9bf563af315b29562e11f8df5027a1ef07b02bef6d81c` | Apache-2.0 | [OpenCV Zoo (Hugging Face)](https://huggingface.co/opencv/handpose_estimation_mediapipe) | [Upstream LICENSE](https://huggingface.co/opencv/handpose_estimation_mediapipe/blob/main/LICENSE) |
