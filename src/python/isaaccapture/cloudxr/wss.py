@@ -13,6 +13,7 @@ from http import HTTPStatus
 from urllib.parse import unquote, urlparse
 import ssl
 import sys
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from inspect import isawaitable
@@ -24,6 +25,7 @@ from .oob_teleop_env import (
     client_ui_fields_from_env,
     control_token_is_generated,
     default_initial_stream_config,
+    oob_progress,
     redact_control_token,
     resolve_control_token,
     wss_proxy_port,
@@ -35,6 +37,7 @@ try:
     from websockets.asyncio.client import connect as ws_connect
     from websockets.asyncio.server import serve as ws_serve
     from websockets.datastructures import Headers
+    from websockets.exceptions import ConnectionClosedError, InvalidMessage
     from websockets.http11 import Response
 except ImportError:
     sys.exit(
@@ -44,6 +47,45 @@ except ImportError:
 
 
 log = logging.getLogger("isaaccapture.cloudxr.wss")
+
+
+class _WssServerLogger(logging.LoggerAdapter):
+    """Summarize handshake errors logged by websockets 16 on mixed-version hosts.
+
+    The required websockets >= 17.3 already handles these disconnects quietly.
+    The adapter can be removed once all hosts use the required version.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(logging.getLogger("websockets.server"), {})
+        self._last_notice = float("-inf")
+
+    def log(self, level, msg, *args, **kwargs) -> None:
+        connection = kwargs.get("extra", {}).get("websocket")
+        error = sys.exception() if kwargs.get("exc_info") is True else None
+        # A peer can disappear before HTTP parsing or after a complete request,
+        # before send_context starts. Preserve errors raised by HTTP callbacks.
+        if (
+            msg == "opening handshake failed"
+            and connection is not None
+            and (
+                (isinstance(error, InvalidMessage) and connection.request is None)
+                or (
+                    isinstance(error, ConnectionClosedError)
+                    and connection.protocol.handshake_exc is None
+                )
+            )
+        ):
+            now = time.monotonic()
+            if now - self._last_notice >= 10:
+                self._last_notice = now
+                oob_progress(
+                    "WSS",
+                    "WebSocket handshake interrupted or invalid. Still listening. "
+                    "If the headset does not reconnect, check its connection.",
+                )
+            return
+        self.logger.log(level, msg, *args, **kwargs)
 
 
 class _WssSessionFormatter(logging.Formatter):
@@ -737,6 +779,7 @@ async def run(
             host="",
             port=resolved_port,
             ssl=ssl_ctx,
+            logger=_WssServerLogger(),
             process_request=http_handler,
             process_response=add_cors_headers,
             compression=None,
