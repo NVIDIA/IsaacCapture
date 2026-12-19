@@ -200,8 +200,7 @@ jobs:
           -DBUILD_PYTHON_BINDINGS=OFF -DENABLE_CLOUDXR_BUNDLE_CHECK=OFF \
           -DBUILD_PLUGINS=ON -DBUILD_PLUGIN_MEDIA_BRIDGE_SENDER=ON \
           -DBUILD_PLUGIN_MEDIA_BRIDGE_RECEIVER=ON \
-          -DMEDIA_CODEC_ENCODER_BACKEND=NVENC -DMEDIA_CODEC_DECODER_BACKEND=NVDEC \
-          -DBUILD_MEDIA_TRANSPORT_LIVEKIT=OFF
+          -DMEDIA_CODEC_ENCODER_BACKEND=NVENC -DMEDIA_CODEC_DECODER_BACKEND=NVDEC
         cmake --build build-media-ci --parallel "$(nproc)" \
           --target media_codec media_codec_tests media_codec_wait_tests media_bridge_sender \
           media_bridge_receiver media_bridge_receiver_test media_bridge_settings_test
