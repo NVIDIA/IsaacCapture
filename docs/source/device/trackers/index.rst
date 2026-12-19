@@ -288,8 +288,10 @@ reads the PICO ``XR_BD_body_tracking`` extension directly.
    ``FullBodyTrackerPico`` remains available as a deprecated alias for
    ``FullBodyTracker`` so existing scripts run unchanged.
 
-To run the examples from the repo root (the C++ ones need the CloudXR runtime
-started first; the Python modules start it themselves):
+Before running these examples, :ref:`install the built Isaac Capture wheel in an activated
+virtual environment <build-from-source-install-package>`. Run from the repository
+root in that environment. The C++ examples need the CloudXR runtime started first;
+the Python modules start it themselves:
 
 .. code-block:: bash
 
@@ -439,7 +441,9 @@ The printer reads ``{prefix}/Color``, ``{prefix}/MonoLeft`` and
 ``{prefix}/MonoRight`` (default prefix ``oak_camera``). Both processes wait for
 a headset to connect to the CloudXR runtime; after that the printer reports
 ``Waiting for data from prefix: ...`` until ``camera_plugin_oak`` pushes with
-the same ``--collection-prefix``. Run each in its own shell:
+the same ``--collection-prefix``. First :ref:`install the built Isaac Capture wheel
+in a virtual environment <build-from-source-install-package>`. Run each process in
+its own shell with that environment activated:
 
 .. code-block:: bash
 
