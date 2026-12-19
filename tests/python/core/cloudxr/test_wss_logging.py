@@ -131,6 +131,20 @@ async def test_proxy_handshakes_are_quiet_and_credentials_stay_private(
     assert "header-secret-1353" not in caplog.text
     assert not any(r.exc_info for r in caplog.records)
 
+    if not errors and payload in (b"", _CLOSE_AFTER_REQUEST):
+        # Newer versions close quietly. Replay the legacy diagnostic through
+        # the connection's real logger so missing listener wiring fails here.
+        try:
+            if payload == b"":
+                raise InvalidMessage("probe-secret")
+            raise ConnectionClosedError(None, None)
+        except (InvalidMessage, ConnectionClosedError):
+            attempts[0].logger.error("opening handshake failed", exc_info=True)
+        notices = [r for r in caplog.records if "[WSS]" in r.getMessage()]
+        assert len(notices) == 1
+        assert not any(r.exc_info for r in caplog.records)
+        assert "probe-secret" not in caplog.text
+
 
 def test_handshake_notices_are_per_listener_and_preserve_other_errors(
     monkeypatch, caplog

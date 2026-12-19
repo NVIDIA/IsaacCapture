@@ -50,7 +50,11 @@ log = logging.getLogger("isaaccapture.cloudxr.wss")
 
 
 class _WssServerLogger(logging.LoggerAdapter):
-    """Summarize reconnect noise only for this listener, leaving cleanup to websockets."""
+    """Summarize handshake errors logged by websockets 16 on mixed-version hosts.
+
+    The required websockets >= 17.3 already handles these disconnects quietly.
+    The adapter can be removed once all hosts use the required version.
+    """
 
     def __init__(self) -> None:
         super().__init__(logging.getLogger("websockets.server"), {})
