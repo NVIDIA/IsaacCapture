@@ -14,6 +14,7 @@
 #include <limits>
 #include <mutex>
 #include <random>
+#include <string>
 #include <thread>
 
 namespace plugins::media_bridge
@@ -137,6 +138,7 @@ mc::Codec codec_for(mt::VideoCodec codec)
 void send_camera(const Settings& settings, const CameraSettings& camera, mt::Transport& transport, std::stop_token stop)
 {
     auto log = isaaccapture::Logger::get("isaaccapture.media_bridge.sender");
+    std::string last_error;
     while (!stop.stop_requested())
     {
         try
@@ -177,6 +179,7 @@ void send_camera(const Settings& settings, const CameraSettings& camera, mt::Tra
             {
                 throw std::invalid_argument("Requested camera tracks are not published");
             }
+            last_error.clear();
             log->info("Sending camera {} with {} streams", camera.group, streams.size());
             auto last = std::chrono::steady_clock::now();
             std::random_device random;
@@ -216,7 +219,11 @@ void send_camera(const Settings& settings, const CameraSettings& camera, mt::Tra
         }
         catch (const std::exception& error)
         {
-            log->warn("Camera {} unavailable: {}; retrying", camera.group, error.what());
+            if (last_error != error.what())
+            {
+                last_error = error.what();
+                log->warn("Camera {} unavailable: {}; retrying", camera.group, last_error);
+            }
             for (int i = 0; i < 10 && !stop.stop_requested(); ++i)
             {
                 std::this_thread::sleep_for(std::chrono::milliseconds(100));

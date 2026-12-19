@@ -44,9 +44,8 @@ struct EncodedFrame
     std::uint64_t sequence = 0; ///< Strictly increasing source ordinal per
                                 ///< publication; gaps signal lost references.
     bool keyframe = false; ///< Independently decodable, including sequence/parameter headers.
-    // LiveKit publications reconnect independently: paired tracks can temporarily
-    // belong to different camera opens even while their subscriber sockets survive.
-    // Share this epoch across paired tracks and change it when reopening the source.
+    // Assign a new generation each time the source opens and share it across paired tracks.
+    // Tracks can reconnect independently, so receivers must reject mismatched generations.
     std::uint64_t generation = 0;
 };
 
@@ -79,9 +78,9 @@ class Subscriber
 public:
     virtual ~Subscriber() = default;
     virtual const VideoConfig& config() const = 0;
-    /// Read the next access unit into reusable caller storage. Return false on
-    /// timeout while a camera is idle. Backends must detect loss of contact
-    /// with the publisher and throw so the caller can resubscribe.
+    /// Read the next access unit into reusable caller storage. Return false
+    /// if the timeout expires without a frame. After losing contact with the
+    /// publisher, resume delivery when it returns or throw so the caller can resubscribe.
     virtual bool next(EncodedFrame& frame, std::chrono::milliseconds timeout) = 0;
     virtual void request_keyframe() = 0;
 };
