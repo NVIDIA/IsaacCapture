@@ -1,5 +1,5 @@
-// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES.
-// All rights reserved. SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
 
 #include "backend.hpp"
 #include "wire.hpp"
@@ -7,6 +7,7 @@
 #include <arpa/inet.h>
 #include <media_transport/transport.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <charconv>
 #include <condition_variable>
@@ -23,6 +24,9 @@ namespace
 namespace wire = tcp_wire;
 using namespace std::chrono_literals;
 using Socket = std::shared_ptr<core::TcpSocket>;
+using Clock = std::chrono::steady_clock;
+constexpr auto heartbeat_interval = 1s;
+constexpr auto publisher_timeout = 5s;
 
 struct Address
 {
@@ -153,31 +157,30 @@ struct VideoLane final
         while (!stop.stop_requested())
         {
             Socket peer;
-            EncodedFrame frame;
+            std::optional<EncodedFrame> frame;
             {
                 std::unique_lock lock(mutex);
-                cv.wait(lock, stop, [&] { return !queue.empty(); });
+                cv.wait_for(lock, stop, heartbeat_interval, [&] { return !queue.empty(); });
                 if (stop.stop_requested())
                 {
                     break;
                 }
-                if (queue.empty())
+                if (!socket)
                 {
                     continue;
                 }
-                frame = std::move(queue.front());
-                queue.pop_front();
+                if (!queue.empty())
+                {
+                    frame = std::move(queue.front());
+                    queue.pop_front();
+                }
                 peer = socket;
-            }
-            if (!peer)
-            {
-                std::lock_guard lock(mutex);
-                recycle(std::move(frame.data));
-                continue;
             }
             try
             {
-                if (!wire::send_video(*peer, frame))
+                // Keep one writer per socket so heartbeats cannot split a frame.
+                const bool sent = frame ? wire::send_video(*peer, *frame) : wire::send(*peer, wire::Video, {});
+                if (!sent)
                 {
                     disconnect(peer);
                 }
@@ -186,8 +189,11 @@ struct VideoLane final
             {
                 disconnect(peer);
             }
-            std::lock_guard lock(mutex);
-            recycle(std::move(frame.data));
+            if (frame)
+            {
+                std::lock_guard lock(mutex);
+                recycle(std::move(frame->data));
+            }
         }
     }
 
@@ -491,6 +497,36 @@ class TcpSubscriber final : public Subscriber
     core::TcpSocket socket;
     VideoConfig video;
     bool failed = false;
+    Clock::time_point publisher_deadline;
+
+    std::optional<std::size_t> next_video_size(std::chrono::milliseconds timeout)
+    {
+        const auto start = Clock::now();
+        const auto max_wait = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::time_point::max() - start);
+        const auto deadline = timeout < 0ms || timeout >= max_wait ? Clock::time_point::max() : start + timeout;
+        do
+        {
+            // Even a late caller must check for queued data before declaring the publisher lost.
+            const auto remaining = std::min(deadline, publisher_deadline) - Clock::now();
+            const auto wait = std::max(0ms, std::chrono::ceil<std::chrono::milliseconds>(remaining));
+            const auto size = wire::receive_header(socket, wire::Video, wire::max_frame + 25, wait);
+            const auto now = Clock::now();
+            if (!size)
+            {
+                if (now >= publisher_deadline)
+                {
+                    throw std::runtime_error("TCP publisher heartbeat timed out");
+                }
+                return {};
+            }
+            publisher_deadline = now + publisher_timeout;
+            if (*size != 0)
+            {
+                return size;
+            }
+        } while (Clock::now() < deadline);
+        return {};
+    }
 
 public:
     TcpSubscriber(const Address& a, const std::string& peer, const std::string& track)
@@ -521,6 +557,7 @@ public:
         video.bitrate_bps = r.get();
         r.end();
         validate_video_config(video);
+        publisher_deadline = Clock::now() + publisher_timeout;
     }
 
     const VideoConfig& config() const override
@@ -536,7 +573,7 @@ public:
         }
         try
         {
-            const auto size = wire::receive_header(socket, wire::Video, wire::max_frame + 25, timeout);
+            const auto size = next_video_size(timeout);
             if (!size)
             {
                 return false;

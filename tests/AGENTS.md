@@ -95,3 +95,5 @@ Shared C++ fixtures (not executables) live under `tests/cpp/viz/support/`
 - `scripts/sbom/tests/` — the SBOM collector's tests, run from its own uv project.
 
 - When migrating codec tests to Catch2, split compound boolean checks into individual assertions so failure diagnostics retain each field.
+
+- Catch2 filters do not remove shared-library dependencies. Keep settings-only tests in a driver-free executable when hosted CI has no CUDA driver; receiver integration tests remain in the GPU executable.
