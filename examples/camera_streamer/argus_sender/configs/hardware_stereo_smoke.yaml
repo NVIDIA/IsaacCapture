@@ -28,4 +28,3 @@ streams:
       rotation: 0
       resize_mode: strict
       bitrate_mbps: 50
-      gop: 60

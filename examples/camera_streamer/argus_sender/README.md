@@ -136,7 +136,7 @@ streams:
       resize_mode: strict        # strict | center_crop | stretch
       rotation: 180              # 0 | 180
       bitrate_mbps: 25           # per camera, HEVC only
-      gop: 60                    # 0 defaults to output FPS
+      gop: 0                     # frames between IDRs; 0 = default, see IDR period
 ```
 
 Stream descriptors and samples always follow `streams` and `cameras` order.
@@ -210,6 +210,13 @@ controls.
 wire payload is built. Full-resolution raw streams can exceed 1 GbE; the sender
 prints a bandwidth warning when the configured raw payload estimate exceeds
 0.9 Gbps.
+
+### IDR period
+
+Each IDR takes longer to encode than a P-frame, so that frame leaves the
+encoder late and the next one leaves early. A longer GOP makes this rarer, not
+smaller. `gop: 0` selects 10 s of frames at the stream's resolved FPS. A
+shorter `gop` shortens the wait for the next IDR if a receiver ever needs one.
 
 ## Capture and latency model
 
