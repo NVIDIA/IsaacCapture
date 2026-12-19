@@ -101,7 +101,7 @@ private:
     {
         const std::string& collection_id = config().collection_id;
         flatbuffers::Verifier verifier(sample.buffer.data(), sample.buffer.size());
-        if (!verifier.VerifyBuffer<MetadataT>(nullptr))
+        if (!verifier.VerifyBuffer<MetadataT>(metadata_file_identifier<MetadataT>()))
         {
             throw std::runtime_error(collection_id + ": metadata sample is not a valid " +
                                      MetadataT::GetFullyQualifiedName());

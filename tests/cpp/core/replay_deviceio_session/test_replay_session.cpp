@@ -6,6 +6,7 @@
 // round-trips through update() and the typed tracker query methods.
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 #include <deviceio_session/replay_session.hpp>
 #include <deviceio_trackers/hand_tracker.hpp>
 #include <deviceio_trackers/haptic_command_reader_tracker.hpp>
@@ -14,6 +15,7 @@
 #include <deviceio_trackers/keyboard_tracker.hpp>
 #include <deviceio_trackers/message_channel_tracker.hpp>
 #include <deviceio_trackers/se3_tracker.hpp>
+#include <deviceio_trackers/tactile_layout_tracker.hpp>
 #include <deviceio_trackers/tactile_tracker.hpp>
 #include <mcap/recording_traits.hpp>
 #include <mcap/tracker_channels.hpp>
@@ -24,6 +26,7 @@
 #include <schema/message_channel_generated.h>
 #include <schema/se3_tracker_generated.h>
 #include <schema/tactile_array_generated.h>
+#include <schema/tactile_layout_metadata_generated.h>
 #include <schema/tactile_metadata_generated.h>
 
 #include <array>
@@ -836,6 +839,48 @@ TEST_CASE("ReplaySession: keyboard tracker round-trip ignores live provider inpu
 namespace
 {
 
+core::MeshTactileLayoutT make_tactile_mesh_layout()
+{
+    core::MeshAssetRefT asset;
+    asset.model_manifest_sha256 = std::make_shared<core::Sha256Digest>();
+    const std::array<uint8_t, 32> topology = { 42 };
+    asset.topology_sha256 = std::make_shared<core::Sha256Digest>(flatbuffers::span<const uint8_t, 32>(topology));
+
+    core::MeshBarycentricT mapping;
+    const std::array<float, 2> uv = { 0.25f, 0.5f };
+    const std::array<float, 2> tangent = { 0.0f, 1.0f };
+    for (uint32_t row : { 42u, 7u })
+    {
+        mapping.taxels.emplace_back(
+            row, flatbuffers::span<const float, 2>(uv), flatbuffers::span<const float, 2>(tangent));
+        core::RectangleFootprintT rectangle;
+        rectangle.width_m = 0.004f;
+        rectangle.height_m = 0.002f;
+        auto footprint = std::make_shared<core::TaxelFootprintT>();
+        footprint->shape.Set(std::move(rectangle));
+        mapping.footprints.push_back(std::move(footprint));
+    }
+
+    core::MeshTactileLayoutT layout;
+    layout.binding = std::make_shared<core::MeshBarycentricT>(std::move(mapping));
+    layout.asset = std::make_shared<core::MeshAssetRefT>(std::move(asset));
+    return layout;
+}
+
+void write_tactile_frames(core::McapTrackerChannels<core::TactileDataArrayRecord>& data)
+{
+    for (int i = 0; i < 2; ++i)
+    {
+        core::TactileDataArrayT frame;
+        frame.taxel_forces = { core::Point(static_cast<float>(i), 0, 0), core::Point(0, 0, 1) };
+        const int64_t time_ns = (i + 1) * 1000;
+        const auto record = core::pack_record<core::TactileDataArrayRecord>(
+            &frame, core::DeviceDataTimestamp(time_ns, time_ns, time_ns));
+        data.write(0, record);
+        data.write(1, record);
+    }
+}
+
 // Live writes the metadata once, before any data it lets through; mirror that order.
 void write_tactile_recording(const std::string& path, const std::string& base_name, bool with_metadata)
 {
@@ -861,16 +906,36 @@ void write_tactile_recording(const std::string& path, const std::string& base_na
         metadata.write(0, core::pack<core::TactileMetadata>(native), 500);
     }
 
-    for (int i = 0; i < 2; ++i)
+    write_tactile_frames(data);
+    writer->close();
+}
+
+core::TactileLayoutMetadataT make_tactile_layout_metadata()
+{
+    core::TactileLayoutMetadataT native;
+    for (const auto* id : { "soma", "scan" })
     {
-        core::TactileDataArrayT frame;
-        frame.taxel_forces = { core::Point(static_cast<float>(i), 0, 0), core::Point(0, 0, 1) };
-        const int64_t time_ns = (i + 1) * 1000;
-        const auto record = core::pack_record<core::TactileDataArrayRecord>(
-            &frame, core::DeviceDataTimestamp(time_ns, time_ns, time_ns));
-        data.write(0, record);
-        data.write(1, record);
+        auto entry = std::make_shared<core::TactileLayoutEntryT>();
+        entry->layout_id = id;
+        entry->layout.Set(make_tactile_mesh_layout());
+        native.layouts.push_back(std::move(entry));
     }
+    return native;
+}
+
+void write_tactile_layout_recording(const std::string& path, bool tagged)
+{
+    auto writer = open_writer(path);
+    core::McapTrackerChannels<core::TactileDataArrayRecord> data(
+        *writer, "tactile", to_string_vec(core::TactileLayoutRecordingTraits::recording_channels));
+    core::McapTrackerChannels<core::TactileLayoutMetadata> metadata(
+        *writer, "tactile", to_string_vec(core::TactileLayoutRecordingTraits::metadata_channels));
+    const auto native = make_tactile_layout_metadata();
+    flatbuffers::FlatBufferBuilder builder;
+    builder.Finish(core::TactileLayoutMetadata::Pack(builder, &native),
+                   tagged ? core::TactileLayoutMetadataIdentifier() : nullptr);
+    metadata.write(0, core::Serialized<core::TactileLayoutMetadata>::adopt(builder), 500);
+    write_tactile_frames(data);
     writer->close();
 }
 
@@ -911,6 +976,45 @@ TEST_CASE("ReplaySession: tracker metadata is replayed before its data", "[repla
     session->update();
     CHECK_FALSE(tracker.get_data(*session));
     CHECK(tracker.get_metadata(*session));
+}
+
+TEST_CASE("ReplaySession: tactile layout snapshot carries alternatives for one force stream",
+          "[replay][session][metadata]")
+{
+    const auto path = get_temp_mcap_path();
+    TempFileCleanup cleanup(path);
+    core::TactileLayoutTracker tracker("tactile/right");
+    core::McapReplayConfig config;
+    config.filename = path;
+    config.tracker_names = { { &tracker, "tactile" } };
+
+    SECTION("read layouts before their shared force data")
+    {
+        write_tactile_layout_recording(path, true);
+        auto session = core::ReplaySession::run(config);
+        const auto& metadata = tracker.get_metadata(*session);
+        REQUIRE(metadata);
+        REQUIRE(metadata->layouts()->size() == 2);
+        CHECK(metadata->layouts()->Get(0)->layout_id()->str() == "soma");
+        CHECK(metadata->layouts()->Get(1)->layout_id()->str() == "scan");
+        for (const auto* layout : *metadata->layouts())
+        {
+            const auto& mesh = *layout->layout_as_MeshTactileLayout();
+            CHECK(mesh.binding()->taxels()->Get(0)->triangle_index() == 42);
+            CHECK(mesh.binding()->taxels()->Get(1)->triangle_index() == 7);
+        }
+        session->update();
+        const auto& frame = tracker.get_data(*session);
+        REQUIRE(frame);
+        CHECK(frame->taxel_forces()->size() == 2);
+        CHECK(frame->taxel_forces()->Get(1)->z() == 1.0f);
+    }
+
+    SECTION("reject a metadata buffer without the new root identifier")
+    {
+        write_tactile_layout_recording(path, false);
+        CHECK_THROWS_WITH(core::ReplaySession::run(config), "tactile: invalid metadata file identifier");
+    }
 }
 
 TEST_CASE("ReplaySession: data recorded without its metadata is withheld", "[replay][session][metadata]")

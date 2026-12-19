@@ -20,6 +20,11 @@ feeder -> "tactile"          (TactileDataArray, every frame)
             -> TactileTracker -> printer, and tactile/* MCAP channels
 ```
 
+For a stream with layout alternatives, pass a serialized `TactileLayoutMetadata`
+file to `feeder --layout-metadata FILE` and run `printer --layout-metadata`. Each
+entry has a unique layout ID and covers the same ordered taxels. The printer uses
+`TactileLayoutTracker` for live input and for `--layout-metadata --replay FILE`.
+
 Install the example into a venv set up as in
 [Running an example](../README.md#running-an-example):
 

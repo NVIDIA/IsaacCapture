@@ -29,3 +29,5 @@ fails. The short version:
   existing offset survives; `check_schema_compat()` catches it on the struct's size.
 - **Never refresh `golden/` to clear a failing test.** The failure is the signal. Refresh
   only once breaking existing recordings is a decision you have made and stated.
+- When a schema change is requested as one commit per module, fold revisions into the
+  owning commits and verify the whole branch against its agreed base before handoff.

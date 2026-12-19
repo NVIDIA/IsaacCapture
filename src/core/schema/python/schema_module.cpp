@@ -30,6 +30,7 @@
 #include "spacemouse_bindings.h"
 #include "steering_wheel_bindings.h"
 #include "tactile_array_bindings.h"
+#include "tactile_layout_metadata_bindings.h"
 #include "tactile_metadata_bindings.h"
 #include "timestamp_bindings.h"
 #include "tracker_metadata_bindings.h"
@@ -64,9 +65,10 @@ PYBIND11_MODULE(_schema, m)
     // Bind OGLO tactile glove types (OgloGloveSample table).
     core::bind_oglo_tactile(m);
 
-    // Bind tactile types (TactileDataArray, TactileMetadata tables).
+    // Bind tactile arrays and both metadata roots.
     core::bind_tactile_array(m);
     core::bind_tactile_metadata(m);
+    core::bind_tactile_layout_metadata(m);
 
     // Bind the helpers for producers of tracker metadata.
     core::bind_tracker_metadata(m);

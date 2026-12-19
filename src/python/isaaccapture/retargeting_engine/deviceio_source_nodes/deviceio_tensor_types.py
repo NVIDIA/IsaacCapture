@@ -31,6 +31,7 @@ from isaaccapture.schema import (
     SomaHandJointRotations,
     MessageChannelMessagesTracked,
     TactileDataArray,
+    TactileLayoutMetadata,
     TactileMetadata,
 )
 
@@ -170,6 +171,12 @@ class TactileMetadataTrackedType(_PayloadTensorType):
     """TactileMetadata metadata from DeviceIO TactileTracker."""
 
     _payload_cls = TactileMetadata
+
+
+class TactileLayoutMetadataTrackedType(_PayloadTensorType):
+    """Layout alternatives from DeviceIO TactileLayoutTracker."""
+
+    _payload_cls = TactileLayoutMetadata
 
 
 class MessageChannelMessagesTrackedType(_RequiredPayloadTensorType):
@@ -328,18 +335,23 @@ def DeviceIOSomaHandJointPosesTracked() -> TensorGroupType:
     )
 
 
-def DeviceIOTactileTracked() -> TensorGroupType:
-    """Tracked tactile frame and its metadata from DeviceIO TactileTracker.
+def DeviceIOTactileTracked(*, layout_metadata: bool = False) -> TensorGroupType:
+    """Tracked tactile frame and its selected metadata type.
 
     Contains:
         tactile_tracked: TactileDataArray handle, or None when inactive
-        tactile_metadata: TactileMetadata metadata handle, or None until it arrives
+        tactile_metadata: Static metadata handle, or None until it arrives
     """
+    metadata_type = (
+        TactileLayoutMetadataTrackedType
+        if layout_metadata
+        else TactileMetadataTrackedType
+    )
     return TensorGroupType(
         "deviceio_tactile",
         [
             TactileDataTrackedType("tactile_tracked"),
-            TactileMetadataTrackedType("tactile_metadata"),
+            metadata_type("tactile_metadata"),
         ],
     )
 
