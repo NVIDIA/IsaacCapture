@@ -10,6 +10,10 @@ import { join } from 'node:path';
 
 import { CloudXR2DUI } from './CloudXR2DUI';
 
+const spaceProUserAgent =
+  'Mozilla/5.0 (X11; Linux x86_64; swan OS6.2.0 like Quest) AppleWebKit/537.36 ' +
+  '(KHTML, like Gecko) PicoBrowser/5.0.0 Chrome/138.0.7204.55 VR Safari/537.36 OculusBrowser/7.0';
+
 describe('device profile refresh settings', () => {
   let ui: CloudXR2DUI;
   function loadUI() {
@@ -46,27 +50,41 @@ describe('device profile refresh settings', () => {
     }
   );
 
-  it('applies the Space Pro streaming defaults on a fresh Space Pro browser', () => {
-    jest
-      .spyOn(navigator, 'userAgent', 'get')
-      .mockReturnValue(
-        'Mozilla/5.0 (Linux; Android 14; PICO Space Pro) Chrome/125.0.0.0 OculusBrowser/7.0 PicoBrowser/4.0'
-      );
+  test.each([
+    ['Space Pro', spaceProUserAgent, 'picospacepro', 90, 'never'],
+    [
+      'Space Pro with an updated OS and browser',
+      spaceProUserAgent
+        .replace('OS6.2.0', 'OS6.3.1')
+        .replace('PicoBrowser/5.0.0', 'PicoBrowser/5.1.0'),
+      'picospacepro',
+      90,
+      'never',
+    ],
+    [
+      'generic PICO Browser',
+      spaceProUserAgent.replace('swan OS6.2.0 like Quest', 'PICO'),
+      'pico4ultra',
+      72,
+      'any',
+    ],
+  ])('selects the default profile and stream settings for %s', (_, ua, profile, fps, refresh) => {
+    jest.spyOn(navigator, 'userAgent', 'get').mockReturnValue(ua);
     ui.cleanup();
     loadUI();
 
     expect(ui.getConfiguration()).toMatchObject({
-      deviceProfileId: 'picospacepro',
-      deviceFrameRate: 90,
-      autoRefreshMode: 'never',
+      deviceProfileId: profile,
+      deviceFrameRate: fps,
+      autoRefreshMode: refresh,
     });
   });
 
-  it('preserves a saved profile over an automatically detected Space Pro', () => {
+  it('keeps the saved profile when the browser identifies itself as Space Pro', () => {
     change('deviceProfile', 'pico4ultra');
+    jest.spyOn(navigator, 'userAgent', 'get').mockReturnValue(spaceProUserAgent);
     ui.cleanup();
-    ui = new CloudXR2DUI();
-    ui.initialize(undefined, 'picospacepro');
+    loadUI();
 
     expect(ui.getConfiguration()).toMatchObject({
       deviceProfileId: 'pico4ultra',
