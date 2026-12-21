@@ -159,6 +159,7 @@ std::shared_ptr<ob::Context> make_context()
     static std::once_flag logging;
     std::call_once(logging, configure_sdk_logging);
     auto context = std::make_shared<ob::Context>("");
+    // Force libuvc for both eyes. SDK 2.10.6 truncates oversized metadata with libuvc but drops frames with V4L2.
     context->setUvcBackendType(OB_UVC_BACKEND_TYPE_LIBUVC);
     return context;
 }
