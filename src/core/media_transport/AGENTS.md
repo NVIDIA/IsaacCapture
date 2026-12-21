@@ -1,0 +1,12 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: Apache-2.0
+-->
+# Encoded video transport
+
+- Backends exchange encoded video only; they do not depend on camera or codec libraries.
+- Select compiled backends with individual CMake options and a factory; no dynamic C++ plugin ABI.
+- Keep camera capture, decoding, viewing, profiling and non-video modalities outside this contract.
+- Bound record sizes and partial reads, and request a keyframe after dropping a dependency chain.
+- Receive access units into caller-owned reusable storage; avoid intermediate payload copies in wire framing.
+- When changing a shared socket syscall, update fault-injection tests to intercept that syscall and cover partial header/payload progress.
