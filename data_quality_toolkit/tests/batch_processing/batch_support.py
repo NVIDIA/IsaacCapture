@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Synthetic episodes and fake processes shared by the batch-processing tests."""
+"""Human-1M episodes and fake processes shared by the batch-processing tests."""
 
 from __future__ import annotations
 
@@ -11,8 +11,6 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-import numpy as np
-import zarr
 from data_quality_toolkit.batch_processing.progress import Progress
 from data_quality_toolkit.batch_processing.registry import (
     JobContext,
@@ -21,33 +19,16 @@ from data_quality_toolkit.batch_processing.registry import (
     ProcessResult,
     Registry,
 )
+from sdk_support import Ep, write_shard
 
 
 def make_episode(
-    path: Path,
-    *,
-    sources: dict[str, dict[str, Any]] | None = None,
-    attrs: dict[str, Any] | None = None,
-    video: tuple[str, ...] = (),
+    path: Path, *, frames: int = 3, video: bool = False, unavailable: tuple[str, ...] = (), times=None
 ) -> Path:
-    """Write a small Zarr episode: one group per source with capture_time and optional arrays."""
-    if sources is None:
-        sources = {"hand": {"times": [0.0, 0.1, 0.2]}}
-    group = zarr.open_group(str(path), mode="w")
-    group.attrs.update(attrs or {})
-    for name, spec in sources.items():
-        source = group.create_group(name)
-        times = np.asarray(spec["times"], dtype=np.float64)
-        source.create_array("capture_time", data=times)
-        if spec.get("receive_time", True):
-            source.create_array("receive_time", data=times + 0.01)
-        if spec.get("sequence"):
-            source.create_array("source_sequence", data=np.arange(times.size, dtype=np.int64))
-        if spec.get("field"):
-            source.create_array(spec["field"], data=np.zeros(times.size, dtype=np.float32))
-    for name in video:
-        (path / f"{name}.mp4").write_bytes(b"not decoded")
-    return path
+    """Write a one-episode Human-1M shard at ``path``; the episode id is the directory name.
+
+    ``video`` also creates placeholder MP4 files for the video segments."""
+    return write_shard(path, [Ep(path.name, frames, times, unavailable)], views=True, mp4_stubs=video)
 
 
 class Recorder:
@@ -80,7 +61,7 @@ def _body(recorder: Recorder, name: str) -> Callable[[JobContext], ProcessResult
 
 def _lacks_video(episode: Any) -> str | None:
     """Unavailable reason for an episode with no video file."""
-    return None if any(episode.path.glob("*.mp4")) else "no video recorded"
+    return None if any(episode.path.rglob("*.mp4")) else "no video recorded"
 
 
 def make_registry(recorder: Recorder, revisions: dict[str, str] | None = None) -> Registry:

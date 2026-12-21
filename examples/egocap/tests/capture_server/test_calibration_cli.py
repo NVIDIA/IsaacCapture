@@ -21,7 +21,7 @@ from capture_server.server import _build_arg_parser, _calibration_config, main
 
 
 def _args(*flags: str):
-    return _build_arg_parser().parse_args(["--mock", *flags])
+    return _build_arg_parser().parse_args(["--mock", "pico", "manus", *flags])
 
 
 def _executable(path: Path) -> Path:
@@ -140,7 +140,7 @@ def test_a_worker_without_a_directory_is_an_error(tmp_path):
 def test_a_bad_calibration_option_exits_with_status_two_and_the_reason(tmp_path, capsys, flags):
     flags = [flag.replace("{dir}", str(tmp_path)) for flag in flags]
 
-    assert main(["--mock", *flags]) == 2
+    assert main(["--mock", "pico", "manus", *flags]) == 2
 
     err = capsys.readouterr().err
     assert err.startswith("capture-server: ")

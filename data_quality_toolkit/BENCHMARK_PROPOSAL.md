@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 # Data Quality Toolkit: benchmark proposal
 
 **Status: proposal for public review.** This document proposes a catalog of data-quality criteria grouped into seven
-gates, and a small public reference dataset for reproducing their results. Two of the criteria and one gate are
+gates, and a small public reference dataset for reproducing their results. Three of the criteria and two gates are
 implemented in the revision under review. Everything else is proposed. No reference dataset has been released, and no
 claim here should be read as a published benchmark.
 
@@ -15,12 +15,14 @@ claim here should be read as a published benchmark.
 
 | Item | Status in the revision under review |
 | --- | --- |
-| `timestamp_integrity` (version 3.2) | Implemented |
-| `minimum_camera_rate` (version 2.2) | Implemented |
-| `timing` gate (version 3.2, gate rule `timing_gate_rule` 3.0) | Implemented, with exactly those two members |
-| The other criteria and six gates | Proposed; descriptors, formulas and rubrics may change in review |
+| `timestamp_integrity` (version 4.0) | Implemented |
+| `minimum_camera_rate` (version 4.0) | Implemented; `unavailable` on a delivery without the optional camera timing summary |
+| `timing` gate (version 5.0, gate rule `timing_gate_rule` 5.0) | Implemented, with exactly those two members; `Incomplete` when `minimum_camera_rate` is unavailable |
+| `no_mock_data` | Implemented; judges the shard's own `recorded_with_mock_data` entry and reads no timestamps |
+| `real_data` gate | Implemented, with that one member; `Incomplete` when the member is unavailable or errors |
+| The other criteria and five gates | Proposed; descriptors, formulas and rubrics may change in review |
 | Reference dataset, manifest, expected results and comparison command | Proposed; nothing is published |
-| Native saved-episode reader, batch command line, profile format, result schema | Implemented |
+| Human-1M reader adapter, batch command line, profile format, result schema | Implemented |
 
 The implemented command line can already run the implemented gate; the benchmark-specific parts (fixtures, expected
 results, comparison tool) do not exist yet and are labelled as proposed where they appear.
@@ -100,6 +102,15 @@ comparisons use equivalent conditions.
 
 ## 4. Benchmark criteria
 
+**Human-1M delivery checks.** The sections below group proposed criteria by gate. Tracking measures hand
+availability and geometry. Task execution reports reference-view masks alongside independent interaction
+visibility. Timing measures playback cadence separately from acquisition. Recording integrity checks the
+stored segments and labels. A matching frame count alone cannot establish physical synchronization.
+
+Evaluate each required hand or view separately and report its coverage. A missing required measurement
+makes the criterion unavailable. Advisory criteria appear in the report outside the gate composite and
+readiness decision. The implemented timing gate retains the two members listed in section 1.
+
 **Proposed recording format.** The baseline is the public Human-1M format built on LeRobot v3.0. It describes delivered episode and frame identities, frame timestamps, camera video and poses, hand joints, per-hand presence and confidence, and task annotations. The per-hand presence flag is a scalar; locating a hand or object within an image requires spatial evidence. [NVIDIA Human-1M field reference](https://huggingface.co/datasets/nvidia/PhysicalAI-Human-1M-100K/blob/main/SCHEMA.md)
 
 For this benchmark we propose retaining original device observations alongside the Human-1M delivery, including capture and receipt times, producer sequence IDs, clock mappings, and links from delivered frames to source observations where available. This lets a criterion distinguish acquisition FPS from exported video FPS. Native sequence and timing criteria require recorder evidence. Delivered frame indices and video FPS describe the export. Some calibration criteria use the station’s calibration files or the calibration take when available.
@@ -157,7 +168,7 @@ representative episodes before release. Status is as of the revision under revie
 | `brightness_drift` | Does exposure remain usable as lighting changes during a take? Return change from baseline and duration outside limits. Measured: luma change from a baseline. Inferred from the video: a comparable region tracked across frames. Unavailable if no decoded pixels. | relative luma change, seconds | F(assessed time within baseline drift budget, assessed time) | Share of observed time with acceptable drift |
 | `image_sharpness` | Is stationary task detail resolved? Return texture-qualified sharpness and sustained blur intervals. Measured: edge sharpness. Inferred from the video: stationary windows (from optical flow) and textured patches that can establish blur. Unavailable if no decoded pixels or no texture-qualified stationary window. | profile-defined sharpness units, seconds | F(sharp eligible stationary windows, texture-qualified stationary windows) | Share of eligible stationary observations resolving detail |
 | `motion_blur` | Is detail resolved during representative motion? Return motion-conditioned blur and affected intervals. Measured: edge spread during motion. Inferred from the video: moving windows, from optical flow. Unavailable if no decoded pixels or no eligible moving window. | blur extent in pixels, seconds | F(eligible moving windows within blur budget, eligible moving windows) | Share of motion observations retaining detail |
-| `view_obstruction` | Is the required view usable, including covered-lens and camera-pointed-at-light cases? Return visible coverage and the observed symptom. Measured: visible coverage. Inferred from the video: the required view region, by a named, versioned localizer. Unavailable if no decoded pixels. | visible area fraction, seconds | F(time required view is usable, assessed required-view time) | Share of assessed time with an unobstructed task view |
+| `view_obstruction` | Is the required view usable, including covered-lens and camera-pointed-at-light cases? Return visible coverage and the observed symptom. Measured: visible coverage. Inferred from the video: the required view region, by a named, versioned localizer. Report sustained black, saturated or near-uniform images as symptoms requiring review. Unavailable if no decoded pixels. | visible area fraction, seconds | F(time required view is usable, assessed required-view time) | Share of assessed time with an unobstructed task view |
 
 ### Timing (`timing`)
 
@@ -168,8 +179,9 @@ representative episodes before release. Status is as of the revision under revie
 | `dropped_frames` | Fraction of expected camera frames retained. Return confirmed and estimated losses separately, including worst burst and interval. Unavailable if no timestamps or no configured rate (estimate), or no sequence counters (confirmed). | frame count | F(retained frames, expected frames) | Share of expected frames retained on the stated evidence basis |
 | `sample_continuity` | Fraction of expected non-video sample IDs delivered once in order. Return missing, duplicate and reordered IDs across reset-aware segments, where the recorded continuity breaks of a source (a restart inside the episode) start a new segment. Unavailable if no sample sequence identifiers. | sample IDs, count | F(expected IDs delivered once in order, expected IDs) | Share of expected sample IDs delivered correctly |
 | `sample_gap` | Fraction of adjacent intervals within the source’s gap budget (profile default for tracking sources: a gap of at least 1.0 s fails). Return longest gap and its location. Unavailable if no timestamps or no gap budget. | milliseconds | F(adjacent intervals within gap budget, assessed adjacent intervals) | Share of intervals free of excessive gaps |
-| `timing_jitter` | Fraction of intervals within the cadence jitter budget at the selected stage. Return interval-deviation quantiles in milliseconds. Unavailable if no timestamps or no configured rate. | milliseconds | F(intervals within deviation budget, assessed intervals) | Share of intervals meeting cadence stability limits |
-| `timestamp_integrity` | Fraction of samples with present, advancing capture timestamps. Return missing, repeated and reversed counts. Unavailable if no stream has timestamps. | sample count, seconds | F(rows with valid advancing timestamps, assessed rows) | Share of recorded rows with clean capture timing |
+| `timing_jitter` | Fraction of intervals within the cadence jitter budget at the selected stage. Return interval-deviation quantiles in milliseconds. Label the timing basis and report playback deviation from the declared grid when a fixed cadence is required. Unavailable if no timestamps or no configured rate. | milliseconds | F(intervals within deviation budget, assessed intervals) | Share of intervals meeting cadence stability limits |
+| `video_presentation_continuity` | For each required view, compare successive presentation timestamps in the episode segment with the playback interval budget. Report duplicate times, gaps and the worst interval. Use a fixed grid only when the profile requires one. Missing timestamps leave playback timing unavailable. | milliseconds, interval count | min(F(advancing intervals within budget, assessed intervals)) across views | Weakest playback continuity across required views |
+| `timestamp_integrity` | Fraction of delivered observation rows with present, advancing timestamps (scope: delivered observation time, not acquisition). Return missing, repeated and reversed counts. Unavailable if no delivered stream has timestamps. Acquisition timing is assessed by separate checks that need original source evidence. | sample count, seconds | F(rows with valid advancing timestamps, assessed rows) | Share of delivered rows with clean delivered timing |
 | `clock_mapping_health` | Fraction of time a source has a verified mapping into the session clock. Report mapping discontinuities, offset changes and uncertainty over the retained history; a mapping is verified when its uncertainty is within the budget (default 5 ms, a policy choice and a profile field) and no discontinuity or in-episode source restart is recorded. Reads the per-source clock-mapping history and continuity record. Unavailable if no verified clock-mapping record. | seconds, uncertainty in milliseconds | F(time with verified clock mapping, assessed mapping time) | Share of time mapped reliably into the session clock |
 | `timestamp_sync` | Fraction of eligible paired samples within the skew budget. Return offset, skew distribution and unmatched coverage. Unavailable if no independently comparable timestamps or no defined pairing. | milliseconds, pair count | F(pairs within skew budget, eligible pairs) | Share of paired samples whose recorded timestamps meet the skew budget |
 | `capture_latency` | Fraction of samples within capture-to-receipt delay budget. Return median and p95 delay from verified timestamps; capture time is verified only when the source's recorded timing evidence marks it qualified, and an unqualified source, such as a tracking source with no configured device-to-host latency, is unassessed. Unavailable if no verified capture meaning or no comparable capture and receipt timestamps. | milliseconds | F(delays within budget, samples with verified capture and receipt times) | Share of comparable samples delivered on time |
@@ -184,52 +196,63 @@ representative episodes before release. Status is as of the revision under revie
 
 | Criterion | What it assesses and returns&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Raw units&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Score | Reads as |
 | --- | --- | --- | --- | --- |
-| `tracking_validity` | Fraction of samples with usable pose/joint validity for the chosen body or side. Return invalid counts and missing flags; for a hand, also count the ticks the recorder skipped for lack of a usable glove sample, by reason (wrist invalid, non-finite, malformed), from its skip log. Unavailable if no validity flags or pose rows. | sample count | F(rows with required valid poses or joints, assessed rows) | Share of observations usable for tracking |
-| `pose_freeze` | Fraction of assessed time outside sustained repeated-pose runs. Return longest freeze, sample count and fraction identical to first pose. Profile defaults: per-frame change of at most 1e-6 for at least 1.0 s is a freeze; at most 1e-3 for at least 2.0 s is a lower-tier flat-motion advisory. Unavailable if no pose stream. | seconds, repeated-row count | F(time outside confirmed freezes, assessed time) | Share of observation time free of sustained freezes |
+| `tracking_validity` | Fraction of samples with usable pose/joint validity for the chosen body or side. Return invalid counts and missing flags; for a hand, also count the ticks the recorder skipped for lack of a usable glove sample, by reason (wrist invalid, non-finite, malformed), from its skip log. For delivered hands, report confidence inconsistent with joint geometry and non-unit quaternions. Keep visibility masks separate. Unavailable if no validity flags or pose rows. | sample count | F(rows with required valid poses or joints, assessed rows) | Share of observations usable for tracking |
+| `hand_tracking_coverage` | For each required hand, count frames with positive tracking confidence. Report the confidence distribution, longest untracked run and simultaneous coverage when both hands are required. Count measured zero as untracked. Missing confidence is never counted as tracked or untracked: if any required hand lacks confidence on any frame, the criterion is unavailable, and the coverage over frames with known confidence and the missing extent are reported separately. | frames, seconds | min(F(tracked frames, frames with known confidence)) across required hands, only when confidence is present on every frame | Lowest tracking coverage across required hands |
+| `hand_bone_consistency` | Compare each bone length with its median over tracked frames for that hand. Normalize absolute deviations by median distance from the wrist to the base of the middle finger. Report the worst bone and affected intervals. Require sufficient baseline samples and positive scale. | metres, relative deviation | min(F(frames within all bone tolerances, eligible frames)) across required hands | Share of tracked frames with consistent bone lengths on the weakest side |
+| `hand_joint_limits` | Compute joint angles from tracked finger segments using the profile’s skeleton and angle conventions. Report the worst joint, excess angle and affected frames. Count degenerate segments separately under hand scale. | degrees, frames | min(F(frames within all required angle limits, measurable frames)) across required hands | Share of measurable poses within the configured range on the weakest side |
+| `hand_scale_plausibility` | Check the distance from the wrist to the base of the middle finger against the profile’s range in metres and flag collapsed bones. Include zero-length bones on tracked frames. Report distances and affected sides for unit or skeleton review. | metres, frames | min(F(frames within range without collapsed bones, tracked frames)) across required hands | Share of tracked frames with plausible hand scale on the weakest side |
+| `pose_freeze` | Compare translation in metres and angular change in radians against separate profile tolerances over a minimum hold time. Normalize valid rotations and treat opposite quaternion signs as equivalent. Report startup holds, the longest run and the fraction matching the first pose. A hold is a candidate; it becomes a confirmed freeze only with independent evidence that motion was expected over the same interval (for example, motion in the paired camera image or in another tracked source). A hold without that evidence is reported but not counted, so a hand that is genuinely still is not penalized. | seconds, repeated-row count | F(time outside confirmed freezes, assessed time) | Share of observation time free of sustained freezes |
 | `pose_jump` | Fraction of transitions within plausible translation and rotation limits. Return jump sizes, timestamps and reference-frame changes. Unavailable if no pose stream or no plausibility limits. | metres, degrees | F(transitions within both motion limits, comparable transitions) | Share of pose transitions physically plausible under the profile |
 | `hand_liveness` | Apply the per-side missing-field, minimum-row and whole-take freeze rule. Unavailable if no per-side hand stream for a required side. | row count, distinct pose count | B(all required sides pass field, row and freeze rules) | 1 means every required hand passed the liveness policy |
-| `dead_stream_signature` | Score near-zero variance or fraction identical to the first pose; report identity freeze separately, and count frames in which every joint is the identity (tolerance 1e-6). Profile defaults: mean per-element standard deviation below 1e-6, or at least 95% of rows equal to the first. Unavailable if no pose stream. | position variance in m², identical-row fraction | B(no assessed required stream triggers the configured signature) | 1 means no enabled dead-stream signature was detected |
+| `dead_stream_signature` | Score near-zero variance or fraction identical to the first pose. Report identity freeze separately, and count frames in which every joint is the identity (tolerance 1e-6). Profile defaults: mean per-element standard deviation below 1e-6, or at least 95% of rows equal to the first. Localize intermittent dead intervals using the same signatures over profile windows. Unavailable if no pose stream. | position variance in m², identical-row fraction | B(no assessed required stream triggers the configured signature) | 1 means no enabled dead-stream signature was detected |
 | `zero_pose_rows` | Fraction of rows in which any 4x4 pose block has every element below 1e-4 in magnitude, which a real pose cannot produce (its bottom row holds a 1). Catches an invalid-data signature in a stream that also varies, which `dead_stream_signature` misses. Unavailable if no pose stream. | row count | F(rows with no zeroed pose block, assessed rows) | Share of rows holding real poses |
-| `hand_joint_order` | Per hand, the share of valid frames in which each finger's joints lie successively farther from the wrist. Level 0 below 0.5 for either hand, which indicates joints delivered in another order. Unavailable if no hand skeleton. | frame fraction | B(every required hand at or above the outward-share limit) | 1 means the joint order matches the skeleton layout |
+| `hand_joint_order` | Report how often each finger’s joints lie successively farther from the wrist. A curled finger can violate this pattern with correct joint ordering. Keep this diagnostic advisory pending validation on grasping tasks. | frame fraction | min(F(frames following the pattern, eligible frames)) across required hands | Lowest observed share of outward finger configurations |
 
 ### Task execution (`task_execution`)
 
 | Criterion | What it assesses and returns&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Raw units&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Score | Reads as |
 | --- | --- | --- | --- | --- |
 | `hand_visibility` | Fraction of manipulation time with the required hand or interaction visible in the required views. Include absent and occluded intervals in the denominator. Inferred from the video: whether each required hand is present in each view (a named, versioned hand detector and tracker; ambiguous detections count as unknown coverage) and the manipulation interval, taken from hand motion and contact. EgoCap joint validity is tracking state, not image visibility. Unavailable if no manipulation interval or no visibility evidence. | seconds | F(manipulation time with required visibility, assessed manipulation time) | Share of manipulation time in which the required interaction is visible |
+| `hand_visibility_coverage` | Summarize recorded visibility masks for the reference view. Report each hand, simultaneous visibility and visible but untracked frames where confidence is available. Require known masks for every required hand on a scored frame. Advisory only. | frames | F(frames with all required hands marked visible, frames with known required masks) | Share of labelled frames showing the required hands in the reference view |
 
 ### Recording integrity (`recording_integrity`)
 
 | Criterion | What it assesses and returns&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Raw units&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | Score | Reads as |
 | --- | --- | --- | --- | --- |
 | `episode_duration` | Does saved duration fall within the recording profile (profile default: 1.0 s to 600 s)? Return seconds and applicable bounds. Unavailable if no recording-profile bounds. | seconds | B(duration meets configured recording bounds) | 1 means the take has an accepted duration |
-| `recording_schema` | Fraction of required streams and fields present with expected types, including raw and calibrated data. Return missing or malformed paths. Unavailable if no schema declaration. | stream and field count | F(required entries present with correct types, required entries) | Share of the required schema satisfied |
-| `sample_readability` | Fraction of required stored samples that can be read or decoded. Return unreadable chunks, frames and intervals. Unavailable if no declared set of required samples. | sample or frame count | F(readable required samples, expected required samples) | Share of required samples successfully read or decoded |
+| `recording_schema` | Fraction of required streams and fields present with expected types, including raw and calibrated data. Return missing or malformed paths. For Human-1M, verify feature shapes, units and availability declarations. Unavailable if no schema declaration. | stream and field count | F(required entries present with correct types, required entries) | Share of the required schema satisfied |
+| `sample_readability` | Fraction of required stored samples that can be read or decoded. Return unreadable chunks, frames and intervals. In full-decode mode, identify each damaged view and frame range. Unavailable if no declared set of required samples. | sample or frame count | F(readable required samples, expected required samples) | Share of required samples successfully read or decoded |
 | `array_length_consistency` | Do all arrays of one source have the same length? Return the sources and arrays that differ. Unavailable if no source has more than one array. | source count | B(every source has equal-length arrays) | 1 means the arrays of each source line up row for row |
 | `numeric_values_finite` | Is every value of every float field finite? Return the first offending source, field and row. Any non-finite value is level 0. Unavailable if no float field is readable. | value count | B(no non-finite value in any assessed field) | 1 means every stored float is a number |
-| `video_timestamp_parity` | Does each camera's video hold as many frames as it has timestamp rows? Compare the container's frame count, or a full decode when the profile asks (expensive). Return each camera's frame and row counts. Unavailable if no video or no timestamps. | frames per camera | B(every camera's frame count equals its row count) | 1 means every video lines up with its timestamps |
-| `manifest_consistency` | Do the rows on disk equal the counts the recording manifest sealed, and does the episode match the identity in its manifest? Detects data truncated after sealing. Unavailable if the layout has no manifest. | row count | B(all sources match their sealed counts and identity) | 1 means the stored data is what the recorder sealed |
+| `video_timestamp_parity` | Compare the presented frame count of each required episode segment with its observation row count. Count only frames inside that view’s interval, including when episodes share a file. Report both counts per view. | frames per camera | B(every camera's frame count equals its row count) | 1 means every required segment has the expected frame count |
+| `video_freeze` | Identify sustained runs of identical or near-identical decoded images per view. Report the longest run, affected intervals and repeated duration using presentation times. Pin the comparison method, tolerance and minimum duration in the profile. Advisory only because a scene may be still. | seconds | min(F(time outside repeated runs, assessed playback time)) across required views | Share of playback free of prolonged repetition in the most affected view |
+| `video_segment_integrity` | Check each view’s half-open episode interval against media bounds and other episodes sharing that file. Require positive duration, no overlap and unambiguous boundaries in presentation order. Leave frame counts to `video_timestamp_parity`. Report the file, view and conflicting bounds. | seconds, frames | B(all required segments have valid, unambiguous bounds) | 1 means each segment lies within the file and is isolated from its neighbors |
+| `annotation_integrity` | Check task references and agreement with the declared annotation tier. For timed subtasks, verify ordered gap-free coverage without overlaps and compare each row with the occurrence containing its timestamp. Report occurrences with no rows as advisories, preserving repeated labels. | occurrences, rows | B(all applicable references, intervals and row assignments agree) | 1 means the labels are structurally consistent |
+| `manifest_consistency` | Do the rows on disk equal the counts the recording manifest sealed, and does the episode match the identity in its manifest? Detects data truncated after sealing. Check global row bounds, file locators and dictionary references against the delivery metadata. Unavailable if the layout has no manifest. | row count | B(all sealed counts, identities, bounds and references agree) | 1 means the stored data is what the recorder sealed |
 
 ## 5. The implemented timing criteria in detail
 
-**`timestamp_integrity` 3.2.** Reads each stream's capture timestamps in recorded order (receive timestamps when a
-stream has no capture timestamps; the evidence names the field). A row is a defect if it is non-finite, equals the
+**`timestamp_integrity` 4.0.** Reads the delivered observation timestamps in delivered order (scope: delivered
+observation time, not acquisition time; the evidence gives each stream's basis). A row is a defect if it is non-finite, equals the
 previous finite timestamp, or is earlier than it. Score `1 - defect_rows / rows`, pooled over streams that have rows.
 Level 2 whenever the criterion completes: defects lower the score and are listed as an advisory, never as a lower
 level. Unavailable (null score and level) when no stream has timestamps.
 
-**`minimum_camera_rate` 2.2.** For each declared camera that is present, the measured rate is
-`(n - 1) / (last - first)` over its timestamps as recorded, with every row counting toward `n`, so a camera that
-starts late is measured over its own span. With fewer than two rows, or a non-positive span, the measured rate is 0;
-if the first or last timestamp is not finite the rate is undefined and the camera is unassessed. The ratio is the
+
+**`minimum_camera_rate` 4.0.** An acquisition check: it needs each camera's timing summary (samples recorded, first and last capture time) and a profile rate,
+and is unavailable, with coverage, for a delivery that carries neither (delivered rows, playback times and nominal
+frame rates are not substituted). For each declared camera with a qualified summary, the measured rate is
+`(n - 1) / (last - first)` for the `n` samples the camera produced, so a camera that starts late is measured over its
+own span. With fewer than two samples, or a non-positive span, the measured rate is 0; a camera whose capture times
+are not qualified is unassessed with the summary's reason. The ratio is the
 measured rate divided by the camera's configured rate, and the score is the lowest ratio, capped at 1. The level is
 0 when any camera's measured rate is **strictly below** the minimum rate threshold times its configured rate (default
-0.86), otherwise 2, so a camera exactly at the threshold is level 2. Camera names and configured rates come from the profile, or when it
-gives none from the recording's own configuration file; a camera with neither is unassessed, and so is a selected camera absent from the recording; if no camera can be
-assessed the result is unavailable. Evidence lists each camera's measured and configured rate, ratio, interval count,
-span, and the source (profile, or configuration file with its digest) of the camera list, the target and the threshold.
+0.86), otherwise 2, so a camera exactly at the threshold is level 2. Camera names and configured rates come from the profile only; a camera without a configured rate is unassessed, and so is
+a declared camera with no qualified summary. If no camera can be assessed the result is unavailable, with coverage.
+Evidence lists each camera's measured and configured rate, ratio, interval count and span, the scope (acquisition),
+and the profile source of the camera list, the target and the threshold.
 
-**`timing` gate 3.2.** Composite is the lower of the two member scores. Verdict: `Incomplete` if a member is
+**`timing` gate 5.0.** Composite is the lower of the two member scores. Verdict: `Incomplete` if a member is
 unavailable or errored, or a required stream or camera cannot be assessed, even when the other member is at level 0
 (`failed_criteria` still lists it, so a station can reject at once); else `Not Ready` if a member is at level 0;
 else `Ready`. Members below a profile must-have minimum are listed in `must_have_unmet`. When a member is unavailable the composite is null and
@@ -281,6 +304,11 @@ qualitative grades:
 - Lighting: the same action with usable light, with a shadow hiding the hand, and with glare clipping the work
   surface; the view, task region, time interval and rubric anchor are labelled.
 - Tracking: genuine stillness paired with a frozen pose stream during independently observed motion.
+- Hand geometry and coverage — a valid closed fist, then separate variants with a stretched finger bone,
+  a collapsed hand, an out-of-range joint, zero confidence or a missing visibility mask.
+- Playback — a static scene and a moving scene with repeated images, plus a separate clip with a timing gap.
+- Recording integrity — adjacent episodes sharing a video, then overlapping bounds or a row assigned to
+  the wrong occurrence of a repeated subtask.
 - Calibration: a session lens file paired with the wrong camera role.
 
 ### 6.2 Layout, labels and manifest (proposed)
@@ -304,15 +332,15 @@ produced with.
 {
   "dataset": "timing-reference-v0",
   "pins": {
-    "reader": "native-2",
-    "criteria": {"timestamp_integrity": "3.2", "minimum_camera_rate": "2.2"},
-    "gate": {"id": "timing", "version": "3.2", "gate_rule": "timing_gate_rule 3.0"},
-    "result_schema_version": 3
+    "reader": "human1m-3",
+    "criteria": {"timestamp_integrity": "4.0", "minimum_camera_rate": "4.0"},
+    "gate": {"id": "timing", "version": "5.0", "gate_rule": "timing_gate_rule 5.0"},
+    "result_schema_version": 4
   },
   "fixtures": [
     {
       "id": "syn-threshold-259",
-      "layout": "native",
+      "layout": "human1m",
       "license": "CC-BY-4.0",
       "provenance": "synthetic: 259 timestamps over 5 s, 60 Hz target, minimum rate threshold 0.86",
       "profile": "profiles/timing-example.json",
@@ -342,7 +370,7 @@ advisories, coverage, and the gate composite, verdict, failed criteria and limit
 ```json
 {
   "episode_id": "syn-threshold-259",
-  "gate": {"id": "timing", "version": "3.2"},
+  "gate": {"id": "timing", "version": "5.0"},
   "profile": "benchmark-example/v1",
   "profile_digest": "3f9a1c5d7b20",
   "status": "completed",

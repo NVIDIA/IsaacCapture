@@ -48,6 +48,7 @@ from egocap.recording.episode_layout import (
 )
 from egocap.recording.episode_store import NumericSourceSpec, VideoSourceSpec
 
+from . import human1m_camera_timing as camera_timing
 from .human1m_align import Aligner, AlignmentError, Row
 from .human1m_encoder import create_human1m_encoder
 from .human1m_fields import (
@@ -59,6 +60,7 @@ from .human1m_fields import (
     hand_joints,
     in_camera,
     pose_at,
+    source_gaps,
 )
 from .models import NumericSample, PixelFormat, VideoSample
 from .recorder import DataRecorder, TakeContext
@@ -68,6 +70,10 @@ logger = logging.getLogger("isaaccapture.egocap.recording.human1m")
 KIND = "human1m"
 IDENTITY_FILE = "identity.json"
 DELIVERY_FILE = "delivery.json"
+#: Header of the take ledger; the converter's delivery record is a different file with its own kind. A ledger with
+#: neither header key predates them and is read as version 1.
+LEDGER_KIND = "take_ledger"
+LEDGER_VERSION = 1
 SHARD_DIR = "shard"
 #: Episode metadata the shard declares; one the take does not know is delivered as an explicit null.
 REQUIRED_METADATA = (
@@ -86,6 +92,8 @@ REFUSAL_WAIT_S = 1.0
 #: How long a frame may wait for the writer to have capacity before the take fails.
 FRAME_WAIT_S = 10.0
 _FRAME_POLL_S = 0.005
+# The recording source that feeds each declared hand-device type.
+_DEVICE_SOURCES = {"glove": "manus_glove", "controller": "pico_controller"}
 #: Geometry of a hand that carries none.
 _NO_POSITIONS = np.zeros((21, 3))
 _NO_ROTATIONS = np.zeros((21, 4))
@@ -134,7 +142,12 @@ class Human1MDataRecorder:
         self._encoders: dict[str, Any] = {}
         self._frames: dict[str, int] = {}
         self._rows = 0
+        # Sides whose glove joints and controller wrist pose were used in an accepted row; fixes the hand source.
+        self._glove_sides: set[str] = set()
         self._published = False
+        self._timing = (
+            camera_timing.CameraTimingAccumulator(self._views) if inputs.camera_time_basis is not None else None
+        )
         self._encoder_released: dict[str, bool] = {}
 
     @property
@@ -167,15 +180,50 @@ class Human1MDataRecorder:
         mapped = self._inputs.view_ids.get(name)
         return mapped or VIDEO_PREFIX + ("main" if name == self._reference else name)
 
+    @property
+    def calibration(self) -> dict[str, Any] | None:
+        """What the take's calibration was read from, for the service to keep in the take's manifest evidence."""
+        return dict(self._inputs.provenance) or None
+
+    def _intrinsics(self) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Each view's calibration entry (None without intrinsics) and the features binding it to its frame."""
+        views: dict[str, Any] = {}
+        features: dict[str, Any] = {}
+        raw = (self._inputs.calibration or {}).get("views") or {}
+        for name, spec in self._views.items():
+            video_id, given = self._video_id(name), self._inputs.intrinsics.get(name)
+            if given is None:
+                views[video_id] = None
+                continue
+            if video_id in raw:
+                # Two statements of one camera's intrinsics could disagree with the size and shape checked here.
+                raise Human1MError(f"{name}: intrinsics are given both typed and in the raw calibration views")
+            # They describe the delivered pixels, so another size is refused before anything is written.
+            if (given.width, given.height) != (spec.width, spec.height):
+                raise Human1MError(
+                    f"{name}: the intrinsics describe {given.width}x{given.height} pixels, "
+                    f"the camera delivers {spec.width}x{spec.height}"
+                )
+            views[video_id] = {
+                "model": given.model,
+                "parameter_names": list(given.parameter_names),
+                "intrinsics": list(given.values),
+            }
+            features[f"camera_intrinsics/{video_id.removeprefix(VIDEO_PREFIX)}"] = {
+                "shape": [len(given.values)],
+                "frame": {"width": spec.width, "height": spec.height},
+            }
+        return views, features
+
     def start(self) -> None:
         """Open the shard and episode and start one encoder per camera at the writer's reserved paths."""
-        missing = self._inputs.missing()
+        # Direct construction can skip admission, so the inputs and sources are held to the same rules here.
+        missing = self._inputs.missing() + source_gaps(
+            (s.name for s in self._ctx.numeric_sources), self._views, self._reference
+        )
         if missing:
             # Take-invariant inputs are checked once, before the writer or any encoder exists.
             raise Human1MError("missing: " + ", ".join(missing))
-        sources = {s.name for s in self._ctx.numeric_sources}
-        if not {PICO, MANUS} <= sources:
-            raise Human1MError(f"the take must record {PICO} and {MANUS}")
         inputs = self._inputs
         self._head_T_camera = np.asarray(inputs.head_T_camera, dtype=np.float64)
         self._glove = {s: np.asarray(inputs.controller_T_glove[s], dtype=np.float64) for s in SIDES}
@@ -183,19 +231,25 @@ class Human1MDataRecorder:
         manifest = self._ctx.manifest
         begin = self._begin_shard or _writer().begin_shard
         fps = self._views[self._reference].fps
+        views, features = self._intrinsics()
         config = {
             "layout": "collection",
             "fps": int(round(fps)),
             "views": [self._video_id(n) for n in self._views],
         }
+        if features:
+            config["calibration_features"] = features
         self._shard = begin(self.container / SHARD_DIR, config, on_validation=self._on_finding)
         if self._shard is None:
             raise Human1MError("the writer refused the shard: " + self._refusals())
         metadata = {key: None for key in REQUIRED_METADATA}
         metadata.update({"task": manifest.task, **dict(self._inputs.metadata)})
         metadata["episode_id"] = manifest.episode_id
-        calibration = self._inputs.calibration or {"views": {}, "extrinsics": {}}
-        self._episode = self._shard.begin_episode(metadata, calibration)
+        calibration = {"extrinsics": {}, **(self._inputs.calibration or {})}
+        calibration["views"] = {**views, **dict(calibration.get("views") or {})}
+        self._episode = self._shard.begin_episode(
+            metadata, calibration, unavailable_fields=sorted(self._inputs.unavailable_fields)
+        )
         if self._episode is None:
             self._discard_shard()
             raise Human1MError("the writer refused the episode: " + self._refusals())
@@ -210,6 +264,9 @@ class Human1MDataRecorder:
 
     def append(self, sample: NumericSample | VideoSample) -> None:
         """Consume one sample; every row it completes is delivered before this returns."""
+        if self._timing is not None and isinstance(sample, VideoSample):
+            # Before alignment and before any lag correction: every accepted camera sample, used or not.
+            self._timing.add(sample.source, sample.capture_time)
         try:
             rows = self._aligner.push(sample)
         except AlignmentError as error:
@@ -233,8 +290,12 @@ class Human1MDataRecorder:
     def _deliver(self, row: Row) -> None:
         """Write one row: the camera pose, both hands, then the images."""
         pico, glove, exposure = row.numeric[PICO], row.numeric[MANUS], row.reference
-        label = self._inputs.hand_evidence(self._reference, exposure.continuity, exposure.source_sequence)
-        if label is None or any(s not in label.mask or s not in label.confidence for s in SIDES):
+        label = None
+        if not self._inputs.labels_unavailable:
+            label = self._inputs.hand_evidence(self._reference, exposure.continuity, exposure.source_sequence)
+        if not self._inputs.labels_unavailable and (
+            label is None or any(s not in label.mask or s not in label.confidence for s in SIDES)
+        ):
             self._reject(
                 "observation.label",
                 f"no hand label for exposure {exposure.continuity}/{exposure.source_sequence}",
@@ -247,28 +308,42 @@ class Human1MDataRecorder:
             self._write(
                 frame, row, "observation.state.camera_rotation", Rotation.from_matrix(camera[:3, :3]).as_quat()
             )
+            camera_inverse = None  # computed once, and only if a hand has geometry
+            tracked: set[str] = set()
             for side in SIDES:
-                confidence = label.confidence[side]
+                confidence = 1.0 if label is None else label.confidence[side]
                 try:
                     joints = hand_joints(glove, side) if confidence != 0.0 else None
                 except ValueError as error:
                     self._reject("observation.tracking", str(error), MANUS)
+                if joints is None and label is None:
+                    # No confidence exists to carry a failed hand as the zero sentinel.
+                    self._reject(
+                        "observation.tracking",
+                        f"{side}_hand_joints: tracking failed and no confidence is recorded to carry it",
+                        MANUS,
+                    )
                 if joints is None:
                     # The format's sentinel: no geometry, whatever the glove reported or lost.
                     positions, rotations, confidence = _NO_POSITIONS, _NO_ROTATIONS, 0.0
                 else:
-                    chain = np.linalg.inv(camera) @ pose_at(pico, f"{side}_pose") @ self._glove[side]
+                    if camera_inverse is None:
+                        camera_inverse = np.linalg.inv(camera)
+                    tracked.add(side)
+                    chain = camera_inverse @ pose_at(pico, f"{side}_pose") @ self._glove[side]
                     positions, rotations = in_camera(chain, joints, self._basis)
                 self._write(frame, row, f"observation.state.hand_{side}_cam", positions)
                 self._write(frame, row, f"observation.state.hand_{side}_cam_rotation", rotations)
-                self._write(frame, row, f"{side}_hand_mask", label.mask[side])
-                self._write(frame, row, f"{side}_hand_confidence", confidence)
+                if label is not None:
+                    self._write(frame, row, f"{side}_hand_mask", label.mask[side])
+                    self._write(frame, row, f"{side}_hand_confidence", confidence)
             if not frame.end():
                 raise Human1MError(f"the writer refused row {row.index}: {self._refusals()}")
         except BaseException:
             frame.discard()
             raise
         self._rows += 1
+        self._glove_sides |= tracked
         for name, image in {self._reference: exposure, **row.views}.items():
             self._write_image(name, image)
 
@@ -322,7 +397,7 @@ class Human1MDataRecorder:
                 raise Human1MError(f"the writer refused the video of {name}: {self._refusals()}")
         episode_ended = self._episode.end_episode()
         # end_shard() still runs when the episode was not accepted, so the writer closes and drains.
-        published = self._shard.end_shard()
+        published = self._shard.end_shard(data_sources=self._data_sources())
         blocking = [f for f in self.findings if f.effect == "publication_blocked"]
         if not episode_ended and not blocking:
             raise Human1MError("the writer did not accept the episode: " + self._refusals())
@@ -331,13 +406,46 @@ class Human1MDataRecorder:
                 "the writer blocked publication: "
                 + ("; ".join(f"{f.code}: {f.message}" for f in blocking) or "no verified shard was published")
             )
-        self._published = True
         ledger = self._aligner.ledger()
+        if self._timing is not None:
+            self._write_camera_timing(ledger)
+        self._published = True
         self._write_delivery(ledger)
         return {name: entry.consumed for name, entry in ledger.items()}
 
+    def _data_sources(self) -> dict[str, Any] | None:
+        """The hardware that supplied each tracked side's hands (glove joints and the controller's wrist pose), or
+        ``None`` when no hand was tracked."""
+        devices = []
+        for side in SIDES:
+            if side in self._glove_sides:
+                devices.append({"type": "glove", "manufacturer": "Manus", "side": side})
+                devices.append({"type": "controller", "manufacturer": "PICO", "side": side})
+        return {"hands": {"type": "hardware", "devices": devices}} if devices else None
+
+    def _write_camera_timing(self, ledger: Mapping[str, Any]) -> None:
+        """Write the camera timing summary into the published shard and hold it to what was recorded."""
+        for name, count in self._timing.counts().items():
+            entry = ledger.get(name)
+            if entry is None or entry.consumed != count:
+                raise Human1MError(f"the camera sample count of {name!r} disagrees with the aligner's ledger")
+        rows = self._timing.rows(self._ctx.manifest.episode_id, self._inputs.camera_time_basis)
+        identity = self.container / IDENTITY_FILE
+        shard = self.container / SHARD_DIR
+        camera_timing.seal(identity, shard, rows)
+        qualified = sum(r.basis != "unavailable" for r in rows)
+        omitted = len(self._views) - len(rows)
+        logger.info(
+            "camera timing summary: %d qualified, %d unavailable, %d omitted",
+            qualified,
+            len(rows) - qualified,
+            omitted,
+        )
+
     def _write_delivery(self, ledger: Mapping[str, Any]) -> None:
         record = {
+            "record_kind": LEDGER_KIND,
+            "schema_version": LEDGER_VERSION,
             "rows": self._rows,
             "frames": dict(self._frames),
             "reference": self._reference,
@@ -345,7 +453,10 @@ class Human1MDataRecorder:
             "ledger": {
                 n: {"consumed": e.consumed, "selected": e.selected, "unused": e.unused} for n, e in ledger.items()
             },
-            "findings": [{"code": f.code, "effect": f.effect, "message": f.message} for f in self.findings],
+            "findings": [
+                {"code": f.code, "effect": f.effect, "message": f.message, "rule_version": f.rule_version}
+                for f in self.findings
+            ],
         }
         write_json_atomic(self.container / DELIVERY_FILE, record)
         fsync_tree(self.container)
@@ -406,7 +517,24 @@ def _read_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
-def _shard_identity(shard: Path) -> str | None:
+def _ledger_header_problem(record: Mapping[str, Any]) -> str | None:
+    """Why ``delivery.json`` is not a take ledger this code reads, or None. A record with neither header key
+    present is a ledger written before the header existed; a key present with any value is judged as written."""
+    has_kind, has_version = "record_kind" in record, "schema_version" in record
+    if not has_kind and not has_version:
+        return None
+    if has_kind != has_version:
+        missing = "schema_version" if has_kind else "record_kind"
+        return f"the delivery record has a partial header: {missing} is missing"
+    kind, version = record["record_kind"], record["schema_version"]
+    if kind != LEDGER_KIND:
+        return f"the delivery record is a {kind!r} record, not {LEDGER_KIND!r}"
+    if type(version) is not int or version != LEDGER_VERSION:
+        return f"the delivery record's schema_version {version!r} is not supported (supported: {LEDGER_VERSION})"
+    return None
+
+
+def shard_identity(shard: Path) -> str | None:
     """The episode ID in a published shard's episode table, or None when it cannot be read."""
     try:
         import pyarrow.parquet as pq
@@ -458,6 +586,8 @@ class Human1MFormat:
     def __init__(self, inputs_for: Callable[[EpisodeManifest], Human1MInputs] | None = None) -> None:
         """Hold the provider of each take's :class:`Human1MInputs`; none supplies no inputs."""
         self._inputs_for = inputs_for or (lambda manifest: Human1MInputs())
+        # The one admitted-but-not-yet-opened take's inputs: a service runs one take at a time.
+        self._admitted: tuple[str, Human1MInputs] | None = None
 
     # -- paths ------------------------------------------------------------------------------------------------
     @staticmethod
@@ -470,16 +600,42 @@ class Human1MFormat:
 
     def unavailable(self, manifest: EpisodeManifest) -> list[str]:
         """What the take's take-invariant inputs lack, so it is refused before anything is written."""
-        return self._inputs_for(manifest).missing()
+        # Cleared first, so a refused or failed preparation leaves nothing for a later take to pick up.
+        self._admitted = None
+        inputs = self._inputs_for(manifest)
+        # Judged on the manifest, before it is written; the inputs are kept so the take records what was checked.
+        sources = manifest.sources
+        missing = inputs.missing() + source_gaps(
+            (d["name"] for d in sources if d["kind"] != "video"),
+            (d["name"] for d in sources if d["kind"] == "video"),
+            inputs.reference_view,
+        )
+        if not missing:
+            self._admitted = (manifest.episode_id, inputs)
+        return missing
 
     def open_recorder(self, context: TakeContext) -> DataRecorder:
         """Create the container with its identity, and the recorder that fills it."""
         manifest = context.manifest
+        # Consumed before any write, so the take is recorded against the read it was admitted with. A provider
+        # failure, incomplete inputs or an unrecorded reference view are all refused before the container exists.
+        admitted, self._admitted = self._admitted, None
+        inputs = admitted[1] if admitted and admitted[0] == manifest.episode_id else self._inputs_for(manifest)
+        missing = inputs.missing()
+        if missing:
+            raise Human1MError("missing: " + ", ".join(missing))
+        # Built first: its constructor refuses a reference view the take does not record.
+        recorder = Human1MDataRecorder(context, inputs)
         context.pending_dir.mkdir()
-        write_json_atomic(context.pending_dir / IDENTITY_FILE, {IDENTITY_ATTR: manifest.episode_id})
+        # The request, when there is one, is in the same atomic write: recovery can tell a missing summary from
+        # none asked for.
+        identity: dict[str, Any] = {IDENTITY_ATTR: manifest.episode_id}
+        if inputs.camera_time_basis is not None:
+            identity[camera_timing.BLOCK] = {"requested": True}
+        write_json_atomic(context.pending_dir / IDENTITY_FILE, identity)
         fsync_tree(context.pending_dir)
         fsync_dir(context.pending_dir.parent)
-        return Human1MDataRecorder(context, self._inputs_for(manifest))
+        return recorder
 
     # -- checks -----------------------------------------------------------------------------------------------
     def check_integrity(
@@ -490,19 +646,31 @@ class Human1MFormat:
         required_sources: tuple[str, ...],
         expected_counts: Mapping[str, int],
         stand_aside: Callable[[], None] | None = None,
+        posed_rows: Mapping[str, tuple[str, ...]] | None = None,
     ) -> QualityReport:
-        """The published shard is present, owned, and agrees with the delivery record and every required source."""
+        """The published shard is present, owned, and agrees with the delivery record and every required source.
+
+        ``posed_rows`` is not read: the delivery record counts the samples that reached the dataset, and a
+        sample without a pose is not told apart there.
+        """
         issues: list[str] = []
         delivery = _read_json(pending_dir / DELIVERY_FILE)
         shard = pending_dir / SHARD_DIR
         if delivery is None:
             issues.append("the delivery record is missing or unreadable")
+        elif problem := _ledger_header_problem(delivery):
+            issues.append(problem)
+            delivery = None
         if not shard.is_dir():
             issues.append("the shard was not published")
         elif (pending_dir / (SHARD_DIR + ".partial")).exists():
             issues.append("staging was left beside the published shard")
         elif delivery is not None:
             issues.extend(self._compare(pending_dir, delivery, video, required_sources, expected_counts))
+            try:
+                camera_timing.verify(pending_dir / IDENTITY_FILE, shard, shard_identity(shard) or "")
+            except Human1MError as exc:
+                issues.append(str(exc))
         outcome = Outcome.FAILED if issues else Outcome.PASSED
         result = CheckResult("human1m_integrity", outcome, tuple(issues))
         return QualityReport(outcome, tuple(issues), (), (result,))
@@ -538,7 +706,7 @@ class Human1MFormat:
         for spec in video:
             issues.extend(_video_issues(shard, spec.name, delivery, rows))
         owner = Human1MFormat._marker(pending_dir)
-        if owner is None or _shard_identity(shard) != owner:
+        if owner is None or shard_identity(shard) != owner:
             issues.append("the episode table's owner is not the take's")
         return issues
 
@@ -609,7 +777,56 @@ class Human1MFormat:
 
     # -- late attributes, locate, publish, remove ---------------------------------------------------------------
     def write_attributes(self, episode_dir: Path, attributes: dict[str, object]) -> None:
-        """A published shard has no place for service attributes, so there is nothing to record."""
+        """Mark a take recorded from a generated source in its shard's info; nothing else of the attributes has a
+        place there. When the take names which sources were generated (``synthetic_sources``), each declared hand
+        device and each camera view is marked ``mock`` true or false by its own source; otherwise only the
+        take-level marker is written and the devices and cameras say nothing. A real or unknown take is left as it
+        is, and repeating the call changes nothing."""
+        if attributes.get("synthetic_capture") is not True:
+            return
+        from data_quality_toolkit.human1m import schema
+
+        info_path = episode_dir / SHARD_DIR / "meta" / "info.json"
+        info = _read_json(info_path)
+        if info is None:
+            raise Human1MError(f"the shard's info file cannot be read: {info_path}")
+        from data_quality_toolkit.human1m import data_sources
+
+        extensions = dict(info.get(schema.EXTENSION_KEY) or {})
+        declared = extensions.get(data_sources.KEY)
+        marked = declared
+        if isinstance(declared, dict) and isinstance(declared.get("hands"), dict):
+            hands = declared["hands"]
+            generated = attributes.get("synthetic_sources")
+            devices = (
+                [
+                    {**d, "mock": _DEVICE_SOURCES.get(d.get("type")) in generated}
+                    for d in hands.get("devices", [])
+                    if isinstance(d, dict)
+                ]
+                if isinstance(generated, list)
+                else []
+            )
+            if devices:
+                marked = {**declared, "hands": {**hands, "devices": devices}}
+        cameras = self._camera_mocks(episode_dir, attributes.get("synthetic_sources"))
+        if cameras:
+            marked = {**(marked or {"version": data_sources.VERSION}), data_sources.CAMERAS: cameras}
+        if extensions.get(schema.MOCK_DATA_KEY) is True and marked == declared:
+            return
+        if marked is not None:
+            extensions[data_sources.KEY] = marked
+        info[schema.EXTENSION_KEY] = {**extensions, schema.MOCK_DATA_KEY: True}
+        write_json_atomic(info_path, info)
+
+    @staticmethod
+    def _camera_mocks(episode_dir: Path, generated: object) -> dict[str, dict[str, bool]]:
+        """Per view ID, whether its camera was a generated source; empty unless the take names its generated
+        sources and its delivery record maps every source to a view."""
+        video_ids = (_read_json(episode_dir / DELIVERY_FILE) or {}).get("video_ids")
+        if not isinstance(generated, list) or not isinstance(video_ids, dict) or not video_ids:
+            return {}
+        return {str(view): {"mock": name in generated} for name, view in video_ids.items()}
 
     def _owned_container(self, pending: Path, manifest: EpisodeManifest) -> None:
         identity = self._marker(pending)
@@ -630,13 +847,13 @@ class Human1MFormat:
         if pending.exists():
             if final.exists():
                 # An interrupted publication leaves the container behind a shard that already moved.
-                if (pending / SHARD_DIR).exists() or _shard_identity(final) != manifest.episode_id:
+                if (pending / SHARD_DIR).exists() or shard_identity(final) != manifest.episode_id:
                     raise FileExistsError(f"both {pending} and {final} exist; refusing to choose")
                 return "final"
             self._owned_container(pending, manifest)
             return "pending"
         if final.exists():
-            if _shard_identity(final) != manifest.episode_id:
+            if shard_identity(final) != manifest.episode_id:
                 raise FileExistsError(f"{final} exists but is not owned by episode {manifest.episode_id!r}")
             return "final"
         raise FileNotFoundError(f"neither {pending} nor {final} exists")
@@ -661,7 +878,7 @@ class Human1MFormat:
                 pending.rmdir()
                 break
             # Re-verified per step: an owner that changed since the last step ends the cleanup untouched.
-            if self._marker(pending) != manifest.episode_id or _shard_identity(final) != manifest.episode_id:
+            if self._marker(pending) != manifest.episode_id or shard_identity(final) != manifest.episode_id:
                 raise PermissionError(f"{pending} is not owned by episode {manifest.episode_id!r}")
             child = children[0]
             if child.is_dir() and not child.is_symlink():
@@ -676,19 +893,23 @@ class Human1MFormat:
         final = final_dir(session_path, manifest)
         shard = pending / SHARD_DIR
         if not shard.exists():
-            if final.exists() and _shard_identity(final) == manifest.episode_id:
-                # The rename already happened; only the container is left to clear.
+            if final.exists() and shard_identity(final) == manifest.episode_id:
+                # The rename already happened; only the container is left to clear. What it holds about the
+                # camera timing is checked against the published shard first.
+                camera_timing.verify(pending / IDENTITY_FILE, final, manifest.episode_id)
                 self._destroy_published_container(session_path, pending, final, manifest)
                 return final
             raise FileNotFoundError(f"{shard} is not published")
         if final.exists():
             raise FileExistsError(f"both {shard} and {final} exist; refusing to overwrite")
         # Ownership of both the container and the shard is checked right before the rename that publishes it.
-        if self._marker(pending) != manifest.episode_id or _shard_identity(shard) != manifest.episode_id:
+        if self._marker(pending) != manifest.episode_id or shard_identity(shard) != manifest.episode_id:
             raise PermissionError(f"{shard} is not owned by episode {manifest.episode_id!r}")
+        camera_timing.verify(pending / IDENTITY_FILE, shard, manifest.episode_id)
         final.parent.mkdir(parents=True, exist_ok=True)
         shard.rename(final)
         fsync_dir(final.parent)
+        camera_timing.published(pending / IDENTITY_FILE, final)
         self._destroy_published_container(session_path, pending, final, manifest)
         return final
 
@@ -705,7 +926,7 @@ class Human1MFormat:
                     final = final_dir(session_path, manifest)
                 except (ValueError, PermissionError):
                     return pending
-                if final.exists() and _shard_identity(final) == manifest.episode_id:
+                if final.exists() and shard_identity(final) == manifest.episode_id:
                     raise AlreadyPublished(
                         "the take is already in its final place and is never deleted by discard"
                     )

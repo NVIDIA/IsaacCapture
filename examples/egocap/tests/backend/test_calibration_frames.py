@@ -55,6 +55,10 @@ class Source:
         self.calls.append("loss")
         return {HEAD: {"received": 3, "missing_frames": 1}}
 
+    def readiness(self):
+        self.calls.append("readiness")
+        return {"joined": True, "cameras": []}
+
     def stand(self) -> None:
         self.calls.append("stand")
 
@@ -64,6 +68,11 @@ class Source:
 
     async def close(self) -> None:
         self.calls.append("close")
+
+    mock = frozenset()  # the sources this fake declares generated
+
+    def mock_source_names(self) -> frozenset[str]:
+        return self.mock
 
     def stop_feeding(self) -> None:
         self.calls.append("stop_feeding")
@@ -241,6 +250,12 @@ async def test_the_watched_source_passes_standing_in_the_room_on_and_forgets_its
     assert source.calls == ["stand", "problem", "start", "close"] and frames.newest(HEAD) is None
 
 
+def test_the_watched_source_passes_the_sources_readiness_on_as_it_is():
+    source = Source()
+    assert WatchedLiveKitSource(source, NewestFrames()).readiness() == {"joined": True, "cameras": []}
+    assert source.calls == ["readiness"]
+
+
 def test_the_watched_source_ends_the_feed_through_the_source():
     source = Source()
     WatchedLiveKitSource(source, NewestFrames()).stop_feeding()
@@ -257,12 +272,20 @@ def test_the_watched_source_answers_every_call_the_recorder_makes_of_its_livekit
     assert public == {
         "stand",
         "problem",
+        "readiness",
         "close",
         "prepare",
         "start",
         "loss",
+        "mock_source_names",
         "timing_evidence",
         "stop_feeding",
         "stop",
     }
     assert public <= {name for name in vars(WatchedLiveKitSource) if not name.startswith("_")}
+
+
+def test_the_watched_source_reports_the_generated_cameras_of_the_source_it_stands_for():
+    source = Source()
+    source.mock = frozenset({HEAD})
+    assert WatchedLiveKitSource(source, NewestFrames()).mock_source_names() == {HEAD}

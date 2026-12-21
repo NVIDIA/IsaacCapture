@@ -358,9 +358,9 @@ def test_factory_is_tagged_mock_and_builds_a_tracking_only_acquisition(episode_d
 
 def test_replay_and_mock_flags_are_mutually_exclusive(episode_dir, capsys):
     with pytest.raises(SystemExit) as excinfo:
-        main(["--mock", "--replay", str(episode_dir)])
+        main(["--mock", "pico", "--replay", str(episode_dir)])
     assert excinfo.value.code == 2
-    assert "not allowed with" in capsys.readouterr().err
+    assert "cannot be combined" in capsys.readouterr().err
 
 
 def test_camera_option_is_no_longer_accepted(episode_dir, capsys):
@@ -384,7 +384,7 @@ async def test_replay_streams_recorded_tracking_through_the_server(episode_dir, 
     running = await start_capture_server(
         unused_tcp_port,
         source_factory=build_replay_source_factory(episode),
-        config=ServerConfig(mock=True),
+        config=ServerConfig(replay=True),
     )
     try:
         started, frames = [], []

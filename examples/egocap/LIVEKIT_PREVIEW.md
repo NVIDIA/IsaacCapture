@@ -43,10 +43,10 @@ livekit:
 - `width` and `height` are the size the publisher publishes, which is the size recorded. The backend records a
   LiveKit stream as it is published and applies no correction of its own (see "Corrected video" below).
 
-Start CaptureServer with the file (add `--mock` for synthetic tracking):
+Start CaptureServer with the file (add `--mock pico manus` for synthetic tracking):
 
 ```bash
-uv run capture-server --mock --livekit-streams livekit.yaml
+uv run capture-server --mock pico manus --livekit-streams livekit.yaml
 ```
 
 ## 2. Create the publisher's join token
@@ -82,10 +82,13 @@ encoder, so this checks the PC side and the metadata, not the Jetson encoder.
 
 ## 4. Preview and record on the PC
 
-Give the backend the LiveKit server's key pair, then start it as in the root [`README.md`](README.md):
+Give the backend the LiveKit server's key pair, then start it as in the root [`README.md`](README.md). With
+`--mock pico manus` on CaptureServer, also set `EGOCAP_CAPTURE_PLUGINS=manus`: unset, the backend requests no plugins
+and the synthetic status has no gloves.
 
 ```bash
 export LIVEKIT_API_KEY=... LIVEKIT_API_SECRET=...
+export EGOCAP_CAPTURE_PLUGINS=manus  # only with --mock pico manus
 uv run uvicorn egocap_web.app:app --app-dir backend --port 8000
 ```
 

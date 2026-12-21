@@ -2,16 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the mock SDK approximation file
-(capture_server.mock.mock_isaac_capture) and the production adapter that
-consumes it.
+"""Tests for the SDK-shaped test double (tests.support.fake_isaac_capture), the synthetic operator it shares
+with the shipped mock, and the production adapter that consumes it.
 
-Deliberately NOT protocol-shaped-generator tests: most assertions here
-either call the mock SDK classes directly in their own native shape
-(TeleopSession.step()/get_status()), or go through
-the real IsaacCaptureAdapter/Acquisition path via
-capture_server.launch.build_mock_source_factory -- the same adapter path
-production code uses, not a protocol-shaped generator called directly.
+Deliberately NOT protocol-shaped-generator tests: most assertions here either call the double's classes
+directly in their own native shape (TeleopSession.step()/get_status()), or go through the real
+IsaacCaptureAdapter/Acquisition path via tests.support.fake_isaac_capture.build_mock_source_factory.
 """
 
 from __future__ import annotations
@@ -20,55 +16,39 @@ import numpy as np
 import pytest
 
 from capture_server import protocol as p
-from capture_server.acquisition import Acquisition, SourceError, isaac_capture
+from capture_server.acquisition import Acquisition, SourceError, isaac_capture, sdk_shape
 from capture_server.acquisition.tensor_indices import (
     ControllerInputIndex,
     HandInputIndex,
     HandJointIndex,
     HeadInputIndex,
 )
-from capture_server.launch import build_mock_source_factory
-from capture_server.mock import mock_isaac_capture as mic
+from capture_server.mock import synthetic_tracking as st
+from tests.support import fake_isaac_capture as mic
+from tests.support.fake_isaac_capture import build_mock_source_factory
 
 # ---------------------------------------------------------------------------
-# mock_isaac_capture: deterministic motion math (private, white-box).
+# synthetic_tracking: deterministic motion math (private, white-box).
 # ---------------------------------------------------------------------------
 
 
-def test_operator_rejects_unknown_scenario():
-    with pytest.raises(ValueError, match="unknown scenario"):
-        mic._Operator(scenario="not-a-scenario")
-
-
-@pytest.mark.parametrize("scenario", mic.SCENARIOS)
-def test_operator_core_is_deterministic_for_seed_and_time(scenario):
-    a = mic._Operator(scenario=scenario, seed=7)
-    b = mic._Operator(scenario=scenario, seed=7)
-    head_a, left_a, right_a = a.core(2.5)
-    head_b, left_b, right_b = b.core(2.5)
+def test_operator_core_is_deterministic_for_time():
+    head_a, left_a, right_a = st.Operator().core(2.5)
+    head_b, left_b, right_b = st.Operator().core(2.5)
     np.testing.assert_array_equal(head_a, head_b)
     np.testing.assert_array_equal(left_a.joints, left_b.joints)
     np.testing.assert_array_equal(right_a.joints, right_b.joints)
 
 
-def test_operator_different_seeds_diverge():
-    a = mic._Operator(scenario="demo", seed=1)
-    b = mic._Operator(scenario="demo", seed=2)
-    head_a, _, _ = a.core(3.0)
-    head_b, _, _ = b.core(3.0)
-    assert not np.array_equal(head_a, head_b)
-
-
 def test_operator_head_height_is_near_configured_constant():
-    operator = mic._Operator(scenario="idle", seed=0)
-    head, _, _ = operator.core(0.0)
-    assert abs(float(head[1]) - mic.HEAD_HEIGHT_M) < 0.05
+    head, _, _ = st.Operator().core(0.0)
+    assert abs(float(head[1]) - st.HEAD_HEIGHT_M) < 0.05
 
 
 def test_rotation_helpers_round_trip_through_quaternion():
-    for fn, angle in ((mic._rot_x, 0.3), (mic._rot_y, -0.6), (mic._rot_z, 1.1)):
+    for fn, angle in ((st._rot_x, 0.3), (st._rot_y, -0.6), (st._rot_z, 1.1)):
         m = fn(angle)
-        q = mic._mat_to_quat(m)
+        q = st._mat_to_quat(m)
         assert q.shape == (4,)
         np.testing.assert_allclose(np.linalg.norm(q), 1.0, atol=1e-9)
         assert q[3] >= 0.0
@@ -80,16 +60,16 @@ def test_mat_to_quat_covers_every_largest_diagonal_branch():
         np.diag([-1.0, 1.0, -1.0]),
         np.diag([-1.0, -1.0, 1.0]),
     ):
-        q = mic._mat_to_quat(matrix)
+        q = st._mat_to_quat(matrix)
         assert q.shape == (4,)
         np.testing.assert_allclose(np.linalg.norm(q), 1.0, atol=1e-9)
 
 
 def test_min_jerk_clamps_and_is_monotonic_increasing():
-    assert mic._min_jerk(-1.0) == 0.0
-    assert mic._min_jerk(2.0) == 1.0
+    assert st._min_jerk(-1.0) == 0.0
+    assert st._min_jerk(2.0) == 1.0
     xs = [0.0, 0.25, 0.5, 0.75, 1.0]
-    ys = [mic._min_jerk(x) for x in xs]
+    ys = [st._min_jerk(x) for x in xs]
     assert ys == sorted(ys)
 
 
@@ -102,7 +82,7 @@ def test_hand_joint_radii_matches_joint_name_count_and_order():
 
 def test_joint_radius_rejects_unrecognized_name():
     with pytest.raises(AssertionError):
-        mic._joint_radius("NOT_A_JOINT")
+        sdk_shape._joint_radius("NOT_A_JOINT")
 
 
 def test_hand_joint_index_matches_protocol_openxr_layout():
@@ -406,6 +386,11 @@ def test_sample_freeze_fault_repeats_head_position():
     assert all(np.array_equal(positions[0], pos) for pos in positions[1:])
 
 
+# ---------------------------------------------------------------------------
+# mock_depthai: Pipeline/MessageQueue, faults, pacing, calibration.
+# ---------------------------------------------------------------------------
+
+
 class _FakeClock:
     """A fully controllable clock -- no real-time wall-clock race:
     ``advance()`` is the only thing that ever moves time forward."""
@@ -420,8 +405,27 @@ class _FakeClock:
         self.t += dt
 
 
+def _poll_at(queue, clock, start: float, offsets) -> list[bool]:
+    """Poll at ``start`` plus each offset; True where a frame came."""
+    got = []
+    for offset in offsets:
+        clock.t = start + offset
+        got.append(queue.tryGet() is not None)
+    return got
+
+
+def _after_each_frame(count: int, later: float = 0.0) -> list[float]:
+    """Poll offsets one frame interval apart at 10 fps, each 0.03 s after a frame becomes due.
+
+    ``later`` moves every poll but the first a little further. A stall cycle starts at the first frame asked for
+    with the fault on, so that keeps the later polls clear of the instants at which a stall begins or ends: no
+    result then hangs on the last bit of a float.
+    """
+    return [0.13 + 0.1 * k + (later if k else 0.0) for k in range(count)]
+
+
 # ---------------------------------------------------------------------------
-# Same-adapter path: through IsaacCaptureAdapter/Acquisition,
+# Same-adapter path: through IsaacCaptureAdapter/DepthAIAdapter/Acquisition,
 # not a protocol-shaped generator called directly.
 # ---------------------------------------------------------------------------
 

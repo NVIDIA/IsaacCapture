@@ -8,19 +8,24 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from ..config import GateSettings
 from ..criteria import CRITERIA
 from ..descriptors import GateDescriptor
-from ..profile import Profile
+from ..errors import ValidationError
+from ..profile import Profile, StreamProfile
 from ..results import gate_result
 from .readiness import readiness
 
 DESCRIPTOR = GateDescriptor(
     id="timing",
-    version="3.2",
-    purpose="Do the streams carry clean, advancing timestamps, and do the cameras reach their configured rate?",
-    members={"timestamp_integrity": "3.2", "minimum_camera_rate": "2.2"},
+    version="5.0",
+    purpose=(
+        "Are the delivered observation timestamps clean and advancing, and did the cameras sample at their "
+        "configured rate? The rate half needs acquisition evidence the delivery may not carry."
+    ),
+    members={"timestamp_integrity": "4.0", "minimum_camera_rate": "4.0"},
     gate_rule_id="timing_gate_rule",
-    gate_rule_version="3.0",
+    gate_rule_version="5.0",
     scoring_rule=(
         "composite = the lower of the two member scores. Verdict: Incomplete if a member is unavailable or "
         "errored, or one of its required streams or cameras cannot be assessed, even when the other member is "
@@ -37,6 +42,37 @@ DESCRIPTOR = GateDescriptor(
     min_coverage="both member criteria completed with every required stream assessed",
 )
 
+_SETTINGS = ("streams", "camera_streams", "minimum_rate_threshold")
+
+
+def _parse_settings(raw: Mapping[str, Any]) -> dict[str, Any]:
+    """The effective Timing settings, defaults applied; the stream and rate rules are the profile's own."""
+    unknown = sorted(set(raw) - set(_SETTINGS))
+    if unknown:
+        raise ValidationError(f"unknown settings: {', '.join(unknown)}")
+    profile = Profile.from_json({k: raw[k] for k in _SETTINGS if k in raw})
+    return {
+        "streams": {
+            n: {"required": s.required, "expected_hz": s.expected_hz} for n, s in sorted(profile.streams.items())
+        },
+        "camera_streams": None if profile.camera_streams is None else list(profile.camera_streams),
+        "minimum_rate_threshold": profile.minimum_rate_threshold,
+    }
+
+
+def _profile_fields(settings: Mapping[str, Any]) -> dict[str, Any]:
+    """The ``Profile`` fields the Timing criteria read, from effective settings."""
+    cameras = settings["camera_streams"]
+    return {
+        "streams": {n: StreamProfile(**s) for n, s in settings["streams"].items()},
+        "camera_streams": None if cameras is None else tuple(cameras),
+        "minimum_rate_threshold": settings["minimum_rate_threshold"],
+    }
+
+
+#: How a ``gates/timing.json`` file is validated and mapped onto the profile the criteria read.
+SETTINGS = GateSettings(parse=_parse_settings, profile_fields=_profile_fields)
+
 #: The members whose entries list the streams a profile requires, by the evidence key that holds them.
 _ENTRIES = {"timestamp_integrity": "streams", "minimum_camera_rate": "cameras"}
 
@@ -46,12 +82,16 @@ def _gaps(members: Mapping[str, dict[str, Any]]) -> list[str]:
     gaps: list[str] = []
     for criterion, key in _ENTRIES.items():
         member = members[criterion]
-        if member["status"] != "completed":
+        # An unavailable result that still lists its streams names each required one it could not assess.
+        listed = member["status"] in ("completed", "unavailable") and (member.get("evidence") or {}).get(key)
+        named = [
+            f"{criterion} cannot assess required stream {entry['stream']}: {entry['reason']}"
+            for entry in listed or ()
+            if entry["required"] and not entry["assessed"]
+        ]
+        if member["status"] != "completed" and not named:
             gaps.append(f"{criterion}: {(member['diagnostic'] or {}).get('reason', member['status'])}")
-            continue
-        for entry in member["evidence"][key]:
-            if entry["required"] and not entry["assessed"]:
-                gaps.append(f"{criterion} cannot assess required stream {entry['stream']}: {entry['reason']}")
+        gaps.extend(named)
     return gaps
 
 

@@ -109,9 +109,12 @@ class NativeFormat:
         required_sources: tuple[str, ...],
         expected_counts: Mapping[str, int],
         stand_aside: Callable[[], None] | None = None,
+        posed_rows: Mapping[str, tuple[str, ...]] | None = None,
     ) -> QualityReport:
         """The integrity check of a sealed native take."""
-        return check_episode(pending_dir, numeric, video, required_sources, expected_counts, stand_aside)
+        return check_episode(
+            pending_dir, numeric, video, required_sources, expected_counts, stand_aside, posed_rows
+        )
 
     @staticmethod
     def check_capture(pending_dir: Path, policy: CaptureQcConfig) -> QualityReport:

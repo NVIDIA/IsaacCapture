@@ -5,7 +5,8 @@
 
 Like the real sender it is the TCP server, accepts one receiver at a time,
 rebuilds its stream state on every connection and starts each stream at an IDR.
-Imagery is a looped test pattern with a burned-in frame counter. All timing
+Imagery is a steady mid-grey picture with a dark "mock frame N" counter that steps
+four times a second, so it never flashes. All timing
 fields come from a synthetic clock (see --clock-offset-ms) and say nothing about
 real sensor timing. Each frame carries a synthetic sensor start-of-frame TSC a
 fixed --sof-lag-ms before capture-ready, in a TSC domain of the mock's own, so a
@@ -93,15 +94,22 @@ def parse_pause(text: str) -> Pause:
 # --- HEVC test stream -------------------------------------------------------
 
 
+# Bumped whenever the clip changes, so an older cached clip is never served.
+CACHE_PREFIX = "grey_4hz_v1_"
+BACKGROUND = "0x808080"
+TEXT_COLOR = "0x202020"
+COUNTER_HZ = 4
+
+
 def make_stream_file(path: Path, spec: StreamSpec) -> None:
-    """Encode a looping pattern with an IDR every GOP_SECONDS, no B-frames, AUDs and
-    repeated parameter sets, the shape the Jetson encoder produces."""
+    """Encode a looping clip with an IDR every GOP_SECONDS, no B-frames, AUDs and
+    repeated parameter sets, the shape the Jetson encoder produces. Only the counter
+    digits change, COUNTER_HZ times a second."""
     gop = spec.fps * GOP_SECONDS
-    label = f"{spec.name} %{{n}}"
     size = max(spec.height // 12, 16)
     draw = (
-        f"drawtext=text='{label}':x=16:y=16:fontsize={size}:"
-        "fontcolor=white:box=1:boxcolor=black@0.7"
+        f"drawtext=text='mock frame %{{eif\\:floor({COUNTER_HZ}*t)\\:d}}':x=16:y=16:"
+        f"fontsize={size}:fontcolor={TEXT_COLOR}"
     )
     params = (
         f"keyint={gop}:min-keyint={gop}:scenecut=0:bframes=0:repeat-headers=1:"
@@ -110,7 +118,7 @@ def make_stream_file(path: Path, spec: StreamSpec) -> None:
     bitrate = max(1_000_000, int(spec.width * spec.height * spec.fps * 0.1))
     cmd = [
         "ffmpeg", "-y", "-loglevel", "error",
-        "-f", "lavfi", "-i", f"testsrc2=size={spec.width}x{spec.height}:rate={spec.fps}",
+        "-f", "lavfi", "-i", f"color=c={BACKGROUND}:size={spec.width}x{spec.height}:rate={spec.fps}",
         "-vf", draw, "-t", str(LOOP_SECONDS), "-c:v", "libx265", "-preset", "ultrafast",
         "-x265-params", params, "-b:v", str(bitrate), "-pix_fmt", "yuv420p", "-f", "hevc",
         str(path),
@@ -390,7 +398,10 @@ def ensure_sources(specs: list[StreamSpec], cache_dir: Path) -> dict[StreamSpec,
     cache_dir.mkdir(parents=True, exist_ok=True)
     sources = {}
     for spec in specs:
-        path = cache_dir / f"{spec.name}_{spec.width}x{spec.height}_{spec.fps}.hevc"
+        path = (
+            cache_dir
+            / f"{CACHE_PREFIX}{spec.name}_{spec.width}x{spec.height}_{spec.fps}.hevc"
+        )
         if not _has_access_units(path):
             logger.info("encoding %s", path.name)
             # Encoded beside the cache file and moved into place only when it has a decodable access unit, so an

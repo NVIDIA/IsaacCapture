@@ -101,3 +101,21 @@ def test_directly_constructed_profile_fails_validate():
         sdk.Profile(streams={"cam-a": sdk.StreamProfile(expected_hz=-1)}).validate()
     with pytest.raises(sdk.ValidationError):
         sdk.Profile(minimum_rate_threshold=2).validate()
+
+
+def test_profile_digest_follows_the_floor_and_the_must_have_levels():
+    assert sdk.Profile().digest != sdk.Profile(minimum_rate_threshold=0.5).digest
+    assert sdk.Profile().digest != sdk.Profile(minimum_levels={"timestamp_integrity": 2}).digest
+
+
+def test_open_dataset_accepts_a_profile_as_a_dict_or_a_json_file(tmp_path):
+    import json
+
+    from sdk_support import Ep, write_shard
+
+    shard = write_shard(tmp_path / "s", [Ep("a")])
+    spec = {"profile_id": "x/v1", "streams": {"cam": {"expected_hz": 60.0}}}
+    path = tmp_path / "p.json"
+    path.write_text(json.dumps(spec))
+    assert sdk.open_dataset(shard, spec).profile.profile_id == "x/v1"
+    assert sdk.open_dataset(shard, path).profile == sdk.open_dataset(shard, spec).profile

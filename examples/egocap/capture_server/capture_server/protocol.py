@@ -657,6 +657,8 @@ class TrackingStream:
     hand_joint_order: HandJointOrder
     payload_size: int
     fields: tuple[FieldDescriptor, ...]
+    #: The sources of ``sources`` the producer generates (mock or replayed); the rest are real.
+    mock_sources: tuple[SourceType, ...] = ()
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -665,6 +667,7 @@ class TrackingStream:
             "name": self.name,
             "schema": int(self.schema),
             "sources": [int(s) for s in self.sources],
+            **({"mock_sources": [int(s) for s in self.mock_sources]} if self.mock_sources else {}),
             "rate_hz": self.rate_hz,
             "pose_representation": int(self.pose_representation),
             "quaternion_order": int(self.quaternion_order),
@@ -688,6 +691,7 @@ class TrackingStream:
                 "name",
                 "schema",
                 "sources",
+                "mock_sources",
                 "rate_hz",
                 "pose_representation",
                 "quaternion_order",
@@ -712,6 +716,13 @@ class TrackingStream:
             raise ProtocolError("stream.sources must be a list")
         sources = tuple(_require_int_enum(s, SourceType, "stream.sources[]") for s in sources_raw)
         _require_unique_sources(sources, "stream.sources")
+        mock_raw = data.get("mock_sources", [])
+        if not isinstance(mock_raw, list):
+            raise ProtocolError("stream.mock_sources must be a list")
+        mock_sources = tuple(_require_int_enum(s, SourceType, "stream.mock_sources[]") for s in mock_raw)
+        _require_unique_sources(mock_sources, "stream.mock_sources")
+        if not set(mock_sources) <= set(sources):
+            raise ProtocolError("stream.mock_sources must be a subset of stream.sources")
         rate_hz = _require_rate_hz(data.get("rate_hz"), "stream.rate_hz")
         reference_space = data.get("reference_space")
         if not isinstance(reference_space, str) or not reference_space:
@@ -723,6 +734,7 @@ class TrackingStream:
             name=name,
             schema=schema,
             sources=sources,
+            mock_sources=mock_sources,
             rate_hz=rate_hz,
             pose_representation=_require_int_enum(
                 data.get("pose_representation"), PoseRepresentation, "stream.pose_representation"
@@ -745,6 +757,7 @@ def tracking_stream_descriptor(
     sources: tuple[SourceType, ...],
     rate_hz: float,
     *,
+    mock_sources: tuple[SourceType, ...] = (),
     reference_space: str = "session_floor",
 ) -> TrackingStream:
     """The stream_id=0 entry of SessionInit's ``streams`` array."""
@@ -764,6 +777,7 @@ def tracking_stream_descriptor(
         hand_joint_order=HandJointOrder.OPENXR_26,
         payload_size=layout.payload_size,
         fields=layout.fields,
+        mock_sources=mock_sources,
     )
 
 
@@ -814,6 +828,8 @@ class LiveKitCameraStream:
     width: int | None = None
     height: int | None = None
     fps: float | None = None
+    #: The producer generates this video (mock). Nothing else distinguishes a mock stream from a real one.
+    mock: bool = False
     kind: StreamKind = dataclass_field(default=StreamKind.LIVEKIT_IMAGE, init=False)
 
     def to_json(self) -> dict[str, Any]:
@@ -829,13 +845,14 @@ class LiveKitCameraStream:
             "width": self.width,
             "height": self.height,
             "fps": self.fps,
+            **({"mock": True} if self.mock else {}),
         }
 
     @classmethod
     def from_json(cls, data: Any) -> LiveKitCameraStream:
         keys = {
             "stream_id", "kind", "name", "url", "room", "publisher", "track", "timestamp_basis", "width", "height",
-            "fps",
+            "fps", "mock",
         }  # fmt: skip
         _require_keys(data, keys, "a LiveKit camera stream descriptor")
         if data.get("kind") != int(StreamKind.LIVEKIT_IMAGE):
@@ -870,6 +887,7 @@ class LiveKitCameraStream:
             width=_optional_positive_int(data.get("width"), "LiveKit camera stream.width"),
             height=_optional_positive_int(data.get("height"), "LiveKit camera stream.height"),
             fps=None if fps is None else float(fps),
+            mock=_require_strict_bool(data.get("mock", False), "LiveKit camera stream.mock"),
         )
 
 

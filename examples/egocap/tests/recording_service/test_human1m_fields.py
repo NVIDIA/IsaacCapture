@@ -13,6 +13,7 @@ from scipy.spatial.transform import Rotation, Slerp
 from recording_service import NumericSample, PixelFormat, VideoSample
 from recording_service.human1m_align import Bracket, Row
 from recording_service.human1m_fields import (
+    HAND_LABEL_FIELDS,
     JOINT_SLOTS,
     MANUS,
     PICO,
@@ -21,6 +22,7 @@ from recording_service.human1m_fields import (
     Human1MError,
     Human1MInputs,
     interpolate,
+    source_gaps,
 )
 from recording_service.human1m_recorder import Human1MDataRecorder
 
@@ -595,3 +597,100 @@ def test_disjoint_partial_validity_at_the_two_ends_is_refused():
     )
     with pytest.raises(Human1MError, match="not valid"):
         observation_fields(row(exact(PICO, pico_fields()), glove), make_inputs())
+
+
+# --- hand labels declared unavailable ----------------------------------------------------------------------------
+
+
+def unlabeled_inputs(**overrides) -> Human1MInputs:
+    """Inputs with every label field declared unavailable and no label source."""
+    return make_inputs(**{"unavailable_fields": HAND_LABEL_FIELDS, "hand_evidence": None, **overrides})
+
+
+def test_hand_label_fields_are_the_mask_and_confidence_of_each_side():
+    assert HAND_LABEL_FIELDS == {
+        "left_hand_mask",
+        "left_hand_confidence",
+        "right_hand_mask",
+        "right_hand_confidence",
+    }
+
+
+def test_labels_unavailable_only_when_every_label_field_is_declared():
+    assert not Human1MInputs().labels_unavailable
+    assert Human1MInputs(unavailable_fields=HAND_LABEL_FIELDS).labels_unavailable
+    assert Human1MInputs(unavailable_fields=HAND_LABEL_FIELDS | {"other"}).labels_unavailable
+    for left_out in HAND_LABEL_FIELDS:
+        assert not Human1MInputs(unavailable_fields=HAND_LABEL_FIELDS - {left_out}).labels_unavailable
+
+
+def test_missing_does_not_require_hand_evidence_when_all_label_fields_are_declared():
+    assert unlabeled_inputs().missing() == []
+    assert Human1MInputs(unavailable_fields=HAND_LABEL_FIELDS).missing() == QUALIFIED_ORDER[:-1]
+
+
+PARTIAL_LABELS_REFUSAL = "hand_label_fields (declare all four unavailable or none)"
+
+
+@pytest.mark.parametrize("declared", [{"left_hand_mask"}, {"left_hand_mask", "left_hand_confidence"}])
+@pytest.mark.parametrize("evidence_given", [True, False])
+def test_missing_rejects_a_partial_label_declaration_even_with_evidence_supplied(declared, evidence_given):
+    inputs = make_inputs(
+        unavailable_fields=frozenset(declared), **({} if evidence_given else {"hand_evidence": None})
+    )
+    assert inputs.missing() == [PARTIAL_LABELS_REFUSAL]
+
+
+def test_a_partial_label_declaration_is_reported_after_the_other_gaps():
+    inputs = make_inputs(unavailable_fields=frozenset({"right_hand_mask"}), joint_basis=None)
+    assert inputs.missing() == ["joint_basis", PARTIAL_LABELS_REFUSAL]
+
+
+def test_unrelated_unavailable_fields_do_not_trip_the_label_rule():
+    assert make_inputs(unavailable_fields=frozenset({"other"})).missing() == []
+
+
+def test_a_take_with_unavailable_labels_delivers_geometry_and_no_label_fields():
+    out = observation_fields(default_row(), unlabeled_inputs())
+    assert not HAND_LABEL_FIELDS & set(out)
+    assert len(out) == 6
+    for side in SIDES:
+        assert out[f"observation.state.hand_{side}_cam"].any()
+        assert np.linalg.norm(out[f"observation.state.hand_{side}_cam_rotation"], axis=1).min() > 0.99
+
+
+def test_unavailable_labels_do_not_consult_a_label_source():
+    def source(*args):
+        raise AssertionError("the label source must not be asked")
+
+    out = observation_fields(default_row(), unlabeled_inputs(hand_evidence=source))
+    assert "left_hand_mask" not in out
+
+
+def test_a_wholly_failed_hand_stops_the_take_without_a_confidence_to_carry_it():
+    frame, findings = StandInFrame(), []
+    with pytest.raises(
+        Human1MError, match="_hand_joints: tracking failed and no confidence is recorded to carry it"
+    ):
+        driven(default_row(valid=np.zeros(25, bool)), unlabeled_inputs(), frame, findings)
+    ((code, message, where),) = findings
+    assert code == "observation.tracking"
+    assert message.endswith("tracking failed and no confidence is recorded to carry it")
+    assert (where["effect"], where["source_id"]) == ("publication_blocked", MANUS)
+    assert frame.discarded
+
+
+def test_a_half_tracked_hand_is_refused_with_or_without_labels():
+    valid = np.zeros(25, bool)
+    valid[JOINT_SLOTS[0]] = True
+    for inputs in (unlabeled_inputs(), make_inputs()):
+        with pytest.raises(Human1MError, match="some selected joints are not valid"):
+            observation_fields(default_row(valid=valid), inputs)
+
+
+def test_source_gaps_is_empty_for_complete_sources_and_takes_any_iterables():
+    assert source_gaps(iter([PICO, MANUS]), iter(["head", "side"]), "side") == []
+    assert source_gaps([PICO], ["head"], "side") == [
+        "manus_glove source",
+        "reference camera 'side'",
+    ]

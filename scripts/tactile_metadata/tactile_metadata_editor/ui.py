@@ -52,7 +52,7 @@ class Editor:
 
     def __init__(self, state: State, args):
         self.state = state
-        self.document.alignment = geo.VISUALIZATION_FROM_HAND.tolist()
+        self.document.alignment = geo.pose(geo.VISUALIZATION_FROM_HAND)
         self.preview_document = self._preview_from(self.document)
         self.live_document: Document | None = None
         self.live_metadata_key = ""
@@ -337,12 +337,27 @@ class Editor:
         )
 
     def _sliders(self, prefix: str, values):
-        return tuple(
+        sliders = tuple(
             self.server.gui.add_slider(
                 f"{prefix} {axis} (deg)", -180.0, 180.0, 1.0, float(value)
             )
             for axis, value in zip("XYZ", values)
         )
+        # Viser otherwise limits typed angles to integers for sliders created at zero.
+        for slider in sliders:
+            slider.precision = max(slider.precision, 6)
+        return sliders
+
+    def _watch_rotation(self, widgets, callback) -> None:
+        # Snapshot all three fields together. Decomposing the previous quaternion
+        # between axis edits can switch Euler branches and change untouched axes.
+        async def updated(event):
+            if event.client is not None:
+                angles = tuple(widget.value for widget in widgets)
+                self.events.put(lambda: self._run_action(callback, angles))
+
+        for widget in widgets:
+            widget.on_update(updated)
 
     def _watch(self, widget, callback) -> None:
         async def updated(event):
@@ -420,7 +435,9 @@ class Editor:
                 self._update_preview_error()
                 errors = self.info.value
             else:
-                errors = self._document_error_html()
+                issues = self.document.validate()
+                self._sync_segment_validation_widgets(issues)
+                errors = self._document_error_html(issues)
             if message and message != errors:
                 self.info.value = f"{message}<br>{errors}" if errors else message
             elif errors:
@@ -465,9 +482,7 @@ class Editor:
         self._reset_live_metadata()
         self._set_pick_mode(None)
         self.metadata_path.value = self.state.path
-        position, rotation = geo.components(
-            np.asarray(self.document.alignment, dtype=float)
-        )
+        position, rotation = geo.components(geo.matrix(self.document.alignment))
         self._set_values(self.segment_position, position)
         self._set_values(self.segment_rotation, rotation)
         urdf_position, urdf_rotation = geo.components(self.urdf_alignment)
@@ -488,7 +503,7 @@ class Editor:
 
     def _new(self) -> None:
         document = Document()
-        document.alignment = geo.VISUALIZATION_FROM_HAND.tolist()
+        document.alignment = geo.pose(geo.VISUALIZATION_FROM_HAND)
         document.segments = geo.default_segments(self.hand_side.value)
         self.state.document = document
         self.state.saved = None
@@ -519,8 +534,9 @@ class Editor:
         modal = self.server.gui.add_modal("Save Metadata")
         with modal:
             self.server.gui.add_markdown(
-                f"Metadata contain errors, are you sure to save? ({len(issues)} error(s))"
+                f"Found {len(issues)} validation error(s). Save as a draft?"
             )
+            self.server.gui.add_html(self._document_error_html(issues[:1]))
             save_button = self.server.gui.add_button("Continue")
             cancel_button = self.server.gui.add_button("Cancel")
 
@@ -579,27 +595,14 @@ class Editor:
             [widget.value for widget in self.segment_position],
             [widget.value for widget in self.segment_rotation],
         )
-        delta = geo.realign(self.document, alignment)
-        saved = self.state.saved
-        if saved is not None:
-            geo.apply_delta(saved.segments, list(range(len(saved.segments))), delta)
-            geo.apply_delta(saved.taxels, list(range(len(saved.taxels))), delta)
-            saved.alignment = alignment.tolist()
-        preview = self.preview_document
-        geo.apply_delta(preview.segments, list(range(len(preview.segments))), delta)
-        preview.alignment = alignment.tolist()
-        if self.live_document is not None:
-            geo.apply_delta(
-                self.live_document.segments,
-                list(range(len(self.live_document.segments))),
-                delta,
-            )
-            geo.apply_delta(
-                self.live_document.taxels,
-                list(range(len(self.live_document.taxels))),
-                delta,
-            )
-            self.live_document.alignment = alignment.tolist()
+        for document in (
+            self.document,
+            self.state.saved,
+            self.preview_document,
+            self.live_document,
+        ):
+            if document is not None:
+                geo.realign(document, alignment)
         for segment, (_, positions, rotations) in zip(
             self.document.segments, self.segment_widgets
         ):
@@ -845,15 +848,12 @@ class Editor:
                                     )
                                 ),
                             )
-                        for axis, widget in enumerate(rotations):
-                            self._watch(
-                                widget,
-                                lambda value, row=row, axis=axis: (
-                                    self._set_pose_rotation(
-                                        "segments", row, axis, value
-                                    )
-                                ),
-                            )
+                        self._watch_rotation(
+                            rotations,
+                            lambda angles, row=row: self._set_pose_rotation(
+                                "segments", row, angles
+                            ),
+                        )
                         messages = [issue["message"] for issue in row_issues]
                         error = self.server.gui.add_html(
                             '<div style="color:#d32f2f;border:1px solid #d32f2f;padding:4px">'
@@ -965,15 +965,12 @@ class Editor:
                                     )
                                 ),
                             )
-                        for axis, widget in enumerate(rotations):
-                            self._watch(
-                                widget,
-                                lambda value, page_slot=page_slot, axis=axis: (
-                                    self._set_paged_taxel_pose_rotation(
-                                        page_slot, axis, value
-                                    )
-                                ),
-                            )
+                        self._watch_rotation(
+                            rotations,
+                            lambda angles, page_slot=page_slot: (
+                                self._set_paged_taxel_pose_rotation(page_slot, angles)
+                            ),
+                        )
                         self.server.gui.add_html(
                             '<span data-tactile-binding-title="taxel">Binding</span>'
                         )
@@ -1052,10 +1049,10 @@ class Editor:
         if row is not None:
             self._set_pose_component("taxels", row, axis, value)
 
-    def _set_paged_taxel_pose_rotation(self, page_slot: int, axis: int, value) -> None:
+    def _set_paged_taxel_pose_rotation(self, page_slot: int, angles) -> None:
         row = self._paged_taxel_row(page_slot)
         if row is not None:
-            self._set_pose_rotation("taxels", row, axis, value)
+            self._set_pose_rotation("taxels", row, angles)
 
     def _set_paged_taxel_segment(self, page_slot: int, slot: int, value: str) -> None:
         row = self._paged_taxel_row(page_slot)
@@ -1126,22 +1123,22 @@ class Editor:
         )
         widget.visible = bool(messages)
 
-    def _sync_segment_validation_widgets(self) -> None:
-        issues = self.document.validate()
-        for row, segment in enumerate(self.document.segments):
-            row_issues = [
-                issue
-                for issue in issues
-                if issue["kind"] == "segments" and issue["row"] == row
-            ]
-            self.segment_item_folders[row].label = f"{row}: {segment.joint}"
+    def _sync_segment_validation_widgets(self, issues: list[dict]) -> None:
+        by_row: dict[int, list[dict]] = {}
+        for issue in issues:
+            if issue["kind"] == "segments":
+                by_row.setdefault(issue["row"], []).append(issue)
+        for row, widget in enumerate(self.segment_error_widgets):
+            row_issues = by_row.get(row, [])
+            if not row_issues and not widget.visible:
+                continue
             self.segment_widgets[row][0].label = (
                 "⚠ Name"
                 if any(issue["field"] == "joint" for issue in row_issues)
                 else "Name"
             )
             self._set_error_widget(
-                self.segment_error_widgets[row],
+                widget,
                 [issue["message"] for issue in row_issues],
             )
 
@@ -1199,7 +1196,7 @@ class Editor:
 
     def _set_segment_joint(self, row: int, value: str) -> None:
         self.document.segments[row].joint = value
-        self._sync_segment_validation_widgets()
+        self.segment_item_folders[row].label = f"{row}: {value}"
         self._sync_taxel_binding_widgets(range(len(self.document.taxels)))
         self._sync_new_taxel_binding_widgets()
         self._sync_selection()
@@ -1207,28 +1204,29 @@ class Editor:
     def _values(self, kind: str):
         return self.document.segments if kind == "segments" else self.document.taxels
 
-    def _set_pose_component(self, kind: str, row: int, axis: int, value) -> None:
-        self._values(kind)[row].pose[axis] = float(value)
-        if (
-            self.mode_value == "Edit"
-            and self.selected_kind == kind
-            and row in self.selected_rows
-        ):
-            self._sync_selection()
-        self.redraw = True
+    def _set_pose_component(
+        self, kind: str, row: int, axis: int, value, *, preview: bool = False
+    ) -> None:
+        values = self.preview_document.segments if preview else self._values(kind)
+        values[row].pose[axis] = float(value)
+        self._list_pose_changed(kind, row, preview)
 
-    def _set_pose_rotation(self, kind: str, row: int, axis: int, value) -> None:
-        current = geo.matrix(self._values(kind)[row].pose)
-        position, rotation = geo.components(current)
-        rotation = list(rotation)
-        rotation[axis] = float(value)
-        self._values(kind)[row].pose = geo.pose(geo.transform(position, rotation))
+    def _set_pose_rotation(
+        self, kind: str, row: int, angles, *, preview: bool = False
+    ) -> None:
+        values = self.preview_document.segments if preview else self._values(kind)
+        values[row].pose = geo.pose(geo.transform(values[row].pose[:3], angles))
+        self._list_pose_changed(kind, row, preview)
+
+    def _list_pose_changed(self, kind: str, row: int, preview: bool) -> None:
         if (
-            self.mode_value == "Edit"
+            self.mode_value == ("Preview" if preview else "Edit")
             and self.selected_kind == kind
             and row in self.selected_rows
         ):
             self._sync_selection()
+        if preview:
+            self._update_preview_error()
         self.redraw = True
 
     def _set_taxel_segment(self, row: int, slot: int, value: str) -> None:
@@ -1399,10 +1397,11 @@ class Editor:
             else ""
         )
 
-    def _document_error_html(self) -> str:
+    @staticmethod
+    def _document_error_html(issues: list[dict]) -> str:
         messages = []
         labels = {"segments": "Segment", "taxels": "Taxel"}
-        for issue in self.document.validate():
+        for issue in issues:
             label = labels.get(issue["kind"], issue["kind"].title())
             location = f"{label} {issue['row']}" if issue["row"] is not None else label
             messages.append(html.escape(f"{location}: {issue['message']}"))
@@ -1460,9 +1459,9 @@ class Editor:
             self._rebuild_preview_segments()
             if self.mode_value == "Preview":
                 self.selected_kind, self.selected_rows = None, []
+        self._sync_preview_values()
         if self.mode_value == "Preview":
             self._sync_selection()
-        self._sync_preview_values()
         self._update_preview_error()
         self.info.value = "Preview data reset from Edit data."
 
@@ -1487,33 +1486,18 @@ class Editor:
                             self._watch(
                                 widget,
                                 lambda value, row=row, axis=axis: (
-                                    self._set_preview_pose(row, axis, value, False)
+                                    self._set_pose_component(
+                                        "segments", row, axis, value, preview=True
+                                    )
                                 ),
                             )
-                        for axis, widget in enumerate(rotations):
-                            self._watch(
-                                widget,
-                                lambda value, row=row, axis=axis: (
-                                    self._set_preview_pose(row, axis, value, True)
-                                ),
-                            )
+                        self._watch_rotation(
+                            rotations,
+                            lambda angles, row=row: self._set_pose_rotation(
+                                "segments", row, angles, preview=True
+                            ),
+                        )
                         self.preview_segment_widgets.append((positions, rotations))
-
-    def _set_preview_pose(
-        self, row: int, axis: int, value: float, rotation_field: bool
-    ) -> None:
-        segment = self.preview_document.segments[row]
-        if not rotation_field:
-            segment.pose[axis] = float(value)
-        else:
-            position, rotation = geo.components(geo.matrix(segment.pose))
-            rotation = list(rotation)
-            rotation[axis] = float(value)
-            segment.pose = geo.pose(geo.transform(position, rotation))
-        if self.mode_value == "Preview" and row in self.selected_rows:
-            self._sync_selection()
-        self._update_preview_error()
-        self.redraw = True
 
     def _update_live(self) -> None:
         if self.receiver is None:
@@ -1534,9 +1518,7 @@ class Editor:
                     self.binding_source_live.disabled = False
             hand = frame.get("hand")
             updated = (
-                geo.hand_segments(
-                    hand, np.asarray(self.document.alignment, dtype=float)
-                )
+                geo.hand_segments(hand, geo.matrix(self.document.alignment))
                 if hand is not None
                 else []
             )
@@ -1569,6 +1551,7 @@ class Editor:
         self.redraw = True
 
     def _sync_preview_values(self) -> None:
+        selected = self.selected_rows if self.mode_value == "Preview" else []
         for row, widgets in enumerate(self.preview_segment_widgets):
             if row >= len(self.preview_document.segments):
                 break
@@ -1577,6 +1560,10 @@ class Editor:
             )
             self._set_values(widgets[0], position)
             self._set_values(widgets[1], rotation)
+            if selected == [row]:
+                self._set_values(self.selection_position_widgets, position)
+                self._set_values(self.selection_rotation_widgets, rotation)
+                self.selection_rotation = np.asarray(rotation, dtype=float)
         for name, widget in self.preview_joint_widgets.items():
             widget.value = self.preview_document.q.get(name, 0.0)
 
@@ -1585,7 +1572,14 @@ class Editor:
             return
         phase = event.phase
         position = np.asarray(event.target.position, dtype=float)
-        self.events.put(lambda: self._apply_selection_gizmo_event(phase, position))
+
+        def apply():
+            self._apply_selection_gizmo_event(phase, position)
+
+        if phase == "end":
+            self.events.put(lambda: self._run_action(apply))
+        else:
+            self.events.put(apply)
 
     def _apply_selection_gizmo_event(self, phase: str, position: np.ndarray) -> None:
         values = self._selection_values()
@@ -1821,6 +1815,14 @@ class Editor:
             return self.preview_document.segments
         return self._values(self.selected_kind)
 
+    def _selected_row_widgets(self, row: int):
+        if self.mode_value == "Preview":
+            return self.preview_segment_widgets[row]
+        if self.selected_kind == "segments":
+            return self.segment_widgets[row][1:]
+        widgets = self.taxel_widgets.get(row)
+        return widgets[:2] if widgets is not None else None
+
     def _sync_selection(self) -> None:
         values = self._selection_values()
         rows = [row for row in self.selected_rows if 0 <= row < len(values)]
@@ -1844,13 +1846,9 @@ class Editor:
                             axis, value
                         ),
                     )
-                for axis, widget in enumerate(self.selection_rotation_widgets):
-                    self._watch(
-                        widget,
-                        lambda value, axis=axis: self._set_selection_rotation(
-                            axis, value
-                        ),
-                    )
+                self._watch_rotation(
+                    self.selection_rotation_widgets, self._set_selection_rotation
+                )
                 self.selection_segment_editor = self.server.gui.add_folder(
                     "Segment Editor", visible=False
                 )
@@ -1914,11 +1912,16 @@ class Editor:
             if rows
             else np.zeros(3)
         )
-        rotation = (
-            geo.components(geo.matrix(values[rows[0]].pose))[1]
-            if len(rows) == 1
-            else np.zeros(3)
-        )
+        rotation = np.zeros(3)
+        if len(rows) == 1:
+            # Mirror the list's Euler angles, including noncanonical input. A
+            # selected taxel on another page has no visible row to copy.
+            widgets = self._selected_row_widgets(rows[0])
+            rotation = (
+                [widget.value for widget in widgets[1]]
+                if widgets is not None
+                else geo.components(geo.matrix(values[rows[0]].pose))[1]
+            )
         self._set_values(self.selection_position_widgets, center)
         self._set_values(self.selection_rotation_widgets, rotation)
         self.selection_rotation = np.asarray(rotation, dtype=float)
@@ -1982,22 +1985,20 @@ class Editor:
         geo.apply_delta(values, self.selected_rows, delta)
         self._sync_selected_list_values()
 
-    def _set_selection_rotation(self, axis: int, value: float) -> None:
+    def _set_selection_rotation(self, angles) -> None:
         values = self._selection_values()
         if len(self.selected_rows) == 1:
             row = self.selected_rows[0]
-            position, rotation = geo.components(geo.matrix(values[row].pose))
-            rotation = list(rotation)
-            rotation[axis] = float(value)
-            values[row].pose = geo.pose(geo.transform(position, rotation))
+            values[row].pose = geo.pose(geo.transform(values[row].pose[:3], angles))
         else:
             points = np.asarray([values[row].pose[:3] for row in self.selected_rows])
             center = points.mean(axis=0)
-            angle = np.deg2rad(float(value) - self.selection_rotation[axis])
-            rotation = tf.rotation_matrix(angle, np.eye(3)[axis], center)
-            geo.apply_delta(values, self.selected_rows, rotation)
-            self.selection_rotation[axis] = float(value)
-        self._sync_selected_list_values()
+            # Replace the previous group rotation about the current center.
+            previous = geo.transform(center, self.selection_rotation)
+            delta = geo.transform(center, angles) @ np.linalg.inv(previous)
+            geo.apply_delta(values, self.selected_rows, delta)
+        self.selection_rotation = np.asarray(angles, dtype=float)
+        self._sync_selected_list_values(rotation_changed=True)
 
     def _set_selection_scale(self, value: float) -> None:
         values = self._selection_values()
@@ -2006,33 +2007,21 @@ class Editor:
         self.selection_scale = float(value)
         self._sync_selected_list_values()
 
-    def _sync_selected_list_values(self) -> None:
-        if self.mode_value == "Edit":
-            widgets = (
-                self.segment_widgets
-                if self.selected_kind == "segments"
-                else self.taxel_widgets
-            )
-            values = self._selection_values()
-            for row in self.selected_rows:
-                if self.selected_kind == "segments":
-                    if row >= len(widgets):
-                        continue
-                    row_widgets = widgets[row]
-                else:
-                    row_widgets = widgets.get(row)
-                    if row_widgets is None:
-                        continue
-                position, rotation = geo.components(geo.matrix(values[row].pose))
-                position_widgets, rotation_widgets = (
-                    (row_widgets[1], row_widgets[2])
-                    if self.selected_kind == "segments"
-                    else (row_widgets[0], row_widgets[1])
+    def _sync_selected_list_values(self, *, rotation_changed: bool = False) -> None:
+        values = self._selection_values()
+        for row in self.selected_rows:
+            widgets = self._selected_row_widgets(row)
+            if widgets is None:
+                continue
+            positions, rotations = widgets
+            self._set_values(positions, values[row].pose[:3])
+            if rotation_changed:
+                angles = (
+                    self.selection_rotation
+                    if len(self.selected_rows) == 1
+                    else geo.components(geo.matrix(values[row].pose))[1]
                 )
-                self._set_values(position_widgets, position)
-                self._set_values(rotation_widgets, rotation)
-        else:
-            self._sync_preview_values()
+                self._set_values(rotations, angles)
         self.redraw = True
 
     def _delete_selection(self) -> None:

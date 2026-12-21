@@ -542,7 +542,9 @@ async def test_a_folder_that_does_not_take_a_copy_in_time_is_said_and_holds_up_n
     rig, tmp_path, monkeypatch
 ):
     out = _out(tmp_path)
-    monkeypatch.setattr(service, "_SAVE_SECONDS", 0.2)
+    # Zero is a timeout that has already run out: the copy is blocked until released, so it is never done
+    # in time however loaded the machine is, and no wall-clock margin is involved.
+    monkeypatch.setattr(service, "_SAVE_SECONDS", 0)
     real, release = pairs.write_copies, threading.Event()
 
     def slow(*args, **kwargs):
@@ -567,7 +569,8 @@ async def test_a_folder_that_does_not_take_a_copy_in_time_is_said_and_holds_up_n
             break
         await asyncio.sleep(0.02)
     assert await arrived()
-    # Once it has answered, a copy is taken again.
+    # Once it has answered, a copy is taken again; the wait is long again, as a real folder is given time.
+    monkeypatch.setattr(service, "_SAVE_SECONDS", 30.0)
     with pytest.raises(GloveRefusal) as refusal:
         await rig.gloves.copy_out("Alex", str(out))
     assert refusal.value.exists == ("left", "right")

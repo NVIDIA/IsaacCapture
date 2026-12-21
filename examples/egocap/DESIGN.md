@@ -134,12 +134,15 @@ sampled together so the three poses stay consistent with each other within one t
 
 Hand tracking comes from the hand-tracking gloves, reported as a full per-joint hand skeleton for
 each hand when it is being tracked, with the gloves' raw fingertip-sensor poses recorded on the
-same row when the session requests them. The recorded hand-tracking row for a tick is dropped entirely
-if either hand's wrist goes untracked — both hands together, not just the affected one — rather
-than filled with a stale or fabricated pose; a live view can still show whichever hand remains
-tracked, and the headset and controller rows for that tick are still recorded as usual. With the
-raw sensors requested, a tick where a glove reported them is kept, and an untracked hand is
-all zero on that row.
+same row whenever the station runs the glove plugin. At a station that runs the glove plugin, a
+hand-tracking row is recorded for every tick where a glove reported its raw sensors, and a hand
+whose wrist is untracked is all zero on that row, never a stale or fabricated pose. At a station
+without the plugin the row for a tick is dropped entirely if either hand's wrist goes untracked,
+both hands together. Either way a live view can still show whichever hand remains tracked, and
+the headset and controller rows for that tick are still recorded as usual. At a station that
+expects gloves, a take is kept only if at least one of its rows holds both hands: a take in
+which the two wrists were never tracked in the same moment is rejected, whichever way the rows
+were written.
 
 A typical station uses one head camera and two wrist cameras. The cameras are the LiveKit streams the station offers, so a station can be configured with a different
 camera set without changing how the rest of the system records or stores it. Every recorded sample carries

@@ -17,5 +17,17 @@ class ValidationError(SdkError, ValueError):
     """
 
 
+class UnevenCadenceError(ValidationError):
+    """A take is not sampled at its declared rate, so a fixed-rate export cannot represent it."""
+
+
 class EvidenceUnavailable(SdkError):
     """The episode lacks evidence a criterion requires; the result is ``unavailable``, not an error."""
+
+
+class AcquisitionEvidenceError(SdkError):
+    """The shard's acquisition evidence is present but damaged; a criterion that needs it ends in ``error``."""
+
+
+class StaleReference(SdkError):
+    """A reference names evidence that has changed or moved since it was frozen; discover the dataset again."""

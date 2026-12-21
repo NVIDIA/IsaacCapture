@@ -13,6 +13,7 @@ from __future__ import annotations
 
 UNREACHABLE = "unreachable"  # no answer: the network, the address or a proxy
 CERTIFICATE = "certificate"  # the storage could not be verified
+TLS_FAILED = "tls"  # the secure connection failed for a reason that is not a dropped connection or a certificate
 CLOCK = "clock"  # this computer's clock is too far from the storage's
 KEY_UNKNOWN = "key_unknown"  # the storage does not know the access key
 KEY_EXPIRED = "key_expired"  # a key with an end date has reached it
