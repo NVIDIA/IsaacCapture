@@ -16,6 +16,30 @@ including when the skill was loaded through a discovery symlink. The launcher
 owns dependency setup, browser connection, recording, verification and cleanup;
 do not recreate its startup sequence in agent-generated scripts.
 
+## Choose versions before setup
+
+At the start of each new recording request, ask any unanswered choices:
+
+- “Should I install the latest stable Isaac Teleop SDK, or use a specific
+  version, branch or commit?”
+- “Should I install the latest stable Isaac Lab release, or use a specific
+  version, branch, commit or existing checkout?”
+
+Ask before dependency installation or environment reuse. Preserve supplied refs
+and answers through retries; do not ask again when the user already answered.
+For “latest”, resolve the official release once at execution time and record its
+tag and immutable commit or platform artifact identity. Check SDK/Lab imports
+and locked dependencies before installation; a prepared environment or old
+README pin does not establish compatibility.
+
+The launcher builds this checkout's SDK/client; it has no SDK-version selector.
+If that differs from the selected SDK, explain the mismatch and obtain a
+compatible choice before setup. Do not silently substitute or downgrade either
+selection. For latest Lab, use the launcher's default selection and record its
+resolved tag/commit. For a specific Lab ref, resolve it to an immutable checkout
+and pass `--lab-root /absolute/path/to/IsaacLab`. Version selection does not
+accept license terms or certificate trust.
+
 ## Record
 
 - Default to one Franka stacking episode, seed 42, and a new dataset under
@@ -23,7 +47,7 @@ do not recreate its startup sequence in agent-generated scripts.
   Other tasks need their own supported adapter and task logic.
 - Check the README's host prerequisites and graphical session. Install missing
   ordinary tools when permitted; report hardware or access blockers precisely.
-  Without `--lab-root`, the launcher selects the latest stable Lab release.
+  Apply the Lab choice above before invoking the launcher.
   If Lab still imports `isaacteleop` but this SDK has no alias, report the
   compatibility blocker and retain the selected versions.
 - Obtain any missing NVIDIA license acceptance and temporary localhost

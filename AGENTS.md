@@ -72,6 +72,10 @@ Optional context index: [`src/core/AGENTS.md`](src/core/AGENTS.md) (also on the 
 
 ## End-user skills
 
+Recording skills must ask for both SDK and Lab version choices before setup or
+environment reuse, retaining answers through retries. A launcher default or
+dependency lockfile does not replace the user's choice.
+
 For headset-free Franka recording, use
 [`skills/record-synthetic-xr/SKILL.md`](skills/record-synthetic-xr/SKILL.md).
 Keep instructions canonical in `skills/`; `.agents/skills/` and `.claude/skills/`
