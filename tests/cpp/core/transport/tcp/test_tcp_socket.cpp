@@ -25,6 +25,7 @@
 #include <string>
 #include <thread>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 using core::Endpoint;
@@ -653,4 +654,46 @@ TEST_CASE("TcpSocket::accept reports running out of descriptors as transient", "
     CHECK(transient);
     // The pending connection was not lost: once descriptors are free again, it is accepted.
     CHECK(listener.accept(kWait).valid());
+}
+
+namespace
+{
+
+//! A subclass as the remote session link makes one: it reads the descriptor, the base class keeps owning it.
+class HandleReader : public core::TcpSocket
+{
+public:
+    HandleReader() = default;
+    explicit HandleReader(core::TcpSocket&& socket) : core::TcpSocket(std::move(socket))
+    {
+    }
+
+    int handle() const
+    {
+        return native_handle();
+    }
+};
+
+} // namespace
+
+TEST_CASE("TcpSocket gives a subclass its descriptor and keeps owning it", "[transport_tcp][unit]")
+{
+    CHECK(HandleReader().handle() == -1);
+
+    core::TcpSocket listener = core::TcpSocket::listen(core::Endpoint{ "127.0.0.1", 0 }, 1);
+    HandleReader client(
+        core::TcpSocket::connect(core::Endpoint{ "127.0.0.1", listener.local_port() }, std::chrono::milliseconds{ 2000 }));
+    const int fd = client.handle();
+    REQUIRE(fd >= 0);
+    // The socket itself: an option read through the descriptor.
+    int type = 0;
+    socklen_t length = sizeof(type);
+    REQUIRE(getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &length) == 0);
+    CHECK(type == SOCK_STREAM);
+
+    HandleReader moved(std::move(client));
+    CHECK(client.handle() == -1);
+    CHECK(moved.handle() == fd);
+    moved.close();
+    CHECK(moved.handle() == -1);
 }

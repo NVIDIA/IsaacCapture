@@ -75,6 +75,13 @@ public:
     void shutdown();
     void close();
 
+protected:
+    //! The descriptor, for a subclass that adds socket calls; -1 when not valid. This class opens and closes it.
+    int native_handle() const
+    {
+        return m_fd;
+    }
+
 private:
     //! Numeric "host:port" of the connected peer; "?" when unavailable.
     std::string peer_name() const;
