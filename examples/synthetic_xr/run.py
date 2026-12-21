@@ -15,7 +15,6 @@ import re
 import shutil
 import subprocess
 import sys
-from urllib.request import urlopen
 
 TASK = "IsaacContrib-Stack-Cube-Franka-IK-Abs"
 ROOT = Path(__file__).resolve().parents[2]
@@ -24,7 +23,10 @@ ROOT = Path(__file__).resolve().parents[2]
 def parser():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument(
-        "--lab-root", type=Path, help="Existing Lab source; its .venv is left unchanged"
+        "--lab-root",
+        type=Path,
+        required=True,
+        help="Existing user-selected Lab checkout; its .venv is left unchanged",
     )
     p.add_argument(
         "--sdk-version",
@@ -91,8 +93,7 @@ def arguments(argv=None):
     if a.dataset_file.suffix != ".hdf5":
         p.error("dataset_file must end in .hdf5")
     a.cache_dir = a.cache_dir.expanduser().resolve()
-    if a.lab_root:
-        a.lab_root = a.lab_root.expanduser().resolve()
+    a.lab_root = a.lab_root.expanduser().resolve()
     return a
 
 
@@ -202,9 +203,8 @@ def preflight(a):
         check=True,
         timeout=15,
     )
-    if a.lab_root:
-        lab_check(a.lab_root)
-        locked_sdk(a.lab_root, a.sdk_version)
+    lab_check(a.lab_root)
+    locked_sdk(a.lab_root, a.sdk_version)
 
 
 def identity(path, sdk_only=False):
@@ -260,32 +260,6 @@ def prepare(a):
     env = os.environ.copy()
     for name in ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT"):
         env.pop(name, None)
-    if a.lab_root is None:
-        with urlopen(
-            "https://github.com/isaac-sim/IsaacLab/releases/latest", timeout=30
-        ) as response:
-            tag = response.url.rstrip("/").rsplit("/", 1)[-1]
-        if not tag.startswith("v") or any(
-            c not in "0123456789.v-abcdefghijklmnopqrstuvwxyz" for c in tag
-        ):
-            raise RuntimeError("Could not resolve latest stable Lab release")
-        a.lab_root = cache / ("IsaacLab-" + tag)
-        if not a.lab_root.exists():
-            command(
-                [
-                    "git",
-                    "clone",
-                    "--branch",
-                    tag,
-                    "--depth",
-                    "1",
-                    "https://github.com/isaac-sim/IsaacLab.git",
-                    a.lab_root,
-                ],
-                ROOT,
-                env,
-                cache / "lab-clone.log",
-            )
     lab_check(a.lab_root)
     a.sdk_version = locked_sdk(a.lab_root, a.sdk_version)
     lock = {

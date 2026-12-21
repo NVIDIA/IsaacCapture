@@ -72,9 +72,11 @@ Optional context index: [`src/core/AGENTS.md`](src/core/AGENTS.md) (also on the 
 
 ## End-user skills
 
-Recording skills must ask for both SDK and Lab version choices before setup or
-environment reuse, retaining answers through retries. A launcher default or
-dependency lockfile does not replace the user's choice.
+Recording skills must ask for the SDK choice and an existing user-selected Lab
+checkout path before setup or environment reuse, retaining supplied answers
+through retries. Do not select, resolve or clone Lab on the user's behalf. A
+checkout path does not establish compatibility; preserve lock, import and native
+checks, and do not substitute the locked SDK to make a run pass.
 
 For headset-free Franka recording, use
 [`skills/record-synthetic-xr/SKILL.md`](skills/record-synthetic-xr/SKILL.md).

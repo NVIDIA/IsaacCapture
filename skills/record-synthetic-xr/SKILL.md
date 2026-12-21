@@ -16,29 +16,30 @@ including when the skill was loaded through a discovery symlink. The launcher
 owns dependency setup, browser connection, recording, verification and cleanup;
 do not recreate its startup sequence in agent-generated scripts.
 
-## Choose versions before setup
+## Choose SDK and Lab checkout before setup
 
 At the start of each new recording request, ask any unanswered choices:
 
 - “Should I install the latest stable Isaac Teleop SDK, or use a specific
   version, branch or commit?”
-- “Should I install the latest stable Isaac Lab release, or use a specific
-  version, branch, commit or existing checkout?”
+- “What is the path to your existing Isaac Lab checkout?”
 
 Ask before dependency installation or environment reuse. Preserve supplied refs
 and answers through retries; do not ask again when the user already answered.
-For “latest”, resolve the official release once at execution time and record its
-tag and immutable commit or platform artifact identity. Check SDK/Lab imports
-and locked dependencies before installation; a prepared environment or old
-README pin does not establish compatibility.
+For “latest SDK”, resolve the official release once at execution time and record
+its tag and immutable commit or platform artifact identity. Use the supplied Lab
+checkout; do not select, resolve, clone or upgrade Lab for the user. A path or
+prepared environment does not establish compatibility: inspect the selected
+Lab lock and imports, then require the launcher’s installed identity, import and
+native recording checks to pass.
 
 The launcher builds this checkout's feature client and installs the selected Lab's
 locked public SDK in a private environment. Pass `--sdk-version <exact-version>`
 to bind the user's SDK choice; a mismatch with Lab's lock fails before setup.
-For latest Lab, use the launcher's default selection and record its resolved
-tag/commit. For a specific Lab ref, resolve it to an immutable checkout and pass
-`--lab-root /absolute/path/to/IsaacLab`. Version selection does not accept
-license terms or certificate trust.
+Pass the user's existing checkout as the required
+`--lab-root /absolute/path/to/IsaacLab`; the launcher records its commit and diff
+identity. SDK choice and a Lab path do not accept license terms or certificate
+trust.
 
 ## Record
 
@@ -47,7 +48,7 @@ license terms or certificate trust.
   Other tasks need their own supported adapter and task logic.
 - Check the README's host prerequisites and graphical session. Install missing
   ordinary tools when permitted; report hardware or access blockers precisely.
-  Apply the Lab choice above before invoking the launcher.
+  Use the supplied Lab checkout path when invoking the launcher.
   The public SDK supplies its own supported imports; require the post-install
   SDK identity and Lab import checks to pass.
 - Obtain any missing NVIDIA license acceptance and temporary localhost
@@ -58,6 +59,7 @@ From the repository root, using a fresh dataset filename:
 
 ```bash
 ./examples/synthetic_xr/run.sh \
+  --lab-root /absolute/path/to/IsaacLab \
   --task IsaacContrib-Stack-Cube-Franka-IK-Abs \
   --dataset_file ./recordings/synthetic-xr/franka.hdf5
 ```

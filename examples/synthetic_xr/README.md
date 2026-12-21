@@ -13,14 +13,16 @@ From a desktop terminal in the repository root:
 
 ```bash
 ./examples/synthetic_xr/run.sh \
+  --lab-root /absolute/path/to/IsaacLab \
   --task IsaacContrib-Stack-Cube-Franka-IK-Abs \
   --dataset_file ./recordings/franka.hdf5
 ```
 
 The launcher prepares a dedicated environment, installs Lab's locked public SDK and builds this checkout's feature client,
 connects Chrome, records, verifies and cleans up its processes and temporary
-certificate trust. It selects the latest stable Lab release unless you pass
-`--lab-root /absolute/path/to/IsaacLab` and validates an explicit `--sdk-version` against Lab's lock before
+certificate trust. Supply your existing Lab checkout with the required
+`--lab-root /absolute/path/to/IsaacLab`; the launcher does not select or clone Lab.
+It validates an explicit `--sdk-version` against that checkout's lock before
 installation. An existing Lab environment is unchanged. The observer supports the public
 packaged recorder entrypoint and the earlier script implementation, retaining
 native environment/device creation, success checks and export. For the public
@@ -59,14 +61,14 @@ available for diagnosis and custom application integration.
 
 ## Supported setup
 
-This integration targets **one local Linux x86-64 simulation environment** with the feature client/example from this branch, the public SDK locked by the selected stable Isaac Lab release, task `IsaacContrib-Stack-Cube-Franka-IK-Abs`, and the CloudXR runtime selected by the installed public SDK. See [VALIDATION.txt](VALIDATION.txt) for historical executed identities and results.
+This integration targets **one local Linux x86-64 simulation environment** with the feature client/example from this branch, the public SDK locked by the user-selected Isaac Lab checkout, task `IsaacContrib-Stack-Cube-Franka-IK-Abs`, and the CloudXR runtime selected by the installed public SDK. See [VALIDATION.txt](VALIDATION.txt) for historical executed identities and results.
 
 
 You need a supported NVIDIA GPU/driver, a graphical desktop, Chrome with its normal sandbox enabled, and the product's CloudXR network and license prerequisites. The Python driver and observer share a local filesystem. Keep CDP and observations on loopback; no headset or ADB is required.
 
 ### Install in a fresh environment
 
-Use this candidate's complete source checkout or source archive as `CAPTURE_ROOT`. The public prebuilt client does not contain this feature. Install Git, Git LFS, curl, [uv](https://docs.astral.sh/uv/getting-started/installation/), Node.js 20 or later, Chrome and `libnss3-tools`. Use a new directory for Lab:
+Use this candidate's complete source checkout or source archive as `CAPTURE_ROOT`. The public prebuilt client does not contain this feature. Install Git, Git LFS, curl, [uv](https://docs.astral.sh/uv/getting-started/installation/), Node.js 20 or later, Chrome and `libnss3-tools`. Use your existing Lab checkout:
 
 ```bash
 export CAPTURE_ROOT=/absolute/path/to/IsaacCapture
@@ -74,17 +76,13 @@ export LAB_ROOT=/absolute/path/to/IsaacLab
 export CLOUDXR_INSTALL_DIR=/absolute/path/to/cloudxr
 export SYNTHETIC_RUN=/absolute/path/to/a/new/run
 
-# Resolve the latest stable release once, then record its tag and commit.
-LAB_RELEASE_URL="$(curl --fail --silent --show-error --location --output /dev/null --write-out '%{url_effective}' https://github.com/isaac-sim/IsaacLab/releases/latest)"
-export LAB_RELEASE="${LAB_RELEASE_URL##*/}"
-git clone --branch "$LAB_RELEASE" --depth 1 https://github.com/isaac-sim/IsaacLab.git "$LAB_ROOT"
 git -C "$LAB_ROOT" rev-parse HEAD
 cd "$LAB_ROOT"
 uv sync --locked --extra teleop --extra isaacsim --extra ov
 source .venv/bin/activate
 ```
 
-The released Lab checkout manages its native dependencies and public Isaac Capture
+The selected Lab checkout manages its native dependencies and public Isaac Capture
 SDK through `uv.lock`, including publisher wheel hashes. Keep that SDK installed;
 do not overwrite it with the feature checkout's SDK. Install only the feature example:
 
@@ -93,7 +91,7 @@ cd "$CAPTURE_ROOT"
 uv pip install --python "$LAB_ROOT/.venv/bin/python" './examples/synthetic_xr[franka]'
 ```
 
-The launcher uses a separate cache environment and records both release and
+The launcher uses a separate cache environment and records both Lab and
 feature identities. Its `--sdk-version` check rejects a different Lab SDK pin.
 
 Build the client with its committed dependency lockfile:

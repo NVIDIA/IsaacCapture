@@ -66,14 +66,16 @@ desktop terminal in the repository root:
 .. code-block:: bash
 
    ./examples/synthetic_xr/run.sh \
+     --lab-root /absolute/path/to/IsaacLab \
      --task IsaacContrib-Stack-Cube-Franka-IK-Abs \
      --dataset_file ./recordings/franka.hdf5
 
-The launcher selects the latest stable Isaac Lab release and checks its
-SDK version against Lab's lock before installing the public SDK and building the feature client. It then
-connects the browser, records one seed-42 stacking episode, verifies native
-export and cleans up. This is the currently supported task.
-Add ``--lab-root /absolute/path/to/IsaacLab`` to use an existing checkout.
+Supply your existing Isaac Lab checkout with the required ``--lab-root`` path.
+The launcher checks its SDK lock before installing the public SDK and building
+the feature client. It then connects the browser, records one seed-42 stacking
+episode, verifies native export and cleans up. This is the currently supported
+task. The launcher does not select or clone Lab; a supplied path does not
+establish SDK or task compatibility.
 Accept the NVIDIA license and temporary certificate-trust prompts, or pass
 ``--accept-eula --trust-localhost`` for unattended runs.
 

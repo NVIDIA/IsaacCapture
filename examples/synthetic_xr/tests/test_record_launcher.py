@@ -27,6 +27,33 @@ spec.loader.exec_module(bootstrap)
 
 
 class ArgumentTests(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.lab_args = ["--lab-root", str(Path(tmp.name) / "Lab")]
+
+    def test_lab_path_is_required_before_host_checks_or_setup(self):
+        error = io.StringIO()
+        with (
+            patch.object(bootstrap, "preflight") as preflight,
+            patch.object(bootstrap, "prepare") as prepare,
+            patch.object(bootstrap.subprocess, "run") as run,
+            contextlib.redirect_stderr(error),
+            self.assertRaises(SystemExit) as raised,
+        ):
+            bootstrap.main([])
+        self.assertEqual(raised.exception.code, 2)
+        self.assertIn("--lab-root", error.getvalue())
+        preflight.assert_not_called()
+        prepare.assert_not_called()
+        run.assert_not_called()
+
+    def test_missing_lab_checkout_is_rejected_without_creating_it(self):
+        lab = Path(self.lab_args[1])
+        with self.assertRaisesRegex(RuntimeError, "Unsupported Lab checkout"):
+            bootstrap.lab_check(lab)
+        self.assertFalse(lab.exists())
+
     def test_explicit_browser_fallback_keeps_default_renderer_unchanged(self):
         # The native app starts paused: decoder watchdogs must not tear down idle XR.
         self.assertEqual(
@@ -41,7 +68,7 @@ class ArgumentTests(unittest.TestCase):
         self.assertIn("--enable-unsafe-swiftshader", flags)
         self.assertEqual(query, "&perEyeWidth=512&perEyeHeight=448")
         args = bootstrap.arguments(
-            ["--browser-renderer", "swiftshader", "--ack-timeout", "45"]
+            self.lab_args + ["--browser-renderer", "swiftshader", "--ack-timeout", "45"]
         )
         self.assertEqual((args.browser_renderer, args.ack_timeout), ("swiftshader", 45))
 
@@ -132,6 +159,18 @@ class ArgumentTests(unittest.TestCase):
                 bootstrap.prepare(args)
                 lab = next(c for c in calls if c[0] == "lab-install")
                 self.assertTrue(lab[2]["UV_PROJECT_ENVIRONMENT"].endswith("/venv"))
+                self.assertEqual(lab[1][lab[1].index("--project") + 1], args.lab_root)
+                self.assertEqual(
+                    [c[0] for c in calls],
+                    [
+                        "lab-install",
+                        "web-sdk",
+                        "web-install",
+                        "web-build",
+                        "example-install",
+                        "imports",
+                    ],
+                )
                 for name, _, env in calls:
                     if name != "lab-install":
                         self.assertNotIn("UV_PROJECT_ENVIRONMENT", env, name)
@@ -190,7 +229,7 @@ class ArgumentTests(unittest.TestCase):
                 contextlib.redirect_stderr(io.StringIO()),
                 self.assertRaises(SystemExit),
             ):
-                bootstrap.arguments(args)
+                bootstrap.arguments(self.lab_args + args)
 
     def test_noninteractive_consent_does_not_start_setup(self):
         with (
@@ -208,7 +247,9 @@ class ArgumentTests(unittest.TestCase):
                 patch.object(bootstrap, "prepare") as prepare,
                 contextlib.redirect_stderr(io.StringIO()),
             ):
-                self.assertEqual(bootstrap.main(["--dataset_file", str(dataset)]), 1)
+                self.assertEqual(
+                    bootstrap.main(self.lab_args + ["--dataset_file", str(dataset)]), 1
+                )
             prepare.assert_not_called()
             self.assertEqual(dataset.read_bytes(), b"existing user data")
 
@@ -221,7 +262,9 @@ class ArgumentTests(unittest.TestCase):
                 patch.object(bootstrap, "prepare") as prepare,
                 contextlib.redirect_stderr(io.StringIO()),
             ):
-                self.assertEqual(bootstrap.main(["--dataset_file", str(dataset)]), 1)
+                self.assertEqual(
+                    bootstrap.main(self.lab_args + ["--dataset_file", str(dataset)]), 1
+                )
             prepare.assert_not_called()
             self.assertTrue(dataset.with_suffix(".run").is_dir())
 
