@@ -17,8 +17,9 @@ from capture_server import protocol as p
 from capture_server.livekit_receiver import RECEIVER_FRAMES_PER_STREAM
 from egocap.recording.capture_qc_policy import CaptureQcPolicy, resolve_policy
 from egocap_web import app as app_module
-from egocap_web.recording_adapter import RecordingIngress
+from egocap_web.recording_adapter import MANUS_GLOVE_EARLIER_SPECS, PICO_CONTROLLER_SPEC, RecordingIngress
 from recording_service import ConfigurationError, PixelFormat, RecordingService, VideoSample
+from recording_service import recording_service as service_module
 
 
 def _stream(stream_id: int, basis, width=6) -> p.LiveKitCameraStream:
@@ -91,7 +92,7 @@ def test_config_factory_sensor_declaration_matches_rows_and_keeps_joint_validity
 ):
     monitor = SimpleNamespace(native=SimpleNamespace(started=None))
     config = app_module._recording_config_factory(
-        monitor, None, tmp_path, manus_sensors=sensors, opens_sessions=opens_sessions
+        monitor, None, tmp_path, manus_plugin=sensors, opens_sessions=opens_sessions
     )()
     glove = next(source for source in config.numeric_sources if source.name == "manus_glove")
     fields = {field.name for field in glove.fields}
@@ -99,6 +100,47 @@ def test_config_factory_sensor_declaration_matches_rows_and_keeps_joint_validity
     assert {"left_hand_joint_valid", "right_hand_joint_valid"} <= fields
     assert ("left_sensor_pose" in fields) is sensors
     assert ("right_sensor_count" in fields) is sensors
+    assert ("left_sensor_position" in fields) is sensors
+    assert ("right_sensor_orientation" in fields) is sensors
+
+
+@pytest.mark.parametrize("opens_sessions", [False, True])
+def test_config_factory_names_the_glove_layouts_takes_were_left_waiting_with(tmp_path, opens_sessions):
+    monitor = SimpleNamespace(native=SimpleNamespace(started=None))
+
+    def build(sensors):
+        return app_module._recording_config_factory(
+            monitor, None, tmp_path, manus_plugin=sensors, opens_sessions=opens_sessions
+        )()
+
+    with_gloves, without = build(True), build(False)
+    assert without.earlier_numeric_sources == (), "a station without the plugin records what it did"
+    assert with_gloves.earlier_numeric_sources == tuple(
+        (PICO_CONTROLLER_SPEC, spec) for spec in MANUS_GLOVE_EARLIER_SPECS
+    )
+    # What a backend that did not ask for the sensors recorded is the first of them, digest for digest.
+    as_before = dataclasses.replace(with_gloves, numeric_sources=with_gloves.earlier_numeric_sources[0])
+    assert service_module._layout_digest(as_before) == service_module._layout_digest(without)
+    assert service_module._digest(as_before) == service_module._digest(without)
+
+
+#: The layout digest takes were recorded with under each earlier glove layout. Constants, not computed from the
+#: specs: a take left waiting on disk carries exactly these, whatever the specs become.
+EARLIER_LAYOUT_DIGESTS = (
+    "9616daffeefeb9cc6d472c3814d362bc42ae9ce56541e668ba3b361e258dc74e",
+    "17eb40f347a036e6a81ef918e9ca75d3d6e99e1921f323f9f86bac2e2c457df8",
+)
+
+
+def test_each_earlier_glove_layout_still_has_the_digest_its_takes_were_recorded_with(tmp_path):
+    monitor = SimpleNamespace(native=SimpleNamespace(started=None))
+    config = app_module._recording_config_factory(monitor, None, tmp_path, manus_plugin=True)()
+    digests = tuple(
+        service_module._layout_digest(dataclasses.replace(config, numeric_sources=earlier))
+        for earlier in config.earlier_numeric_sources
+    )
+    assert digests == EARLIER_LAYOUT_DIGESTS
+    assert service_module._layout_digest(config) not in EARLIER_LAYOUT_DIGESTS
 
 
 def test_recorder_token_is_signed_when_the_key_pair_is_set(monkeypatch):

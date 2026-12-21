@@ -51,6 +51,11 @@ class FakeSource:
     def joined(self) -> bool:
         return True
 
+    mock = frozenset()  # the sources this fake declares generated
+
+    def mock_source_names(self) -> frozenset[str]:
+        return self.mock
+
     def stop_feeding(self) -> None:
         self.events.append("stop_feeding")
 

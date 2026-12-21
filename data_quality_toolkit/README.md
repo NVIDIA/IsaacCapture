@@ -6,8 +6,10 @@ SPDX-License-Identifier: Apache-2.0
 
 # Data Quality SDK
 
-Evaluates saved episodes with named **criteria** and **gates**. Recordings are read in place: nothing is converted,
-re-recorded or annotated. A measurement a recording cannot support is reported `unavailable`, never as a pass.
+Evaluates Human-1M episodes with named **criteria** and **gates**. Deliveries are read in place through
+[`human1m.reader`](human1m/reader/README.md): nothing is re-recorded or annotated. The SDK and batch application read
+Human-1M only; convert a native recording first with `egocap-to-human1m`. A measurement the delivery cannot support is
+reported `unavailable`, never as a pass.
 
 ## Quick start
 
@@ -19,9 +21,9 @@ from data_quality_toolkit import sdk
 
 
 async def main():
-    dataset = sdk.open_dataset("/data/recordings", profile="profile.json")
-    criterion = await dataset.get_criterion("minimum_camera_rate").run(episode_id="session_1/episode_0")
-    gate = await dataset.get_gate("timing").run(episode_id="session_1/episode_0")
+    dataset = sdk.open_dataset("/data/delivery", profile="profile.json")
+    criterion = await dataset.get_criterion("timestamp_integrity").run(episode_id="episode_0")
+    gate = await dataset.get_gate("timing").run(episode_id="episode_0")
     print(criterion["status"], criterion["level"], criterion["score"])
     print(gate["status"], gate["verdict"], gate["composite_score"], gate["explanation"])
 
@@ -33,12 +35,12 @@ asyncio.run(main())
 
 | Call | Input | Returns | Raises |
 |---|---|---|---|
-| `sdk.open_dataset(source, profile=None)` | A tree of episodes, one episode, a collection manifest or a `dataset.json`; a `Profile`, its JSON dict, a path to a JSON file, or `None` for the default profile | `Dataset`: the episode list, frozen in discovery order, and a `revision` hash of the episode ids and file revisions | `ValidationError` if no episode is found or the profile is invalid |
+| `sdk.open_dataset(source, profile=None, version=None)` | A Human-1M delivery or one shard directory; a `Profile`, its JSON dict, a path to a JSON file, or `None` for the default profile; `version` picks a delivery version directory (`latest_complete` or a name) | `Dataset`: the episode references (each holding the reader's frozen locator), in shard and stored order, and a `revision` hash of the episode ids and revisions | `ValidationError` if no Human-1M episode is found, two shards claim one `episode_id`, or the profile is invalid |
 | `sdk.list_criteria()`, `sdk.list_gates()` | none | Descriptors (purpose, evidence needed, metrics, score formula, and each criterion's JSON Schema) without opening an episode | none |
 | `dataset.get_criterion(id)`, `dataset.get_gate(id)` | A criterion or gate id | `Criterion` or `Gate` | `ValidationError` for an unknown id |
 | `criterion.run(episode_id=None, shard_id=None)` and `gate.run(...)` (async) | An episode id, a shard id, or both | One episode: its result. A shard: `{"dataset_revision", "shard_id", "episodes": [{"episode_id", "result"}]}` in manifest order; an empty shard gives an empty list | `ValidationError`, before any episode is evaluated, for no identifier, an unknown or ambiguous episode, an episode outside the named shard, an unknown shard, or a shard on a dataset that has none |
 
-Evaluation never raises for a bad episode. A recording that cannot be read or has no timestamps gives
+Evaluation never raises for a bad episode. A delivery that cannot be read or lacks the needed evidence gives
 `status: "unavailable"` with the reason in `diagnostic`; an unexpected failure gives `status: "error"`. Work runs in
 threads, with a fixed bound on a shard run, so calls overlap without blocking the event loop.
 
@@ -62,8 +64,9 @@ Every result a criterion, gate or `evaluate_criterion` returns is validated agai
   criteria under a valid profile). Members below a profile must-have minimum are listed in `must_have_unmet` whatever
   the verdict. The rule is `sdk.gates.readiness.readiness` and every gate rule uses it.
 - `metrics` and `evidence` hold the measurements and name the streams behind the score.
-- `source` records the episode revision and the reader, so a result is the same through the SDK, a shard run and the
-  batch application.
+- `source` records the episode revision (the shard revision and the episode's row bounds) and the reader adapter, so a
+  result is the same through the SDK, a shard run and the batch application. A reference whose shard has changed or
+  moved since discovery is stale: its result is an `error` naming the stale reference.
 
 ## Profile
 
@@ -73,28 +76,69 @@ criterion id to the lowest level that counts as met). A malformed profile, an un
 impossible value raises `ValidationError`; opening a dataset also refuses a must-have that names an unregistered
 criterion or exceeds that criterion's top level.
 
-Camera names and configured rates are resolved in this order, and the evidence names which one was used:
+Camera names and configured rates come from the profile only (`camera_streams`, each stream's `expected_hz`).
+Nominal frame rates in a delivery are never used as a target or a measurement.
 
-1. the profile (`camera_streams`, each stream's `expected_hz`), recorded as `profile:<profile_id>`;
-2. the recording's own configuration, a `config.yaml` inside the episode directory or beside it, whose
-   `video_sources` give the camera names and whose `record_fps` (per source, else `recording.record_fps`) gives the
-   rates, recorded as `recorded_config:<path>@<digest>`.
+## Benchmark configuration by gate
 
-A camera with neither is unassessed. The sidecar is part of the episode revision, so editing it invalidates cached
-results.
+A benchmark directory holds a small `profile.json` and one file per enabled gate; the SDK registry still defines
+gate ids, members and rule versions. Pass its path (or `profile.json`) wherever a profile is accepted, to
+`open_dataset(source, profile=...)` and to `episode-batch run --profile`.
+
+```text
+benchmark/
+  profile.json          {"schema_version": 2, "profile_id": "capture-benchmark/v1"}
+  gates/timing.json     one file per gate, named by its gate id; presence enables the gate
+  models/...            assets a gate file references, kept inside this directory
+```
+
+A gate file carries `schema_version` (1), the gate's own settings, `minimum_levels` (only that gate's members) and
+an optional `preprocessing` object. `gates/timing.json` takes `streams`, `camera_streams` and
+`minimum_rate_threshold` as in the profile; `benchmarks/default/` reproduces the default profile. A gate the
+benchmark has no file for returns `unavailable` ("not configured by profile ...").
+
+- **File references** resolve against the file that declares them, must stay inside the benchmark directory and
+  must exist, so a directory can be moved intact. Invalid configuration raises `ValidationError` naming the file
+  and field.
+- **Preparation.** Every gate has a preprocessing stage: resolve configuration, prepare the episode once, run the
+  member checks, apply the gate rule. Omitting `preprocessing` selects the pass-through processor, which hands the
+  Human-1M episode to the criteria. A gate registers its processors (`sdk.preparation.Processor`: `parse`, `assets`,
+  `episode_dependencies`, `build`, `load`) with `register_gate(descriptor, rule, GateSettings(...))`, and the file
+  selects one with `"preprocessing": {"processor": "<id>", ...}`. The product is built once per episode and
+  identity, published atomically, and shared by a whole-gate run and a direct criterion run. `Processor.assets`
+  returns every file the processor reads, including files its own files name, so nested references are pinned
+  without a generic scanner; `episode_dependencies` covers per-episode inputs outside the episode directory.
+- **Identity.** A gate's configuration digest covers its effective settings, rule and member versions and the
+  contents of every referenced asset. Results and cached products are keyed by it, so editing one gate's file
+  leaves other gates' results reusable. The preparation digest covers only the processor, its settings and the
+  assets it reads: changing a threshold reruns scoring against the same product; changing a processor setting or an
+  asset rebuilds it. A legacy `Profile` still applies to every gate with its whole-profile digest.
+- **Batch.** A transforming gate adds a `<gate>_prepare` process that its criteria require. `run` loads the benchmark once and
+  builds its registry from that in-memory configuration, so editing a gate file mid-run changes nothing. The run
+  records the benchmark directory and its digest; `resume` reloads it once and refuses, before using any cached
+  result, if a gate file or asset is missing, invalid or changed, so a run cannot be resumed after its
+  benchmark moves. A criterion has one owning gate (the first registered); reusing it in another gate is refused under a
+  per-gate configuration.
 
 ## Criteria and the timing gate
 
-Both criteria read each stream's capture timestamps in recorded order, or its receive timestamps when it has no capture
-timestamps; the evidence names the field used.
+The two criteria judge different evidence and are never substituted for each other.
 
-- **`timestamp_integrity`:** per stream, counts non-finite, repeated and reversed timestamps. Score is the fraction
-  of clean rows. Level 2 whenever it completes: defects lower the score and are listed in `advisories`, never as a lower
-  level.
-- **`minimum_camera_rate`:** for each declared camera that is present, the measured rate is
-  `(n - 1) / (last - first)` over its timestamps as recorded, every row counting toward `n`, or 0 with fewer than two
-  rows or a non-positive span. A camera whose first or last timestamp is not finite has no defined rate and is
-  unassessed.
+- **`timestamp_integrity` (scope: delivered observation time):** reads the delivered per-row `timestamp` of the
+  `observation` stream through `Episode.read`; it opens no MP4. Each stream's `basis` (field, unit, clock,
+  provenance, scope) is in the evidence. Per stream, counts non-finite, repeated and reversed timestamps. Score is the
+  fraction of clean rows. Level 2 whenever it completes: defects lower the score and are listed in `advisories`,
+  never as a lower level. It says nothing about when a sensor sampled.
+- **`minimum_camera_rate` (scope: acquisition):** needs each camera's acquisition timing summary (the optional
+  `camera_timing.parquet` of a shard: samples recorded and first and last capture time; format in
+  [human1m/extensions.md](human1m/extensions.md)) and a configured rate from
+  the profile. A delivery without acquisition evidence is `unavailable` with that reason and the coverage
+  (cameras declared, cameras with qualified acquisition times, cameras assessed); delivered rows, video playback times and
+  nominal frame rates are not substituted. For each declared camera with a qualified summary, the measured rate is
+  `(n - 1) / (last - first)` for `n` samples recorded over the camera's own span, or 0 with fewer than two samples or a
+  non-positive span. A camera whose capture times are not qualified (receive-only or an unknown clock) is unassessed
+  with the summary's reason. The summary gives an average rate: it cannot show gaps, bursts or jitter. Damaged
+  acquisition evidence makes this criterion an error and leaves `timestamp_integrity` unaffected.
   Score is the lowest measured/configured ratio, capped at 1. Level 0 if any camera is strictly below the minimum rate
   threshold (`minimum_rate_threshold` x its configured rate), else level 2. Evidence lists each camera's rates, target,
   threshold and their source. A
@@ -103,8 +147,13 @@ timestamps; the evidence names the field used.
   member is unavailable, or a required stream or camera cannot be assessed, the composite is `null`, the verdict is
   `Incomplete` and `coverage.missing_evidence` lists why.
   `limiting` names the member (and camera) with the lowest score; `advisories` lists non-scoring findings.
-  A gate scores only the pinned members' valid results for one episode, revision, reader and profile (its id and the digest of its settings), and
-  raises `ValidationError` otherwise.
+- **`real_data` gate:** one member, `no_mock_data`. The verdict is `Not Ready` when the episode's shard records
+  `isaac_capture_extensions.recorded_with_mock_data: true` in `info.json`, and `Ready` otherwise; a shard without
+  the entry is taken to hold no mock data. When the member is unavailable or errors, the verdict is `Incomplete`
+  and the diagnostic names why.
+
+A gate scores only the pinned members' valid results for one episode, revision, reader and profile (its id and the digest of its settings), and
+raises `ValidationError` otherwise.
 
 ## Adding a criterion and pinning it in a gate
 
@@ -170,8 +219,10 @@ members must be registered at the pinned versions, and a changed behaviour needs
 ## Layout
 
 `sdk/` holds the public API, readers, criteria and gates; [`batch_processing`](batch_processing/README.md) runs the
-same criteria over a tree with caching and resume. The native Zarr reader ships; a reference names its reader.
-Shard selection reads `dataset.json` (`{"shards": {"shard_00": ["episode_a", "episode_b"]}}`, paths relative to the file).
+same criteria over a tree with caching and resume. One adapter, `sdk/readers/human1m.py`, maps the reader to the SDK's evidence, and `sdk/discovery.py` discovers
+deliveries for both the SDK and the batch application. Each shard directory is a shard id, and several episodes may
+share a shard; selecting a shard id runs its episodes in stored order. The timing gate is `Incomplete` for a delivery
+without a camera timing summary, because the camera-rate member cannot be assessed.
 
 The proposed criterion catalog and reference dataset are described in [BENCHMARK_PROPOSAL.md](BENCHMARK_PROPOSAL.md).
 

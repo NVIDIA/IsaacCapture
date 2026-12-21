@@ -48,6 +48,8 @@ OPERATOR_SETTINGS_FILE_ENV = "EGOCAP_OPERATOR_SETTINGS_FILE"
 #: Set by the launcher for the backend it starts: which episode format the recorder writes for the whole run.
 EPISODE_WRITER_ENV = "EGOCAP_EPISODE_WRITER"
 EPISODE_WRITERS = ("egocap", "human1m")
+#: Set to "1" by the launcher when each Human-1M shard should carry the per-camera timing summary.
+CAMERA_TIMING_ENV = "EGOCAP_HUMAN1M_CAMERA_TIMING"
 
 #: The camera types a station can be built with. The value is a label for the operator and for tools; it does
 #: not itself open any camera (the station's LiveKit tracks own that).

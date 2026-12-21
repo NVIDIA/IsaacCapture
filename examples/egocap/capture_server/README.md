@@ -13,14 +13,17 @@ knowledge of episodes, operators, tasks, QC, Zarr or MP4 -- see
 package implements. It is installed and run as part of `egocap`'s single `pyproject.toml`, not
 as its own separately installable package.
 
-The server runs in one of two modes, chosen once at setup and never by a client:
+Every input is real unless setup names it, chosen once at setup and never by a client:
 
-- **Mock** (`--mock`, or `ServerConfig(mock=True)`, the library default): synthetic
-  motion, no hardware. Needs no IsaacCapture SDK, CloudXR or ADB.
-- **Real** (no `--mock`, or `ServerConfig(mock=False)`): IsaacCapture tracking. It never
+- **Real** (the default, also for `ServerConfig()`): IsaacCapture tracking. It never
   falls back to mock data; a missing SDK, runtime or device fails with a clear error.
+- **Mock**, strictly opt-in per device: `--mock pico` is a synthetic headset and controllers,
+  `--mock manus` synthetic gloves, `--mock pico manus` both (or `ServerConfig(mock_tracking=...)`).
+  A device that is not named stays real and is served by one real SDK session; the hands belong to
+  Manus when the request enables its plugin, otherwise to the headset. The synthetic motion is one
+  deterministic sequence with buttons released. `--replay` plays a recorded episode.
 
-The mode reported to clients is derived from the same flag.
+A session reports MOCK mode when one of its own inputs is synthetic or replayed.
 
 ## Setup (mock)
 
@@ -28,10 +31,10 @@ The mode reported to clients is derived from the same flag.
 cd egocap
 uv sync --extra dev
 uv run pytest tests/capture_server -q
-uv run capture-server --mock
+uv run capture-server --mock pico manus
 ```
 
-No IsaacCapture SDK is needed to install, run, or test this package in mock mode.
+No IsaacCapture SDK is needed to install, run, or test this package with both tracking devices mocked.
 
 ## Setup (real)
 
@@ -347,7 +350,7 @@ The client validates the wire SessionInit notification and converts it to Captur
 | `plugin` | `PluginType`: `MANUS=1`. | Plugin kind. |
 | `enabled` | `bool` | Whether the station launches it; true for a plugin selected through start. |
 | `required` | `bool` | Whether failure to discover the plugin fails startup; false for start selections. It does not require connected gloves. |
-| `datasets` | `tuple[ManusDataset, ...]`: `HUMAN=1`, `SENSORS=2`. | Requested plugin outputs. start selects HUMAN unless a `ManusPluginConfig` names others. |
+| `datasets` | `tuple[ManusDataset, ...]`: `HUMAN=1`, `SENSORS=2`. | Requested plugin outputs. start selects HUMAN unless a `ManusPluginConfig` names others; the Ego Capture backend always names HUMAN and SENSORS. |
 | `left_calibration`, `right_calibration` | `str` or omitted: an `.mcal` basename. | MCAL file for that glove, chosen from the server's MCAL folder (see Device query). Omitted when none was selected. |
 
 #### CaptureClock

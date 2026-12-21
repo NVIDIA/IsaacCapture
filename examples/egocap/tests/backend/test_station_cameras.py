@@ -184,6 +184,57 @@ async def test_before_the_session_offers_anything_only_the_bridged_cameras_are_l
     assert (await _service(tmp_path / "other").described(private=False))["cameras"] == []
 
 
+def _seen(name: str, received: int | None, age: float | None, subscribed: bool | None = True) -> dict:
+    return {"name": name, "subscribed": subscribed, "frames_received": received, "last_frame_age_s": age}
+
+
+async def test_each_listed_camera_carries_its_own_video_and_the_room_wide_facts_sit_beside_the_cameras(tmp_path):
+    live = _Live()
+    live.offered = frozenset({"cam_a", "cam_b", "oak"})
+    room = {
+        "joined": True,
+        "prepared": True,
+        "feeding": False,
+        "stage": None,
+        "waiting": None,
+        "timing_problem": "the clock mapping jumped",
+        "cameras": [_seen("cam_b", 0, None), _seen("cam_a", 7, 0.4), _seen("cam_gone", 1, 1.0)],
+    }
+    service = _service(
+        tmp_path, _run({"cam_a": "ego", "cam_b": None, "cam_c": None}), live, video_readiness=lambda: room
+    )
+    described = await service.described(private=False)
+    video = {camera["name"]: camera.get("video") for camera in described["cameras"]}
+    # Matched by name, not by position: the observed order differs, a camera not observed has none and an
+    # observed camera that is not listed adds nothing.
+    assert video == {
+        "cam_a": {"subscribed": True, "frames_received": 7, "last_frame_age_s": 0.4},
+        "cam_b": {"subscribed": True, "frames_received": 0, "last_frame_age_s": None},
+        "cam_c": None,
+        "oak": None,
+    }
+    assert "video" not in next(c for c in described["cameras"] if c["name"] == "cam_c")
+    assert described["video"] == {key: value for key, value in room.items() if key != "cameras"}
+    assert "cameras" not in described["video"]
+
+
+async def test_room_wide_facts_pass_through_when_the_source_names_no_cameras(tmp_path):
+    room = {"joined": False, "prepared": False, "feeding": False, "stage": "joining", "waiting": "joining"}
+    service = _service(tmp_path, _run({"cam_a": "ego"}), video_readiness=lambda: room)
+    described = await service.described(private=False)
+    assert described["video"] == room
+    assert "video" not in described["cameras"][0]
+
+
+@pytest.mark.parametrize("readiness", [None, "absent"])
+async def test_without_video_readiness_the_listing_has_no_video_anywhere(tmp_path, readiness):
+    more = {} if readiness == "absent" else {"video_readiness": lambda: readiness}
+    service = _service(tmp_path, _run({"cam_a": "ego"}), **more)
+    described = await service.described(private=False)
+    assert "video" not in described and all("video" not in camera for camera in described["cameras"])
+    assert described["cameras"][0]["name"] == "cam_a"
+
+
 async def test_the_listing_itself_is_what_it_was_and_the_described_one_adds_each_stations_labels(tmp_path):
     service = _service(tmp_path, _run(dict.fromkeys(THREE.values())))
     await _in_use(service, {"camera_roles": THREE, "camera_labels": {"cam_a": "J1"}})

@@ -21,7 +21,13 @@ shard = begin_shard(destination, config, validation_level="capture", on_validati
 |---|---|---|
 | `integrity` (default) | Input acceptance, media verification, write failures and the publication gates. Existing callers that omit the argument get exactly this. | Any recording. |
 | `capture` | Integrity plus recording-health rules: free space at open, open-file progress, pose and hand quality, clock mapping and alignment, capture cadence and coverage, and take duration. Findings arrive as soon as their evidence exists, including when a video is submitted. | Live recording, where the operator needs early warning. |
-| `audit` | Capture plus independent readback of the stored tables: the schema, the per-episode row counts and the stored numeric fields. | Delivery verification. |
+| `audit` | Capture plus independent readback of the stored tables: the schema, the per-episode row counts, the stored numeric fields, and the data file's indices, episode bounds, file references, dictionary indices, subtask assignment and annotation tier. | Delivery verification. |
+
+Pass `validation_policy="warn"` to run the same checks but turn every validation finding, blocking or not, into a
+warning that continues, keeping the value. Only validation findings change: misuse (`UsageError`), values that cannot
+be stored, real write failures (encode, store, read back, publish) and the media correspondence that makes an episode
+readable (a declared view never submitted, and a video whose decoded images differ from the count reported or from the
+episode's rows) behave the same in both policies and still block publication. The default, `"strict"`, refuses and blocks as listed below.
 
 Levels are cumulative and fixed for the shard's life. An unsupported value raises `UsageError` before anything is created, so no staging directory is left behind. Each rule code has exactly one minimum level; it runs once when the shard's level meets or exceeds that minimum and its evidence is available. A rule's severity and effect do not change with the level.
 
@@ -38,13 +44,15 @@ config = {
 }
 ```
 
+**Migrating `freeze_tolerance` to `freeze_version` 2.** Version 2 reads `freeze_tolerance` as camera position in metres and compares orientation separately against `freeze_angle_rad`. A tolerance tuned for version 1, where one value bounded the largest position or quaternion component difference, may need a new value; set `freeze_version` to 1 to keep the old comparison.
+
 ## Errors and refused data
 
 Invalid API configuration, arguments or call order raise; recording-data and health validation reports findings, while return values report the immediate checks and, only when requested, the completed longer checks.
 
 **Raised, with no finding.** `UsageError` (a `ValueError`) marks a call the application should not make, whatever the data.
 
-- Configuration: a malformed shard configuration, an unsupported `validation_level`, a bad `capture_policy` entry, or a non-callable callback.
+- Configuration: a malformed shard configuration, an unsupported `validation_level` or `validation_policy`, a bad `capture_policy` entry, or a non-callable callback.
 - Call order: beginning an episode or frame while one is open, ending the shard while an episode is open, writing a field twice, using a closed shard, episode or finished frame, or shutting down from the callback.
 - Arguments: an unknown view or field name, a wrong argument type, a `frame_index` that is not the next consecutive output index, or a missing, doubled or contradictory video submission (no reservation, already submitted, both or neither of `frame_count` and `failure_reason`, an invalid count).
 - Destination: a shard destination or `.partial` directory that already exists, or whose parent is not a directory.
@@ -56,7 +64,7 @@ Two other exceptions are not misuse. `OSError` is raised for a real filesystem f
 | Call | Returns when refused | Findings |
 |---|---|---|
 | `begin_shard` | `None` | `storage.free_space` |
-| `begin_episode` | `None` | `episode.metadata`, `episode.duplicate` |
+| `begin_episode` | `None` | `episode.metadata`, `episode.duplicate`, `calibration.inconsistent` |
 | `begin_frame` | `None` | `frame.timestamp`, `timing.invalid` |
 | `write` | `False` | `observation.invalid` |
 | `frame.end()` | `False`; the frame stays open | `observation.missing`, `observation.invalid` |
@@ -78,7 +86,7 @@ The callback receives one `ValidationFinding` per occurrence. Fields that do not
 |---|---|
 | `code`, `rule_version` | The rule and its version. Always set. |
 | `message` | An explanation for the operator. For `video.capture_failed` it is exactly the `failure_reason` you supplied. |
-| `severity` | `warning` or `error`. |
+| `severity` | `info`, `warning` or `error`. |
 | `effect` | What the writer did: `continues` (processing carries on), `input_rejected` (the attempted call was refused: it consumed nothing and returned `False`, or `None` where it returns a handle or path) or `publication_blocked` (the shard cannot be published as verified). |
 | `phase` | When the writer detected it: `declaration`, `observation`, `video`, `episode_close` or `shard_close`. |
 | `destination` | The shard's final directory. Always set. |
@@ -141,9 +149,9 @@ The shard configuration lists each camera's video ID only: `"views": ["observati
 
 ## Timing evidence
 
-Several capture rules need to know when measurements were taken. Both arguments are optional. Supplying one is validated at every level; it is evaluated at `capture` and above. Missing timing leaves the corresponding assessment unknown and recording continues.
+Several capture rules need to know when measurements were taken. Both arguments are optional. The per-source measurement and interpolation times and the video clock mapping are consumed by validation only; they are not stored in the observation Parquet. The standard row timestamp is the one defined by the Human-1M specification (§2.1), and the optional [camera timing summary](../../extensions.md) is a separate file. Supplying one is validated at every level; it is evaluated at `capture` and above. Missing timing leaves the corresponding assessment unknown and recording continues.
 
-**A rule whose timing is missing does not run.** It has no evidence, so it raises no finding, and the writer does not warn that timing was left out. `tracking.stale` and `tracking.interpolation_gap` need `source_timing` entries (`Measured`, `Interpolated`); `tracking.hand_liveness` needs a `None` entry for the hand; `timing.mapping_age`, `timing.mapping_uncertainty` and `timing.segment_boundary` need `VideoTiming` segments (`synced_at`, `uncertainty`, indices); `timing.alignment` needs an `uncertainty` on every segment plus `source_timing`; capture-cadence rules need `basis="capture"`. Rules that need no timing, such as free space, pose freeze, take duration and delivered cadence, run either way.
+**A rule whose timing is missing does not run.** It has no evidence, so it raises no finding, and the writer does not warn that timing was left out. The exception is `timing.reference_offset`: when a video has a capture clock but its mapping states no uncertainty, or its image count differs from the row count, it reports `validation.skipped` with the reason; a video with no capture clock is not judged. `tracking.stale` and `tracking.interpolation_gap` need `source_timing` entries (`Measured`, `Interpolated`); `tracking.hand_liveness` needs a `None` entry for the hand; `timing.mapping_age`, `timing.mapping_uncertainty` and `timing.segment_boundary` need `VideoTiming` segments (`synced_at`, `uncertainty`, indices); `timing.alignment` needs an `uncertainty` on every segment plus `source_timing`; `timing.reference_offset` needs an `uncertainty` on every segment of a mapped capture clock and as many images as rows, and is judged even when every camera agrees; capture-cadence rules need `basis="capture"`. Rules that need no timing, such as free space, pose freeze, take duration and delivered cadence, run either way.
 
 ```python
 from data_quality_toolkit.human1m.writer import ClockSegment, Interpolated, Measured, VideoTiming

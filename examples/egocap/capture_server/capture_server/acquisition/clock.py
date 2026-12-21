@@ -4,7 +4,7 @@
 
 """An injectable monotonic clock.
 
-``mock_isaac_capture.TeleopSession.step()`` derives synthetic motion from
+``mock.synthetic_tracking.SyntheticTracking.sample()`` derives synthetic motion from
 call-time elapsed time rather than a tick counter: no background ticking
 thread, sleep/rate limit or configured sample-rate driver -- motion speed
 must not depend on how frequently the SDK is polled. A hardcoded

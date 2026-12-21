@@ -4,7 +4,7 @@
 
 """Real, SDK-pinned tensor-group index constants, shared verbatim by the
 production :mod:`capture_server.acquisition.isaac_capture` adapter and
-:mod:`capture_server.mock.mock_isaac_capture` -- not mock behavior (these
+:mod:`capture_server.mock.synthetic_tracking` -- not mock behavior (these
 are fixed numeric indices the real IC SDK defines, reproduced from
 ``retargeting_engine/tensor_types/indices.py`` at the pinned commit
 ``b418850e9ec47067b7c0c63f35944bfa0cc5ce37``) and not adapter logic

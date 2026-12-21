@@ -125,15 +125,16 @@ class PixelFormat(Enum):
 class QcConfig:
     """Quality policy. ``required_sources`` must contain data (a failed integrity check rejects the take).
 
-    ``capture`` optionally adds capture-quality checks over the sealed recording; ``None`` leaves them not run
-    (recorded as SKIPPED, never as passed). ``not_required_when_exempt`` names the required sources a take
-    started as exempt from the capture checks may leave empty: a calibration recording is judged by its own
-    tool, and one that films a board holds no glove rows.
+    ``capture`` adds capture-quality checks over the sealed recording; ``None`` records them as SKIPPED.
+    ``not_required_when_exempt`` names the required sources a take exempt from those checks may leave empty.
+    ``posed_rows`` pairs a required source with the joint-stack fields a row must hold a pose in to count as
+    its data; a source not named counts every row (see the service README).
     """
 
     required_sources: tuple[str, ...] = ()
     capture: CaptureQcConfig | None = None
     not_required_when_exempt: tuple[str, ...] = ()
+    posed_rows: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -177,6 +178,20 @@ class ServiceConfig:
     # config.yaml meta.egocap_station_name so analytics tools (count_daily_trajectories.py) can map
     # a recorded session back to the station that produced it. None skips the write entirely.
     station_label: str | None = None
+    # By source name, the declarations that source had in takes still on disk. A waiting take whose record
+    # matches this configuration with one of them in the source's place is finished by that one, so a source
+    # that gains a field strands no take. Nothing is recorded by them, and they are part of no digest.
+    earlier_layouts: Mapping[str, tuple[NumericSourceSpec, ...]] = field(default_factory=dict)
+
+    @property
+    def earlier_numeric_sources(self) -> tuple[tuple[NumericSourceSpec, ...], ...]:
+        """Each whole ``numeric_sources`` a take on disk may be laid out by: this one with one source's earlier
+        declaration in that source's place."""
+        return tuple(
+            tuple(earlier if spec.name == name else spec for spec in self.numeric_sources)
+            for name, layouts in self.earlier_layouts.items()
+            for earlier in layouts
+        )
 
 
 @dataclass(frozen=True)

@@ -34,6 +34,23 @@ The default level checks every input and stored result the writer needs to produ
 - **Callback parameters:** `code` `episode.metadata`; severity `error`; `rule_version` 1; phase / effect `declaration` / `input_rejected`. Location: Episode; ``field`` names the calibration entry and ``video_id`` the view for intrinsics.
 - **Example evidence:** observed 3 parameters; expected 4; unit parameters.
 
+#### calibration.inconsistent
+
+- **Failure condition:** A view's intrinsics are well formed but cannot describe a camera: a parameter name appears twice, or a ``pinhole`` view has a zero or negative ``fx`` or ``fy``.
+- **Why it matters:** Nothing is written, and ``begin_episode`` can be called again with a corrected declaration.
+- **Inputs:** Calibration views of ``begin_episode``.
+- **Policy:** Each parameter name once; ``fx`` and ``fy`` of a ``pinhole`` view above 0. Other models get only the repeated-name check.
+- **Callback parameters:** `code` `calibration.inconsistent`; severity `error`; `rule_version` 1; phase / effect `declaration` / `input_rejected`. Location: Episode, ``video_id`` and ``field`` of the first problem.
+- **Example evidence:** observed 0; expected > 0.
+
+#### episode.unavailable_fields
+
+- **Failure condition:** The episode declares fields unavailable and the shard uses ``validation_policy='warn'``; they are stored as null.
+- **Inputs:** ``unavailable_fields`` of ``begin_episode``.
+- **Policy:** One finding per episode that declares any; never emitted when strict.
+- **Callback parameters:** `code` `episode.unavailable_fields`; severity `warning`; `rule_version` 1; phase / effect `declaration` / `continues`. Location: Episode; ``observed`` lists the field names.
+- **Example evidence:** The message states the observed condition.
+
 #### episode.duplicate
 
 - **Failure condition:** The episode ID already exists in the shard.
@@ -402,6 +419,18 @@ The default level checks every input and stored result the writer needs to produ
 - **Callback parameters:** `code` `shard.discard`; severity `error`; `rule_version` 1; phase / effect `shard_close` / `publication_blocked`. Location: Shard; ``path`` the staging name.
 - **Example evidence:** The message states the observed condition.
 
+### Skipped checks
+
+*Checks skipped for missing input.*
+
+#### validation.skipped
+
+- **Failure condition:** An episode declares a field unavailable, or a clock mapping states no uncertainty, so a check that needs it is not evaluated. Reported once per episode and check (per side for a hand), or per video; checks whose inputs are present still run.
+- **Inputs:** ``unavailable_fields`` of ``begin_episode``, and the clock mappings and image counts of submitted videos.
+- **Policy:** None.
+- **Callback parameters:** `code` `validation.skipped`; severity `info`; `rule_version` 1; phase / effect `declaration` / `continues`; `episode_close` / `continues`. Location: Episode; ``field`` is the unavailable input, ``source_id`` the hand or ``camera`` (or ``video_id`` the video) and ``expected`` the code of the rule whose check was not evaluated.
+- **Example evidence:** field left_hand_confidence; source_id left_hand; expected observation.invalid.
+
 ## Capture
 
 Adds recording-health checks of tracking, video output, clocks and cadence, which warn about a take that was written correctly but captured poorly.
@@ -443,11 +472,11 @@ Adds recording-health checks of tracking, video output, clocks and cadence, whic
 
 #### tracking.freeze
 
-- **Failure condition:** The camera pose (position and rotation together) stays within ``freeze_tolerance`` of the first pose of the run, by largest absolute component difference, for longer than ``freeze_s`` of frame timestamps. Reported once per episode.
+- **Failure condition:** The camera position stays within ``freeze_tolerance`` metres and its orientation within ``freeze_angle_rad`` radians of the first pose of the run, for longer than ``freeze_s`` of frame timestamps. Orientations ``q`` and ``-q`` are equal. Reported once per episode.
 - **Why it matters:** A tracker that stops updating still produces well-formed rows, so a frozen pose looks like standing still.
 - **Inputs:** Camera position and rotation of each stored frame.
-- **Policy:** ``freeze_s`` (default 1 s); ``freeze_tolerance`` (default 1e-6, pose units).
-- **Callback parameters:** `code` `tracking.freeze`; severity `warning`; `rule_version` 1; phase / effect `observation` / `continues`. Location: Episode, ending frame, writer-defined ``source_id`` (``camera``, ``left_hand``, ``right_hand``) and ``field``.
+- **Policy:** ``freeze_s`` (default 1 s); ``freeze_tolerance`` (default 1e-6 m); ``freeze_angle_rad`` (default 1e-6 rad). ``freeze_version`` 1 restores the version 1 comparison, the largest absolute component difference of position and quaternion together against ``freeze_tolerance``.
+- **Callback parameters:** `code` `tracking.freeze`; severity `warning`; `rule_version` 2; phase / effect `observation` / `continues`. Location: Episode, ending frame, writer-defined ``source_id`` (``camera``, ``left_hand``, ``right_hand``) and ``field``.
 - **Example evidence:** observed 1.2 s; expected at most 1 s.
 
 #### tracking.stale
@@ -485,6 +514,15 @@ Adds recording-health checks of tracking, video output, clocks and cadence, whic
 - **Policy:** ``flat_s`` (default 2 s); ``flat_tolerance`` (default 1e-3, field units). A zero-confidence hand is not evaluated.
 - **Callback parameters:** `code` `tracking.flat_pose`; severity `warning`; `rule_version` 1; phase / effect `observation` / `continues`; `episode_close` / `continues`. Location: Episode, ending frame, writer-defined ``source_id`` (``camera``, ``left_hand``, ``right_hand``) and ``field``. Whole-take constancy is reported at ``episode_close``.
 - **Example evidence:** observed 2.4 s; expected at most 2 s.
+
+#### hand.geometry_missing
+
+- **Failure condition:** A hand reports a measured confidence above 0 while all 21 joint positions are exactly zero. Reported once per episode and side.
+- **Why it matters:** The tracker reported a hand but the geometry was never filled in.
+- **Inputs:** Hand positions and confidence of each stored frame.
+- **Policy:** No threshold. Unknown confidence (reported as ``validation.skipped``), a measured 0 (the sentinel) and a single zero joint are not reported; the visibility mask is not consulted.
+- **Callback parameters:** `code` `hand.geometry_missing`; severity `warning`; `rule_version` 1; phase / effect `observation` / `continues`. Location: Episode, first offending frame, ``source_id`` (the hand) and ``field``.
+- **Example evidence:** observed all zero; expected measured joint positions.
 
 ### Clock mapping and alignment
 
@@ -526,9 +564,27 @@ Adds recording-health checks of tracking, video output, clocks and cadence, whic
 - **Callback parameters:** `code` `timing.alignment`; severity `warning`; `rule_version` 1; phase / effect `episode_close` / `continues`. Location: Episode, worst frame, affected ``video_id``; ``source_id`` is the comparison view or tracking source.
 - **Example evidence:** inter-camera skew observed 0.018 s; permitted 0.010 s.
 
+#### timing.reference_offset
+
+- **Failure condition:** A fully mapped video's exposure times, matched to the stored rows by position, are offset from the row times by more than ``reference_offset_s`` plus the mapping's stated uncertainty on more than ``reference_offset_fraction`` of rows, even when all cameras agree with one another.
+- **Why it matters:** Cameras that agree with each other can still all be late or early against the rows they sit beside.
+- **Inputs:** Mapped capture-basis image times and the stored row timestamps, matched by position.
+- **Policy:** ``reference_offset_s`` (default 0.100 s) plus the stated mapping uncertainty; ``reference_offset_fraction`` (default 0.10). Unknown uncertainty, or an image count different from the row count, is reported as ``validation.skipped``; a video with no capture clock is not judged.
+- **Callback parameters:** `code` `timing.reference_offset`; severity `warning`; `rule_version` 1; phase / effect `episode_close` / `continues`. Location: Episode, ``video_id`` and the worst row; the message gives the affected count and fraction.
+- **Example evidence:** observed +0.2 s; expected within 0.1 s.
+
 ### Capture cadence, coverage and take duration
 
 *Frame rate, drops and take length.*
+
+#### timing.observation_gap
+
+- **Failure condition:** Adjacent stored rows are more than ``observation_gap_s`` apart. At most five are reported per episode.
+- **Why it matters:** A pause in the stored rows is lost motion that the take's timestamps otherwise hide.
+- **Inputs:** Timestamps of stored rows.
+- **Policy:** ``observation_gap_s`` (default 0.25 s).
+- **Callback parameters:** `code` `timing.observation_gap`; severity `warning`; `rule_version` 1; phase / effect `observation` / `continues`. Location: Episode and the later row's frame; the message names both row indices.
+- **Example evidence:** observed 0.5 s; expected at most 0.25 s.
 
 #### video.rate_span
 
@@ -584,6 +640,19 @@ Adds recording-health checks of tracking, video output, clocks and cadence, whic
 - **Callback parameters:** `code` `episode.duration`; severity `warning`; `rule_version` 1; phase / effect `episode_close` / `continues`. Location: Episode.
 - **Example evidence:** observed 0.7 s; expected 1-600 s.
 
+### Reopened tables and stored numeric integrity
+
+*Files read back after writing.*
+
+#### subtask.no_observations
+
+- **Failure condition:** A subtask occurrence has no stored observation assigned to it, by the same assignment the stored ``subtask_index`` uses (float32 timestamps, start inclusive, end exclusive). At most five are reported per episode.
+- **Why it matters:** An annotated step that no row belongs to labels nothing a reader can train on.
+- **Inputs:** Subtask occurrences and the stored row timestamps.
+- **Policy:** None.
+- **Callback parameters:** `code` `subtask.no_observations`; severity `warning`; `rule_version` 1; phase / effect `episode_close` / `continues`. Location: Episode and ``source_id``; the message names the occurrence number, label and interval.
+- **Example evidence:** observed 0 observations; expected at least 1.
+
 ## Audit
 
 Adds a readback of the written files to confirm the delivered shard holds what the writer accepted.
@@ -628,11 +697,30 @@ Adds a readback of the written files to confirm the delivered shard holds what t
 - **Callback parameters:** `code` `audit.read_failed`; severity `error`; `rule_version` 1; phase / effect `episode_close` / `publication_blocked`; `shard_close` / `publication_blocked`. Location: Shard-relative ``path``; the episode when the file belongs to one. The message names the error type.
 - **Example evidence:** observed OSError; expected readable Parquet.
 
+#### audit.index_mismatch
+
+- **Failure condition:** The written data file's own indices are inconsistent: a global ``index`` that differs from the row's position, episodes that do not appear in order, or a ``frame_index`` that is not the row's position within its episode.
+- **Why it matters:** Readers address rows by these indices, so a wrong one silently pairs frames with the wrong episode.
+- **Inputs:** The data file as serialized. Nothing is taken from the writer's in-memory records.
+- **Policy:** Every row is checked, in bounded batches.
+- **Callback parameters:** `code` `audit.index_mismatch`; severity `error`; `rule_version` 1; phase / effect `shard_close` / `publication_blocked`. Location: Shard-relative ``path``, ``field`` and, for a local index, the episode and ``frame_index``.
+- **Example evidence:** field frame_index; observed 7; expected 6.
+
+#### audit.reference_mismatch
+
+- **Failure condition:** A reference in the written files points at the wrong place: an episode table bound, length, episode number, data or video file reference that disagrees with the data file and the writer's one-file-per-episode-and-view layout, a video interval that is not finite with ``from_timestamp < to_timestamp``, a task, environment or scene index that no written dictionary defines, or a stored ``subtask_index`` that differs from the occurrence whose interval holds the row's stored timestamp (the sentinel when the episode has none, or a row outside every interval), or an ``annotation_tier`` that disagrees with whether the episode has occurrences. Null or unusable keys, intervals and subtask rows are reported at their location.
+- **Why it matters:** A wrong bound or reference makes a reader load another episode's rows or a missing file.
+- **Inputs:** The episode table, the dictionaries, the subtask table and the data file as serialized.
+- **Policy:** Observed bounds, counts and file existence against the stored values; a null dictionary index (-1) is allowed for task, environment and scene.
+- **Callback parameters:** `code` `audit.reference_mismatch`; severity `error`; `rule_version` 1; phase / effect `shard_close` / `publication_blocked`. Location: Shard-relative ``path`` and ``field``; the episode when the reference belongs to one.
+- **Example evidence:** field dataset_to_index; observed 140; expected 150.
+
 ## Capture policy thresholds
 
 `ShardConfig.capture_policy` overrides any threshold below for one shard. It affects only the `capture`
-rules: an unknown name, or a non-numeric, non-finite or non-positive value, makes `begin_shard` raise
-`UsageError`. Unnamed thresholds keep their default.
+rules: an unknown name, a non-numeric (including boolean), non-finite or non-positive value, a `_fraction`
+above 1, or a `freeze_version` other than 1 or 2 makes `begin_shard` raise `UsageError`. Unnamed
+thresholds keep their default.
 
 | Name | Default | Unit |
 |---|---|---|
@@ -641,7 +729,7 @@ rules: an unknown name, or a non-numeric, non-finite or non-positive value, make
 | `stall_s` | 3 | seconds |
 | `monitor_interval_s` | 0.25 | seconds |
 | `freeze_s` | 1 | seconds |
-| `freeze_tolerance` | 1e-06 | value of the checked field (pose units) |
+| `freeze_tolerance` | 1e-06 | metres (freeze_version 2); component units (freeze_version 1) |
 | `stale_age_s` | 0.05 | seconds |
 | `interpolation_gap_s` | 0.05 | seconds |
 | `hand_liveness_s` | 2 | seconds |
@@ -660,3 +748,8 @@ rules: an unknown name, or a non-numeric, non-finite or non-positive value, make
 | `rate_deviation` | 0.1 | fraction |
 | `min_duration_s` | 1 | seconds |
 | `max_duration_s` | 600 | seconds |
+| `freeze_angle_rad` | 1e-06 | radians |
+| `freeze_version` | 2 | rule version (1 = legacy largest-component comparison, 2 = metres and radians) |
+| `reference_offset_s` | 0.1 | seconds |
+| `reference_offset_fraction` | 0.1 | fraction |
+| `observation_gap_s` | 0.25 | seconds |

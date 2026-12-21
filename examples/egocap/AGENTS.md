@@ -275,10 +275,17 @@ this repository.
   CaptureServer README's offset table and descriptor example. Check each against the code's output, not by eye.
 - The acquisition adapter runs one code path for the real, mock and replay SDKs. Give a new SDK capability to
   all three; never probe the SDK for it, which turns a missing export into silently absent data.
+- Mock data is opt-in per device (`--mock pico|manus`, or a sender-profile camera id) and is selected only in
+  `tools/start_system.py` and `capture_server/launch.py`, and generated only by `mock/synthetic_tracking.py` and the
+  mock sender. Scenario, seed, fault and delay doubles belong in `tests/support`, never in a shipped flag.
 - New recorded data is opt-in on the request that enables its source, off by default: with it off, the
   recorded layout and the plugin's arguments are what they were before. Absent data needs its own marker,
   and a rule that never blends it with reported data when the episode is time aligned.
 - A commit's README hunks describe only what that commit ships; check each against the branch, not a local tree.
+- Nothing a station is started with may leave the gloves' raw fingertip sensors out of a Manus session
+  (`recording/README.md`).
+- A numeric source gains fields only at its end, and its previous layout goes into
+  `ServiceConfig.earlier_layouts`, with a test that a take waiting in that layout is recovered.
 
 ## Command-line tools carry their own procedure
 

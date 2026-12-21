@@ -61,13 +61,18 @@ class DataRecorder(Protocol):
         """Stop the encoders of a take whose data is being removed; True only if none is left."""
 
 
+class FormatInputsError(ValueError):
+    """A format cannot record this take for a reason the operator can fix; the message says what to do."""
+
+
 class EpisodeFormat(Protocol):
     """The operations that depend on how a take was written."""
 
     kind: str
 
     def unavailable(self, manifest: EpisodeManifest) -> list[str]:
-        """What the format cannot record this take without; empty when it can."""
+        """What the format cannot record this take without; empty when it can. Raises ``FormatInputsError`` when
+        it cannot say, for a reason worded for the operator."""
 
     def open_recorder(self, context: TakeContext) -> DataRecorder:
         """Create the pending directory and the recorder that fills it (encoders are started separately)."""
@@ -80,8 +85,12 @@ class EpisodeFormat(Protocol):
         required_sources: tuple[str, ...],
         expected_counts: Mapping[str, int],
         stand_aside: Callable[[], None] | None = None,
+        posed_rows: Mapping[str, tuple[str, ...]] | None = None,
     ) -> QualityReport:
-        """Check a sealed take's data (the storage-integrity contract)."""
+        """Check a sealed take's data (the storage-integrity contract).
+
+        ``posed_rows`` is ``QcConfig.posed_rows`` by source: the rows of a required source that count as data.
+        """
 
     def check_capture(self, pending_dir: Path, policy: CaptureQcConfig) -> QualityReport:
         """Judge a sealed take's capture quality."""

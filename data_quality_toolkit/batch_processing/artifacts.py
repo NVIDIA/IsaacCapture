@@ -12,17 +12,16 @@ per-key lock; a directory without a valid manifest is never a result.
 
 from __future__ import annotations
 
-import contextlib
-import fcntl
 import hashlib
 import json
 import os
 import shutil
 import uuid
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from ..sdk.storage import entry_intact, file_digest, key_lock, write_json_durably
 from .episodes import safe_name
 from .registry import ArtifactHandle, Payload, ProcessResult
 
@@ -55,23 +54,6 @@ def job_key(
         "inputs": dict(sorted(input_keys.items())),
     }
     return hashlib.sha256(json.dumps(canonical, sort_keys=True, default=str).encode()).hexdigest()[:20]
-
-
-def _file_digest(path: Path) -> str:
-    """SHA-256 of a file's content, read in blocks so a large video is not held in memory."""
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for block in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(block)
-    return digest.hexdigest()
-
-
-def _write_json(path: Path, data: Any) -> None:
-    """Write JSON and flush it to stable storage, so a published manifest is never a torn write."""
-    with path.open("w") as handle:
-        json.dump(data, handle, indent=2, sort_keys=True)
-        handle.flush()
-        os.fsync(handle.fileno())
 
 
 class ArtifactStore:
@@ -118,25 +100,8 @@ class ArtifactStore:
         return all(self._payload_intact(directory, p) for p in payloads)
 
     def _payload_intact(self, directory: Path, payload: Mapping[str, Any]) -> bool:
-        """Whether a payload file exists with its recorded size and content digest.
-
-        A digest already verified for the same file (path, size and modification time) is not recomputed, so a
-        large product is hashed once per process rather than on every lookup.
-        """
-        try:
-            path = directory / payload["path"]
-            stat = path.stat()
-            if stat.st_size != payload["bytes"]:
-                return False
-            marker = (str(path), stat.st_size, stat.st_mtime_ns, payload["sha256"])
-            if marker in self._verified:
-                return True
-            if _file_digest(path) != payload["sha256"]:
-                return False
-        except (OSError, KeyError, TypeError):
-            return False
-        self._verified.add(marker)
-        return True
+        """Whether a payload file exists with its recorded size and content digest."""
+        return entry_intact(directory, payload, self._verified)
 
     def stage(self) -> Path:
         """A fresh, empty staging directory on the same filesystem as the store."""
@@ -144,18 +109,11 @@ class ArtifactStore:
         path.mkdir(parents=True)
         return path
 
-    @contextlib.contextmanager
-    def _key_lock(self, key: str) -> Iterator[None]:
-        """Hold an exclusive lock for one key, so two publishers of the same product cannot interleave."""
-        self._locks.mkdir(parents=True, exist_ok=True)
-        with (self._locks / f"{key}.lock").open("w") as handle:
-            fcntl.flock(handle, fcntl.LOCK_EX)
-            try:
-                yield
-            finally:
-                fcntl.flock(handle, fcntl.LOCK_UN)
+    def _key_lock(self, key: str):
+        """An exclusive lock for one key, so two publishers of the same product cannot interleave."""
+        return key_lock(self._locks, key)
 
-    def publish(
+    def prepare(
         self,
         staged: Path,
         *,
@@ -166,10 +124,10 @@ class ArtifactStore:
         outputs: Sequence[str] = (),
         details: Mapping[str, Any],
     ) -> ArtifactHandle:
-        """Validate the staged payloads, write the manifest and publish the directory atomically.
+        """Validate the staged payloads and write the manifest; the handle is rooted at ``staged``.
 
-        If another publisher already completed this key, the staged copy is dropped and the existing, identical
-        product is returned. Raises ``ValueError`` for a payload that is missing or escapes the directory.
+        Nothing is visible to ``lookup`` until ``commit``. Raises ``ValueError`` for a payload that is missing
+        or escapes the directory.
         """
         entries = [self._payload_entry(staged, payload) for payload in result.payloads]
         missing = sorted(set(outputs) - {p.type for p in result.payloads})
@@ -185,18 +143,31 @@ class ArtifactStore:
             "metadata": dict(result.metadata),
             **details,
         }
-        _write_json(staged / MANIFEST_NAME, manifest)
-        final = self.directory(episode_id, process, key)
-        with self._key_lock(key):
-            existing = self.lookup(episode_id, process, key, outputs)
+        write_json_durably(staged / MANIFEST_NAME, manifest)
+        return ArtifactHandle(process, key, staged, manifest)
+
+    def commit(self, prepared: ArtifactHandle, outputs: Sequence[str] = ()) -> ArtifactHandle:
+        """Publish a prepared product atomically.
+
+        If another publisher already completed this key, the staged copy is dropped and the existing, identical
+        product is returned.
+        """
+        episode_id = prepared.manifest["episode_id"]
+        final = self.directory(episode_id, prepared.process, prepared.key)
+        with self._key_lock(prepared.key):
+            existing = self.lookup(episode_id, prepared.process, prepared.key, outputs)
             if existing is not None:
-                shutil.rmtree(staged, ignore_errors=True)
+                shutil.rmtree(prepared.directory, ignore_errors=True)
                 return existing
             final.parent.mkdir(parents=True, exist_ok=True)
             # A leftover directory without a valid manifest is an interrupted publish; it is replaced.
             shutil.rmtree(final, ignore_errors=True)
-            os.rename(staged, final)
-        return ArtifactHandle(process, key, final, manifest)
+            os.rename(prepared.directory, final)
+        return ArtifactHandle(prepared.process, prepared.key, final, prepared.manifest)
+
+    def publish(self, staged: Path, *, outputs: Sequence[str] = (), **fields: Any) -> ArtifactHandle:
+        """``prepare`` then ``commit``."""
+        return self.commit(self.prepare(staged, outputs=outputs, **fields), outputs)
 
     @staticmethod
     def _payload_entry(staged: Path, payload: Payload) -> dict[str, Any]:
@@ -210,7 +181,7 @@ class ArtifactStore:
             "path": payload.path,
             "type": payload.type,
             "bytes": target.stat().st_size,
-            "sha256": _file_digest(target),
+            "sha256": file_digest(target),
         }
 
     def discard(self, staged: Path) -> None:

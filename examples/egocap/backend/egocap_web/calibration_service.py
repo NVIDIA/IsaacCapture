@@ -302,7 +302,8 @@ class LiveTracking:
     gloves: dict[str, bool]
     #: Whether the recorder would write a tracking row from this sample; a take with none is not kept.
     recorded: bool = False
-    #: Whether the recorder would write a glove row from this sample: one row holds both hands, or is left out.
+    #: Whether both gloves' wrists are tracked in this sample: the glove row the recorder writes then holds a
+    #: pose for both hands. A row kept without that holds none for the untracked hand.
     glove_row: bool = False
 
 
@@ -541,7 +542,8 @@ def live_tracking(payload: bytes | None) -> LiveTracking:
         controllers={side: convert_controller_aim_pose(values, side) for side in SIDES},
         # A hand is one the recorder can write when its wrist joint is valid, which this conversion requires.
         gloves={side: convert_hand_pose(values, side) is not None for side in SIDES},
-        # Asked of the recorder's own row builders, so the guide and the take cannot disagree on what is stored.
+        # Asked of the recorder's own row builders. ``glove_row`` says both wrists are tracked: a take that
+        # records the gloves' raw sensors keeps a row without that too, with the untracked hand all zero.
         recorded=build_pico_controller_fields(values) is not None,
         glove_row=build_manus_glove_fields(values) is not None,
     )

@@ -14,10 +14,9 @@ a fixed composition of one optional IsaacCapture adapter
 (:mod:`capture_server.acquisition`), which owns its own
 acquisition cadence and native-to-protocol mapping. ``CaptureServer``'s
 ``source_factory`` constructor argument is this server's only wiring
-point for WHICH concrete adapter (and, for the mock one, which
-scenario/seed/fault options) it is constructed with --
-:mod:`capture_server.launch` builds the mock or the real IsaacCapture one from
-``ServerConfig.mock``, and either plugs into this same
+point for WHICH concrete adapter it is constructed with --
+:mod:`capture_server.launch` composes the real and synthetic tracking devices
+from ``ServerConfig``, and either plugs into this same
 unchanged session/listener code -- only the acquisition source differs,
 not the serving machinery. This module itself never imports
 :mod:`capture_server.mock`.
@@ -120,21 +119,19 @@ class ServerConfig:
     """CLI-configured, process-wide server-local settings, independent of
     the client protocol. The one mode decision lives here: ``mock`` selects
     the acquisition implementation once at setup, and the capture mode the
-    protocol reports is derived from the same flag. Nothing else is
-    mock-specific (seed/scenario/fault selection live entirely in
-    :mod:`capture_server.launch`'s mock ``source_factory`` composition --
-    mock-only seed/scenarios/faults never live in generic ServerConfig or
-    session logic)."""
+    protocol reports is derived from it. Which devices are synthetic is composed
+    in :mod:`capture_server.launch`; session logic stays mode-agnostic."""
 
-    # True selects the existing mock acquisition, False the real one. Chosen
-    # at server setup, never by a client's Begin. The default keeps library
-    # callers and tests on the mock; the CLI always passes it explicitly.
-    mock: bool = True
+    # Mock is strictly opt-in and chosen at server setup, never by a client's Begin: every input is real unless
+    # named here. ``mock_tracking`` names the synthetic devices ("pico": headset and controllers, "manus":
+    # gloves); ``replay`` is recorded data. Either marks the server MOCK.
+    mock_tracking: frozenset[str] = frozenset()
+    replay: bool = False
     host: str = "127.0.0.1"
     port: int = 8082
     connect_delay: float = 0.0
     # Operator-facing note appended to the startup banner, saying where the served data comes from. None
-    # prints the mode's default (the mock's SYNTHETIC-data warning, nothing for live); replay sets it so
+    # prints the mode's default (the synthetic inputs, nothing for live); replay sets it so
     # recorded data is never announced as synthetic.
     data_note: str | None = None
     # The folder of MCAL files this host offers: clients list it through the device query and select files from
@@ -151,8 +148,17 @@ class ServerConfig:
     # limits are proposals that no healthy saved take has validated, so a station opts in by naming them.
     network_check: NetworkCheckPolicy | None = None
 
+    @property
+    def mock(self) -> bool:
+        """Whether any input is synthetic or recorded."""
+        return bool(self.mock_tracking) or self.replay
+
     def __post_init__(self) -> None:
-        """Resolve the MCAL folder once, then reject unusable LiveKit streams."""
+        """Validate the mock names, resolve the MCAL folder once, then reject unusable LiveKit streams."""
+        self.mock_tracking = frozenset(self.mock_tracking)
+        unknown = sorted(self.mock_tracking - {"pico", "manus"})
+        if unknown:
+            raise ValueError(f"mock_tracking names pico and/or manus, not {unknown}")
         # Resolved here, at construction, so no later request re-resolves it on the event loop.
         if self.manus_calibration_dir is not None:
             self.manus_calibration_dir = self.manus_calibration_dir.resolve()
@@ -641,7 +647,12 @@ class _Session:
     def _tracking_stream(self) -> p.TrackingStream | None:
         if not self._has_tracking:
             return None
-        return p.tracking_stream_descriptor(self.begin.tracking.sources, self.begin.tracking.rate_hz)
+        mock = self._source.mock_sources
+        return p.tracking_stream_descriptor(
+            self.begin.tracking.sources,
+            self.begin.tracking.rate_hz,
+            mock_sources=tuple(source for source in self.begin.tracking.sources if source in mock),
+        )
 
     def _publish_control(self, data: dict[str, Any]) -> None:
         """Enqueue into the shared Outbox's control FIFO. A False return
@@ -1079,11 +1090,10 @@ class CaptureServer:
     """The real WebSocket listener: accepts exactly one owner connection,
     dispatches Begin/Stop, and runs sessions via :class:`_Session`. The
     acquisition implementation is chosen once, here at construction, from
-    ``config.mock`` (through :func:`capture_server.launch.build_source_factory`);
+    ``config`` (through :func:`capture_server.launch.build_source_factory`);
     everything else is shared, mode-agnostic implementation. This module
     itself never imports :mod:`capture_server.mock`. ``source_factory`` is an
-    explicit override seam for launch composition that binds mock-only
-    options (the CLI) and for tests: a factory built by
+    explicit override seam for launch composition and for tests: a factory built by
     :mod:`capture_server.launch` that disagrees with ``config.mock`` is
     rejected, so the reported mode cannot differ from the data published.
     """
@@ -1177,7 +1187,11 @@ class CaptureServer:
             origins=[None],
         )
         mode_label = "MOCK" if self._mode == p.CaptureMode.MOCK else "LIVE"
-        default_note = " -- SYNTHETIC data, no real IsaacCapture hardware in use." if mode_label == "MOCK" else ""
+        default_note = (
+            f" -- synthetic tracking: {', '.join(sorted(self.config.mock_tracking))}; all other inputs are real."
+            if self.config.mock_tracking
+            else ""
+        )
         note = self.config.data_note if self.config.data_note is not None else default_note
         print(
             f"[capture-server] {mode_label} CaptureServer listening on ws://{self.config.host}:{self.config.port}/"
@@ -1543,7 +1557,9 @@ class CaptureServer:
             begin,
             source,
             self.config.connect_delay,
-            self._mode,
+            # A session is MOCK only when one of its own inputs is: a configured mock device the request does
+            # not use leaves its take real.
+            p.CaptureMode.MOCK if source.mock_sources else p.CaptureMode.LIVE,
             self._outbox,
             ws,
             livekit_streams=self.config.livekit_streams,
@@ -1706,7 +1722,8 @@ class CaptureServer:
         session = active if isinstance(active, _Session) and not active.done.is_set() else None
         return p.ServerStatusReply(
             request_id=request_id,
-            mode=self._mode,
+            # The running session's own mode: a mock-configured server can run a take of real devices.
+            mode=self._mode if session is None else session._mode,
             session_id=None if session is None else session.session_id,
             status=None if session is None else session.last_status,
             network_check=None if service is None else service.snapshot(),
@@ -1986,19 +2003,30 @@ class CaptureServer:
         )
 
 
+class _OnceAction(argparse.Action):
+    """Takes the option's values once: a second ``--mock`` would silently replace the first."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        """Store the values, refusing a repeat of the option."""
+        if getattr(namespace, self.dest) is not None:
+            parser.error(f"{option_string} given twice; name every device in one list")
+        setattr(namespace, self.dest, values)
+
+
 def _build_arg_parser() -> argparse.ArgumentParser:
-    # server.py never imports capture_server.mock: the mock-only options are
-    # plain values here and are validated against the mock's scenarios only
-    # when the mock is the selected setup (see _mock_only_options_used).
+    # server.py never imports capture_server.mock: --mock only names devices, which launch.py composes.
     parser = argparse.ArgumentParser(prog="capture-server")
-    # At most one non-real source can be chosen; with neither flag the server runs real acquisition.
-    source = parser.add_mutually_exclusive_group()
-    source.add_argument(
+    parser.add_argument(
         "--mock",
-        action="store_true",
-        help="run with the synthetic mock source (without --mock/--replay the server runs real acquisition)",
+        nargs="+",
+        action=_OnceAction,
+        default=None,
+        choices=("pico", "manus"),
+        metavar="DEVICE",
+        help="synthetic tracking for the named devices, pico (headset and controllers) and/or manus (gloves); "
+        "everything not named stays real. Without --mock and --replay the server runs real acquisition",
     )
-    source.add_argument(
+    parser.add_argument(
         "--replay",
         default=None,
         metavar="EPISODE_DIR",
@@ -2013,21 +2041,6 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8082)
-    parser.add_argument("--seed", type=int, default=_MOCK_DEFAULTS["seed"], help="mock only")
-    parser.add_argument("--scenario", default=_MOCK_DEFAULTS["scenario"], help="mock only")
-    parser.add_argument("--connect-delay", type=float, default=_MOCK_DEFAULTS["connect_delay"], help="mock only")
-    for flag, help_text in (
-        ("controller-delay-ms", "controller content is this old at the poll"),
-        ("glove-delay-ms", "glove content is this old at the poll"),
-        ("delay-jitter-ms", "seeded +/- jitter on both delays"),
-    ):
-        parser.add_argument(f"--{flag}", type=float, default=0.0, help=f"mock only: synthetic delay, {help_text}")
-    parser.add_argument(
-        "--fault",
-        action="append",
-        default=[],
-        help="mock only: named fault to inject (repeatable), see mock_isaac_capture.KNOWN_FAULTS",
-    )
     parser.add_argument(
         "--manus-calibration-dir",
         default=None,
@@ -2072,29 +2085,15 @@ def _calibration_config(args: argparse.Namespace) -> CalibrationConfig | None:
     return CalibrationConfig(directory=Path(args.manus_calibration_dir), worker_path=worker)
 
 
-# Defaults of the mock-only CLI options; any other value with real acquisition is an error.
-_MOCK_DEFAULTS = {
-    "seed": 0,
-    "scenario": "demo",
-    "connect_delay": 0.0,
-    "controller_delay_ms": 0.0,
-    "glove_delay_ms": 0.0,
-    "delay_jitter_ms": 0.0,
-}
-
-
-def _mock_only_options_used(args: argparse.Namespace) -> list[str]:
-    """Names of the mock-only options given a non-default value."""
-    used = [
-        f"--{name.replace('_', '-')}" for name, default in _MOCK_DEFAULTS.items() if getattr(args, name) != default
-    ]
-    return used + (["--fault"] if args.fault else [])
+def _mock_tracking(args: argparse.Namespace) -> frozenset[str]:
+    """The devices ``--mock`` names, empty when it was not given."""
+    return frozenset(args.mock or ())
 
 
 def _replay_setup(args: argparse.Namespace) -> tuple[ServerConfig, Any]:
     """Config and source factory for replaying a recorded episode.
 
-    Recorded data is served under ``mock=True`` and reported as MOCK: the protocol has no replay mode, and
+    Recorded data is served under ``replay=True`` and reported as MOCK: the protocol has no replay mode, and
     LIVE would misrepresent the source. Only the episode's tracking is served; its video is not replayed.
     """
     from .launch import build_replay_source_factory
@@ -2107,7 +2106,7 @@ def _replay_setup(args: argparse.Namespace) -> tuple[ServerConfig, Any]:
         + ([HAND_GROUP] if episode.hands is not None else [])
     )
     config = ServerConfig(
-        mock=True,
+        replay=True,
         host=args.host,
         port=args.port,
         manus_calibration_dir=_manus_calibration_dir(args),
@@ -2128,25 +2127,14 @@ async def _run_cli(args: argparse.Namespace) -> int:
             config, source_factory = _replay_setup(args)
         else:
             config = ServerConfig(
-                mock=args.mock,
+                mock_tracking=_mock_tracking(args),
                 host=args.host,
                 port=args.port,
-                connect_delay=args.connect_delay,
                 manus_calibration_dir=_manus_calibration_dir(args),
                 calibration=_calibration_config(args),
             )
             # The one place the implementation is chosen, before any session is accepted.
-            source_factory = build_source_factory(
-                config,
-                scenario=args.scenario,
-                seed=args.seed,
-                faults=frozenset(args.fault),
-                delays={
-                    "controller_delay_s": args.controller_delay_ms / 1000,
-                    "glove_delay_s": args.glove_delay_ms / 1000,
-                    "delay_jitter_s": args.delay_jitter_ms / 1000,
-                },
-            )
+            source_factory = build_source_factory(config)
         if args.livekit_streams is not None:
             from .livekit_streams import load_livekit_offer
 
@@ -2173,8 +2161,8 @@ async def _run_cli(args: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = _build_arg_parser()
     args = parser.parse_args(argv)
-    if not args.mock and (used := _mock_only_options_used(args)):
-        parser.error(f"{', '.join(used)} only apply with --mock; real acquisition and replay have no such options")
+    if args.replay is not None and args.mock:
+        parser.error("--replay cannot be combined with --mock")
     return asyncio.run(_run_cli(args))
 
 

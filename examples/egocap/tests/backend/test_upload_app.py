@@ -60,9 +60,8 @@ def test_the_application_runs_the_uploader_and_tells_it_when_a_take_is_recorded(
         assert store.directory == Path(os.environ["XDG_CONFIG_HOME"]) / "egocap" / "upload"
         assert store._keep_out == (output, tmp_path / "calibration")
         assert upload._thread.is_alive()
-        # The recorder asks the capture server's own report when a take starts; with no capture session yet
-        # (nothing answers at the capture server's address here) neither it nor the uploader knows.
-        assert real_app.state.recording_context.coordinator._capture_is_synthetic() is None
+        # With no capture session yet (nothing answers at the capture server's address here) the uploader
+        # does not know.
         assert upload._mock_capture is None
         told = client.get("/api/upload", headers=auth)
         assert (

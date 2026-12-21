@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import datetime
+import ssl
 from pathlib import Path
 
 import botocore.exceptions
@@ -96,7 +97,7 @@ STAYING = [
     (botocore.exceptions.ProxyConnectionError(proxy_url=URL), client.UNREACHABLE),
     (botocore.exceptions.HTTPClientError(error="x"), client.UNREACHABLE),
     (botocore.exceptions.ResponseStreamingError(error="x"), client.UNREACHABLE),
-    (botocore.exceptions.SSLError(endpoint_url=URL, error="x"), client.CERTIFICATE),
+    (botocore.exceptions.SSLError(endpoint_url=URL, error="x"), client.TLS_FAILED),
     (_answer(501, "NotImplemented"), client.BUSY),
     (_answer(507, ""), client.BUSY),
     # A status for "later" with a code the table does not know: a storage can report a key or a quota so.
@@ -500,7 +501,9 @@ def test_a_certificate_that_fails_mid_upload_is_held_and_never_tried_again(stati
     station.service.set_auto(True)
 
     def refuse(self, name, data, checksum=None):
-        raise client.classify(botocore.exceptions.SSLError(endpoint_url=URL, error="x"))
+        raise client.classify(
+            botocore.exceptions.SSLError(endpoint_url=URL, error=ssl.SSLCertVerificationError(1, "verify failed"))
+        )
 
     monkeypatch.setattr(client.Storage, "put", refuse)
     station.service.round()

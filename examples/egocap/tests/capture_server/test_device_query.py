@@ -336,8 +336,11 @@ def test_adapter_passes_selected_files_to_the_manus_plugin():
 
 def test_cli_flag_defaults_to_no_folder_and_round_trips():
     parser = _build_arg_parser()
-    assert parser.parse_args(["--mock"]).manus_calibration_dir is None
-    assert parser.parse_args(["--mock", "--manus-calibration-dir", "/mcal"]).manus_calibration_dir == "/mcal"
+    assert parser.parse_args(["--mock", "pico", "manus"]).manus_calibration_dir is None
+    assert (
+        parser.parse_args(["--mock", "pico", "manus", "--manus-calibration-dir", "/mcal"]).manus_calibration_dir
+        == "/mcal"
+    )
 
 
 # -- the /query route and Begin selection, against a running server ------------------------------------------

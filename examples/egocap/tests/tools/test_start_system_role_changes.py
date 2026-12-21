@@ -693,7 +693,7 @@ def test_a_standing_move_stops_a_start_that_bridges_nothing_too(
     recorded_main, station_calibration, tmp_path: Path, capsys
 ):
     journal = _journal(station_calibration)
-    bare = ["--mock", "--sender-config", str(three._profile(tmp_path))]
+    bare = [*one_camera.MOCK_TRACKING, "--sender-config", str(three._profile(tmp_path))]
     assert ss.main(bare) == 1 and recorded_main.children == []
     assert "; no take is recorded" in capsys.readouterr().err
     journal.unlink()
