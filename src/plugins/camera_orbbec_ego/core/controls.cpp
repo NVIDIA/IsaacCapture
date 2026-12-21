@@ -81,12 +81,14 @@ void AppliedControls::apply(const ob::Pipeline& video)
         if (!control.requested || control.is_mode())
             continue;
         const auto range = m_device.getIntPropertyRange(control.id);
+        const std::int64_t span = static_cast<std::int64_t>(range.max) - range.min;
+        if (span < 0 || (span > 0 && range.step > span))
+            throw std::runtime_error(std::string("Invalid EGO control range for ") + control.name);
         const std::int64_t value = *control.requested;
-        if (value < range.min || value > range.max || (range.step > 0 && (value - range.min) % range.step != 0) ||
-            (range.max > range.min && range.step > static_cast<std::int64_t>(range.max) - range.min))
-            throw std::out_of_range(std::string(control.name) + "=" + std::to_string(value) + " requires range [" +
-                                    std::to_string(range.min) + ", " + std::to_string(range.max) + "] step " +
-                                    std::to_string(range.step));
+        if (value < range.min || value > range.max || (range.step > 0 && (value - range.min) % range.step != 0))
+            throw std::invalid_argument(std::string(control.name) + "=" + std::to_string(value) + " requires range [" +
+                                        std::to_string(range.min) + ", " + std::to_string(range.max) + "] step " +
+                                        std::to_string(range.step));
     }
     while (m_attempted < m_controls.size())
     {

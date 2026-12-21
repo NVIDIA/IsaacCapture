@@ -8,6 +8,7 @@
 #include "inc/camera_orbbec_ego/stereo_pairs.hpp"
 
 #include <camera/cuda_pool.hpp>
+#include <camera/options.hpp>
 #ifdef ORBBEC_EGO_HAS_LIBYUV
 #    include <libyuv/convert.h>
 #endif
@@ -442,7 +443,14 @@ struct EgoDevices
                 reserved.insert(serial);
                 return source;
             };
-            opened[i] = open_matching_device(settings[i].device, reserved, count, serial_at, open_source);
+            try
+            {
+                opened[i] = open_matching_device(settings[i].device, reserved, count, serial_at, open_source);
+            }
+            catch (const std::invalid_argument& error)
+            {
+                OptionReader(cameras[i]).fail(error.what());
+            }
         }
         return opened;
     }

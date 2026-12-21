@@ -11,6 +11,7 @@
 #include <optional>
 #include <set>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -68,6 +69,10 @@ inline core::camera::OpenedCamera open_matching_device(const std::string& wanted
             if (serial.empty() || (wanted.empty() ? reserved.contains(serial) : wanted != serial))
                 continue;
             return { open(index, serial), {} };
+        }
+        catch (const std::invalid_argument&)
+        {
+            throw;
         }
         catch (const std::exception& error)
         {

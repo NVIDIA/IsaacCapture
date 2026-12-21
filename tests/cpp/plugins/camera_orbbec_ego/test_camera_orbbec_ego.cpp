@@ -9,6 +9,7 @@
 #include <camera_orbbec_ego/stereo_pairs.hpp>
 #include <camera_plugin_test_support/camera_plugin_process.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_exception.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #ifdef ORBBEC_EGO_HAS_NVJPEG
@@ -464,6 +465,21 @@ TEST_CASE("EGO skips a busy device only during initial unbound selection", "[uni
     REQUIRE(attempts == std::vector<std::string>{ "B" });
 }
 
+TEST_CASE("EGO propagates invalid controls without trying another device", "[unit][camera_orbbec_ego]")
+{
+    const std::array serials{ "A", "B" };
+    const auto identity_at = [&](std::uint32_t i) { return serials.at(i); };
+    std::vector<std::string> attempts;
+    const auto open = [&](std::uint32_t, const std::string& serial) -> std::unique_ptr<CameraSource>
+    {
+        attempts.push_back(serial);
+        throw std::invalid_argument("invalid gain");
+    };
+
+    REQUIRE_THROWS_AS(open_matching_device("", {}, serials.size(), identity_at, open), std::invalid_argument);
+    REQUIRE(attempts == std::vector<std::string>{ "A" });
+}
+
 TEST_CASE("EGO device lenses and stereo pose survive independent calibration errors", "[unit][camera_orbbec_ego]")
 {
     auto group = settings_for(parse_camera_argument("head", "orbbec_ego")).describe("head");
@@ -829,15 +845,15 @@ TEST_CASE("EGO rejects controls outside the active profile before applying them"
     const auto backend = ego_backend();
     if (backend.discover().empty())
         SKIP("no EGO camera attached");
-    for (const auto* key : { "gain", "sharpness" })
+    const auto missing = parse_camera_argument("head:device=absent-test-camera", backend.name);
+    for (const auto* option : { "gain=2147483647", "sharpness=2147483647" })
     {
-        const auto argument = std::string("head:exposure=1000,") + key + "=2147483647";
-        const std::array config{ parse_camera_argument(argument, backend.name) };
-        const auto opened = backend.open(config);
-        REQUIRE(opened.size() == 1);
-        REQUIRE_FALSE(opened.front().source);
-        REQUIRE_THAT(
-            opened.front().absent, ContainsSubstring(key) && ContainsSubstring("range") && ContainsSubstring("step"));
+        const auto argument = std::string("wrist:exposure=1000,") + option;
+        const std::array config{ missing, parse_camera_argument(argument, backend.name) };
+        REQUIRE_THROWS_MATCHES(backend.open(config), std::invalid_argument,
+                               Catch::Matchers::MessageMatches(ContainsSubstring("camera 'wrist' (orbbec_ego backend)") &&
+                                                               ContainsSubstring(option) && ContainsSubstring("range [") &&
+                                                               ContainsSubstring("] step ")));
     }
 }
 
