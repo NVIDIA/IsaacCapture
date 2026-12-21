@@ -140,6 +140,13 @@ manual mode. Numeric values must fit the range and step of the active video prof
 | `brightness`, `contrast`, `saturation`, `sharpness` | Non-negative integers |
 | `power_frequency` | Anti-flicker mode. `0` for off, `1` for 50 Hz, `2` for 60 Hz or `3` for automatic detection |
 
+The EGO can reset image controls when video starts. If you set any controls,
+the plugin waits up to five seconds for the first SDK video frame set before
+validating and applying them. It skips this wait if you omit all image controls.
+
+At startup and on reconnection, the plugin opens cameras one at a time. These
+waits can add up and delay detection of another camera's disconnection.
+
 The plugin checks read and write access and reads back each change. On shutdown or
 partial setup failure it tries to restore the original values and modes while the
 device is still connected.
