@@ -115,13 +115,16 @@ after `--camera=head:`.
 | --- | --- | --- |
 | `device` | First available EGO | Serial number, or the SDK UID for a device without a serial number |
 | `width`, `height` | 1600, 1300 | Even dimensions in pixels, each from 2 to 8192 |
-| `fps` | 30 | 1 to 120 frames per second per eye |
+| `fps` | 30 | 1 to 30 frames per second per eye |
 | `memory` | `host` | `host` for shared host memory or `gpu` for shared CUDA memory |
 | `gpu` | 0 | CUDA device index visible to the plugin (0 to 255), only with `memory=gpu` |
 | `imu` | 0 | `0` for off, `400` or `1000` for the sample rate in Hz |
 
 These ranges describe what the plugin accepts in the configuration. Both eyes must
 also offer the exact size and frame rate together as an MJPEG profile.
+The tested EGO offered stereo MJPEG at 1600 × 1300 and 1600 × 1200, both at
+30 fps only. Its 60 fps profiles at 1600 × 1200 use H.264 or H.265, which the
+plugin does not decode.
 
 ### Image controls
 

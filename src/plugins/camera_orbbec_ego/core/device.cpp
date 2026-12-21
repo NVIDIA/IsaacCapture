@@ -71,7 +71,7 @@ Settings settings_for(const core::camera::CameraConfig& camera)
         .device = options.text("device", ""),
         .width = options.number("width", 1600, 2, 8192),
         .height = options.number("height", 1300, 2, 8192),
-        .fps = options.number("fps", 30, 1, 120),
+        .fps = options.number("fps", 30, 1, 30),
         .imu = options.number("imu", 0, 0, 1000),
         .cuda_device = {},
         .auto_exposure = mode("auto_exposure"),

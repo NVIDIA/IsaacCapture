@@ -57,8 +57,9 @@ read the images.
    ./install/plugins/camera_orbbec_ego/camera_orbbec_ego_plugin
 
 With several EGOs connected, set ``device`` under ``head`` to the serial number you want.
-Both eyes must support the requested ``width``, ``height`` and ``fps`` together. For the
-defaults, IMU rates and image controls, see "Camera options" in the
+The plugin accepts ``fps`` from 1 to 30 per eye and defaults to 30. Both eyes must
+offer an MJPEG profile matching the requested ``width``, ``height`` and ``fps``.
+For the defaults, IMU rates and image controls, see "Camera options" in the
 :code-file:`plugin README <src/plugins/camera_orbbec_ego/README.md>`.
 
 For the default host output, install libyuv with JPEG support before configuring

@@ -41,11 +41,17 @@ TEST_CASE("EGO validates every camera before opening the SDK", "[unit][camera_or
 {
     const auto backend = ego_backend();
     REQUIRE(backend.name == "orbbec_ego");
+    REQUIRE(settings_for(parse_camera_argument("head:fps=1", backend.name)).fps == 1);
+    REQUIRE(settings_for(parse_camera_argument("head:fps=30", backend.name)).fps == 30);
     for (const auto* option : { "widht=200",
                                 "imu=60",
                                 "width=11",
                                 "height=0",
                                 "fps=none",
+                                "fps=0",
+                                "fps=31",
+                                "fps=60",
+                                "fps=120",
                                 "gain=-1",
                                 "exposure=2147483648",
                                 "white_balance=3.5",
