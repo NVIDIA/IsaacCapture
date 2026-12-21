@@ -562,6 +562,20 @@ def test_whether_a_takes_capture_was_synthetic_is_kept_as_it_was_given_and_unkno
     assert read.synthetic_capture is None and read.schema_version == MANIFEST_SCHEMA_VERSION
 
 
+def test_the_sources_that_made_a_capture_synthetic_are_kept_and_unknown_in_an_older_manifest(
+    tmp_path: Path,
+) -> None:
+    for index, given in enumerate((["cam", "tracker"], [], None)):
+        manifest = _manifest(index)
+        manifest.synthetic_sources = given
+        write_manifest(tmp_path, manifest)
+        assert read_manifest(manifest_path(tmp_path, index)).synthetic_sources == given
+    older = json.loads(manifest_path(tmp_path, 0).read_text())
+    del older["synthetic_sources"]
+    manifest_path(tmp_path, 0).write_text(json.dumps(older))
+    assert read_manifest(manifest_path(tmp_path, 0)).synthetic_sources is None
+
+
 def test_a_version_three_manifest_without_continuity_reads_as_no_evidence(tmp_path: Path) -> None:
     """Absence is not a claim of continuity: the field decodes to None, never to an empty or clean record."""
     write_manifest(tmp_path, _manifest(0))
@@ -614,6 +628,20 @@ def test_evidence_that_is_not_an_object_reads_as_none_and_a_damaged_block_is_dro
     ]:
         file.write_text(json.dumps({**data, "evidence": evidence}))
         assert read_manifest(file).evidence == expected
+
+
+def test_a_calibration_evidence_block_is_kept_when_an_object_and_dropped_when_damaged(tmp_path: Path) -> None:
+    manifest = _manifest(0)
+    manifest.evidence = {"timing": {"a": 1}, "calibration": {"calibration_sha256": {"f.json": "ab"}}}
+    write_manifest(tmp_path, manifest)
+    file = manifest_path(tmp_path, 0)
+    assert read_manifest(file).evidence == manifest.evidence
+    data = json.loads(file.read_text())
+    for damaged in ("damaged", [1], None):
+        file.write_text(json.dumps({**data, "evidence": {"timing": {"a": 1}, "calibration": damaged}}))
+        assert read_manifest(file).evidence == {"timing": {"a": 1}}
+    file.write_text(json.dumps({**data, "evidence": {"calibration": "damaged"}}))
+    assert read_manifest(file).evidence is None
 
 
 def test_a_version_five_record_reads_whichever_of_its_two_writers_wrote_it(tmp_path: Path) -> None:

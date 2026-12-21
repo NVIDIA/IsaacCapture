@@ -136,6 +136,10 @@ class WatchedLiveKitSource:
         """Why a take's video could not begin now, as the source says it; None when it could."""
         return self._source.problem()
 
+    def readiness(self) -> Any:
+        """What the source has observed of the video room and its cameras, as it reports it."""
+        return self._source.readiness()
+
     async def close(self) -> None:
         """Have the source leave the video room for good: the frames noted are of a room that was left."""
         try:
@@ -163,6 +167,10 @@ class WatchedLiveKitSource:
     def timing_evidence(self) -> dict[str, Any] | None:
         """The clock mappings the take's video was placed with, as the source reports them."""
         return self._source.timing_evidence()
+
+    def mock_source_names(self) -> frozenset[str]:
+        """The recording sources whose camera the producer declared mock, as the source reports them."""
+        return self._source.mock_source_names()
 
     def loss(self) -> dict[str, dict[str, int]] | None:
         """What the receiver lost on the way to the take in progress, as the source counts it; None when no

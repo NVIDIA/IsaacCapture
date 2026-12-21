@@ -6,8 +6,8 @@ import signal
 
 import pytest
 
+import capture_server.server as server_module
 from capture_server.__main__ import main
-from capture_server.server import _build_arg_parser
 
 
 @pytest.mark.parametrize(
@@ -21,7 +21,7 @@ from capture_server.server import _build_arg_parser
         ["--camera-usb-speed", "super"],
     ],
 )
-@pytest.mark.parametrize("mode", [["--mock"], []])
+@pytest.mark.parametrize("mode", [["--mock", "pico"], []])
 def test_camera_options_are_unknown_options(capsys, mode, flags):
     with pytest.raises(SystemExit) as excinfo:
         main([*mode, *flags])
@@ -29,77 +29,90 @@ def test_camera_options_are_unknown_options(capsys, mode, flags):
     assert "unrecognized arguments" in capsys.readouterr().err
 
 
-def test_mock_only_options_are_rejected_with_real_acquisition(capsys):
-    """--seed/--scenario/--fault/--connect-delay belong to the mock; real setup must not accept them."""
-    mock_only = (["--seed", "3"], ["--scenario", "reach"], ["--fault", "startup_error"], ["--connect-delay", "1"])
-    for flags in mock_only:
-        with pytest.raises(SystemExit) as excinfo:
-            main(flags)
-        assert excinfo.value.code == 2
-        assert "only apply with --mock" in capsys.readouterr().err
+def _config_of(argv, monkeypatch):
+    """The ServerConfig and source factory main() hands the server, without starting one."""
+    seen = {}
+
+    class StubServer:
+        def __init__(self, config, source_factory=None):
+            seen["config"], seen["factory"] = config, source_factory
+
+        def request_stop(self):
+            pass
+
+        async def run(self):
+            pass
+
+        async def close(self):
+            pass
+
+    monkeypatch.setattr(server_module, "CaptureServer", StubServer)
+    assert main(argv) == 0
+    return seen["config"], seen["factory"]
 
 
-def test_delay_options_are_rejected_without_mock(capsys):
-    for flags in (["--controller-delay-ms", "5"], ["--glove-delay-ms", "5"], ["--delay-jitter-ms", "5"]):
-        with pytest.raises(SystemExit) as excinfo:
-            main(flags)
-        assert excinfo.value.code == 2
-        assert "only apply with --mock" in capsys.readouterr().err
+def test_no_flags_means_real_acquisition(monkeypatch):
+    config, factory = _config_of([], monkeypatch)
+    assert (config.mock, config.mock_tracking, config.replay) == (False, frozenset(), False)
+    assert factory.mock is False
 
 
-def test_delay_options_are_parsed_in_milliseconds_and_default_to_zero():
-    defaults = _build_arg_parser().parse_args(["--mock"])
-    assert (defaults.controller_delay_ms, defaults.glove_delay_ms, defaults.delay_jitter_ms) == (0.0, 0.0, 0.0)
-    args = _build_arg_parser().parse_args(
-        ["--mock", "--controller-delay-ms", "120", "--glove-delay-ms", "45.5", "--delay-jitter-ms", "8"]
-    )
-    assert (args.controller_delay_ms, args.glove_delay_ms, args.delay_jitter_ms) == (120.0, 45.5, 8.0)
+def test_mock_names_the_synthetic_devices(monkeypatch):
+    config, factory = _config_of(["--mock", "pico"], monkeypatch)
+    assert config.mock_tracking == frozenset({"pico"}) and config.mock is True and factory.mock is True
+    config, _ = _config_of(["--mock", "manus"], monkeypatch)
+    assert config.mock_tracking == frozenset({"manus"})
+    config, _ = _config_of(["--mock", "pico", "manus"], monkeypatch)
+    assert config.mock_tracking == frozenset({"pico", "manus"})
+
+
+def test_a_second_mock_option_is_a_usage_error(capsys):
+    with pytest.raises(SystemExit) as excinfo:
+        main(["--mock", "pico", "--mock", "manus"])
+    assert excinfo.value.code == 2
+    assert "given twice" in capsys.readouterr().err
+
+
+def test_an_unknown_mock_device_is_a_usage_error(capsys):
+    with pytest.raises(SystemExit) as excinfo:
+        main(["--mock", "quest"])
+    assert excinfo.value.code == 2
+    assert "invalid choice" in capsys.readouterr().err
+
+
+def test_mock_needs_a_device(capsys):
+    with pytest.raises(SystemExit) as excinfo:
+        main(["--mock"])
+    assert excinfo.value.code == 2
+
+
+def test_replay_cannot_be_combined_with_mock(capsys):
+    with pytest.raises(SystemExit) as excinfo:
+        main(["--replay", "episode", "--mock", "pico"])
+    assert excinfo.value.code == 2
+    assert "cannot be combined" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "flags", [["--seed", "3"], ["--scenario", "reach"], ["--fault", "x"], ["--connect-delay", "1"]]
+)
+def test_removed_mock_options_are_usage_errors(flags):
+    with pytest.raises(SystemExit) as excinfo:
+        main(["--mock", "pico", *flags])
+    assert excinfo.value.code == 2
 
 
 def test_arg_parser_defaults():
-    args = _build_arg_parser().parse_args(["--mock"])
-    assert args.host == "127.0.0.1"
-    assert args.port == 8082
-    assert args.seed == 0
-    assert args.scenario == "demo"
-    assert args.connect_delay == 0.0
-    assert args.fault == []
+    args = server_module._build_arg_parser().parse_args([])
+    assert (args.host, args.port) == ("127.0.0.1", 8082)
+    assert (args.mock, args.replay) == (None, None)
 
 
 def test_arg_parser_round_trips_all_flags():
-    args = _build_arg_parser().parse_args(
-        [
-            "--mock",
-            "--host",
-            "0.0.0.0",
-            "--port",
-            "18999",
-            "--seed",
-            "1",
-            "--scenario",
-            "reach",
-            "--connect-delay",
-            "0.5",
-            "--fault",
-            "startup_error",
-            "--fault",
-            "sample_freeze",
-        ]
+    args = server_module._build_arg_parser().parse_args(
+        ["--mock", "pico", "manus", "--host", "0.0.0.0", "--port", "18999"]
     )
-    assert (args.host, args.port, args.seed, args.scenario, args.connect_delay) == (
-        "0.0.0.0",
-        18999,
-        1,
-        "reach",
-        0.5,
-    )
-    assert args.fault == ["startup_error", "sample_freeze"]
-
-
-def test_unknown_mock_scenario_is_rejected_at_setup(capsys):
-    """The scenario is checked against the mock's scenarios only when the mock is selected."""
-    assert main(["--mock", "--scenario", "not-a-scenario"]) == 2
-    assert "unknown mock scenario" in capsys.readouterr().err
+    assert (args.host, args.port, args.mock) == ("0.0.0.0", 18999, ["pico", "manus"])
 
 
 def test_main_with_mock_flag_starts_and_stops_on_sigterm(unused_tcp_port):
@@ -121,6 +134,8 @@ def test_main_with_mock_flag_starts_and_stops_on_sigterm(unused_tcp_port):
             "-m",
             "capture_server",
             "--mock",
+            "pico",
+            "manus",
             "--host",
             "127.0.0.1",
             "--port",

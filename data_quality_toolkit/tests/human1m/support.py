@@ -228,6 +228,7 @@ def make_world(
     max_open_rows: int | None = None,
     handler: Any = "record",
     views: list[str] | None = None,
+    mock_data: bool = False,
 ) -> World:
     """Begin a shard at ``tmp_path/name`` whose handler records findings (``handler=None`` gives none)."""
     findings: list[ValidationFinding] = []
@@ -238,6 +239,7 @@ def make_world(
         vendor_id=vendor_id,
         subtask_columns=subtask_columns or {},
         calibration_features=calibration_features or {},
+        recorded_with_mock_data=mock_data,
     )
     destination = tmp_path / name
     callback = findings.append if handler == "record" else handler

@@ -89,6 +89,7 @@ class _Stream(Generic[S]):
         self.items: deque[tuple[float, S]] = deque()
         self.last = -math.inf
         self.ledger = Ledger()
+        self.held_bytes = 0  # image bytes of the held samples, kept in step with ``items``
 
     def add(self, sample: S) -> None:
         t = sample.capture_time + self.offset
@@ -101,6 +102,7 @@ class _Stream(Generic[S]):
         self.last = t
         self.items.append((t, sample))
         self.ledger.consumed += 1
+        self.held_bytes += _nbytes(sample)
 
 
 class Aligner:
@@ -181,6 +183,9 @@ class Aligner:
             return self._num[source]
         raise AlignmentError("align.source", source, None, "not a source of this take")
 
+    def _held_bytes(self) -> int:
+        return self._ref.held_bytes + sum(s.held_bytes for s in self._views.values())
+
     def _enforce_bounds(self) -> None:
         """Fail, naming the source, when a stream holds too many samples, too long a span or too many bytes."""
         for stream in self._all():
@@ -188,8 +193,7 @@ class Aligner:
                 raise AlignmentError(
                     "align.bound", stream.name, None, f"samples wait more than {self.max_seconds} s for a match"
                 )
-        held = sum(sample.image.nbytes for s in [self._ref, *self._views.values()] for _, sample in s.items)
-        if held > self.max_image_bytes:
+        if self._held_bytes() > self.max_image_bytes:
             raise AlignmentError(
                 "align.bound", self._ref.name, None, f"more than {self.max_image_bytes} bytes of images wait"
             )
@@ -214,6 +218,7 @@ class Aligner:
                 break
             views, numeric = chosen
             self._ref.items.popleft()
+            self._ref.held_bytes -= _nbytes(ref)
             self._resolved = t_abs
             self._ref.ledger.selected += 1
             rows.append(Row(self._next, t, ref, views, numeric))
@@ -258,19 +263,22 @@ class Aligner:
             _, sample = stream.items[index]
             views[name] = sample
             del stream.items[index]
+            stream.held_bytes -= _nbytes(sample)
             stream.ledger.selected += 1
         return views, brackets
 
     def _nearest_unused(self, stream: _Stream, t: float):
         """Index of the nearest held exposure within tolerance, ``None`` if none can be, or ``_WAIT``."""
+        # Undecided until the stream has passed the upper boundary, or ended.
+        if not self._final and stream.last < t + self.tolerance - _EPS:
+            return _WAIT
         best, best_d = None, math.inf
         for i, (ts, _) in enumerate(stream.items):
             d = abs(ts - t)
             if d < best_d - _EPS and d <= self.tolerance + _EPS:
                 best, best_d = i, d
-        # Undecided until the stream has passed the upper boundary, or ended.
-        if not self._final and stream.last < t + self.tolerance - _EPS:
-            return _WAIT
+            if ts >= t:
+                break  # time-ordered: nothing later is nearer, and ties keep the earlier
         return best
 
     def _bracket(self, stream: _Stream, t: float):
@@ -281,8 +289,9 @@ class Aligner:
                 return Bracket(sample, None, 0.0)
             if ts < t:
                 before = (ts, sample)
-            elif after is None:
+            else:
                 after = (ts, sample)
+                break  # time-ordered: nothing later is nearer, and an exact match would have come first
         if after is None:
             return None if self._final else _WAIT
         if before is None:
@@ -297,7 +306,8 @@ class Aligner:
         """Drop samples that no row at or after ``horizon`` can use, counting each unused one once."""
         for stream in (self._ref, *self._views.values()):
             while stream.items and stream.items[0][0] < horizon - self.tolerance - _EPS:
-                stream.items.popleft()
+                _, gone = stream.items.popleft()
+                stream.held_bytes -= _nbytes(gone)
                 stream.ledger.unused += 1
         for name, stream in self._num.items():
             # Until the end, keep the last sample at or before the horizon: the lower end of the next bracket.
@@ -312,3 +322,9 @@ class Aligner:
 
 
 _WAIT = object()
+
+
+def _nbytes(sample) -> int:
+    """Image bytes a video sample holds; a numeric sample holds none."""
+    image = getattr(sample, "image", None)
+    return 0 if image is None else image.nbytes

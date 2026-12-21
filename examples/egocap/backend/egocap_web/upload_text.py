@@ -446,6 +446,19 @@ FAILURES: dict[str, dict[str, Any]] = {
         ),
         "actions": ("change_settings", "test"),
     },
+    client.TLS_FAILED: {
+        "headline": "The secure connection failed.",
+        "detail": "Uploading is on hold until the connection is tested again.",
+        "found": "The secure connection failed.",
+        "word": "Not secure",
+        "steps": (
+            "Check the storage address: it may be an address that does not speak a secure connection.",
+            "Ask whoever runs the storage, or the network, whether the storage's secure connection settings "
+            "or a device between this computer and the storage changed.",
+            "Test again.",
+        ),
+        "actions": ("change_settings", "test"),
+    },
     client.CLOCK: {
         "headline": "This computer's clock is {difference} off.",
         "detail": "That is more than the storage allows, so it refuses what this computer sends.",

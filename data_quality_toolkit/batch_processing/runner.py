@@ -11,6 +11,7 @@ as unavailable without running.
 
 from __future__ import annotations
 
+import heapq
 import time
 import traceback
 from collections.abc import Mapping
@@ -18,8 +19,9 @@ from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from typing import Any
 
+from ..sdk.readers.human1m import ShardScope
 from .artifacts import ArtifactStore
-from .planner import Job, Plan, inputs_for
+from .planner import Job, Plan, current_job_source, inputs_for
 from .progress import Counts, Progress
 from .registry import ArtifactHandle, JobContext, ProcessUnavailable, Registry
 from .runstate import EventLog
@@ -87,7 +89,7 @@ class Runner:
         jobs = plan.all_jobs()
         handles: dict[str, dict[str, ArtifactHandle]] = {}
         # Before counting: a success whose product no longer verifies is dropped here and so runs again.
-        self._restore_handles(plan, result, handles)
+        restored = self._restore_handles(plan, result, handles)
         counts = Counts(len(plan.jobs), 0, len(jobs))
         for state in result.states.values():
             counts.outcomes[state.outcome] += 1
@@ -97,9 +99,12 @@ class Runner:
         counts.episodes_settled = len(plan.jobs) - len(result.unfinished)
         running: dict[Future[Any], tuple[Job, int, float]] = {}
         pool = ThreadPoolExecutor(max_workers=self.workers, thread_name_prefix="batch")
+        self._begin(remaining, result)
+        self._track_restored(restored)
         try:
-            while remaining or running:
-                self._dispatch(remaining, running, result, handles, counts, pool)
+            self._admit_initial(remaining, result, handles, counts)
+            while self._ready or running:
+                self._dispatch(running, result, handles, counts, pool)
                 self.progress.run(counts)
                 if not running:
                     break  # nothing runs and nothing is runnable: whatever remains stays unsettled
@@ -117,17 +122,25 @@ class Runner:
             for future, (job, attempt, started) in list(running.items()):
                 if future.done() and not future.cancelled():
                     self._finish(job, attempt, started, future, {}, result, handles, counts, None)
+            for path in list(self._held):
+                self._close_shard(path, result, counts)
+            # Shards that never ran a job (fully restored or cache-only) are checked here, not in _close_shard.
+            stale = self._scope.release_all()
+            for path in list(self._reused):
+                self._demote_stale_reuse(path, stale, result, counts)
             counts.active = []
             self.progress.run(counts, final=True)
         return result
 
     def _restore_handles(
         self, plan: Plan, result: RunResult, handles: dict[str, dict[str, ArtifactHandle]]
-    ) -> None:
+    ) -> list[Job]:
         """Rebuild the products of jobs settled before this attempt, so dependents can consume them.
 
-        A recorded success whose product no longer verifies is unsettled again rather than trusted.
+        A recorded success whose product no longer verifies is unsettled again rather than trusted. Returns the
+        jobs whose success was kept.
         """
+        restored = []
         for job in plan.all_jobs():
             state = result.states.get(job.ident)
             if state is not None and state.outcome in ("produced", "reused"):
@@ -136,42 +149,84 @@ class Runner:
                     del result.states[job.ident]
                 else:
                     handles.setdefault(job.episode.episode_id, {})[job.process] = handle
+                    restored.append(job)
+        return restored
+
+    def _track_restored(self, restored: list[Job]) -> None:
+        """Check restored successes at release like reused ones: a source change during this run fails them."""
+        for job in restored:
+            self._scope.note(job.episode)
+            self._reused.setdefault(job.episode.path, []).append(job)
+
+    def _begin(self, remaining: dict[tuple[str, str], Job], result: RunResult) -> None:
+        """Index once what scheduling needs: unsettled prerequisites, dependents and jobs left per shard."""
+        self._scope = ShardScope()
+        # Runnable jobs ordered by shard, then plan position: a shard's jobs finish, and the shard is released,
+        # before the next shard's jobs start, however the plan interleaves them.
+        self._ready: list[tuple[tuple[int, int], Job]] = []
+        shard_rank: dict[Any, int] = {}
+        self._priority = {}
+        for i, (ident, job) in enumerate(remaining.items()):
+            self._priority[ident] = (shard_rank.setdefault(job.episode.path, len(shard_rank)), i)
+        self._waiting: dict[tuple[str, str], int] = {}
+        self._dependents: dict[tuple[str, str], list[Job]] = {}
+        self._shard_left: dict[Any, int] = {}
+        # Prepared, not yet visible products per shard, held until the shard's last job ran and its source
+        # revision was checked again.
+        self._held: dict[Any, list[tuple[Job, int, ArtifactHandle, float]]] = {}
+        # Jobs settled from a cache hit or restored from an earlier attempt, per shard: their source is checked
+        # again when the shard is released.
+        self._reused: dict[Any, list[Job]] = {}
+        self._prepared: set[tuple[str, str]] = set()
+        for ident, job in remaining.items():
+            unsettled = [dep for dep in job.requires if (ident[0], dep) not in result.states]
+            self._waiting[ident] = len(unsettled)
+            for dep in unsettled:
+                self._dependents.setdefault((ident[0], dep), []).append(job)
+            self._shard_left[job.episode.path] = self._shard_left.get(job.episode.path, 0) + 1
+        self._pending = remaining
+
+    def _admit_initial(
+        self,
+        remaining: dict[tuple[str, str], Job],
+        result: RunResult,
+        handles: dict[str, dict[str, ArtifactHandle]],
+        counts: Counts,
+    ) -> None:
+        for ident, job in list(remaining.items()):
+            if self._waiting.get(ident) == 0 and ident in self._pending:
+                self._admit(job, result, counts)
+
+    def _admit(self, job: Job, result: RunResult, counts: Counts) -> None:
+        """A job whose prerequisites are all settled: settle it as unavailable, or queue it to run."""
+        blocked = next(
+            (
+                dep
+                for dep in job.requires
+                if (job.ident[0], dep) not in self._prepared
+                and result.states[(job.ident[0], dep)].outcome not in ("produced", "reused")
+            ),
+            None,
+        )
+        if job.unavailable is not None:
+            self._settle(job, JobState("unavailable", reason=job.unavailable, key=job.key), result, counts)
+        elif blocked is not None:
+            reason = f"prerequisite {blocked} {result.states[(job.ident[0], blocked)].outcome}"
+            self._settle(job, JobState("unavailable", reason=reason, key=job.key), result, counts)
+        else:
+            heapq.heappush(self._ready, (self._priority[job.ident], job))
 
     def _dispatch(
         self,
-        remaining: dict[tuple[str, str], Job],
         running: dict[Future[Any], tuple[Job, int, float]],
         result: RunResult,
         handles: dict[str, dict[str, ArtifactHandle]],
         counts: Counts,
         pool: ThreadPoolExecutor,
     ) -> None:
-        """Settle or submit every job whose prerequisites are settled, until nothing more changes."""
-        progressed = True
-        while progressed:
-            progressed = False
-            for ident, job in list(remaining.items()):
-                if not all((ident[0], dep) in result.states for dep in job.requires):
-                    continue
-                blocked = next(
-                    (
-                        dep
-                        for dep in job.requires
-                        if result.states[(ident[0], dep)].outcome not in ("produced", "reused")
-                    ),
-                    None,
-                )
-                if len(running) >= self.workers and blocked is None and job.unavailable is None:
-                    continue
-                del remaining[ident]
-                progressed = True
-                if job.unavailable is not None:
-                    self._settle(job, JobState("unavailable", reason=job.unavailable, key=job.key), result, counts)
-                elif blocked is not None:
-                    reason = f"prerequisite {blocked} {result.states[(ident[0], blocked)].outcome}"
-                    self._settle(job, JobState("unavailable", reason=reason, key=job.key), result, counts)
-                else:
-                    self._start(job, running, result, handles, counts, pool)
+        """Start queued jobs while a worker is free; a job that settles on the spot may queue its dependents."""
+        while self._ready and len(running) < self.workers:
+            self._start(heapq.heappop(self._ready)[1], running, result, handles, counts, pool)
 
     def _start(
         self,
@@ -188,6 +243,8 @@ class Runner:
         hit = self.store.lookup(episode_id, job.process, job.key, job.outputs)
         if hit is not None:
             handles.setdefault(episode_id, {})[job.process] = hit
+            self._scope.note(job.episode)
+            self._reused.setdefault(job.episode.path, []).append(job)
             self._settle(job, JobState("reused", key=job.key, artifact=str(hit.directory)), result, counts)
             return
         self.log.append(
@@ -206,12 +263,19 @@ class Runner:
         running[future] = (job, attempt, time.monotonic())
 
     def _execute(self, job: Job, inputs: Mapping[str, ArtifactHandle]) -> ArtifactHandle:
-        """Worker body: run the process into a staging directory and publish it. Raises on any failure."""
+        """Worker body: run the process into a staging directory and prepare its product. Raises on any failure.
+
+        The product stays in staging, usable by dependents of this run, until the coordinator commits it."""
         definition = self.registry.get(job.process)
         staged = self.store.stage()
         try:
-            output = definition.run(JobContext(job.episode, job.options, inputs, staged))
-            return self.store.publish(
+            output = definition.run(JobContext(job.episode, job.options, inputs, staged, self._scope))
+            if current_job_source(definition, job.episode) != job.source:
+                raise RuntimeError(
+                    f"the inputs of {job.process} for {job.episode.episode_id} changed while it was running; "
+                    "nothing was published. Resume the run to plan it again"
+                )
+            return self.store.prepare(
                 staged,
                 episode_id=job.episode.episode_id,
                 process=job.process,
@@ -262,10 +326,18 @@ class Runner:
             self._settle(job, JobState("failed", attempt, diagnostic, job.key, wall_seconds=wall), result, counts)
             return
         handles.setdefault(episode_id, {})[job.process] = handle
-        state = JobState("produced", attempt, None, job.key, str(handle.directory), wall, _directory_bytes(handle))
-        self._settle(job, state, result, counts)
+        self._held.setdefault(job.episode.path, []).append((job, attempt, handle, wall))
+        self._prepared.add(job.ident)
+        self._unblock(job, result, counts)
+        self._executed(job, result, counts)
 
     def _settle(self, job: Job, state: JobState, result: RunResult, counts: Counts) -> None:
+        """Record the terminal outcome of a job that published nothing and let its dependents proceed."""
+        self._record(job, state, result, counts)
+        self._unblock(job, result, counts)
+        self._executed(job, result, counts)
+
+    def _record(self, job: Job, state: JobState, result: RunResult, counts: Counts) -> None:
         """Record a job's terminal outcome in the log, the result and the progress counts."""
         result.states[job.ident] = state
         counts.outcomes[state.outcome] += 1
@@ -275,6 +347,24 @@ class Runner:
         else:
             result.unfinished.pop(job.episode.episode_id, None)
             counts.episodes_settled += 1
+        self._log_end(job, state)
+
+    def _unblock(self, job: Job, result: RunResult, counts: Counts) -> None:
+        """Admit each dependent whose last prerequisite this job was."""
+        self._pending.pop(job.ident, None)
+        for dependent in self._dependents.pop(job.ident, ()):
+            self._waiting[dependent.ident] -= 1
+            if self._waiting[dependent.ident] == 0:
+                self._admit(dependent, result, counts)
+
+    def _executed(self, job: Job, result: RunResult, counts: Counts) -> None:
+        """The job will not read its shard again; the shard closes after its last job."""
+        path = job.episode.path
+        self._shard_left[path] -= 1
+        if self._shard_left[path] == 0:
+            self._close_shard(path, result, counts)
+
+    def _log_end(self, job: Job, state: JobState) -> None:
         self.log.append(
             {
                 "type": "job_end",
@@ -290,3 +380,53 @@ class Runner:
                 "t": time.time(),
             }
         )
+
+    def _demote_stale_reuse(
+        self, path: Any, stale: dict[str, str], result: RunResult, counts: Counts
+    ) -> set[tuple[str, str]]:
+        """Fail the reused or restored products of episodes whose source changed; the jobs failed."""
+        demoted = set()
+        for job in self._reused.pop(path, ()):
+            outcome = result.states[job.ident].outcome
+            if job.episode.episode_id in stale and outcome in ("produced", "reused"):
+                reason = f"source changed while the run was running: {stale[job.episode.episode_id]}"
+                counts.outcomes[outcome] -= 1
+                counts.outcomes["failed"] += 1
+                result.states[job.ident] = JobState("failed", 0, reason, job.key)
+                self._log_end(job, result.states[job.ident])
+                demoted.add(job.ident)
+        return demoted
+
+    def _close_shard(self, path: Any, result: RunResult, counts: Counts) -> None:
+        """Release the shard, then publish its held products in plan order, or fail them.
+
+        A product of an episode whose source changed while the run read it is never published, nor is one whose
+        prerequisite failed to publish."""
+        stale = self._scope.release(path)
+        failed: set[tuple[str, str]] = set()
+        held = sorted(self._held.pop(path, ()), key=lambda entry: self._priority[entry[0].ident][1])
+        failed.update(self._demote_stale_reuse(path, stale, result, counts))
+        for job, attempt, prepared, wall in held:
+            self._prepared.discard(job.ident)
+            reason = None
+            if job.episode.episode_id in stale:
+                reason = f"source changed while the run was running: {stale[job.episode.episode_id]}"
+            else:
+                bad = next((dep for dep in job.requires if (job.ident[0], dep) in failed), None)
+                if bad is not None:
+                    reason = f"prerequisite {bad} was not published"
+            handle = None
+            if reason is None:
+                try:
+                    handle = self.store.commit(prepared, job.outputs)
+                except Exception as exc:  # noqa: BLE001 -- a failed publish is that job's failure
+                    reason = f"the product could not be published: {exc}"
+            if handle is None:
+                self.store.discard(prepared.directory)
+                failed.add(job.ident)
+                state = JobState("failed", attempt, reason, job.key, wall_seconds=wall)
+            else:
+                state = JobState(
+                    "produced", attempt, None, job.key, str(handle.directory), wall, _directory_bytes(handle)
+                )
+            self._record(job, state, result, counts)

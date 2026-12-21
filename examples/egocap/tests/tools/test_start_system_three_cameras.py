@@ -44,6 +44,7 @@ STREAMS = (
     ("left_wrist", (640, 480), "wrist_left"),
     ("right_wrist", (640, 496), "wrist_right"),
 )
+STREAM_IDS = tuple(name for name, _size, _role in STREAMS)
 ROLE_ARGS = [arg for name, _size, role in STREAMS for arg in ("--stream-role", f"{name}={role}")]
 TRACKS = {"head": "sensing-head", "left_wrist": "sensing-left_wrist", "right_wrist": "sensing-right_wrist"}
 #: A different view saved for each role, so a table made from another role's entry would not pass for its own.
@@ -464,7 +465,7 @@ def test_the_mock_chain_sends_and_bridges_all_three_streams_in_the_profiles_orde
 ):
     _calibrate_all(station_calibration)
     _save_plan(station_calibration, PLAN)
-    argv = [*one_camera._mock_chain(tmp_path), "--sender-config", str(_profile(tmp_path)), *ROLE_ARGS]
+    argv = [*one_camera._mock_chain(tmp_path, *STREAM_IDS), "--sender-config", str(_profile(tmp_path)), *ROLE_ARGS]
     assert ss.main(argv) == 0
     assert [child.name for child in recorded_main.children] == [
         "mock-sender",
@@ -505,10 +506,18 @@ def test_the_mock_chain_sends_and_bridges_all_three_streams_in_the_profiles_orde
     )
 
 
+def test_mocking_only_the_head_of_three_cameras_is_refused_before_anything_starts(
+    recorded_main, tmp_path: Path, capsys
+):
+    assert ss.main([*one_camera._mock_chain(tmp_path, "head"), "--sender-config", str(_profile(tmp_path))]) == 1
+    assert "mixing mock and real cameras is not supported" in capsys.readouterr().err
+    assert recorded_main.children == []
+
+
 def test_without_the_camera_chain_a_three_stream_profile_bridges_nothing_and_the_state_has_no_cameras(
     recorded_main, tmp_path: Path
 ):
-    assert ss.main(["--mock", "--sender-config", str(_profile(tmp_path)), *ROLE_ARGS]) == 0
+    assert ss.main([*one_camera.MOCK_TRACKING, "--sender-config", str(_profile(tmp_path)), *ROLE_ARGS]) == 0
     assert [child.name for child in recorded_main.children] == ["capture-server", "backend"]
     assert _state(recorded_main)["cameras"] == {}
 
@@ -551,7 +560,7 @@ def test_the_real_receivers_parser_reads_the_three_stream_config_as_three_mono_s
 
 @pytest.mark.skipif(not MOCK_SENDER.is_file(), reason="the mock sender is absent from this tree")
 def test_the_real_mock_senders_parser_takes_the_three_stream_command(recorded_main, tmp_path: Path, monkeypatch):
-    argv = [*one_camera._mock_chain(tmp_path), "--sender-config", str(_profile(tmp_path)), *ROLE_ARGS]
+    argv = [*one_camera._mock_chain(tmp_path, *STREAM_IDS), "--sender-config", str(_profile(tmp_path)), *ROLE_ARGS]
     assert ss.main(argv) == 0
     mock = _load("mock_sender_real", MOCK_SENDER, monkeypatch)
     command = _child(recorded_main, "mock-sender").command

@@ -18,9 +18,10 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 
+from capture_server.acquisition import sdk_shape
 from capture_server.acquisition.errors import SourceError
 from capture_server.acquisition.isaac_capture import IsaacCaptureAdapter, TrackingSelection
-from capture_server.mock import mock_isaac_capture
+from tests.support import fake_isaac_capture as mock_isaac_capture
 
 
 async def test_isaac_capture_skips_session_exit_when_session_enter_raised():
@@ -75,7 +76,7 @@ async def test_isaac_capture_reads_the_manus_raw_sensors_of_each_glove():
         def get_data(self, _session: object) -> SimpleNamespace | None:
             return frames[self.collection_id]
 
-    sdk = SimpleNamespace(**{name: getattr(mock_isaac_capture, name) for name in mock_isaac_capture.__all__})
+    sdk = SimpleNamespace(**{name: getattr(mock_isaac_capture, name) for name in sdk_shape.__all__})
     sdk.JointSe3PoseTracker = FakeTracker
     sdk.JointName = SimpleNamespace(
         HAND_RAW_THUMB_TIP=0,

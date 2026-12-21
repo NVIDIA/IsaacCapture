@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
-from ..sdk.discovery import Episode, ScanResult, is_episode, safe_name, scan, source_revision
+from ..sdk.discovery import Episode, ScanResult, safe_name, scan
+from ..sdk.readers.human1m import stale_reasons
 
-__all__ = ["Episode", "ScanResult", "is_episode", "safe_name", "scan", "source_revision"]
+__all__ = ["Episode", "ScanResult", "safe_name", "scan", "stale_reasons"]

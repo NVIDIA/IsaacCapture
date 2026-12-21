@@ -1085,7 +1085,8 @@ def _samples_of(
     times = take.camera_times(camera, latency_s=camera_lag_s)
     head, head_known = take.head_poses_at(times, max_gap_s=MAX_TRACKING_GAP_S)
     controllers, controllers_known = take.controller_poses_at(times, max_gap_s=MAX_TRACKING_GAP_S)
-    hands, gloves_known = take.hand_poses_at(times, max_gap_s=MAX_TRACKING_GAP_S)
+    # Each hand has a mask of its own: a glove row can hold one hand's pose while the other wrist is lost.
+    hands, hands_known = take.each_hand_poses_at(times, max_gap_s=MAX_TRACKING_GAP_S)
     # Head and controllers are read with a mask each: a row can hold one and have a hole in the other.
     tracked = head_known & controllers_known
     # Said apart from "no hand in view": neither is cured by holding the hands differently.
@@ -1095,7 +1096,7 @@ def _samples_of(
             "The take's headset and controller tracking covers none of the head camera's frames. "
             "Record it again with the headset and both controllers tracked.",
         )
-    if not gloves_known.any():
+    if not any(known.any() for known in hands_known.values()):
         raise CalibrationRefusal(
             409,
             "The take holds no glove joints at the head camera's frames. "
@@ -1106,9 +1107,6 @@ def _samples_of(
         raise CalibrationRefusal(
             409, f"The take's glove rows are not the {JOINT_COUNT}-joint hand this tool fits."
         )
-    # The recorder writes a glove row only while both wrists are tracked, so the one mask of the glove rows
-    # is each hand's own validity.
-    hands_known = {side: gloves_known for side in SIDES}
     samples = build_samples(
         tracked,
         head,

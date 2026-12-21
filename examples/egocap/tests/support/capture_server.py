@@ -19,8 +19,9 @@ import contextlib
 import dataclasses
 from collections.abc import Callable
 
-from capture_server.launch import SourceFactory, build_mock_source_factory
+from capture_server.launch import SourceFactory
 from capture_server.server import CaptureServer, ServerConfig
+from tests.support.fake_isaac_capture import build_mock_source_factory
 
 # close()'s own documented worst case: up to _SOURCE_RELEASE_TIMEOUT_S(5) +
 # _SEND_DEADLINE_S(2) + 1.0 margin waiting out an active session, THEN up to
@@ -57,7 +58,11 @@ async def start_capture_server(
     production ``close()`` path, on every exit path -- a startup failure, a
     readiness timeout, or this coroutine itself being cancelled by a
     caller's own timeout -- not only the timeout-reached path."""
-    effective_config = dataclasses.replace(config, port=port) if config is not None else ServerConfig(port=port)
+    # These tests drive the mock source; mock stays off by default, so the helper opts in (a config that is
+    # already mock, e.g. a replay, is left as it is).
+    base = config or ServerConfig()
+    mock_tracking = base.mock_tracking if base.mock else frozenset({"pico", "manus"})
+    effective_config = dataclasses.replace(base, port=port, mock_tracking=mock_tracking)
     server = CaptureServer(
         effective_config,
         source_factory=source_factory

@@ -24,338 +24,207 @@ SPDX-License-Identifier: Apache-2.0
 
 # Isaac Capture — agent notes
 
-## Product naming
-
-Isaac Capture names the overall library and repository. Isaac Teleop remains its
-teleoperation component; preserve that brand and existing technical identifiers.
-
 ## CRITICAL — mandatory preflight (do not skip)
 
-**Hard requirement:** Do **not** edit or add code under `IsaacCapture/` until you have **read** (e.g. with the Read tool) **every** relevant `AGENTS.md` file as defined below. This is **not** optional, **not** "only for large tasks," and **not** satisfiable by inferring from prior conversation. If you have not read those files in **this** session for **this** task, stop and read them first.
+Before creating or editing any file, list the target directories. For each,
+use file-reading tools in this session and task to read every `AGENTS.md`
+from the target directory through the repository root, including both ends.
+Cover every branch of the directory tree you touch. Repeat for new paths
+before editing there. Chat context and the nearest file alone are insufficient.
 
-**You must:**
-
-1. List the **directories** you expect to edit or create files under (e.g. `src/core/live_trackers/cpp/`, `src/core/deviceio_base/cpp/inc/…`).
-2. For **each** such directory, **read** **`AGENTS.md` in that directory** if it exists.
-3. Walk **up** toward the **IsaacCapture repo root** and **read** **`AGENTS.md` in every ancestor directory** that has one (e.g. `live_trackers/` → `src/core/` → **`IsaacCapture/AGENTS.md` (this file)**).
-
-**You must not** assume that reading the single "closest" `AGENTS.md` is enough. **Multiple** `AGENTS.md` files can apply to one change (e.g. both `live_trackers` and `deviceio_base`).
-
-**Listing every `AGENTS.md` in this repo** (no curated table here—add new files under the tree without editing this document):
+To inventory instructions from the root, run
 
 ```bash
-# Run from the IsaacCapture repository root (the directory that contains this file):
 find . -name AGENTS.md ! -path '*/.git/*' | sort
 ```
 
-If you cannot run a shell, use your search/glob tools on the pattern `**/AGENTS.md` from the same root. That inventory is for orientation; you must still **read** every file that applies to the directories you will touch (steps 1–3 above).
-
-Optional context index: [`src/core/AGENTS.md`](src/core/AGENTS.md) (also on the ancestor walk—read it when working under `src/core/`).
+Without a shell, glob `**/AGENTS.md`. The inventory only locates files.
+[Core guidance](src/core/AGENTS.md) applies to all work under `src/core/`.
 
 ## Product naming
 
-- Spell the product name “Isaac Capture” in prose; avoid the ambiguous shorthand “Capture”.
+Use “Isaac Capture” for the library and repository in prose. Avoid “Capture”
+alone. Preserve “Isaac Teleop” for teleoperation and keep existing technical
+identifiers.
 
 ## Component licensing
 
-- Keep licensing summaries brief in README and CONTRIBUTING; automate routine
-  checks and updates rather than documenting manual header maintenance.
-
-- Preserve root `LICENSE.md` verbatim as Apache-2.0; explain component exceptions
-  in README/CONTRIBUTING and local license files, so GitHub can recognize the default.
-- EgoPost uses `LicenseRef-OpenMDW-1.1`; preserve upstream exceptions and notices.
-  Keep license-boundary changes separate from copyright-template and year-policy changes.
-- Keep canonical texts in `LICENSES/` unmodified, including template placeholders;
-  do not prepend project copyright or SPDX headers or include them in header repair.
-- Source hosting does not authorize wheel inclusion. Keep package discovery explicit
-  and verify license metadata/notices in each artifact before shipping a new component.
+- Keep root `LICENSE.md` verbatim as Apache-2.0. Explain component exceptions
+  briefly in README and CONTRIBUTING and in local license files. Automate
+  routine checks and updates.
+- Preserve EgoPost's `LicenseRef-OpenMDW-1.1`, upstream exceptions and notices.
+  Separate license-boundary changes from copyright templates and year policy.
+- Leave `LICENSES/` texts and placeholders untouched, including during SPDX
+  and copyright header repairs.
+- Source hosting grants no wheel inclusion rights. Keep discovery explicit
+  and verify license metadata and notices in every artifact before shipping.
 
 ## CMake & include structure
 
-When you create or edit a `CMakeLists.txt`, add or move a target, place a header,
-write `#include` directives, or restructure directories, follow the repo's
-canonical CMake/include rules in **[`cmake/cmake-structure.md`](cmake/cmake-structure.md)**.
-Read that file before touching build files, header placement, or include paths.
-
-Per-tool shims auto-load the same doc for Claude Code, Cursor, Copilot, and
-CodeRabbit (`.claude/skills/cmake-structure/`, `.cursor/rules/cmake-structure.mdc`,
-`.github/instructions/cmake-structure.instructions.md`, `.coderabbit.yaml`); they
-only point here — edit the rules in the doc, not the shims.
+Read and follow [cmake/cmake-structure.md](cmake/cmake-structure.md) before
+editing build files, creating or moving targets, placing headers, writing
+`#include` directives, changing include paths or restructuring directories.
+Edit rules in that document. Keep Claude Code, Cursor, Copilot and CodeRabbit
+shims as pointers. For build-only requests, first use documented flags such
+as `-DISAAC_TELEOP_PYTHON_VERSION=...` and the documented environment.
 
 ## Shell scripts
 
-- In **bash** scripts (`#!/bin/bash`, `#!/usr/bin/env bash`, or files `source`d
-  only by bash), use **`[[ ... ]]`** for conditional tests, never the POSIX
-  single-bracket **`[ ... ]`**. `[[` is safer (no word-splitting or glob
-  expansion on unquoted operands) and more feature-rich; SonarQube/ShellCheck
-  (SC2292) flag the single-bracket form.
-- **Caveat:** `[[` is a bash builtin and is **not** POSIX. Before converting,
-  confirm the script's interpreter is bash — a genuine `#!/bin/sh` (dash) script
-  must keep `[ ... ]`. Check the shebang (and, for sourced files, who sources
-  them) first.
+Check the shebang and callers of sourced files. Use `[[ ... ]]` for tests
+in Bash and Bash-only sourced files. Keep `[ ... ]` in POSIX `sh` scripts.
 
 ## Logging — one tree, one place to configure it
 
-Every process in this repo, Python and C++, feeds a single logger tree rooted
-at `isaaccapture`. These rules apply wherever you emit output, not only inside
-the logging packages.
+All Python and C++ diagnostics belong under `isaaccapture.`, including examples.
+Before changing logging internals, read the relevant
+[Python](src/python/isaaccapture/logging_config/AGENTS.md) or
+[C++](src/core/log_bridge/AGENTS.md) instructions.
 
-- **Name every logger under `isaaccapture.`** In Python that means
-  `logging.getLogger(__name__)` inside `src/python/isaaccapture/` (where
-  `__name__` already starts with `isaaccapture.`) and an explicit
-  `logging.getLogger("isaaccapture.<area>.<module>")` anywhere else, including
-  `examples/`. In C++ it means
-  `isaaccapture::Logger::get("isaaccapture.<module>.<ClassName>")`. Dotted names
-  **are** the hierarchy: a bare name like `"robot_viz"` is a sibling of
-  `isaaccapture`, not a descendant, so the console and file handlers attached to
-  the root of this tree can never see its records.
-- **Never call `logging.basicConfig()`**, and never attach your own handler to
-  the `isaaccapture` logger or to the Python root logger. `basicConfig()`
-  installs a handler on the *root* logger, and nothing here sets
-  `propagate = False`, so from that call onward every `isaaccapture` record is
-  emitted twice — once in the shared line format and once in yours.
-  **The one exception is a program that imports no `isaaccapture` at all**, and
-  is meant to keep it that way: there are no handlers of ours for it to
-  duplicate, and reaching for `logging_config` would add the dependency the
-  program exists without. The televiz camera streamer,
-  `examples/televiz/cameras/python/isaaccapture_examples/televiz_cameras/camera_streamer.py`,
-  is the case — a sender-only camera box runs it with no CUDA/Vulkan/OpenXR
-  runtime installed, so `import isaaccapture` would fail outright. Keep the logger
-  names under `isaaccapture.` anyway; the naming rule above is a convention,
-  not a runtime coupling.
-- **Configure through the public API instead:** `logging_config.set_console_level()`,
-  `set_console_logger_name_filter()`, `set_console_content_filter()`,
-  `set_console_format()`, `set_logger_colors()`. A `--verbose` flag should call
-  `set_console_level("debug")`, not build a handler.
-- **`print()` / `std::cout` are for deliberate terminal UX only** — CLI usage
-  text, interactive prompts, operator banners, progress lines a log file would
-  ruin. Diagnostics go to a logger. Existing raw-output sites that survive in
-  `src/plugins/*/main.cpp`, `cloudxr/oob_teleop_*.py` and similar are that
-  deliberate kind; do not "migrate" them, and do not add new ones for
-  diagnostics.
-- **One operator message, one channel.** The line rejecting an argument and
-  the usage block printed straight after it are one message; splitting them
-  between a logger and `std::cout` shows the operator half of it, and under
-  `ISAACCAPTURE_LOG_SOCKET` — where `local_sinks()` gives a forwarding sink and
-  no console sink — none of the logged half. Judge such a site by the message
-  it belongs to, not by the call on its own line.
-- **A log message some machine greps for is an interface.** Before rewording
-  or re-homing one, `grep -rF` the phrase over `.github/`, `docs/`, `scripts/`
-  and `tests/`. `.github/workflows/build-ubuntu.yml` alone waits on three
-  literals and fails fast on eight more, and a miss there does not look like a
-  broken marker — the job waits out its timeout and blames the wrong thing.
-  Note what moving a class name from the message into the logger name costs:
-  the two halves are then separated by the level and pid columns, so no fixed
-  string spans them any more.
-- **Evaluate timed operator reminders on every status snapshot.** Gate transition
-  messages on state entry, but do not gate elapsed-time reminders on a transition;
-  repeated snapshots are what advance those timers.
-- **Six environment variables are the whole external contract.** The first
-  four are read identically by both halves — change one and change both, or
-  the two stop agreeing: `ISAACCAPTURE_LOGGING` (see the next rule),
-  `ISAACCAPTURE_LOG_DIR` (where log files land),
-  `ISAACCAPTURE_LOG_LEVEL` (the console threshold every process starts at, the
-  Python leader's included; the six level names and the numeric form, nothing
-  else — spdlog's `warn`/`err` spellings are deliberately not accepted, because
-  Python has no entry for them) and `ISAACCAPTURE_LOG_SOCKET` (set by the session
-  leader; its presence is what makes a process forward instead of owning
-  handlers). The last two belong to the Python half alone:
-  `ISAACCAPTURE_NATIVE_CAPTURE=off` switches off `capture_native_output()`'s
-  rebinding of *the host's* fd 1 and fd 2 (a process isaaccapture launches still
-  gets the capture file — its descriptors are not the host's), and
-  `ISAACCAPTURE_NATIVE_CAPTURE_FILE` is written by the leader and read by
-  processes with no interpreter so they can point their own stdio at the same
-  file. Do not invent a seventh.
-- **`ISAACCAPTURE_LOGGING=off` switches this whole system off**; unset or any
-  other value leaves it on. Off means none of it runs — no handler, log file,
-  socket, native capture or thread of its own — and C++ loggers write every
-  level to stderr. A call site whose output would otherwise vanish keeps its
-  pre-system code (`print()`, `basicConfig()`, its own handler) behind the
-  check; only that off-path code is exempt from the rules above, since nothing
-  of ours is attached for it to duplicate.
-- **Never rebind the host process's fd 1 or fd 2 outside a scope.** This is a
-  library its host imports; its descriptors are not ours. Output that no logger
-  can reach — vendor code that formats its own lines onto a descriptor — is
-  captured either inside `logging_config.capture_native_output()`, which
-  restores what it found, or in a process this library launched, whose
-  descriptors *are* ours to set. There is deliberately no process-wide mode and
-  no import-time `dup2()`; do not add either back.
+- Use `logging.getLogger(__name__)` under `src/python/isaaccapture/` and
+  `logging.getLogger("isaaccapture.<area>.<module>")` elsewhere in Python.
+  In C++ use `isaaccapture::Logger::get("isaaccapture.<module>.<ClassName>")`.
+- Avoid duplicate records. Never call `logging.basicConfig()` or add handlers
+  to the Python root or `isaaccapture` logger while shared logging is active.
+  Standalone programs intentionally free of any `isaaccapture` import, such as
+  the [televiz camera streamer](examples/televiz/cameras/python/isaaccapture_examples/televiz_cameras/camera_streamer.py),
+  may configure their own logging. Keep the same naming convention there.
+- Configure through the public `logging_config` API. Use
+  `set_console_level("debug")` for `--verbose`, `set_console_logger_name_filter()`,
+  `set_console_content_filter()`, `set_console_format()` and `set_logger_colors()`
+  as appropriate.
+- Reserve `print()` and `std::cout` for deliberate terminal output such as usage,
+  prompts, banners and progress. Preserve existing operator output in plugin
+  launchers and CloudXR scripts. Keep an argument error and its usage text on
+  one channel so both remain visible when logs are forwarded.
+- Treat machine-read messages as interfaces. Before moving or rewording one,
+  run `grep -rF` for the phrase across `.github/`, `docs/`, `scripts/` and
+  `tests/`. Moving text into a logger name can break literal matches across
+  level and PID fields.
+- Emit transitions on state entry. Evaluate timed reminders on every status
+  snapshot, even when the state stays the same.
 
-Subsystem-internal rules live with the code:
-[`src/python/isaaccapture/logging_config/AGENTS.md`](src/python/isaaccapture/logging_config/AGENTS.md)
-and [`src/core/log_bridge/AGENTS.md`](src/core/log_bridge/AGENTS.md). Read the
-relevant one before changing either half.
+Keep the external contract to these six variables. Change the first four
+identically in Python and C++.
+
+| Variable | Contract |
+| --- | --- |
+| `ISAACCAPTURE_LOGGING` | Only `off` disables logging. Unset and other values enable it. |
+| `ISAACCAPTURE_LOG_DIR` | Directory for log files. |
+| `ISAACCAPTURE_LOG_LEVEL` | Initial console threshold for every process including the Python leader. Accept the six level names and numeric form. Reject spdlog aliases `warn` and `err`. |
+| `ISAACCAPTURE_LOG_SOCKET` | The session leader sets this to make processes forward records instead of owning handlers. |
+| `ISAACCAPTURE_NATIVE_CAPTURE` | Python only. `off` disables host descriptor capture. Launched processes still get the capture file. |
+| `ISAACCAPTURE_NATIVE_CAPTURE_FILE` | The Python leader supplies the file path to processes without an interpreter so they can direct stdio there. |
+
+With `ISAACCAPTURE_LOGGING=off`, create no logging handlers, files, sockets,
+native capture or logging threads. C++ sends all levels to stderr. Only in
+this disabled path, retain legacy output that would otherwise disappear,
+including `print()`, `basicConfig()` or custom handlers.
+
+Never rebind host file descriptors 1 or 2 outside a scope. For internal
+Python capture use `from isaaccapture.logging_config._native_api import capture_native_output`
+and `with capture_native_output():` to restore descriptors on exit. Alternatively,
+redirect a process launched by the library. Never introduce process-wide
+capture or import-time `dup2()`.
 
 ## Comments and docstrings — say it once, briefly
 
-Comments earn their place by recording what the code cannot: a constraint, a
-measurement, a trap someone already paid for. They are not a place to narrate.
+Record constraints, measurements and traps once. Keep useful file and line
+references. Omit narration, change history, repeated facts, counts that
+drift and all-caps sentences. Protocol limits and dated benchmarks are fine.
+Block comments over about eight lines or docstrings over six need a reason.
+Move long explanations into a README or design document. Apply this to code,
+CMake, TOML, YAML and scene XML.
 
-- **Default to a few lines.** A block comment over ~8 lines, or a docstring
-  over ~6, needs a reason. If the explanation is genuinely long, it belongs in
-  a `README.md` / design doc that a reader can skip, not inline where they
-  cannot.
-- **State the fact, drop the argument.** "MuJoCo rewrites meshes into their
-  inertial frame, so STL axes need `mesh_pos`/`mesh_quat`" beats three
-  paragraphs re-deriving why. Keep measured numbers and file/line references;
-  cut the prose around them.
-- **No counts that drift.** A comment must not state how many files, rows,
-  components or call sites something currently has. The number is true the day
-  it is written and wrong after the next build or refactor, and nothing fails
-  when it goes stale. State the property instead — "these SDKs share build-ids",
-  not "they share five". A measured number earns its place only when it is a
-  fixed fact about the world (a protocol limit, a benchmark with its date).
+## Temporary paths in tests
 
-- **Do not narrate history.** "An earlier revision did X and it was wrong" is
-  what `git log` is for. If the wrong approach is tempting enough to warn
-  about, write the warning as a rule — "do not derive this from the mesh" —
-  not as a changelog.
-- **No emphasis-by-shouting.** Occasional caps for a single load-bearing word
-  is fine; whole sentences in caps are noise once every third comment has them.
-- **One statement of a fact, in one place.** If a constraint is already in the
-  code, the test name, or an adjacent doc, do not restate it.
-
-This applies to `#`/`//` comments, docstrings, and comment blocks in
-`CMakeLists.txt`, `pyproject.toml`, YAML data files and scene XML.
+Use test-owned temporary directories to prevent collisions and symlink attacks,
+even when filesystem I/O is mocked. Preserve deliberately invalid paths in
+rejection tests; explain the negative case instead of weakening coverage to
+silence static analysis.
 
 ## Commits — DCO sign-off for AI-drafted commits
 
-Any commit whose message is drafted or edited by an AI agent **must** include
-a `Signed-off-by:` line (Developer Certificate of Origin). Pass `-s` /
-`--signoff` to `git commit`, or add the line manually:
-
-```
-Signed-off-by: Your Name <your@email.com>
-```
-
-The name and e-mail must match the committer's git identity
-(`git config user.name` / `git config user.email`).
-
-A `commit-msg` pre-commit hook enforces this. Install it **once per clone**
-(in addition to the usual `pre-commit install`):
-
-```bash
-pre-commit install --hook-type commit-msg
-```
+Every AI-drafted or edited commit message requires a DCO `Signed-off-by:`
+line matching the committer's `git config user.name` and `git config user.email`.
+Use `git commit -s` or add the matching line manually.
 
 ## Remote pushes
 
-- When moving a focused fix from a release branch onto `main`, identify its
-  original base and replay only the fix commits. Do not carry release-only CI
-  changes or duplicate upstream features into the new branch.
-- Before pushing, compare every URL from
-  `git remote get-url --push --all <remote>` with the user-specified owner and
-  repository. Do not infer the destination from the account, remote alias, or
-  branch name.
-- Before updating an existing pull request, verify its exact head owner,
-  repository, and ref. A similarly named branch does not update that pull
-  request.
+- For a release fix going to `main`, identify the original base and replay only
+  the fix commits. Exclude release-only CI changes and duplicate features.
+- Before pushing, check every URL from `git remote get-url --push --all <remote>`
+  against the owner and repository specified by the user. Account, remote alias
+  and branch name alone cannot establish the destination.
+- Before updating a PR, verify its exact head owner, repository and ref.
 
 ## Pre-commit — match CI before you stop
 
-- Install Git hooks from a persistent tool environment, not a temporary directory.
-  If the recorded interpreter loses `pre_commit`, reinstall both hook types
-  from the persistent environment as shown in `CONTRIBUTING.md`.
-- From the **IsaacCapture repo root** (this directory), run pre-commit and **fix all failures** before you treat a change as finished (do not only rely on “should pass” reasoning).
-- **Use the same hook set as GitHub Actions:** `.github/workflows/pre-commit.yaml` runs pre-commit with **`SKIP=check-copyright-year`**. Mirror that locally:
+1. Once per clone, run `pre-commit install` and
+   `pre-commit install --hook-type commit-msg` from a persistent tool environment.
+   If the recorded interpreter loses `pre_commit`, reinstall both as described in
+   [CONTRIBUTING.md](CONTRIBUTING.md).
+2. Finish merges and rebases first. During a merge, `check-merge-conflict` can
+   mistake RST underlines for conflict markers. Before bypassing that false
+   positive for a merge commit, verify there are no unmerged paths or actual
+   markers. Rerun the full suite after the merge commit and before pushing.
+3. Run `ruff format` on touched Python before staging. Inspect `git status`
+   for local artifacts, logs and machine-only symlinks. Stage all intended
+   changes, including new files (`git add -A` when everything belongs).
+   `--all-files` covers tracked files only.
+4. REUSE requires `SPDX-FileCopyrightText` and `SPDX-License-Identifier`
+   in the existing format, including HTML comments in Markdown. Keep local
+   dependencies and toolchains ignored or outside the tree to avoid REUSE
+   auto-fixes.
+5. From the repository root, match `.github/workflows/pre-commit.yaml`.
+   Fix every failure, restage rewrites and rerun until clean.
 
-  ```bash
-  SKIP=check-copyright-year pre-commit run --all-files
-  ```
+   ```bash
+   SKIP=check-copyright-year pre-commit run --all-files
+   ```
 
-- Finish a merge or rebase before the full hook run. While merge or rebase metadata exists,
-  `check-merge-conflict` can mistake an RST heading underline (`=======`) for
-  an unresolved conflict. Before bypassing that false positive for a merge commit,
-  verify there are no unmerged paths or actual conflict markers. Rerun the full
-  hook set after the merge commit and before pushing.
-- **`--all-files` means all *tracked* files.** pre-commit enumerates through
-  `git ls-files`, so a file you have created but not yet `git add`ed is skipped
-  and the run passes for the wrong reason — REUSE and `ruff format` alike.
-  Stage first (`git add -A`), then run the hooks; read `git status` first so a local
-  artifact (a `node_modules` symlink, a log) is not staged with it — a symlink whose
-  target exists only on your machine passes locally and fails CI's `check-symlinks`.
-- Format touched Python source with `ruff format` before staging. If the
-  pre-commit hook rewrites a file, restage it and rerun the hooks.
-- **REUSE:** files covered by the REUSE hook need **`SPDX-FileCopyrightText`** and **`SPDX-License-Identifier`** in the form the repo already uses (for example the HTML comment block at the top of `README.md` also applies to **`AGENTS.md`** and similar docs).
-- Keep local dependency or toolchain trees outside the repository or ignored:
-  the REUSE `--fix` hook enumerates non-ignored files and can rewrite them.
-- **C++ formatting is enforced by CI, not pre-commit.** The hook set runs `ruff` for Python but does **not** run `clang-format`; CI (`build-ubuntu.yml`) installs **`clang-format-14`** and rejects unformatted C++ as `-Wclang-format-violations`. Before pushing, format touched C++ with the system `clang-format` (match CI's version 14) and verify:
+6. Use `clang-format-14` for CI's separate C++ check. For branches based
+   on `main`, run this in Bash from the root. Review the diff, restage only
+   intended formatting changes and commit them before pushing.
 
-  ```bash
-  clang-format -i $(git diff --name-only main -- '*.cpp' '*.hpp' '*.h' '*.cc')
-  clang-format --dry-run --Werror $(git diff --name-only main -- '*.cpp' '*.hpp' '*.h' '*.cc')
-  ```
-
-- If a hook failure shows **missing or non-obvious repo policy** (not a one-off typo), you **must** add a **short** reminder under **Mandatory learning loop** rules to the right `AGENTS.md` or adjacent **`//` comments** so the next run does not repeat it—unless it is already documented.
+   ```bash
+   set -o pipefail
+   git diff --name-only -z --diff-filter=ACMRT main -- '*.cpp' '*.hpp' '*.h' '*.cc' |
+     while IFS= read -r -d '' file; do
+       clang-format-14 -i -- "$file" && clang-format-14 --dry-run --Werror -- "$file" || exit 1
+     done
+   ```
 
 ## The wheel SBOM
 
-Published wheels carry a contents SBOM and license evidence derived from the
-build itself. There is **no checked-in dependency registry** and adding one would
-be a second source of truth — declare a dependency the way you already would and
-it appears in the next wheel's inventory.
+Read [scripts/sbom/README.md](scripts/sbom/README.md) before changing
+`scripts/sbom/`, how dependencies reach wheels or wheel packaging in
+`build-ubuntu.yml`. Declare dependencies normally. The build derives the
+inventory and license evidence. Never add a separate dependency registry,
+exclude files to pass Release checks or assume licenses. Fix the cause.
 
-When the SBOM step stops the Release build, fix the cause; never exclude a file or
-record an assumed license. Remedies: `scripts/sbom/README.md` ('What stops the Release
-build').
-
-The collector is a project of its own: `uv run --project scripts/sbom
-isaaccapture-sbom ...`. Its dependency pins live in `scripts/sbom/pyproject.toml`
-and nowhere else — never restate them as `--with` flags in a workflow or a doc.
-Its tests run the same way, through uv; do not register them with the product's
-CMake or CTest.
-
-**Read [`scripts/sbom/README.md`](scripts/sbom/README.md) first** if you are
-changing anything under `scripts/sbom/`, changing how a dependency reaches a
-wheel, or touching the wheel-packaging steps in `build-ubuntu.yml`.
+Run the collector via `uv run --project scripts/sbom isaaccapture-sbom ...`
+and its tests through uv, outside product CMake and CTest. Keep pins only in
+`scripts/sbom/pyproject.toml`. Never repeat them with `--with` in workflows
+or documentation.
 
 ## A rule changed in one place is changed in none
 
-When a fact is stated in more than one place — a predicate in several modules, a
-claim in both the code and the docs, a heading over the rows it describes — fixing
-one instance and leaving the rest is the most common way a correction fails to
-stick here. It has happened repeatedly: a licence rule enforced in four modules, a
-design doc contradicting its own collector, a per-row reason corrected under a
-heading that still said the opposite.
-
-- **Grep for the claim, not the line you edited.** Search the phrase, the
-  predicate, the constant — across `docs/`, `scripts/`, `tests/` and the code —
-  and fix every hit in the same pass.
-- **Prefer one authority to a swept duplicate.** If the same rule has to hold in
-  several places, give it one definition and call it; the sweep is what you do
-  when you cannot.
-- **Verify against output, not against the test suite.** Several of these passed
-  every test while producing wrong artifacts. Regenerate and look.
+Search the phrase, predicate or constant across code, `docs/`, `scripts/`
+and `tests/`. Fix all occurrences together, including headings. Prefer one
+shared definition. Regenerate and inspect the output even when tests pass.
 
 ## Mandatory learning loop (AGENTS.md and comments)
 
-**Hard requirement:** When **any** of the following happens, you **must** complete steps 1–3 **before** you end the session or move on as if the work were complete:
+Act in the same session whenever the user is dissatisfied or corrects you,
+pre-commit or CI reveals a repeatable problem, or you repeat a category of
+mistake after correction. Do this before finishing, even without a request
+to update documentation.
 
-1. The **user** is dissatisfied or corrects your approach (wrong layer, scope, style, or a fix that does not stick).
-2. **Pre-commit** or **CI** fails on something you or another agent could hit again (linters, REUSE/SPDX, formatting, policy hooks, etc.).
-3. You **repeat** the same **category** of error after a correction.
-
-**You must:**
-
-1. **Distill** what went wrong into a **short, reusable pattern** (a rule or boundary, not a chat transcript).
-2. **Update** the right artifact in the **same working pass** as the fix: prefer the **most local** `AGENTS.md` for package- or subtree-level rules; use the **repo root** `AGENTS.md` only for expectations that span the whole tree; put **volatile or line-specific** detail in **`//` comments** next to the code.
-3. Respect **scope vs `main`** (below): only add `AGENTS.md` bullets for **this branch’s delta** to **`main`** (or the agreed base), not for behavior that already exists on the base branch.
-
-**You must not** skip documentation updates because the user did not say “update AGENTS.md”—failed checks and repeated mistakes **trigger** this loop automatically.
-
-**What belongs in `AGENTS.md`**
-
-- **High-level** expectations: boundaries between layers, what to avoid, naming or structural conventions, CMake/include policy at a glance, “always / never” rules that stay true across refactors.
-- **Style of work**: how minimal to keep diffs, when to ask for clarification, how this subsystem should relate to OpenXR/schema/deviceio, etc.
-- For build-only requests, use the documented CMake flags and environment first (for example `-DISAAC_TELEOP_PYTHON_VERSION=...`) rather than patching build files to select options.
-
-**What does *not* belong in `AGENTS.md`**
-
-- **Low-level or volatile detail**: exact call sequences, field-by-field semantics, long checklists tied to one function, anything that will go stale the next time the code moves.
-- Put that in **comments in the source files** where the behavior lives (short `//` notes: intent, invariants, or “do not X because …”).
-
-**Scope — document what *this* branch changes, not main**
-
-- New or updated bullets should capture **learnings from the delta** between **this branch (or commit)** and **`main`** (or whatever long-lived base you are targeting—release branch, parent MR, etc.).
-- Do **not** restate facts that already hold on **`main`** just because this branch touches nearby files. If behavior landed in the **base** history, it belongs in **code comments** next to that code or in **main’s** docs—not as “new” guidance in an `AGENTS.md` introduced only to support a smaller follow-up change.
-- Example: schema- or API-level choices that merged **before** this branch are **out of scope** for `AGENTS.md` edits tied to this branch; they add churn and read like stale noise after merge.
+1. Distill the lesson into a short, reusable rule. Avoid duplicating existing
+   guidance or documenting a one-off typo as policy.
+2. Update the most local applicable `AGENTS.md` for durable boundaries,
+   conventions and working practices. Reserve the root for repository-wide
+   expectations. Put volatile details, call sequences and line-specific
+   invariants in brief adjacent source comments.
+3. Limit instruction changes to this branch's delta against `main` or the
+   agreed base. Leave behavior already present on the base out of new rules.

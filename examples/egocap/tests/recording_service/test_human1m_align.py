@@ -4,14 +4,16 @@
 
 """Alignment of independent camera and tracker streams into observation rows, with hand-built samples."""
 
+import dataclasses
 import math
 import random
+from collections import deque
 
 import numpy as np
 import pytest
 
 from recording_service import NumericSample, PixelFormat, VideoSample
-from recording_service.human1m_align import MAX_BRACKET_S, Aligner, AlignmentError
+from recording_service.human1m_align import _WAIT, MAX_BRACKET_S, Aligner, AlignmentError, Bracket
 
 REF = "ref"
 SIDE = "side"
@@ -529,3 +531,175 @@ def test_a_long_healthy_stream_stays_within_the_default_bounds_and_reconciles():
     ledger = aligner.ledger()
     assert ledger[REF].selected == 600 and ledger[TRK].consumed == 1200
     assert ledger[TRK].selected + ledger[TRK].unused == 1200
+
+
+# -- bounded work: operation counts and equality with the straightforward implementation ------------------------
+class _Counting(deque):
+    """A deque that counts the entries iterated over."""
+
+    scanned = 0
+
+    def __iter__(self):
+        for entry in super().__iter__():
+            type(self).scanned += 1
+            yield entry
+
+
+class _Image:
+    """Stands in for an image; counts how often its size is read."""
+
+    reads = 0
+
+    def __init__(self, nbytes: int) -> None:
+        self._nbytes = nbytes
+
+    @property
+    def nbytes(self) -> int:
+        _Image.reads += 1
+        return self._nbytes
+
+
+class _Reference(Aligner):
+    """The unoptimised searches and byte rescan, as the behaviour to match."""
+
+    def _held_bytes(self) -> int:
+        return sum(s.image.nbytes for st in [self._ref, *self._views.values()] for _, s in st.items)
+
+    def _nearest_unused(self, stream, t):
+        best, best_d = None, math.inf
+        for i, (ts, _) in enumerate(stream.items):
+            d = abs(ts - t)
+            if d < best_d - 1e-9 and d <= self.tolerance + 1e-9:
+                best, best_d = i, d
+        if not self._final and stream.last < t + self.tolerance - 1e-9:
+            return _WAIT
+        return best
+
+    def _bracket(self, stream, t):
+        before = after = None
+        for ts, sample in stream.items:
+            if abs(ts - t) <= 1e-9:
+                return Bracket(sample, None, 0.0)
+            if ts < t:
+                before = (ts, sample)
+            elif after is None:
+                after = (ts, sample)
+        if after is None:
+            return None if self._final else _WAIT
+        if before is None:
+            return None
+        (t0, a), (t1, b) = before, after
+        if t1 - t0 > MAX_BRACKET_S + 1e-9 or a.continuity is None or a.continuity != b.continuity:
+            return None
+        return Bracket(a, b, (t - t0) / (t1 - t0))
+
+
+def _row_key(row):
+    return (
+        row.index,
+        row.time,
+        id(row.reference),
+        {n: id(v) for n, v in row.views.items()},
+        {n: (id(b.before), id(b.after), b.weight) for n, b in row.numeric.items()},
+    )
+
+
+def _ledger_key(aligner):
+    return {n: (c.consumed, c.selected, c.unused) for n, c in aligner.ledger().items()}
+
+
+def _random_pushes(rng):
+    """Samples of one reference, one view and one tracker, in an arrival order with jitter, gaps and ties."""
+    period = 1 / 30
+    pushes = []
+    for k in range(rng.randint(5, 60)):
+        t = k * period
+        pushes.append(vid(REF, t))
+        if rng.random() < 0.9:
+            pushes.append(
+                vid(SIDE, t + rng.choice([0.0, 0.0, 0.5 * period, -0.5 * period, rng.uniform(-1, 1) * period]))
+            )
+        if rng.random() < 0.15:
+            pushes.append(vid(SIDE, t + period / 4))
+        for j in range(rng.choice([0, 1, 2, 3])):
+            pushes.append(num(t + j * period / 3, rng.random(), ("clock_mapping", rng.choice([1, 1, 1, 2]))))
+    # Per-source time order must hold; arrival order across sources is shuffled a little.
+    by_source = {}
+    for p in pushes:
+        by_source.setdefault(p.source, []).append(p)
+    for items in by_source.values():
+        items.sort(key=lambda p: p.capture_time)
+    out = []
+    pending = [list(v) for v in by_source.values()]
+    while any(pending):
+        out.append(rng.choice([q for q in pending if q]).pop(0))
+    return out
+
+
+@pytest.mark.parametrize("seed", range(60))
+def test_optimised_search_and_byte_total_match_the_reference_implementation(seed):
+    rng = random.Random(seed)
+    pushes = _random_pushes(rng)
+    size = rng.choice([4, 12, 64])
+    kwargs = dict(
+        max_seconds=rng.choice([0.2, 2.0]),
+        max_samples=rng.choice([6, 512]),
+        max_image_bytes=rng.choice([40, 100, 1 << 20]) * size,
+    )
+    new = Aligner(REF, 30.0, [SIDE], [TRK], **kwargs)
+    ref = _Reference(REF, 30.0, [SIDE], [TRK], **kwargs)
+    for sample in pushes:
+        sample = dataclasses.replace(sample, image=_Image(size)) if isinstance(sample, VideoSample) else sample
+        out = []
+        for aligner in (new, ref):
+            try:
+                out.append(("rows", [_row_key(r) for r in aligner.push(sample)]))
+            except AlignmentError as error:
+                out.append(("error", error.code, error.source, error.time, error.reason))
+        assert out[0] == out[1]
+        assert _ledger_key(new) == _ledger_key(ref) and new.held() == ref.held()
+        if out[0][0] == "error":
+            return
+        assert new._held_bytes() == sum(
+            s.image.nbytes for st in (new._ref, *new._views.values()) for _, s in st.items
+        )
+    outs = []
+    for aligner in (new, ref):
+        try:
+            outs.append(("rows", [_row_key(r) for r in aligner.finish()]))
+        except AlignmentError as error:
+            outs.append(("error", error.code, error.source, error.time))
+    assert outs[0] == outs[1]
+    assert _ledger_key(new) == _ledger_key(ref)
+    assert new._held_bytes() == 0
+
+
+def test_a_push_inspects_a_bounded_number_of_entries_while_one_source_lags():
+    backlog = 200
+    aligner = with_view(max_seconds=1e6, max_samples=10_000, max_image_bytes=1 << 40)
+    for stream in aligner._all():
+        stream.items = _Counting(stream.items)
+    for k in range(backlog):
+        aligner.push(vid(SIDE, k / 30))
+    _Counting.scanned = 0
+    _Image.reads = 0
+    worst = 0
+    for k in range(backlog - 2):
+        before = _Counting.scanned
+        rows = aligner.push(VideoSample(REF, _Image(4), PixelFormat.RGB8, k / 30, k / 30))
+        assert len(rows) == 1
+        worst = max(worst, _Counting.scanned - before)
+    assert worst <= 3  # not the ~backlog entries the full scan visited
+    assert _Image.reads <= 3 * backlog  # a size is read on enqueue, selection and retirement, not per push
+
+
+def test_the_old_search_would_have_scanned_the_whole_backlog():
+    backlog = 200
+    aligner = _Reference(REF, 30.0, [SIDE], [], max_seconds=1e6, max_samples=10_000, max_image_bytes=1 << 40)
+    for stream in aligner._all():
+        stream.items = _Counting(stream.items)
+    for k in range(backlog):
+        aligner.push(vid(SIDE, k / 30))
+    _Counting.scanned = 0
+    aligner.push(vid(REF, 0.0))
+    assert _Counting.scanned >= backlog - 1

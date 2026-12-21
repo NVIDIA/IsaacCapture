@@ -50,6 +50,8 @@ rectify_helpers = importlib.util.module_from_spec(_helpers)
 _helpers.loader.exec_module(rectify_helpers)
 
 EXAMPLE_STATION = ss.DEFAULT_STATION_CONFIG
+# Synthetic tracking only: the camera chain stays as it would be without --mock.
+MOCK_TRACKING = ["--mock", "pico", "manus"]
 TIMESYNC_STUB = (
     "def lan_address_toward(host):\n    return '192.0.2.2'\n\n\ndef reference_id_for(host):\n    return 'REFID'\n"
 )
@@ -79,12 +81,14 @@ def test_publisher_token_is_a_verifiable_hs256_jwt():
     assert claims["video"]["canPublish"] is True
 
 
-def test_generated_configs_parse_and_carry_parameters():
+def test_generated_configs_parse_and_carry_parameters(tmp_path):
     streams = yaml.safe_load(ss.streams_yaml("ws://h:1", "r", "p", [("head", 640, 480)], 30, "b"))
     stream = streams["livekit"]["streams"][0]
     assert (stream["track"], stream["width"], stream["height"]) == ("sensing-head", 640, 480)
 
-    receiver = yaml.safe_load(ss.receiver_yaml("h", 5555, "/tmp/s.sock", [("head", 640, 480)]))
+    socket_path = str(tmp_path / "s.sock")
+    receiver = yaml.safe_load(ss.receiver_yaml("h", 5555, socket_path, [("head", 640, 480)]))
+    assert receiver["ipc"]["socket_path"] == socket_path
     assert receiver["receiver"]["port"] == 5555
     assert (receiver["streams"][0]["width"], receiver["streams"][0]["height"]) == (640, 480)
 
@@ -94,7 +98,7 @@ def test_generated_configs_parse_and_carry_parameters():
     assert receiver["streams"][0]["ipc"]["mono"] == "head"
     assert (receiver["streams"][0]["full_range"], receiver["streams"][0]["color_matrix"]) == (False, "bt601")
     sipl = yaml.safe_load(
-        ss.receiver_yaml("h", 5555, "/tmp/s.sock", [("head", 640, 480)], full_range=True, color_matrix="bt709")
+        ss.receiver_yaml("h", 5555, socket_path, [("head", 640, 480)], full_range=True, color_matrix="bt709")
     )
     assert (sipl["streams"][0]["full_range"], sipl["streams"][0]["color_matrix"]) == (True, "bt709")
 
@@ -117,6 +121,23 @@ def test_streams_yaml_with_network_check_loads_through_the_capture_server_loader
         offer = load_livekit_offer(path)
         assert offer.network_check == expected
         assert [s.name for s in load_livekit_streams(path)] == ["head"]
+
+
+def test_streams_yaml_marks_only_the_named_mock_cameras(tmp_path: Path):
+    from capture_server.livekit_streams import load_livekit_offer
+
+    streams = [("head", 640, 480), ("left", 640, 480), ("right", 640, 480)]
+    args = ("ws://h:1", "r", "p", streams, 30, "monotonic_us")
+    marked = yaml.safe_load(ss.streams_yaml(*args, mock_names=["head", "right"]))["livekit"]["streams"]
+    assert {s["name"]: s.get("mock") for s in marked} == {"head": True, "left": None, "right": True}
+    assert all("mock" not in s for s in yaml.safe_load(ss.streams_yaml(*args))["livekit"]["streams"])
+    path = tmp_path / "streams.yaml"
+    path.write_text(ss.streams_yaml(*args, mock_names=["head"]))
+    assert {s.name: s.mock for s in load_livekit_offer(path).streams} == {
+        "head": True,
+        "left": False,
+        "right": False,
+    }
 
 
 def test_control_token_found_or_absent(tmp_path: Path):
@@ -585,7 +606,7 @@ def test_main_refuses_orin_together_with_mock(monkeypatch, capsys, tmp_path: Pat
     installed: list[tuple] = []
     monkeypatch.setattr(signal, "signal", lambda *args: installed.append(args))
     monkeypatch.setattr(ss.tempfile, "mkdtemp", lambda **_: str(tmp_path))
-    assert ss.main(["--orin", "user@192.0.2.10", "--mock"]) == 1
+    assert ss.main(["--orin", "user@192.0.2.10", "--bridge", "b", "--livekit-server", "l", "--mock", "head"]) == 1
     assert "do not pass --orin" in capsys.readouterr().err
 
 
@@ -597,7 +618,8 @@ def test_main_refuses_a_missing_mock_sender(monkeypatch, capsys, tmp_path: Path)
     monkeypatch.setattr(signal, "signal", lambda *args: installed.append(args))
     monkeypatch.setattr(ss.tempfile, "mkdtemp", lambda **_: str(tmp_path))
     monkeypatch.setattr(ss.Stack, "start", fail_start)
-    argv = ["--mock", "--bridge", "b", "--livekit-server", "l", "--mock-sender", str(tmp_path / "missing.py")]
+    argv = _mock_chain(tmp_path)
+    argv[argv.index("--mock-sender") + 1] = str(tmp_path / "missing.py")
     assert ss.main(argv) == 1
     assert "the mock sender" in capsys.readouterr().err
 
@@ -707,7 +729,7 @@ def test_a_start_with_real_capture_looks_for_a_cloudxr_service_first_and_a_mock_
     assert looked == [[]]
     assert "capture-server" in [c.name for c in recorded_main.children]
     looked.clear()
-    assert ss.main(["--mock"]) == 0
+    assert ss.main(MOCK_TRACKING) == 0
     assert looked == []
 
 
@@ -804,7 +826,7 @@ def test_mock_tracking_mocks_only_the_capture_server(recorded_main):
         "--livekit-server",
         "l",
     ]
-    assert ss.main([*argv, "--mock-tracking"]) == 0
+    assert ss.main([*argv, *MOCK_TRACKING]) == 0
     assert [c.name for c in recorded_main.children] == [
         "sender",
         "livekit",
@@ -1046,13 +1068,11 @@ def test_every_deploy_command_the_launcher_issues_is_accepted_by_the_real_deploy
 
 
 def test_main_starts_the_mock_chain_in_order(recorded_main, tmp_path: Path):
-    mock_sender = tmp_path / "mock_sender.py"
-    mock_sender.write_text("")
-    argv = ["--mock", "--bridge", "b", "--livekit-server", "l", "--mock-sender", str(mock_sender)]
+    argv = _mock_chain(tmp_path)
     assert ss.main(argv) == 0
     names = [c.name for c in recorded_main.children]
     assert names == ["mock-sender", "livekit", "capture-server", "backend", "receiver", "bridge"]
-    assert "--mock" in recorded_main.children[2].command
+    assert _mock_names(recorded_main) == ["manus", "pico"]
     bridge = _command(recorded_main, "bridge")
     assert "--timestamp-basis monotonic_us" in bridge
     assert "--sender-clock" not in bridge
@@ -1110,9 +1130,7 @@ def test_main_fails_when_the_sender_errors_or_another_child_exits(recorded_main,
 
 
 def test_main_installs_the_stop_handlers_and_starts_the_backend_leader_only(recorded_main, tmp_path: Path):
-    mock_sender = tmp_path / "mock_sender.py"
-    mock_sender.write_text("")
-    argv = ["--mock", "--bridge", "b", "--livekit-server", "l", "--mock-sender", str(mock_sender)]
+    argv = _mock_chain(tmp_path)
     assert ss.main(argv) == 0
     # While the stack is up Ctrl-C and the signals that mean stop take one path, once; the stop then sets its own
     # handlers, under which the same signals only hurry it.
@@ -1464,10 +1482,22 @@ def _calibrate(directory: Path, name: str = HEAD_INTRINSICS, **changes) -> Path:
     return directory / name
 
 
-def _mock_chain(tmp_path: Path) -> list[str]:
+def _mock_chain(tmp_path: Path, *cameras: str) -> list[str]:
+    """Every tracking device and the named cameras (the default profile's ``head``) synthetic, on the chain."""
     mock_sender = tmp_path / "mock_sender.py"
     mock_sender.write_text("")
-    return ["--mock", "--bridge", "b", "--livekit-server", "l", "--mock-sender", str(mock_sender)]
+    return [
+        "--mock",
+        "pico",
+        "manus",
+        *(cameras or ("head",)),
+        "--bridge",
+        "b",
+        "--livekit-server",
+        "l",
+        "--mock-sender",
+        str(mock_sender),
+    ]
 
 
 def _child(recorded, name: str) -> SimpleNamespace:
@@ -1667,7 +1697,7 @@ def test_without_the_camera_chain_nothing_is_bridged_and_the_backend_still_gets_
 ):
     # Nothing is planned for a bridge that is not started, though the plan could not be built.
     _save_plan(station_calibration, {"ego": _entry()})
-    assert ss.main(["--mock"]) == 0
+    assert ss.main(MOCK_TRACKING) == 0
     assert [child.name for child in recorded_main.children] == ["capture-server", "backend"]
     assert _child(recorded_main, "backend").env[ss.STREAMS_STATE_ENV] == str(
         recorded_main.workdir / "streams_state.json"
@@ -1685,7 +1715,8 @@ def test_a_run_without_gloves_gives_neither_program_a_folder_of_glove_calibratio
             monkeypatch.delenv("EGOCAP_CAPTURE_PLUGINS", raising=False)
         else:
             monkeypatch.setenv("EGOCAP_CAPTURE_PLUGINS", plugins)
-        assert ss.main(["--mock"]) == 0
+        # Only the headset is synthetic: nothing asks for the glove plugin.
+        assert ss.main(["--mock", "pico"]) == 0
         assert "--manus-calibration-dir" not in _child(recorded_main, "capture-server").command
         assert ss.GLOVE_CALIBRATION_DIR_ENV not in _child(recorded_main, "backend").env
 
@@ -1694,7 +1725,7 @@ def test_the_capture_server_and_the_backend_are_given_one_folder_of_glove_calibr
     recorded_main, station_calibration, tmp_path: Path, monkeypatch
 ):
     monkeypatch.setenv("EGOCAP_CAPTURE_PLUGINS", " Manus ")
-    assert ss.main(["--mock"]) == 0
+    assert ss.main(MOCK_TRACKING) == 0
     capture = _child(recorded_main, "capture-server").command
     default = str(station_calibration.resolve() / "gloves")
     assert capture[capture.index("--manus-calibration-dir") + 1] == default
@@ -1704,7 +1735,7 @@ def test_the_capture_server_and_the_backend_are_given_one_folder_of_glove_calibr
     # given as named, with or without the plugin.
     monkeypatch.delenv("EGOCAP_CAPTURE_PLUGINS")
     named = tmp_path / "pairs"
-    assert ss.main(["--mock", "--glove-calibration-dir", str(named)]) == 0
+    assert ss.main([*MOCK_TRACKING, "--glove-calibration-dir", str(named)]) == 0
     capture = _child(recorded_main, "capture-server").command
     assert capture[capture.index("--manus-calibration-dir") + 1] == str(named.resolve())
     assert _child(recorded_main, "backend").env[ss.GLOVE_CALIBRATION_DIR_ENV] == str(named.resolve())
@@ -2335,7 +2366,7 @@ def test_both_files_are_each_warned_of_and_one_that_cannot_be_read_is_said_as_th
     (station_calibration / WRIST_OFFSETS).write_text("{not json")
     # A lens file is not asked which tracking it was made with: a lens is a lens.
     (station_calibration / HEAD_INTRINSICS).write_text(json.dumps(rectify_helpers.fisheye_record()))
-    assert ss.main(["--mock"]) == 0
+    assert ss.main(MOCK_TRACKING) == 0
     assert _pose_warnings(capsys) == [
         f"note: {HEAD_EXTRINSICS} does not state its pose source: calibrate again to stamp it",
         f"WARNING: {WRIST_OFFSETS} is not valid JSON",
@@ -2348,7 +2379,7 @@ def test_a_position_file_out_of_reach_is_said_to_be_unreadable_and_is_not_taken_
     station_calibration.mkdir(parents=True)
     # A link that leads back to itself stands there and cannot be read.
     (station_calibration / HEAD_EXTRINSICS).symlink_to(station_calibration / HEAD_EXTRINSICS)
-    assert ss.main(["--mock"]) == 0
+    assert ss.main(MOCK_TRACKING) == 0
     assert _pose_warnings(capsys) == [f"WARNING: {HEAD_EXTRINSICS} could not be read"]
 
 
@@ -2386,7 +2417,7 @@ def test_stream_names_the_bridge_parses_as_meant_are_passed_to_it_as_they_are(
 
 def test_a_stream_name_is_only_held_to_what_the_bridge_takes_when_the_bridge_is_started(recorded_main, tmp_path):
     profile = _profile_with_stream_id(tmp_path, "cam=a")
-    assert ss.main(["--mock", "--sender-config", str(profile)]) == 0
+    assert ss.main([*MOCK_TRACKING, "--sender-config", str(profile)]) == 0
     assert [child.name for child in recorded_main.children] == ["capture-server", "backend"]
 
 
@@ -2410,7 +2441,7 @@ def test_a_calibration_directory_named_by_a_relative_path_is_one_directory_for_t
 def test_the_backend_is_told_the_calibration_directory_also_when_nothing_is_bridged_or_rectified(
     recorded_main, station_calibration
 ):
-    for argv in (["--mock"], [*ORIN_ARGV, "--no-rectify"]):
+    for argv in (MOCK_TRACKING, [*ORIN_ARGV, "--no-rectify"]):
         recorded_main.children.clear()
         assert ss.main(argv) == 0
         assert _child(recorded_main, "backend").env["EGOCAP_CALIBRATION_DIR"] == str(station_calibration.resolve())
@@ -3103,13 +3134,13 @@ def test_capture_server_child_gets_the_livekit_credentials(recorded_main):
 
 
 def test_network_check_without_the_camera_chain_is_refused(recorded_main, capsys):
-    assert ss.main(["--mock", "--network-check"]) == 1
+    assert ss.main([*MOCK_TRACKING, "--network-check"]) == 1
     assert "--network-check needs the camera chain" in capsys.readouterr().err
     assert recorded_main.children == []
 
 
 def test_plain_mock_without_the_camera_chain_still_starts(recorded_main):
-    assert ss.main(["--mock"]) == 0
+    assert ss.main(MOCK_TRACKING) == 0
 
 
 def test_network_check_with_orin_is_accepted(recorded_main):
@@ -3117,19 +3148,7 @@ def test_network_check_with_orin_is_accepted(recorded_main):
 
 
 def test_network_check_with_the_mock_chain_is_accepted(recorded_main, tmp_path: Path):
-    mock_sender = tmp_path / "mock_sender.py"
-    mock_sender.write_text("")
-    argv = [
-        "--mock",
-        "--bridge",
-        "b",
-        "--livekit-server",
-        "l",
-        "--mock-sender",
-        str(mock_sender),
-        "--network-check",
-    ]
-    assert ss.main(argv) == 0
+    assert ss.main([*_mock_chain(tmp_path), "--network-check"]) == 0
 
 
 def _detected_profile(tmp_path: Path) -> str:
@@ -3151,7 +3170,7 @@ def _stub_orin_commands(monkeypatch, recorded_main, detected_text: str) -> None:
 
 
 def test_detect_without_orin_is_refused(recorded_main, capsys):
-    assert ss.main(["--mock", "--detect"]) == 1
+    assert ss.main([*MOCK_TRACKING, "--detect"]) == 1
     assert "--detect needs --orin" in capsys.readouterr().err
     assert recorded_main.deploys == [] and recorded_main.children == []
 
@@ -3206,3 +3225,184 @@ def test_without_detect_the_deploy_carries_no_detection_flags(recorded_main):
     deploy = next(d for d in recorded_main.deploys if "deploy" in d[3:4])
     assert "--detect-camera-template" not in deploy and "--detected-out" not in deploy
     assert not any("show-detected" in d for d in recorded_main.deploys)
+
+
+def test_a_start_without_mock_never_passes_mock_to_capture_server(recorded_main):
+    assert ss.main(ORIN_ARGV) == 0
+    assert "--mock" not in _command(recorded_main, "capture-server").split()
+
+
+def _mock_names(recorded) -> list[str]:
+    """The device names CaptureServer was given after --mock."""
+    command = _child(recorded, "capture-server").command
+    if "--mock" not in command:
+        return []
+    names = []
+    for word in command[command.index("--mock") + 1 :]:
+        if word.startswith("--"):
+            break
+        names.append(word)
+    return names
+
+
+def _cloudxr_looks(monkeypatch) -> list[bool]:
+    looked: list[bool] = []
+    monkeypatch.setattr(ss, "report_cloudxr", lambda: looked.append(True))
+    return looked
+
+
+@pytest.mark.parametrize(
+    ("devices", "expected"),
+    [
+        ([], (frozenset(), ())),
+        (["pico"], (frozenset({"pico"}), ())),
+        (["manus"], (frozenset({"manus"}), ())),
+        (["pico", "manus"], (frozenset({"pico", "manus"}), ())),
+        (
+            ["manus", "head", "left_wrist", "right_wrist"],
+            (frozenset({"manus"}), ("head", "left_wrist", "right_wrist")),
+        ),
+    ],
+)
+def test_parse_mock_devices_takes_tracking_devices_and_cameras_in_profile_order(devices, expected):
+    assert ss.parse_mock_devices(devices, ["head", "left_wrist", "right_wrist"]) == expected
+
+
+@pytest.mark.parametrize(
+    ("devices", "cameras", "message"),
+    [
+        (["pico", "manus", "nose"], ["head", "left_wrist"], "'nose', which is not one of"),
+        (["pico", "manus", "head", "head"], ["head", "left_wrist"], "'head' twice"),
+        (["pico", "pico", "manus"], ["head", "left_wrist"], "'pico' twice"),
+        (["manus"], ["head", "pico"], "tracking devices"),
+        (["head"], ["head", "left_wrist"], "mixing mock and real cameras is not supported"),
+    ],
+)
+def test_parse_mock_devices_refuses_unknown_repeated_colliding_and_partial_names(devices, cameras, message):
+    with pytest.raises(ss.StartupError, match=message):
+        ss.parse_mock_devices(devices, cameras)
+
+
+def test_mocking_pico_alone_keeps_the_real_camera_chain_and_looks_for_cloudxr(recorded_main, monkeypatch):
+    looked = _cloudxr_looks(monkeypatch)
+    assert ss.main([*ORIN_ARGV, "--mock", "pico"]) == 0
+    assert _mock_names(recorded_main) == ["pico"]
+    names = [c.name for c in recorded_main.children]
+    assert "sender" in names and "mock-sender" not in names
+    assert looked == [True]
+
+
+def test_mocking_manus_alone_keeps_the_real_pico_and_asks_the_backend_for_the_glove_plugin(
+    recorded_main, monkeypatch
+):
+    looked = _cloudxr_looks(monkeypatch)
+    monkeypatch.delenv("EGOCAP_CAPTURE_PLUGINS", raising=False)
+    assert ss.main(["--mock", "manus"]) == 0
+    assert _mock_names(recorded_main) == ["manus"]
+    assert _child(recorded_main, "backend").env["EGOCAP_CAPTURE_PLUGINS"] == "manus"
+    assert looked == [True]
+
+
+def test_mocking_both_tracking_devices_needs_no_cloudxr_and_names_them_sorted(recorded_main, monkeypatch):
+    looked = _cloudxr_looks(monkeypatch)
+    assert ss.main(["--mock", "pico", "manus"]) == 0
+    assert _mock_names(recorded_main) == ["manus", "pico"]
+    assert looked == []
+
+
+def test_mocking_pico_alone_asks_the_backend_for_no_glove_plugin(recorded_main, monkeypatch):
+    monkeypatch.delenv("EGOCAP_CAPTURE_PLUGINS", raising=False)
+    assert ss.main(["--mock", "pico"]) == 0
+    assert "EGOCAP_CAPTURE_PLUGINS" not in _child(recorded_main, "backend").env
+
+
+def test_mocking_every_camera_replaces_the_orin_with_the_mock_sender(recorded_main, tmp_path: Path):
+    assert ss.main(_mock_chain(tmp_path)) == 0
+    assert [c.name for c in recorded_main.children][0] == "mock-sender"
+    assert recorded_main.deploys == []
+
+
+@pytest.fixture
+def nothing_started(recorded_main, monkeypatch):
+    # A refused start has reached no hardware: no Orin deploy and no child.
+    def reached(*_, **__):
+        raise AssertionError("a refused start went on")
+
+    monkeypatch.setattr(ss, "deploy_orin", reached)
+    monkeypatch.setattr(ss, "save_seed", reached)
+    return recorded_main
+
+
+CHAIN = ["--bridge", "b", "--livekit-server", "l"]
+
+
+@pytest.mark.parametrize(
+    ("argv", "message"),
+    [
+        ([*ORIN_ARGV, "--mock", "head"], "do not pass --orin or --detect"),
+        ([*ORIN_ARGV, "--detect", "--mock", "head"], "do not pass --orin or --detect"),
+        (["--detect", "--mock", "head", *CHAIN], "do not pass --orin or --detect"),
+        (["--mock", "head"], "need --bridge and --livekit-server"),
+        (["--mock", "head", "--bridge", "b"], "need --bridge and --livekit-server"),
+        (["--mock", "nose", *CHAIN], "'nose', which is not one of"),
+        (["--mock", "pico", "pico"], "'pico' twice"),
+        (["--mock", "head", "head", *CHAIN], "'head' twice"),
+    ],
+)
+def test_a_mock_that_cannot_run_is_refused_before_any_hardware_is_touched(nothing_started, capsys, argv, message):
+    assert ss.main(argv) == 1
+    assert message in capsys.readouterr().err
+    assert nothing_started.children == [] and nothing_started.deploys == []
+
+
+def test_a_profile_camera_named_like_a_tracking_device_is_refused_before_anything_starts(
+    nothing_started, capsys, tmp_path: Path
+):
+    profile = _profile_with(tmp_path, lambda c: c["streams"][0].update(id="pico"))
+    assert ss.main(["--mock", "manus", "--sender-config", str(profile)]) == 1
+    assert "tracking devices" in capsys.readouterr().err
+    assert nothing_started.children == [] and nothing_started.deploys == []
+
+
+@pytest.mark.parametrize("argv", [["--mock"], ["--mock", "--bridge", "b"], ["--mock", "pico", "--mock", "manus"]])
+def test_a_bare_or_repeated_mock_is_a_usage_error(nothing_started, capsys, argv):
+    with pytest.raises(SystemExit) as stopped:
+        ss.main(argv)
+    assert stopped.value.code == 2
+    assert nothing_started.children == [] and nothing_started.deploys == []
+    assert "--mock" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("flag", ["--mock-tracking"])
+def test_the_removed_mock_options_are_usage_errors(flag):
+    with pytest.raises(SystemExit) as stopped:
+        ss.main([flag])
+    assert stopped.value.code == 2
+
+
+@pytest.mark.parametrize("current", [None, "", "  "])
+def test_mock_manus_asks_the_backend_for_the_glove_plugin_when_none_is_set(current):
+    environ = {} if current is None else {"EGOCAP_CAPTURE_PLUGINS": current}
+    assert ss.backend_plugins_for_mock(frozenset({"manus"}), environ) == {"EGOCAP_CAPTURE_PLUGINS": "manus"}
+
+
+@pytest.mark.parametrize(
+    ("mock", "environ"),
+    [
+        (frozenset({"manus"}), {"EGOCAP_CAPTURE_PLUGINS": "Manus"}),
+        (frozenset({"manus"}), {"EGOCAP_CAPTURE_PLUGINS": "bogus"}),
+        (frozenset({"pico"}), {}),
+        (frozenset(), {}),
+    ],
+)
+def test_the_backend_plugin_request_is_left_alone_otherwise(mock, environ):
+    assert ss.backend_plugins_for_mock(mock, environ) == {}
+
+
+def test_mock_manus_gives_the_glove_calibration_folder_to_both_programs_without_any_environment(
+    recorded_main, station_calibration, monkeypatch
+):
+    monkeypatch.delenv("EGOCAP_CAPTURE_PLUGINS", raising=False)
+    assert ss.main(["--mock", "manus"]) == 0
+    assert "--manus-calibration-dir" in _child(recorded_main, "capture-server").command
+    assert ss.GLOVE_CALIBRATION_DIR_ENV in _child(recorded_main, "backend").env

@@ -13,13 +13,16 @@ from __future__ import annotations
 import json
 import os
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ..sdk.config import Configuration
+from ..sdk.errors import ValidationError
+from ..sdk.profile import Profile
 from .artifacts import ArtifactStore
-from .episodes import Episode, ScanResult, scan, source_revision
+from .episodes import Episode, ScanResult, scan, stale_reasons
 from .planner import Plan, build_plan, plan_counts
 from .progress import Progress
 from .registry import Registry, RegistryError
@@ -38,7 +41,7 @@ from .runstate import (
 from .summary import build_summary, scan_record
 
 EXIT_OK = 0
-EXIT_PROBLEMS = 1  # failed jobs, unsettled jobs, incomplete discovery or conflicting episode identities
+EXIT_PROBLEMS = 1  # failed jobs, unsettled jobs, or incomplete discovery
 EXIT_USAGE = 2  # a bad request, an empty scan, ambiguous episode ids, an overlapping work dir or an unusable run
 EXIT_INTERRUPTED = 130
 
@@ -75,11 +78,15 @@ def start_run(
     settings: RunSettings | None = None,
     progress: Progress | None = None,
     profile: Mapping[str, Any] | None = None,
+    configuration: Configuration | None = None,
+    delivery_version: str | None = None,
 ) -> tuple[int, str]:
     """Scan ``source``, freeze the plan under a new run id and run it. Returns ``(exit status, message)``.
 
-    ``profile`` is the quality profile (its JSON form) the registry was built with; it is stored in the run
-    manifest so a resume rebuilds the same registry without the original file.
+    ``profile`` is the legacy quality profile (its JSON form) the registry was built with. ``configuration`` is the
+    per-gate benchmark the registry was built from; the run records where it was loaded from and its digest, so a
+    resume can check it is unchanged. ``delivery_version`` selects a delivery's version directory
+    (``latest_complete`` or a name). Nothing is written to ``work_dir`` before the source checks pass.
     """
     progress = progress or Progress()
     settings = settings or RunSettings()
@@ -90,31 +97,41 @@ def start_run(
         build_plan([], registry, targets, overrides)
     except (RegistryError, ValueError) as exc:
         return EXIT_USAGE, str(exc)
-    found = scan(source, work_dir, progress.scan)
+    if source.is_relative_to(work_dir):
+        # The scan skips the work directory, so it would find nothing and blame the delivery.
+        return EXIT_USAGE, f"--work-dir {work_dir} is, or contains, the delivery {source}; nothing was written"
+    found = scan(source, work_dir, progress.scan, delivery_version)
     progress.scan(found.folders_visited, len(found.episodes), final=True)
     if not found.episodes:
-        reasons = (
-            "; ".join(f"{u['path']}: {u['reason']}" for u in found.unreadable) or "no supported episode layout"
+        reasons = "; ".join(f"{u['path']}: {u['reason']}" for u in found.unreadable) or "no Human-1M shard found"
+        return EXIT_USAGE, (
+            f"no episodes found under {source} ({reasons}). The benchmark reads Human-1M deliveries only; "
+            "convert native recordings with egocap-to-human1m first"
         )
-        return EXIT_USAGE, f"no episodes found under {source} ({reasons})"
-    ambiguous = [c for c in found.conflicts if "episode_id" in c]
-    if ambiguous:
+    if found.conflicts:
         # Two episodes under one id cannot be told apart in jobs, products or the summary: refuse before any work.
-        lines = [f"  {c['episode_id']}: " + " and ".join(c["paths"]) for c in ambiguous]
-        return EXIT_USAGE, "ambiguous episode ids; nothing was run:\n" + "\n".join(lines)
-    overlapping = [e for e in found.episodes if _overlaps(work_dir, e.path)]
+        lines = [f"  {c['episode_id']}: " + " and ".join(c["paths"]) for c in found.conflicts]
+        return EXIT_USAGE, (
+            "ambiguous episode ids; nothing was run (if the copies are different versions of one delivery, "
+            "select one with --delivery-version):\n" + "\n".join(lines)
+        )
+    resolved_work = work_dir.resolve()
+    overlapping = sorted(path for path in set(found.shard_paths) if _overlaps(resolved_work, path))
     if overlapping:
-        # Derived output must never be written into, or around, a raw recording.
-        return EXIT_USAGE, "--work-dir overlaps a raw episode; nothing was written:\n" + "\n".join(
-            f"  {e.path}" for e in overlapping
+        # Derived output must never be written into, or around, a delivered shard.
+        return EXIT_USAGE, "--work-dir overlaps a delivered shard; nothing was written:\n" + "\n".join(
+            f"  {path}" for path in overlapping
         )
     work_dir.mkdir(parents=True, exist_ok=True)
     run_id = run_id or new_run_id()
     directory = run_dir(work_dir, run_id)
     plan = build_plan(found.episodes, registry, targets, overrides)
     manifest = _manifest(run_id, source, registry, plan, found, overrides or {})
+    manifest["delivery_version"] = delivery_version
     if profile is not None:
         manifest["profile"] = dict(profile)
+    if configuration is not None and configuration.profile_file is not None:
+        manifest["configuration"] = {"path": str(configuration.profile_file), "digest": configuration.digest}
     try:
         with run_lock(directory):
             # Checked under the lock so two starts of one id cannot both pass it before either writes the manifest.
@@ -128,21 +145,28 @@ def start_run(
         return EXIT_USAGE, str(exc)
 
 
-def _overlaps(work_dir: Path, episode: Path) -> bool:
-    """Whether the output directory is the episode, inside it or around it."""
-    a, b = work_dir.resolve(), episode.resolve()
-    return a == b or a.is_relative_to(b) or b.is_relative_to(a)
+def _overlaps(work_dir: Path, shard: Path) -> bool:
+    """Whether the (already resolved) output directory is the shard or inside it.
+
+    A shard inside the output directory is not a problem: the scan skips it."""
+    resolved = shard.resolve()
+    return work_dir == resolved or work_dir.is_relative_to(resolved)
 
 
 def resume_run(
     run_id: str,
     work_dir: Path,
-    registry: Registry,
+    registry: Registry | None,
     *,
     settings: RunSettings | None = None,
     progress: Progress | None = None,
+    bind: Callable[[Configuration | Profile | None], Registry] | None = None,
 ) -> tuple[int, str]:
-    """Reopen a saved run, verify its sources and finish whatever is outstanding."""
+    """Reopen a saved run, verify its sources and finish whatever is outstanding.
+
+    A per-gate run's benchmark is reloaded from where it was started and must still have the digest it had then.
+    Without a ``registry``, ``bind`` builds one from the reloaded configuration or the saved profile.
+    """
     progress = progress or Progress()
     settings = settings or RunSettings()
     work_dir = Path(os.path.abspath(work_dir))
@@ -153,12 +177,24 @@ def resume_run(
             manifest[key]  # a run.json that parses but lacks a part of the plan is unusable, not a crash
     except (OSError, ValueError, KeyError, TypeError) as exc:
         return EXIT_USAGE, f"run {run_id} cannot be resumed: {exc}"
+    try:
+        loaded = _reload_configuration(manifest.get("configuration"))
+    except ValidationError as exc:
+        return EXIT_USAGE, f"run {run_id} cannot be resumed: {exc}"
+    if registry is None:
+        if bind is None:
+            return EXIT_USAGE, f"run {run_id} cannot be resumed: no registry"
+        saved = manifest.get("profile")
+        registry = bind(loaded or (Profile.from_json(saved) if isinstance(saved, dict) else None))
     changed = [
         n for n in manifest["process_revisions"] if _revision_of(registry, n) != manifest["process_revisions"][n]
     ]
     if changed:
         return EXIT_USAGE, f"run {run_id} was planned with other revisions of: {', '.join(sorted(changed))}"
-    episodes = [Episode.from_json(e) for e in manifest["episodes"]]
+    try:
+        episodes = [Episode.from_json(e) for e in manifest["episodes"]]
+    except (KeyError, TypeError, ValueError) as exc:
+        return EXIT_USAGE, f"run {run_id} cannot be resumed: {exc}"
     try:
         plan = build_plan(episodes, registry, manifest["targets"], manifest["overrides"])
     except (RegistryError, ValueError) as exc:
@@ -183,6 +219,22 @@ def saved_profile(run_id: str, work_dir: Path) -> dict[str, Any] | None:
         return None
     profile = manifest.get("profile")
     return profile if isinstance(profile, dict) else None
+
+
+def _reload_configuration(saved: Any) -> Configuration | None:
+    """The benchmark a run was started with, reloaded once and checked against its recorded digest.
+
+    Returns None for a run that has none. Raises ``ValidationError`` if the files are missing, invalid or changed.
+    """
+    if not isinstance(saved, dict):
+        return None
+    path, digest = saved.get("path"), saved.get("digest")
+    if not isinstance(path, str) or not isinstance(digest, str):
+        raise ValidationError("the run's configuration record is malformed")
+    configuration = Configuration.load(path)
+    if configuration.digest != digest:
+        raise ValidationError(f"the benchmark at {path} changed since the run started")
+    return configuration
 
 
 def _revision_of(registry: Registry, name: str) -> str | None:
@@ -221,17 +273,22 @@ def _replay(
 ) -> dict[tuple[str, str], JobState]:
     """Rebuild the outcomes to keep from the event log.
 
-    A recorded success is kept only if its product still verifies; unavailable and failed outcomes are kept as
-    they were; a job whose last record is a start, or that has none, is outstanding. An episode whose source
-    files changed since planning cannot be trusted, so its outstanding jobs fail with that reason.
+    An episode whose reference no longer matches its shard is rejected first: every job of it fails with that
+    reason, whatever was recorded, and its earlier products stay in the store untouched. For the others, a recorded
+    success is kept only if its product still verifies; unavailable and failed outcomes are kept as they were; a
+    job whose last record is a start, or that has none, is outstanding.
     """
     last: dict[tuple[str, str], dict[str, Any]] = {}
     for record in events:
         if record.get("type") == "job_end":
             last[(record["episode"], record["process"])] = record
     states: dict[tuple[str, str], JobState] = {}
-    stale = {e.episode_id for e in episodes if _source_changed(e)}
+    stale = stale_reasons(episodes)
     for job in plan.all_jobs():
+        if job.episode.episode_id in stale:
+            reason = f"source changed since the run was planned: {stale[job.episode.episode_id]}"
+            states[job.ident] = JobState("failed", 0, reason, job.key)
+            continue
         record = last.get(job.ident)
         if record is None or record.get("key") != job.key:
             continue
@@ -248,18 +305,7 @@ def _replay(
             float(record.get("wall_seconds", 0.0)),
             int(record.get("bytes", 0)),
         )
-    for job in plan.all_jobs():
-        if job.ident not in states and job.episode.episode_id in stale:
-            states[job.ident] = JobState("failed", 0, "source changed since the run was planned", job.key)
     return states
-
-
-def _source_changed(episode: Episode) -> bool:
-    """Whether an episode's source files differ from what the plan froze."""
-    try:
-        return source_revision(episode.path) != episode.revision
-    except OSError:
-        return True
 
 
 def _execute(

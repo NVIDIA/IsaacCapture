@@ -41,6 +41,9 @@ SMALL = (
 )
 
 
+FOUR_IDS = ("head_left", "head_right", "wrist_left", "wrist_right")
+
+
 def _write(tmp_path: Path, streams: list[dict]) -> Path:
     config = yaml.safe_load(ss.DEFAULT_SENDER_CONFIG.read_text())
     config["streams"] = streams
@@ -67,7 +70,7 @@ def _declared(recorded) -> list[dict]:
 )
 def test_every_stream_of_one_three_or_four_is_on_the_track_named_for_its_id(recorded_main, tmp_path: Path, names):
     streams = [three_cameras._stream(name, device, (640, 496)) for device, name in enumerate(names)]
-    assert ss.main([*_mock_chain(tmp_path), "--sender-config", str(_write(tmp_path, streams))]) == 0
+    assert ss.main([*_mock_chain(tmp_path, *names), "--sender-config", str(_write(tmp_path, streams))]) == 0
     assert [(one["name"], one["track"]) for one in _declared(recorded_main)] == [
         (name, f"sensing-{name}") for name in names
     ]
@@ -80,7 +83,7 @@ def test_a_lone_stream_that_is_not_called_head_is_on_its_own_track_and_still_the
     recorded_main, tmp_path: Path, capsys
 ):
     profile = _write(tmp_path, [three_cameras._stream("wrist", 0, (640, 496))])
-    assert ss.main([*_mock_chain(tmp_path), "--sender-config", str(profile)]) == 0
+    assert ss.main([*_mock_chain(tmp_path, "wrist"), "--sender-config", str(profile)]) == 0
     assert [(one["name"], one["track"]) for one in _declared(recorded_main)] == [("wrist", "sensing-wrist")]
     assert _state(recorded_main).cameras["wrist"].role == "ego"
     assert "stream 'wrist': ego, 640x496, track sensing-wrist\n" in capsys.readouterr().out
@@ -89,7 +92,7 @@ def test_a_lone_stream_that_is_not_called_head_is_on_its_own_track_and_still_the
 def test_a_four_stream_profile_starts_end_to_end_with_the_mock_each_stream_at_its_own_size(
     recorded_main, tmp_path: Path, capsys
 ):
-    assert ss.main([*_mock_chain(tmp_path), "--sender-config", str(_four(tmp_path))]) == 0
+    assert ss.main([*_mock_chain(tmp_path, *FOUR_IDS), "--sender-config", str(_four(tmp_path))]) == 0
     names = [child.name for child in recorded_main.children]
     assert names == ["mock-sender", "livekit", "capture-server", "backend", "receiver", "bridge"]
     assert (
@@ -127,7 +130,7 @@ def test_a_four_stream_profile_starts_end_to_end_with_the_mock_each_stream_at_it
 def test_capture_server_offers_every_stream_of_the_launchers_file_by_what_the_file_says(
     recorded_main, tmp_path: Path
 ):
-    assert ss.main([*_mock_chain(tmp_path), "--sender-config", str(_four(tmp_path))]) == 0
+    assert ss.main([*_mock_chain(tmp_path, *FOUR_IDS), "--sender-config", str(_four(tmp_path))]) == 0
     offered = load_livekit_streams(recorded_main.workdir / "streams.yaml")
     assert [(one.name, one.track) for one in offered] == [(name, f"sensing-{name}") for name, *_ in FOUR]
     protocol.check_livekit_streams(offered)
@@ -138,14 +141,24 @@ def test_the_launcher_bridges_as_many_streams_as_capture_server_offers_and_refus
 ):
     assert ss.MAX_STREAMS == protocol._MAX_LIVEKIT_STREAMS
 
+    def ids(count: int) -> list[str]:
+        return [f"cam{n}" for n in range(count)]
+
     def rig(count: int) -> Path:
         return _write(tmp_path, [three_cameras._stream(f"cam{n}", n, (640, 496)) for n in range(count)])
 
-    assert ss.main([*_mock_chain(tmp_path), "--sender-config", str(rig(ss.MAX_STREAMS))]) == 0
+    assert (
+        ss.main([*_mock_chain(tmp_path, *ids(ss.MAX_STREAMS)), "--sender-config", str(rig(ss.MAX_STREAMS))]) == 0
+    )
     protocol.check_livekit_streams(load_livekit_streams(recorded_main.workdir / "streams.yaml"))
     capsys.readouterr()
     recorded_main.children.clear()
-    assert ss.main([*_mock_chain(tmp_path), "--sender-config", str(rig(ss.MAX_STREAMS + 1))]) == 1
+    assert (
+        ss.main(
+            [*_mock_chain(tmp_path, *ids(ss.MAX_STREAMS + 1)), "--sender-config", str(rig(ss.MAX_STREAMS + 1))]
+        )
+        == 1
+    )
     assert recorded_main.children == []
     assert capsys.readouterr().err == (
         "error: rig.yaml has 9 streams, and the launcher bridges at most 8, which is as many camera streams as "

@@ -300,3 +300,185 @@ async def test_a_take_s_timing_evidence_is_its_own_not_the_whole_connection_s():
     assert [m["epoch"] for m in evidence["mappings"]] == [2, 3]
     assert evidence["exchanges_rejected"] == 2 and evidence["mappings_omitted_oldest"] == 0
     await station.source.close()
+
+
+# --- readiness: what the source has observed of the room and each camera ---------------------------------------
+
+
+def _by_name(readiness: dict) -> dict:
+    return {camera["name"]: camera for camera in readiness["cameras"]}
+
+
+async def test_readiness_is_none_until_it_stands_with_a_recordable_stream_and_after_it_closes():
+    station = Station(HEAD)
+    assert station.source.readiness() is None
+    await station.ready()
+    assert station.source.readiness() is not None
+    await station.source.close()
+    assert station.source.readiness() is None
+    # Standing with nothing to record has nothing to report either.
+    empty = Station()
+    empty.source.stand()
+    await asyncio.sleep(0.02)
+    assert empty.source.readiness() is None
+    await empty.source.close()
+
+
+async def test_readiness_tells_the_camera_that_delivers_from_the_one_that_has_sent_nothing():
+    station = Station(HEAD, WRIST)
+    receiver = await station.ready()
+    receiver.send(16)
+    await station.until(lambda: (station.source.readiness() or {})["cameras"][0]["last_frame_age_s"] is not None)
+    readiness = station.source.readiness()
+    assert readiness is not None
+    cameras = _by_name(readiness)
+    assert cameras["cam16"]["subscribed"] is True and cameras["cam16"]["frames_received"] == 1
+    assert 0 <= cameras["cam16"]["last_frame_age_s"] < 5
+    # Zero frames has no last frame: the age is unknown, not zero and not large.
+    assert cameras["cam17"] == {
+        "name": "cam17",
+        "subscribed": True,
+        "frames_received": 0,
+        "last_frame_age_s": None,
+    }
+    assert (readiness["joined"], readiness["prepared"], readiness["feeding"]) == (True, True, False)
+    assert (readiness["stage"], readiness["waiting"], readiness["timing_problem"]) == (None, None, None)
+    # A sender that stops publishing a camera is said as not subscribed.
+    receiver.counters[17].subscribed = False
+    assert _by_name(station.source.readiness())["cam17"]["subscribed"] is False
+    await station.source.close()
+
+
+async def test_readiness_says_feeding_only_while_a_take_is_fed():
+    station = Station(HEAD)
+    await station.ready()
+    await station.source.prepare()
+    station.source.start(FakeIngress(), lambda message: None)
+    assert station.source.readiness()["feeding"] is True
+    station.source.stop_feeding()
+    await station.source.stop()
+    assert station.source.readiness()["feeding"] is False
+    await station.source.close()
+
+
+async def test_readiness_surfaces_an_unusable_clock_mapping_as_the_timing_problem():
+    station = Station(HEAD)
+    receiver = await station.ready()
+    assert station.source.readiness()["timing_problem"] is None
+    receiver.clock_sync.current = False
+    assert station.source.readiness()["timing_problem"] == (
+        "the publisher did not answer clock-sync requests, so its frame times cannot be placed"
+    )
+    await station.source.close()
+
+
+async def test_a_room_that_is_left_makes_every_camera_unknown_again_and_the_rejoin_counts_from_zero():
+    station = Station(HEAD, WRIST)
+    first = await station.ready()
+    first.send(16)
+    await station.until(lambda: station.source.readiness()["cameras"][0]["last_frame_age_s"] is not None)
+    # Hold the room's leave so the state between leaving and rejoining can be read.
+    FakeReceiver.stop_gate = asyncio.Event()
+    first.failed.set()
+    await station.until(lambda: station.source.readiness()["joined"] is False)
+    between = station.source.readiness()
+    assert (between["prepared"], between["feeding"]) == (False, False)
+    assert between["waiting"] == lrec.RECONNECTING and between["timing_problem"] is None
+    # Unknown is not missing: nothing is observed while no room is joined, however much was before.
+    unknown = {"subscribed": None, "frames_received": None, "last_frame_age_s": None}
+    assert _by_name(between) == {"cam16": {"name": "cam16", **unknown}, "cam17": {"name": "cam17", **unknown}}
+    FakeReceiver.stop_gate.set()
+    await station.until(lambda: station.source.problem() is None and station.source.readiness()["joined"])
+    after = _by_name(station.source.readiness())
+    assert after["cam16"] == {"name": "cam16", "subscribed": True, "frames_received": 0, "last_frame_age_s": None}
+    await station.source.close()
+
+
+async def test_nothing_is_reported_as_observed_while_the_join_is_under_way_and_the_fields_appear_after_it():
+    station = Station(HEAD)
+    FakeReceiver.start_gate = asyncio.Event()
+    station.source.stand()
+    await station.until(lambda: Room.instances and station.source.stage == lrec.JOINING)
+    # The receiver is held already, and its counters say unsubscribed, as a real one's do before any track.
+    Room.instances[-1].counters[16].subscribed = False
+    joining = station.source.readiness()
+    assert joining["joined"] is False and joining["timing_problem"] is None and joining["prepared"] is False
+    assert joining["cameras"] == [
+        {"name": "cam16", "subscribed": None, "frames_received": None, "last_frame_age_s": None}
+    ]
+    Room.instances[-1].counters[16].subscribed = True
+    FakeReceiver.start_gate.set()
+    await station.until(lambda: station.source.problem() is None)
+    receiver = Room.instances[-1]
+    joined = station.source.readiness()
+    assert joined["joined"] is True
+    assert joined["cameras"][0] == {
+        "name": "cam16",
+        "subscribed": True,
+        "frames_received": 0,
+        "last_frame_age_s": None,
+    }
+    receiver.send(16)
+    await station.until(lambda: station.source.readiness()["cameras"][0]["last_frame_age_s"] is not None)
+    assert station.source.readiness()["cameras"][0]["frames_received"] == 1
+    await station.source.close()
+
+
+async def test_a_partial_join_shows_the_count_of_the_camera_that_delivered_and_no_age_for_either():
+    station = Station(HEAD, WRIST)
+    # Only the head sends a first frame, so the join stays waiting for the wrist's.
+    Room.sending = (HEAD,)
+    station.source.stand()
+    await station.until(lambda: station.source.stage == lrec.FIRST_FRAME)
+    Room.instances[-1].counters[16].received = 3
+    readiness = station.source.readiness()
+    assert readiness["stage"] == lrec.FIRST_FRAME and readiness["joined"] is True
+    assert readiness["prepared"] is False
+    cameras = _by_name(readiness)
+    # The count is known before any age is: no frame time has been noted for this join yet.
+    assert (cameras["cam16"]["frames_received"], cameras["cam16"]["last_frame_age_s"]) == (3, None)
+    assert (cameras["cam17"]["frames_received"], cameras["cam17"]["last_frame_age_s"]) == (0, None)
+    await station.source.close()
+
+
+async def test_a_rejoin_paused_before_preparation_exposes_no_age_from_the_previous_join():
+    station = Station(HEAD)
+    first = await station.ready()
+    first.send(16)
+    await station.until(lambda: station.source.readiness()["cameras"][0]["last_frame_age_s"] is not None)
+    assert 16 in station.source._last_frame
+    # The next join keeps the same stream id but never gets a first frame, so it stays before preparation.
+    Room.sending = ()
+    first.failed.set()
+    await station.until(lambda: len(Room.instances) == 2 and station.source.stage == lrec.FIRST_FRAME)
+    second = Room.instances[-1]
+    assert station.source._last_frame == {}
+    camera = station.source.readiness()["cameras"][0]
+    assert (camera["frames_received"], camera["last_frame_age_s"]) == (0, None)
+    # One new positive count is still without an age until the poll has noted it for this join.
+    second.counters[16].received = 1
+    camera = station.source.readiness()["cameras"][0]
+    assert (camera["frames_received"], camera["last_frame_age_s"]) == (1, None)
+    await station.source.close()
+
+
+@pytest.mark.parametrize("feeding", [False, True])
+async def test_a_changed_offer_makes_readiness_unknown_at_once_before_the_keeper_rejoins(feeding):
+    station = Station(HEAD)
+    await station.ready()
+    if feeding:
+        await station.source.prepare()
+        station.source.start(FakeIngress(), lambda message: None)
+    assert station.source.readiness()["prepared"] is True
+    station.offered = (WRIST,)
+    # No await: the keeper has not seen the new offer yet, so nothing of the old room may be reported.
+    readiness = station.source.readiness()
+    assert (readiness["joined"], readiness["prepared"], readiness["feeding"]) == (False, False, False)
+    assert readiness["timing_problem"] is None
+    assert readiness["cameras"] == [
+        {"name": "cam17", "subscribed": None, "frames_received": None, "last_frame_age_s": None}
+    ]
+    if feeding:
+        station.source.stop_feeding()
+        await station.source.stop()
+    await station.source.close()

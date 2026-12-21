@@ -1,0 +1,34 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+[build-system]
+requires = ["setuptools>=67", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "egocap-to-human1m"
+version = "0.1.0"
+description = "Convert finalized native EgoCap takes to a Human-1M delivery"
+requires-python = ">=3.12"
+dependencies = [
+  "numpy>=1.26",
+  "scipy>=1.11",
+  "zarr>=3.0",
+  "pyyaml>=6",
+  "jsonschema>=4.21",  # the shard writer, imported from the repository checkout, needs it
+  "pyarrow>=17",
+  "opencv-python-headless>=4.8",
+]
+
+[project.optional-dependencies]
+timed = ["av>=12"]  # omit mode writes per-frame presentation times
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[project.scripts]
+egocap-to-human1m = "egocap_to_human1m.cli:main"
+
+[tool.setuptools]
+packages = ["egocap_to_human1m"]
+
+[tool.ruff]
+line-length = 120

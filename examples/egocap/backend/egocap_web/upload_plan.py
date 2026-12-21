@@ -48,6 +48,7 @@ from egocap.recording.episode_layout import (
     scan_session,
     session_lock_is_free,
 )
+from recording_service.human1m_recorder import shard_identity
 from recording_service.output_scan import OutputScan
 
 from .upload_settings import FLAGGED as FLAGGED_FOLDER
@@ -353,7 +354,9 @@ def _uploadable(
         directory = final_dir(session_path, manifest)
         # The directory must carry this take's own stamp: one that was copied over or swapped is not uploaded.
         owned = (
-            directory.is_dir() and not directory.is_symlink() and read_identity(directory) == manifest.episode_id
+            directory.is_dir()
+            and not directory.is_symlink()
+            and manifest.episode_id in (read_identity(directory), shard_identity(directory))
         )
         location = directory.relative_to(root).as_posix()
     except (OSError, ValueError, KeyError, TypeError):

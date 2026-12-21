@@ -68,6 +68,8 @@ if episode is None:
 path = episode.reserve_video_path(camera)
 ```
 
+To record how the stored hand poses were produced, pass `data_sources` to `end_shard`: `{"hands": {"type": "model", "name": "...", "version": "..."}}` for a named, versioned reconstruction (optionally `provider` and a lowercase hex `checkpoint_sha256`; `version` may be `None`), `{"hands": {"type": "hardware", "devices": [{"type": "glove", "side": "left"}]}}` for the devices that supplied them, or `{"hands": {"type": "unknown"}}`. A device may add `sdk_version` beside `firmware_version` and `plugin_version`. `"cameras"` maps a view ID of the shard to its source (`manufacturer`, `model`, `firmware_version`, `backend` of `argus` or `sipl`, `mock`; all optional, none inferred) and may stand without `hands`; a view ID that is not in the shard's config raises `UsageError`. A model, a device or a camera may add `"mock": true` when it is generated and not a real model run or real equipment (`false` states it is real; absent means not stated). It applies to every episode in the shard, so end a shard per source. It describes poses already stored and never changes them. The writer validates and copies it before closing and stores it in `meta/info.json`; an invalid value, including a category other than `hands` or `cameras`, raises `UsageError` and nothing is closed.
+
 Open your H.264 or H.265 MP4 encoder at `path`, at your camera's own resolution. Each camera may have a different size; the first usable file of a camera sets its size and codec for the shard, and later episodes must match. Feed it the images for this episode in presentation order. Keep its count of written images. You can submit observations while the encoder is open.
 
 ## Write an observation
@@ -122,6 +124,10 @@ A refused `frame.end()` leaves the frame open. If a field was only missing, writ
 
 `write_frame` retries `begin_frame` on `BlockingIOError` for the same index, with a bounded wait, because the writer has no capacity at that moment. To receive a staging notification for a completed frame, pass a zero-argument callable to `frame.end(on_complete=...)`. It runs after that frame’s row group flushes successfully.
 
+## Declare an unavailable field
+
+Some sources never delivered a hand label or a pose. Pass those names to `begin_episode(..., unavailable_fields=[...])` (only these are accepted: `left_hand_mask`, `right_hand_mask`, `left_hand_confidence`, `right_hand_confidence`, `observation.state.camera_position`, `observation.state.camera_rotation`, `observation.state.hand_left_cam`, `observation.state.hand_left_cam_rotation`, `observation.state.hand_right_cam` and `observation.state.hand_right_cam_rotation`; any other name raises `UsageError`) and omit them from every frame of that episode. The writer stores nulls in those columns, records the names in an `unavailable_fields` column of the episode table and the `isaac_capture_extensions` marker in `info.json`, and sends one `validation.skipped` finding (severity `info`) per check it therefore cannot run. Under `validation_policy="warn"` it also sends one `episode.unavailable_fields` warning per episode listing the names. This is an Isaac Capture extension: the shard still declares `v1.7.1`, which does not define nulls, so a strict v1.7.1 reader must treat these columns as absent for those episodes rather than as measurements.
+
 ## Close the video and publish
 
 Flush and close your encoder first. Pass its count of **presented images** to the writer. The writer checks the closed MP4 against the episode observations.
@@ -154,6 +160,17 @@ If an encoder fails, close it and report the reason on the reserved video. For e
 ## Choose how much to validate
 
 By default the writer checks what you hand it and what it publishes. To add recording-health warnings while you record, or readback of the stored tables for delivery, open the shard with `validation_level="capture"` or `"audit"`. The levels, the finding fields, the thread guarantees and the optional timing arguments are in the validation API guide (`writer/validator/README.md`), published on the Human-1M validation page. Every rule, with its level, thresholds and example evidence, is in the rule reference (`writer/validator/checks.md`), published on the same page.
+
+Some findings say what to do:
+
+- `calibration.inconsistent` (every level): a repeated parameter name or a zero or negative pinhole `fx` or `fy` is refused, so `begin_episode` returns `None` and delivers the finding. Correct the intrinsics and call `begin_episode` again; nothing was written.
+- `hand.geometry_missing` (`capture`): a hand with positive confidence and every joint at zero means the joint output was not filled in. Write a measured confidence of 0 when the hand was not tracked, or the joints you have.
+- `timing.observation_gap` (`capture`): names the two stored rows around a pause longer than `observation_gap_s`. Check whether rows were dropped before submission.
+- `timing.reference_offset` (`capture`): a video's exposure times differ from the stored row times on many rows, whether or not the cameras agree with each other. Check the clock mapping you supplied.
+- `subtask.no_observations` (`capture`): an annotated occurrence that no stored row falls in. Correct its interval.
+- `audit.index_mismatch` and `audit.reference_mismatch` (`audit`): the written files disagree with each other and publication is blocked. Copy the finding and the staging directory first, because `discard()` deletes staging, then discard the shard and report it.
+
+A check that lacks the evidence it needs usually does not run silently; when the writer knows the evidence is missing, a `validation.skipped` finding of severity `info` says which check was not evaluated and why. Checks that depend on timing you did not supply (see the validation API guide) simply do not run and raise nothing.
 
 ## A complete caller
 

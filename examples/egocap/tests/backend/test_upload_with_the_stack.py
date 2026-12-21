@@ -22,6 +22,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from capture_server.protocol import SourceType
 from egocap.analytics.day_report import take_disposition
 from egocap.calibration.files import (
     HEAD_INTRINSICS,
@@ -157,10 +158,9 @@ async def test_a_session_a_correction_holds_is_not_read_as_ended_and_is_once_it_
 # --- a tool's take is marked like the page's --------------------------------------------------------------------
 
 
-async def test_a_calibration_tools_take_is_marked_with_the_capture_sides_word_and_read_by_every_reader(tmp_path):
+async def test_a_calibration_tools_take_is_marked_by_its_generated_sources_and_read_by_every_reader(tmp_path):
     root = tmp_path / "recordings"
-    said = [True]
-    coordinator = make_coordinator(root, capture_is_synthetic=lambda: said[0])
+    coordinator = make_coordinator(root)
     coordinator.set_task("Calibration: head camera")
     asked: list[tuple[str, object]] = []
 
@@ -169,14 +169,14 @@ async def test_a_calibration_tools_take_is_marked_with_the_capture_sides_word_an
 
     coordinator.before_take = before_take
     try:
-        # A tool's take: exempt from the capture checks, recorded with the devices its tool uses.
+        # A tool's take: exempt from the capture checks, recorded with the devices its tool uses, from a headset
+        # whose descriptor declares it generated.
         tool = await coordinator.start_episode(
             "alex", exempt_from_capture_checks=True, devices=frozenset({"headset"})
         )
-        offer(coordinator, take_frames())
+        offer(coordinator, take_frames(mock_sources=(SourceType.HEAD,)))
         await coordinator.stop_episode(tool.episode_id)
-        # The capture side serves real devices from now on; the page's take says so.
-        said[0] = False
+        # The next take's descriptor declares nothing generated.
         page = await coordinator.start_episode("alex")
         offer(coordinator, take_frames())
         await coordinator.stop_episode(page.episode_id)

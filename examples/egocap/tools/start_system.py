@@ -27,8 +27,9 @@ out, for a station whose tracking does not come through CloudXR.
 
 The sender settings come from the checked-in profile ``configs/default-camera-settings.yaml`` (see
 CAMERA_SETTINGS.md). CaptureServer runs real acquisition (the installed isaaccapture and tracking hardware)
-unless ``--mock`` gives it synthetic tracking. ``--mock`` also replaces the Orin sender with a local
-mock sender (no ``--orin``), so nothing real is started; the receiver, bridge and page are the same.
+unless ``--mock DEVICE ...`` names a device to make synthetic: ``pico`` (headset and controllers) and
+``manus`` (gloves) from CaptureServer, and the sender profile's camera ids as video from a local mock sender
+in place of the Orin (no ``--orin``). Anything not named stays real; the receiver, bridge and page are the same.
 
 A profile holds one mono stream for each station camera. They share one sender on the Orin, one receiver and
 one bridge here; each has its own receiver output and its own LiveKit track, ``sensing-<stream id>``.
@@ -137,7 +138,12 @@ from egocap_web.camera_assignment import (
     read_assignment,
     write_assignment,
 )
-from egocap_web.operator_settings import EPISODE_WRITER_ENV, EPISODE_WRITERS, OPERATOR_SETTINGS_FILE_ENV
+from egocap_web.operator_settings import (
+    CAMERA_TIMING_ENV,
+    EPISODE_WRITER_ENV,
+    EPISODE_WRITERS,
+    OPERATOR_SETTINGS_FILE_ENV,
+)
 
 EGOCAP_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = EGOCAP_ROOT.parents[1]
@@ -279,8 +285,11 @@ def streams_yaml(
     fps: int,
     basis: str,
     network_check: bool = False,
+    mock_names: Sequence[str] = (),
 ) -> str:
     """The CaptureServer ``--livekit-streams`` file: one (name, width, height) per stream the bridge publishes.
+
+    A stream in ``mock_names`` is declared mock, the one thing that tells it from a real stream.
 
     The size is the one the bridge publishes the stream at; ``fps`` is the one rate it runs every stream at.
     """
@@ -292,7 +301,14 @@ def streams_yaml(
             "publisher": publisher,
             "timestamp_basis": basis,
             "streams": [
-                {"name": name, "track": stream_track(name), "width": width, "height": height, "fps": fps}
+                {
+                    "name": name,
+                    "track": stream_track(name),
+                    "width": width,
+                    "height": height,
+                    "fps": fps,
+                    **({"mock": True} if name in mock_names else {}),
+                }
                 for name, width, height in streams
             ],
         }
@@ -634,6 +650,47 @@ def stream_sizes(
         flags = (None, None) if several_with_one_unsized and size != (None, None) else (width, height)
         sizes.append((name, *frame_size(size, *flags, scale_div)))
     return sizes
+
+
+MOCK_TRACKING_DEVICES = ("pico", "manus")
+
+
+def parse_mock_devices(
+    devices: Sequence[str], camera_ids: Sequence[str]
+) -> tuple[frozenset[str], tuple[str, ...]]:
+    """(synthetic tracking devices, synthetic camera ids in profile order) from the --mock device names.
+
+    ``pico`` is the headset and controllers, ``manus`` the gloves, and any other name is a camera of the sender
+    profile. One mock sender stands in for the whole Orin, so cameras are all mock or all real: naming some
+    cameras but not every one is refused.
+    """
+    collisions = [name for name in camera_ids if name in MOCK_TRACKING_DEVICES]
+    if collisions:
+        raise StartupError(
+            f"the sender profile names cameras {collisions}, which --mock reads as tracking devices"
+        )
+    valid = (*MOCK_TRACKING_DEVICES, *camera_ids)
+    for name in devices:
+        if devices.count(name) > 1:
+            raise StartupError(f"--mock names {name!r} twice")
+        if name not in valid:
+            raise StartupError(f"--mock names {name!r}, which is not one of: {', '.join(valid)}")
+    cameras = tuple(name for name in camera_ids if name in devices)
+    if cameras and len(cameras) != len(camera_ids):
+        unnamed = [name for name in camera_ids if name not in devices]
+        raise StartupError(
+            f"--mock names cameras {list(cameras)} but not {unnamed}; mixing mock and real cameras is not "
+            "supported, so name every camera of the sender profile or none"
+        )
+    return frozenset(devices) & set(MOCK_TRACKING_DEVICES), cameras
+
+
+def backend_plugins_for_mock(mock_tracking: frozenset[str], environ: Mapping[str, str]) -> dict[str, str]:
+    """The backend's glove-plugin request for ``--mock manus``: ``manus`` unless the operator already set
+    ``EGOCAP_CAPTURE_PLUGINS`` to something."""
+    if "manus" in mock_tracking and not environ.get("EGOCAP_CAPTURE_PLUGINS", "").strip():
+        return {"EGOCAP_CAPTURE_PLUGINS": "manus"}
+    return {}
 
 
 def mock_sender_command(
@@ -2037,6 +2094,16 @@ def default_receiver_command() -> str:
     return shlex.join([python, str(receiver_dir / "camera_receiver.py")])
 
 
+class _MockOnce(argparse.Action):
+    """A second --mock would silently replace the first, so it is refused."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        """Store the device names, refusing a repeat of the option."""
+        if getattr(namespace, self.dest):
+            parser.error(f"{option_string} given twice; name every device in one list")
+        setattr(namespace, self.dest, list(values))
+
+
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     """The command line; the LiveKit server and bridge paths may also come from environment variables."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -2177,21 +2244,25 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="the format the recorder writes each episode in",
     )
     parser.add_argument(
-        "--mock-tracking",
+        "--human1m-camera-timing",
         action="store_true",
-        help="CaptureServer gives synthetic tracking (no headset); the Orin camera and the recording stay real",
+        help="with --episode-writer human1m, add each camera's timing summary to every shard",
     )
     parser.add_argument(
         "--mock",
-        action="store_true",
-        help="no hardware: synthetic tracking from CaptureServer, and a local mock sender instead of "
-        "the Orin (with --bridge and --livekit-server the mock video also reaches the page)",
+        nargs="+",
+        action=_MockOnce,
+        default=[],
+        metavar="DEVICE",
+        help="strictly opt-in synthetic devices, in one list; everything not named stays real. pico: headset and "
+        "controllers, manus: gloves, and the ids of every sender-profile camera, which come from a local mock "
+        "sender (needs --bridge and --livekit-server) and exclude --orin and --detect",
     )
     parser.add_argument(
         "--mock-sender",
         type=Path,
         default=MOCK_SENDER,
-        help="camera_streamer's mock_sender.py, used with --mock (needs ffmpeg with libx265)",
+        help="camera_streamer's mock_sender.py, used when --mock names the cameras (needs ffmpeg with libx265)",
     )
     parser.add_argument(
         "--glove-calibration-dir",
@@ -2214,7 +2285,10 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="have CaptureServer test camera delivery before recording is allowed (starting limits, unvalidated)",
     )
     parser.add_argument("--open", action="store_true", help="open the page in a browser once it is up")
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.human1m_camera_timing and args.episode_writer != "human1m":
+        parser.error("--human1m-camera-timing needs --episode-writer human1m")
+    return args
 
 
 def deploy_orin(
@@ -2294,27 +2368,32 @@ def main(argv: Sequence[str] | None = None) -> int:
         # The tools are checked first so a missing one fails before anything is running.
         if args.orin and not args.deploy_script.is_file():
             raise StartupError(f"--orin needs the sender deploy script; {args.deploy_script} is not a file")
-        if args.orin and args.mock:
-            raise StartupError("--mock replaces the Orin sender with a local mock sender; do not pass --orin")
         if args.orin and not (args.bridge and args.livekit_server):
             raise StartupError("--orin needs --bridge and --livekit-server to carry the video to the page")
-        # The camera chain (sender, receiver, bridge, LiveKit) runs for the Orin, or for --mock when the tools to
-        # carry its video are given; without them --mock is just CaptureServer's own synthetic cameras.
-        chain = bool(args.orin) or (args.mock and bool(args.bridge and args.livekit_server))
+        # Real unless --mock names a device. The names are checked against the profile here, before anything is
+        # deployed or started; mock video replaces the Orin, so what it cannot coexist with is refused with them.
+        mock_tracking: frozenset[str] = frozenset()
+        mock_cameras: tuple[str, ...] = ()
+        loaded_config = None
+        if args.mock:
+            loaded_config = load_sender_config(args.sender_config, args.fps, args.bitrate_mbps, args.sender_port)
+            mock_tracking, mock_cameras = parse_mock_devices(args.mock, sender_settings(loaded_config).stream_ids)
+        if mock_cameras:
+            if args.orin or args.detect:
+                raise StartupError("--mock cameras replace the Orin sender; do not pass --orin or --detect")
+            if not (args.bridge and args.livekit_server):
+                raise StartupError("--mock cameras need --bridge and --livekit-server to carry the video")
+            if not args.mock_sender.is_file():
+                raise StartupError(f"--mock cameras need the mock sender; {args.mock_sender} is not a file")
+        # The camera chain (sender, receiver, bridge, LiveKit) runs for the Orin or for the mock cameras.
+        chain = bool(args.orin) or bool(mock_cameras)
+        basis = MOCK_TIMESTAMP_BASIS if mock_cameras else TIMESTAMP_BASIS
         # The check needs the LiveKit camera chain; without it no streams file is given to CaptureServer.
         if args.network_check and not chain:
-            raise StartupError(
-                "--network-check needs the camera chain: use --orin, or --mock with --bridge and --livekit-server"
-            )
-        if chain and args.mock and not args.mock_sender.is_file():
-            raise StartupError(
-                "--mock with --bridge and --livekit-server needs the mock sender; "
-                f"{args.mock_sender} is not a file"
-            )
+            raise StartupError("--network-check needs the camera chain: use --orin, or --mock with every camera")
         # The backend rejects a station file that lists video_sources for the whole session, so catch it here
         # instead of at the first Begin.
         check_station_cameras(args.station_config)
-        basis = MOCK_TIMESTAMP_BASIS if args.mock else TIMESTAMP_BASIS
         sender_path = args.sender_config
         if args.detect:
             # Detection comes before the checks below because the profile it writes is the one they check.
@@ -2327,7 +2406,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             sender_path = workdir / "detected-sender.yaml"
             deploy_orin(args, sys.executable, helper, True, detect_into=sender_path)
         # One loaded profile is the source for the sender, the receiver, the bridge and the descriptor.
-        sender_config = load_sender_config(sender_path, args.fps, args.bitrate_mbps, args.sender_port)
+        sender_config = loaded_config
+        if sender_config is None or sender_path != args.sender_config:
+            sender_config = load_sender_config(sender_path, args.fps, args.bitrate_mbps, args.sender_port)
         sender = sender_settings(sender_config)
         sizes = stream_sizes(sender, args.width, args.height, args.bridge_scale_div)
         # The bridge identifies the Orin's chrony by the reference id of its IPv4 address.
@@ -2359,7 +2440,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             else (stream_roles(args.stream_role, names), {}, None)
         )
         # The mock sender has no camera behind a stream, so no device is reported for it.
-        devices = [None if args.mock else stream_device(sender_config, index) for index in range(len(names))]
+        devices = [None if mock_cameras else stream_device(sender_config, index) for index in range(len(names))]
         streams = [
             BridgedStream(name, stream_track(name), (width, height), roles.get(name), labels.get(name), device)
             for (name, width, height), device in zip(sizes, devices, strict=True)
@@ -2372,7 +2453,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         glove_calibration = glove_dir.resolve()
         # Given only to a run with gloves, or when the folder was named: the flag also switches on
         # CaptureServer's calibration feature, which a station without gloves has no use for.
-        with_gloves = args.glove_calibration_dir is not None or glove_plugin_requested(os.environ)
+        with_gloves = args.glove_calibration_dir is not None or glove_plugin_requested(
+            {**os.environ, **backend_plugins_for_mock(mock_tracking, os.environ)}
+        )
         # Planned before anything is started, so a plan that cannot be built stops a stack that is not yet up.
         rectifications: dict[str, StreamRectification] = {}
         report_streams(bridged)
@@ -2384,7 +2467,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             workdir / STREAMS_STATE_FILE,
             published_cameras(bridged, rectifications, args.bridge_scale_div),
             no_rectify=args.no_rectify,
-            capture_backend=None if args.mock else sender_config["capture_backend"],
+            capture_backend=None if mock_cameras else sender_config["capture_backend"],
             devices={one.name: one.device for one in bridged if one.device is not None},
         )
         (workdir / "sender.yaml").write_text(yaml.safe_dump(sender_config, sort_keys=False))
@@ -2395,7 +2478,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         ]
         (workdir / "streams.yaml").write_text(
             streams_yaml(
-                livekit_url, room, publisher, declared, sender.fps, basis, network_check=args.network_check
+                livekit_url,
+                room,
+                publisher,
+                declared,
+                sender.fps,
+                basis,
+                network_check=args.network_check,
+                mock_names=mock_cameras,
             )
         )
         (workdir / "receiver.yaml").write_text(
@@ -2406,11 +2496,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 sizes,
                 # SIPL pictures are full-range BT.709; the mock sender's are limited-range BT.601. Every
                 # stream of the profile comes from the one sender, so the same holds for each.
-                full_range=sender.full_range and not args.mock,
-                color_matrix="bt709" if sender.sipl and not args.mock else "bt601",
+                full_range=sender.full_range and not mock_cameras,
+                color_matrix="bt709" if sender.sipl and not mock_cameras else "bt601",
             )
         )
-        if args.mock:
+        if mock_cameras:
             # The mock sends every stream of the profile, at the one rate they share.
             said = "stream" if len(names) == 1 else "streams"
             listed = ", ".join(repr(name) for name in names)
@@ -2428,7 +2518,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         # Before anything is deployed or started: a program an earlier run left on a port would stop this run
         # half way up.
-        mock_sender_port = sender.port if chain and args.mock else None
+        mock_sender_port = sender.port if mock_cameras else None
         # The backend is started in this environment, so its 3D view listens where this environment says; the
         # follower's command port is bound only when the Orin's clock is followed.
         refuse_taken_ports(
@@ -2440,8 +2530,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.chrony_cmd_port if args.orin else None,
             )
         )
-        if not args.mock and not args.no_cloudxr:
-            # Real capture attaches to a CloudXR service; the launcher starts and stops none.
+        if not set(MOCK_TRACKING_DEVICES) <= mock_tracking and not args.no_cloudxr:
+            # Any real tracking device (the headset, or the gloves beside it) runs inside a session that attaches
+            # to a CloudXR service; the launcher starts and stops none.
             report_cloudxr()
         token_file = workdir / "publisher-token.txt"
         token_file.write_text(publisher_token(LIVEKIT_DEV_KEY, LIVEKIT_DEV_SECRET, room, publisher))
@@ -2489,7 +2580,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         # 1b. With --mock a local mock sender stands in for the Orin, so nothing real is started.
         mock_sender = None
-        if chain and args.mock:
+        if mock_cameras:
             mock_sender = stack.start("mock-sender", mock_sender_command(python, args.mock_sender, sender, sizes))
         # 2. LiveKit carries the video from the bridge to the browser and the recorder.
         if args.livekit_server:
@@ -2504,7 +2595,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 python,
                 "-m",
                 "capture_server",
-                *(["--mock"] if args.mock or args.mock_tracking else []),
+                *(["--mock", *sorted(mock_tracking)] if mock_tracking else []),
                 # The descriptor advertises a LiveKit stream, so it is given only when something publishes one.
                 *(["--livekit-streams", str(workdir / "streams.yaml")] if chain else []),
                 *(["--manus-calibration-dir", str(glove_calibration)] if with_gloves else []),
@@ -2542,10 +2633,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                 # read are saved in, and the station file.
                 **station_environment(station_calibration, settings_file, args.station_config),
                 EPISODE_WRITER_ENV: args.episode_writer,
+                # Set either way: a value inherited from the operator's shell must not decide the run.
+                CAMERA_TIMING_ENV: "1" if args.human1m_camera_timing else "0",
                 # What each bridged camera is published as in this run, rectification included.
                 STREAMS_STATE_ENV: str(workdir / STREAMS_STATE_FILE),
                 # The folder CaptureServer was given above, by its whole path.
                 **({GLOVE_CALIBRATION_DIR_ENV: str(glove_calibration)} if with_gloves else {}),
+                **backend_plugins_for_mock(mock_tracking, os.environ),
                 "LIVEKIT_API_KEY": LIVEKIT_DEV_KEY,
                 "LIVEKIT_API_SECRET": LIVEKIT_DEV_SECRET,
             },
@@ -2590,7 +2684,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     "--nvenc-preset",
                     str(args.bridge_nvenc_preset),
                     *bridge_timing_arguments(
-                        args.mock,
+                        bool(mock_cameras),
                         orin_host,
                         tool.reference_id_for(orin_host) if args.orin else None,
                         args.chrony_cmd_port,
@@ -2604,8 +2698,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         token = control_token(backend.log)
         print(f"\nEgo Capture is up at {url}\nrecording control token: {token}\nlogs: {workdir}")
         if args.mock:
-            # Everything the page shows and records in this mode is synthetic.
-            print("--mock: tracking and the camera stream are synthetic.")
+            # Everything the page shows and records from the named devices is synthetic.
+            print(f"--mock: {', '.join(args.mock)} (synthetic).")
         print("Ctrl-C stops everything.")
         if args.open:
             webbrowser.open(url)

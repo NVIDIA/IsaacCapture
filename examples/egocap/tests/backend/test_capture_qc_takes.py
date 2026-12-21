@@ -52,6 +52,7 @@ async def test_a_healthy_take_with_only_a_capture_server_camera_is_judged_and_ke
         "sustained_freeze:pico_controller/right_pose": "PASSED",
         "tracking_gap_warning:pico_controller": "PASSED",
         "duration_warning": "PASSED",
+        "synthetic_capture": "PASSED",
         "flat_motion:pico_controller/head_pose": "PASSED",
         "flat_motion:pico_controller/left_pose": "PASSED",
         "flat_motion:pico_controller/right_pose": "PASSED",
@@ -75,7 +76,7 @@ async def test_the_take_names_the_documented_file_its_thresholds_came_from(tmp_p
     coordinator.set_task("pour water")
     result = await record(coordinator)
     stored = zarr.open_group(str(result.final_path), mode="r").attrs["capture_qc_policy"]
-    assert stored["algorithm_version"] == 4 and stored["freeze_seconds"] == 1.5
+    assert stored["algorithm_version"] == 5 and stored["freeze_seconds"] == 1.5
     assert stored["camera_min_fps_ratio"] == 0.86 and stored["camera_expected_fps"] == [
         ["head_human_camera", 30.0]
     ]
