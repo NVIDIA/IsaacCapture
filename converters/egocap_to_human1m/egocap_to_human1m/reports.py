@@ -32,6 +32,9 @@ class TakeReport:
 
     source: str
     episode_id: str | None = None
+    #: Where ``episode_id`` came from: ``recorded`` (the take's own), ``supplied`` (the delivery file) or
+    #: ``derived`` (from the take's content digest).
+    episode_id_origin: str | None = None
     frames: int = 0
     findings: list[Finding] = field(default_factory=list)
     streams: dict[str, Any] = field(default_factory=dict)
@@ -49,7 +52,7 @@ class TakeReport:
 
 @dataclass
 class Report:
-    """Result of ``inspect``, ``convert`` or ``validate``. ``ok`` means the operation passed its blocking checks."""
+    """Result of ``inspect`` or ``convert``. ``ok`` means the operation succeeded; it is not a quality verdict."""
 
     operation: str
     takes: list[TakeReport] = field(default_factory=list)

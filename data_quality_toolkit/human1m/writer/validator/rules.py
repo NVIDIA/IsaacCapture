@@ -13,6 +13,7 @@ from dataclasses import dataclass
 
 LEVELS = ("integrity", "capture", "audit")
 DEFAULT_LEVEL = "integrity"
+POLICIES = ("strict", "warn")
 
 _PHASES = {
     "decl": "declaration",
@@ -100,6 +101,31 @@ _r(
     "Intrinsics count equals the declared model parameters; extrinsics are rigid 4x4.",
     "Episode; ``field`` names the calibration entry and ``video_id`` the view for intrinsics.",
     "observed 3 parameters; expected 4; unit parameters.",
+)
+_r(
+    "calibration.inconsistent",
+    "integrity",
+    _E,
+    "decl:rej",
+    "A view's intrinsics are well formed but cannot describe a camera: a parameter name appears twice, or a "
+    "``pinhole`` view has a zero or negative ``fx`` or ``fy``.",
+    "Calibration views of ``begin_episode``.",
+    "Each parameter name once; ``fx`` and ``fy`` of a ``pinhole`` view above 0. Other models get only the "
+    "repeated-name check.",
+    "Episode, ``video_id`` and ``field`` of the first problem.",
+    "observed 0; expected > 0.",
+    why="Nothing is written, and ``begin_episode`` can be called again with a corrected declaration.",
+)
+_r(
+    "episode.unavailable_fields",
+    "integrity",
+    _W,
+    "decl:warn",
+    "The episode declares fields unavailable and the shard uses ``validation_policy='warn'``; they are stored as null.",
+    "``unavailable_fields`` of ``begin_episode``.",
+    "One finding per episode that declares any; never emitted when strict.",
+    "Episode; ``observed`` lists the field names.",
+    "",
 )
 _r(
     "episode.duplicate",
@@ -550,14 +576,17 @@ _r(
     "capture",
     _W,
     "obs:warn",
-    "The camera pose (position and rotation together) stays within ``freeze_tolerance`` of the first pose of the "
-    "run, by largest absolute component difference, for longer than ``freeze_s`` of frame timestamps. Reported "
-    "once per episode.",
+    "The camera position stays within ``freeze_tolerance`` metres and its orientation within "
+    "``freeze_angle_rad`` radians of the first pose of the run, for longer than ``freeze_s`` of frame "
+    "timestamps. Orientations ``q`` and ``-q`` are equal. Reported once per episode.",
     "Camera position and rotation of each stored frame.",
-    "``freeze_s`` (default 1 s); ``freeze_tolerance`` (default 1e-6, pose units).",
+    "``freeze_s`` (default 1 s); ``freeze_tolerance`` (default 1e-6 m); ``freeze_angle_rad`` (default 1e-6 rad). "
+    "``freeze_version`` 1 restores the version 1 comparison, the largest absolute component difference of "
+    "position and quaternion together against ``freeze_tolerance``.",
     _TRACK,
     "observed 1.2 s; expected at most 1 s.",
     why="A tracker that stops updating still produces well-formed rows, so a frozen pose looks like standing still.",
+    version=2,
 )
 _r(
     "tracking.stale",
@@ -613,6 +642,21 @@ _r(
     _TRACK + " Whole-take constancy is reported at ``episode_close``.",
     "observed 2.4 s; expected at most 2 s.",
     why="Constant values, including all zeros, usually mean a disconnected sensor rather than a still subject.",
+)
+
+_r(
+    "hand.geometry_missing",
+    "capture",
+    _W,
+    "obs:warn",
+    "A hand reports a measured confidence above 0 while all 21 joint positions are exactly zero. Reported once "
+    "per episode and side.",
+    "Hand positions and confidence of each stored frame.",
+    "No threshold. Unknown confidence (reported as ``validation.skipped``), a measured 0 (the sentinel) and a "
+    "single zero joint are not reported; the visibility mask is not consulted.",
+    "Episode, first offending frame, ``source_id`` (the hand) and ``field``.",
+    "observed all zero; expected measured joint positions.",
+    why="The tracker reported a hand but the geometry was never filled in.",
 )
 
 _fam("Clock mapping and alignment", "Camera clocks against the episode clock")
@@ -673,7 +717,36 @@ _r(
     why="Misaligned streams make training pairs whose image and pose describe different moments.",
 )
 
+_r(
+    "timing.reference_offset",
+    "capture",
+    _W,
+    "ep:warn",
+    "A fully mapped video's exposure times, matched to the stored rows by position, are offset from the row "
+    "times by more than ``reference_offset_s`` plus the mapping's stated uncertainty on more than "
+    "``reference_offset_fraction`` of rows, even when all cameras agree with one another.",
+    "Mapped capture-basis image times and the stored row timestamps, matched by position.",
+    "``reference_offset_s`` (default 0.100 s) plus the stated mapping uncertainty; ``reference_offset_fraction`` "
+    "(default 0.10). Unknown uncertainty, or an image count different from the row count, is reported as "
+    "``validation.skipped``; a video with no capture clock is not judged.",
+    "Episode, ``video_id`` and the worst row; the message gives the affected count and fraction.",
+    "observed +0.2 s; expected within 0.1 s.",
+    why="Cameras that agree with each other can still all be late or early against the rows they sit beside.",
+)
+
 _fam("Capture cadence, coverage and take duration", "Frame rate, drops and take length")
+_r(
+    "timing.observation_gap",
+    "capture",
+    _W,
+    "obs:warn",
+    "Adjacent stored rows are more than ``observation_gap_s`` apart. At most five are reported per episode.",
+    "Timestamps of stored rows.",
+    "``observation_gap_s`` (default 0.25 s).",
+    "Episode and the later row's frame; the message names both row indices.",
+    "observed 0.5 s; expected at most 0.25 s.",
+    why="A pause in the stored rows is lost motion that the take's timestamps otherwise hide.",
+)
 _r(
     "video.rate_span",
     "capture",
@@ -792,6 +865,20 @@ _r(
     why="Storage faults can corrupt values after every input check passed, and one NaN spoils downstream statistics.",
 )
 _r(
+    "subtask.no_observations",
+    "capture",
+    _W,
+    "ep:warn",
+    "A subtask occurrence has no stored observation assigned to it, by the same assignment the stored "
+    "``subtask_index`` uses (float32 timestamps, start inclusive, end exclusive). At most five are reported per "
+    "episode.",
+    "Subtask occurrences and the stored row timestamps.",
+    "",
+    "Episode and ``source_id``; the message names the occurrence number, label and interval.",
+    "observed 0 observations; expected at least 1.",
+    why="An annotated step that no row belongs to labels nothing a reader can train on.",
+)
+_r(
     "audit.read_failed",
     "audit",
     _E,
@@ -804,18 +891,52 @@ _r(
     why="Unreadable output cannot be verified, so the shard is not published as verified.",
 )
 
+_r(
+    "audit.index_mismatch",
+    "audit",
+    _E,
+    "shard:blk",
+    "The written data file's own indices are inconsistent: a global ``index`` that differs from the row's "
+    "position, episodes that do not appear in order, or a ``frame_index`` that is not the row's position "
+    "within its episode.",
+    "The data file as serialized. Nothing is taken from the writer's in-memory records.",
+    "Every row is checked, in bounded batches.",
+    "Shard-relative ``path``, ``field`` and, for a local index, the episode and ``frame_index``.",
+    "field frame_index; observed 7; expected 6.",
+    why="Readers address rows by these indices, so a wrong one silently pairs frames with the wrong episode.",
+)
+_r(
+    "audit.reference_mismatch",
+    "audit",
+    _E,
+    "shard:blk",
+    "A reference in the written files points at the wrong place: an episode table bound, length, episode "
+    "number, data or video file reference that disagrees with the data file and the writer's one-file-per-"
+    "episode-and-view layout, a video interval that is not finite with ``from_timestamp < to_timestamp``, a "
+    "task, environment or scene index that no written dictionary defines, or a stored ``subtask_index`` that "
+    "differs from the occurrence whose interval holds the row's stored timestamp (the sentinel when the "
+    "episode has none, or a row outside every interval), or an ``annotation_tier`` that disagrees with whether the episode has occurrences. Null or unusable keys, intervals and subtask rows are reported at their location.",
+    "The episode table, the dictionaries, the subtask table and the data file as serialized.",
+    "Observed bounds, counts and file existence against the stored values; a null dictionary index (-1) is "
+    "allowed for task, environment and scene.",
+    "Shard-relative ``path`` and ``field``; the episode when the reference belongs to one.",
+    "field dataset_to_index; observed 140; expected 150.",
+    why="A wrong bound or reference makes a reader load another episode's rows or a missing file.",
+)
+
 _fam("Skipped checks", "Checks skipped for missing input")
 _r(
     "validation.skipped",
     "integrity",
     "info",
-    "decl:warn",
-    "An episode declares a field unavailable, so a check that reads it is not evaluated. Reported once per "
-    "episode, side and check; checks whose inputs are present still run.",
-    "``unavailable_fields`` of ``begin_episode``.",
+    "decl:warn ep:warn",
+    "An episode declares a field unavailable, or a clock mapping states no uncertainty, so a check that needs "
+    "it is not evaluated. Reported once per episode and check (per side for a hand), or per video; checks whose inputs are "
+    "present still run.",
+    "``unavailable_fields`` of ``begin_episode``, and the clock mappings and image counts of submitted videos.",
     "",
-    "Episode; ``field`` is the unavailable input, ``source_id`` the hand and ``expected`` the code of the "
-    "rule whose check was not evaluated.",
+    "Episode; ``field`` is the unavailable input, ``source_id`` the hand or ``camera`` (or ``video_id`` the video) and "
+    "``expected`` the code of the rule whose check was not evaluated.",
     "field left_hand_confidence; source_id left_hand; expected observation.invalid.",
 )
 
@@ -877,8 +998,9 @@ def render_reference() -> str:
         "## Capture policy thresholds",
         "",
         "`ShardConfig.capture_policy` overrides any threshold below for one shard. It affects only the `capture`",
-        "rules: an unknown name, or a non-numeric, non-finite or non-positive value, makes `begin_shard` raise",
-        "`UsageError`. Unnamed thresholds keep their default.",
+        "rules: an unknown name, a non-numeric (including boolean), non-finite or non-positive value, a `_fraction`",
+        "above 1, or a `freeze_version` other than 1 or 2 makes `begin_shard` raise `UsageError`. Unnamed",
+        "thresholds keep their default.",
         "",
         "| Name | Default | Unit |",
         "|---|---|---|",

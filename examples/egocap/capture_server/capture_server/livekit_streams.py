@@ -35,7 +35,7 @@ _BASES = {
     "processing_unix_us": p.LiveKitTimestampBasis.PUBLISHER_PROCESSING_UNIX_US,
     "capture_monotonic_us": p.LiveKitTimestampBasis.SENSOR_CAPTURE_MONOTONIC_US,
 }
-_STREAM_KEYS = {"name", "track", "width", "height", "fps"}
+_STREAM_KEYS = {"name", "track", "width", "height", "fps", "mock"}
 
 
 def _mapping(value: object, where: str, allowed: set[str]) -> dict:
@@ -98,6 +98,7 @@ def load_livekit_offer(path: Path) -> LiveKitOffer:
                         "width": entry.get("width"),
                         "height": entry.get("height"),
                         "fps": entry.get("fps"),
+                        "mock": entry.get("mock", False),
                     }
                 )
             )

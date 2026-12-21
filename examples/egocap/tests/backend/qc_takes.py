@@ -11,6 +11,7 @@ configuration comes from the application's own factory, so the checks that run a
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 from pathlib import Path
 from types import SimpleNamespace
@@ -99,11 +100,13 @@ def make_coordinator(
     )
 
 
-def tracking_frame(at_s: float, *, head_x: float, hand_x: float, finger_spread: float = 1.0) -> CaptureFrame:
+def tracking_frame(
+    at_s: float, *, head_x: float, hand_x: float, finger_spread: float = 1.0, mock_sources=()
+) -> CaptureFrame:
     """One fully valid tracking frame at ``at_s`` seconds into the take, with the head and controllers placed.
 
     ``finger_spread`` scales every hand joint's position: the recorded hand pose is relative to the wrist, so only
-    a change of the joints against each other moves it.
+    a change of the joints against each other moves it. ``mock_sources`` is what the descriptor declares generated.
     """
     values = default_tracking_values()
     values["head.position"] = (head_x, 0.0, 0.0)
@@ -117,7 +120,7 @@ def tracking_frame(at_s: float, *, head_x: float, hand_x: float, finger_spread: 
     at_ns = START_NS + int(round(at_s * 1e9))
     return CaptureFrame(
         session_id="capture-1",
-        description=_tracking_descriptor(),
+        description=dataclasses.replace(_tracking_descriptor(), mock_sources=tuple(mock_sources)),
         stream_id=0,
         sequence=int(round(at_s * TRACKING_HZ)),
         capture_time_ns=at_ns,
@@ -146,20 +149,33 @@ def is_picture(frame) -> bool:
 
 
 def take_frames(
-    *, seconds: float = 2.0, camera_hole: float = 0.0, frozen_head: bool = False, frozen_hands: bool = False
+    *,
+    seconds: float = 2.0,
+    camera_hole: float = 0.0,
+    frozen_head: bool = False,
+    frozen_hands: bool = False,
+    mock_sources=(),
 ):
     """Every frame of one take, in capture order: tracking at 60 Hz and the camera at its declared 30 Hz.
 
     ``camera_hole`` withholds that many seconds of camera frames from the middle of the take (the frames at both
     of its edges are delivered, so the camera's own span is still the whole take). ``frozen_head`` holds the head
-    at one pose while the controllers keep moving; ``frozen_hands`` holds both hand skeletons still.
+    at one pose while the controllers keep moving; ``frozen_hands`` holds both hand skeletons still;
+    ``mock_sources`` is what every tracking frame's descriptor declares generated.
     """
     frames: list[tuple[float, object]] = []
     for i in range(int(seconds * TRACKING_HZ) + 1):
         at = i / TRACKING_HZ
         spread = 1.0 if frozen_hands else 1.0 + 0.001 * i
         head_x = 0.0 if frozen_head else 0.001 * i
-        frames.append((at, tracking_frame(at, head_x=head_x, hand_x=0.001 * i, finger_spread=spread)))
+        frames.append(
+            (
+                at,
+                tracking_frame(
+                    at, head_x=head_x, hand_x=0.001 * i, finger_spread=spread, mock_sources=mock_sources
+                ),
+            )
+        )
     hole_from = seconds / 2.0 - camera_hole / 2.0
     for i in range(int(seconds * CAMERA.fps) + 1):
         at = i / CAMERA.fps

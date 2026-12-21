@@ -17,7 +17,8 @@ publication/sequence/counter responsibilities.
 
 This file is an ordinary adapter, not a mock helper: everything mock-
 specific (synthetic motion, native-style inventory, injected failures)
-lives in :mod:`capture_server.mock.mock_isaac_capture`; everything here is
+lives in :mod:`capture_server.mock.synthetic_tracking`, which this adapter
+fills in for the devices a session names; everything here is
 SDK-shape-agnostic composition/mapping that the real adapter sharing
 this same class would also need.
 """
@@ -47,6 +48,8 @@ __all__ = ["MANUS_PLUGIN_NAME", "IsaacCaptureAdapter"]
 #: silently, when the plugin is optional. The mock mirrors this constant and a test keeps the two equal.
 MANUS_PLUGIN_NAME = "manus_hand_plugin"
 
+#: The leaf key of a graph output wired only so the SDK accepts the graph; its value is dropped from every sample.
+_UNPUBLISHED = "unpublished"
 #: The tensor collection the Manus plugin pushes each glove's raw fingertip sensors on, by the prefix of the
 #: wire fields it fills (src/plugins/manus/core/inc/manus/manus_glove_collection.hpp).
 _MANUS_SENSOR_COLLECTIONS = {"manus_left": "manus_sensors_left", "manus_right": "manus_sensors_right"}
@@ -206,26 +209,30 @@ class IsaacCaptureAdapter:
     ``HandsSource``/``TeleopSessionConfig`` -- the same public API a real
     adapter configures its graph with); ``session_factory`` is a
     ``Callable[[TeleopSessionConfig], TeleopSession]`` that, given that
-    config, returns a ready-to-enter session. Launch composition supplies
-    ``session_factory`` -- for mock mode a closure/partial over
-    ``mock_isaac_capture.TeleopSession`` with scenario/seed/fault options
-    already bound; for real mode, ``isaaccapture``'s ``TeleopSession``
-    itself, unmodified. This class never sees or branches on
-    scenario/seed/faults -- those are mock-only concepts that belong
-    entirely inside ``mock_isaac_capture.py``."""
+    config, returns a ready-to-enter session: ``isaaccapture``'s ``TeleopSession`` itself, unmodified, or
+    a test double. ``selection`` is what the real session serves, ``None`` when every requested device is
+    synthetic (no SDK session, CloudXR or hardware is then touched); ``synthetic``
+    (``mock.synthetic_tracking.SyntheticTracking``) serves its own selection and its status at the same
+    tick."""
 
     def __init__(
         self,
         *,
         sdk: ModuleType,
         session_factory: Callable[[Any], Any],
-        selection: TrackingSelection,
+        selection: TrackingSelection | None,
         rate_hz: float,
         clock: Clock | None = None,
+        synthetic: Any = None,
+        mock_sources: frozenset[p.SourceType] = frozenset(),
     ) -> None:
+        # ``selection`` is what the one real session serves, or None when every requested device is synthetic;
+        # ``synthetic`` serves the rest. launch.py partitions the request once.
         self._sdk = sdk
         self._session_factory = session_factory
         self._selection = selection
+        self._synthetic = synthetic
+        self._mock_sources = mock_sources
         self._interval = 1.0 / rate_hz
         self._clock = clock or MonotonicClock()
         self._runner = ThreadRunner()
@@ -242,6 +249,11 @@ class IsaacCaptureAdapter:
         self._session_entered = False
         self._launcher_entered = False
         self._deadline: float | None = None
+
+    @property
+    def mock_sources(self) -> frozenset[p.SourceType]:
+        """The output groups this session generates: the synthetic selection, or every group of a replay."""
+        return self._mock_sources
 
     def _build_config(self) -> Any:
         """Matches the real construction pattern -- examples/
@@ -266,6 +278,10 @@ class IsaacCaptureAdapter:
                 outputs["hand_left"] = hands.output(self._sdk.HandsSource.LEFT)
             if self._selection.hand_right:
                 outputs["hand_right"] = hands.output(self._sdk.HandsSource.RIGHT)
+        if not outputs and self._selection.manus_enabled:
+            # The SDK refuses a graph with no output. A plugin requested with no real group (the other device
+            # is synthetic, or only the plugin was asked for) still needs one: wire a hand it never publishes.
+            outputs[_UNPUBLISHED] = self._sdk.HandsSource(name="hands").output(self._sdk.HandsSource.LEFT)
         pipeline = self._sdk.OutputCombiner(outputs)
         # An unrequested/disabled plugin is never constructed at all --
         # the wire protocol reports a missing plugin as having no
@@ -311,6 +327,10 @@ class IsaacCaptureAdapter:
         # The mock ignores its argument; the real SDK binding supplies attach-only CloudXR ownership
         # (see isaac_sdk.AttachOnlyCloudXR), so the namespace carries no launch options.
         # real launch options this call needs.
+        if self._selection is None:
+            # Every requested device is synthetic: no SDK session, CloudXR or hardware is touched.
+            self._synthetic.start(self._clock.monotonic())
+            return None
         launcher = self._sdk.CloudXRLauncher.launch_context(argparse.Namespace())
         # Record ownership BEFORE any further native work, on this same
         # worker thread -- if the asyncio await wrapping this call is
@@ -331,6 +351,8 @@ class IsaacCaptureAdapter:
             self._session = session
             session.__enter__()
             self._session_entered = True
+            if self._synthetic is not None:
+                self._synthetic.start(self._clock.monotonic())
         except Exception as exc:  # noqa: BLE001 -- native entry failure, mapped uniformly
             raise SourceError(str(exc) or type(exc).__name__) from exc
         return session
@@ -364,9 +386,12 @@ class IsaacCaptureAdapter:
         onto the asyncio loop."""
         sample_time_ns = int(self._clock.monotonic() * 1_000_000_000)
         try:
-            native = self._session.step()
+            native = self._session.step() if self._selection is not None else {}
+            native.pop(_UNPUBLISHED, None)
         except Exception as exc:  # noqa: BLE001 -- any step() failure is fatal, StopReason decided by the caller from real status evidence, never from this message's wording
             raise SourceError(str(exc) or type(exc).__name__) from exc
+        if self._synthetic is not None:
+            native = {**native, **self._synthetic.sample(sample_time_ns)}
         return sample_time_ns, self._map_tracking(native)
 
     async def next_tracking_sample(self) -> tuple[int, dict[str, Any]]:
@@ -404,6 +429,8 @@ class IsaacCaptureAdapter:
         """Real-signal check for whether the acquisition worker process
         itself has exited, via the SAME status surface a client observes
         -- never inferred from a step() exception's wording."""
+        if self._selection is None:
+            return False
         try:
             status = await self._runner.run(self._session.get_status)
         except Exception:  # noqa: BLE001 -- status itself failing is not exit evidence
@@ -453,6 +480,9 @@ class IsaacCaptureAdapter:
         for prefix in _MANUS_SENSOR_COLLECTIONS:
             tracker = self._sensor_trackers.get(prefix)
             # No tracker unless the sensors are requested, and no data until the plugin pushes its first frame.
+            if self._synthetic is not None and self._synthetic.selection.manus_sensors:
+                fields.update(self._synthetic.sensor_fields(prefix))
+                continue
             data = tracker.get_data(self._session.deviceio_session) if tracker is not None else None
             fields.update(self._live_sensor_fields(prefix, data))
         return fields
@@ -475,8 +505,26 @@ class IsaacCaptureAdapter:
         return fields
 
     async def status(self, updated_at_ns: int) -> p.StatusSnapshot:
-        native = await self._runner.run(self._session.get_status)
-        return self._map_status(native, updated_at_ns)
+        snapshot = (
+            self._map_status(await self._runner.run(self._session.get_status), updated_at_ns)
+            if self._selection is not None
+            else p.StatusSnapshot(updated_at_ns=updated_at_ns)
+        )
+        if self._synthetic is None:
+            return snapshot
+        providers, devices = self._synthetic.status()
+        real_providers, real_devices = snapshot.providers, snapshot.devices
+        if "pico" in self._synthetic.devices:
+            # The real session still runs an OpenXR runtime for the real gloves; the synthetic pico owns the
+            # headset and controllers, so the real runtime's rows would duplicate them.
+            openxr_ids = {pr.id for pr in real_providers if pr.type == p.ProviderType.OPENXR_RUNTIME}
+            real_providers = tuple(pr for pr in real_providers if pr.id not in openxr_ids)
+            real_devices = tuple(d for d in real_devices if d.provider_id not in openxr_ids)
+        return p.StatusSnapshot(
+            updated_at_ns=updated_at_ns,
+            providers=real_providers + providers,
+            devices=real_devices + devices,
+        )
 
     @staticmethod
     def _map_status(native: Any, updated_at_ns: int) -> p.StatusSnapshot:

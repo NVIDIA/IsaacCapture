@@ -60,6 +60,11 @@ def observation(root):
 
 
 class TaskTests(unittest.TestCase):
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+
     def test_initial_reset_retries_fresh_feedback_only_within_deadline(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -182,13 +187,13 @@ class TaskTests(unittest.TestCase):
 
     def test_invalid_feedback_shape_and_nan_rejected(self):
         for bad in ([[[1, 2]]], [[[1, 2, float("nan")]]]):
-            value = observation(Path("/tmp/observer"))
+            value = observation(self.root / "observer")
             value["ee_positions_world"] = bad
             with self.assertRaises(ValueError):
                 validate_observation(value)
 
     def test_native_tool_and_finger_frames_are_accepted(self):
-        value = observation(Path("/tmp/observer"))
+        value = observation(self.root / "observer")
         value["ee_positions_world"] = [
             [[0.4, 0, 0.2], [0.4, 0.04, 0.2], [0.4, -0.04, 0.2]]
         ]
@@ -414,7 +419,9 @@ class TaskTests(unittest.TestCase):
                 self.assertFalse((root / "task/result.json").exists())
 
     def test_invalid_tool_and_gripper_inputs_never_send_motion(self):
-        session = FrankaTaskSession(observation_dir="/tmp/observer", output="/tmp/task")
+        session = FrankaTaskSession(
+            observation_dir=self.root / "observer", output=self.root / "task"
+        )
         session.controller = Mock()
         for point, quat in (
             ([0, 0], [0, 0, 0, 1]),
@@ -482,7 +489,9 @@ class TaskTests(unittest.TestCase):
             self.assertFalse((root / "stop").exists())
 
     def test_unbounded_timeouts_rejected_before_io(self):
-        session = FrankaTaskSession(observation_dir="/tmp/observer", output="/tmp/task")
+        session = FrankaTaskSession(
+            observation_dir=self.root / "observer", output=self.root / "task"
+        )
         for timeout in (-1, 0, float("nan"), float("inf"), 301):
             with self.subTest(timeout=timeout):
                 with self.assertRaises(ValueError):

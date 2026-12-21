@@ -7,7 +7,6 @@ import importlib
 from types import SimpleNamespace
 
 import numpy as np
-import pyarrow.parquet as pq
 import pytest
 import synth
 
@@ -92,48 +91,6 @@ def test_crossings_match_the_per_break_bracket_mask(seed):
         assert rows._crossings(low, high, int(b)) == int((~exact & (i0 < b) & (i1 >= b)).sum())
 
 
-def _count_parquet(monkeypatch):
-    opened, read = [], []
-    real_file, real_read = pq.ParquetFile, pq.read_table
-
-    class Counting(real_file):
-        def __init__(self, source, *a, **k):
-            super().__init__(source, *a, **k)
-            opened.append(str(source))
-
-        def iter_batches(self, *a, **k):
-            self.batches = getattr(self, "batches", 0) + 1
-            return super().iter_batches(*a, **k)
-
-    monkeypatch.setattr(pq, "ParquetFile", Counting)
-    monkeypatch.setattr(pq, "read_table", lambda path, *a, **k: (read.append(str(path)), real_read(path, *a, **k))[1])
-    return opened, read
-
-
-def _data_hits(paths):
-    return [p for p in paths if "/data/" in p]
-
-
-def test_validate_reads_each_data_file_once_in_omit_mode(make_take, out_dir, delivery, monkeypatch):
-    take = make_take(synth.Spec(frames=30, drop_wrist_frame=(5, 6, 15)))
-    delivery["alignment"] = {"missing_view": "omit"}
-    delivery["overrides"] = {"fps": 30}
-    assert converter.convert(take, out_dir, metadata=delivery).ok
-    opened, read = _count_parquet(monkeypatch)
-    assert converter.validate(out_dir).ok
-    assert len(_data_hits(opened)) == len(list(out_dir.glob("shard-*/data/chunk-*/file-*.parquet")))
-    assert _data_hits(read) == []  # no separate timestamp or availability table pass
-
-
-def test_validate_reads_each_data_file_once_in_strict_mode(make_take, out_dir, delivery, monkeypatch):
-    take = make_take(synth.Spec(frames=12))
-    assert converter.convert(take, out_dir, metadata=delivery).ok
-    opened, read = _count_parquet(monkeypatch)
-    assert converter.validate(out_dir).ok
-    assert len(_data_hits(opened)) == len(list(out_dir.glob("shard-*/data/chunk-*/file-*.parquet")))
-    assert _data_hits(read) == []
-
-
 def test_images_are_decoded_one_at_a_time(make_take, out_dir, delivery, monkeypatch):
     take = make_take(synth.Spec(frames=40))
     decoded, written, lag = [0], [0], [0]
@@ -177,18 +134,3 @@ def test_timed_ticks_are_computed_once_per_take(make_take, out_dir, delivery, mo
     monkeypatch.setattr(video, "timed_ticks", lambda times: (calls.append(1), real(times))[1])
     assert converter.convert(take, out_dir, metadata=delivery).ok
     assert len(calls) == 1  # two views share one computation
-
-
-def test_one_scan_yields_counts_timestamps_and_null_counts_per_episode(make_take, out_dir, delivery):
-    verify = importlib.import_module("egocap_to_human1m.verify")
-    make_take(synth.Spec(episode_id="a", frames=14), session="s1")
-    make_take(synth.Spec(episode_id="b", frames=9), session="s2")
-    assert converter.convert(make_take.archive, out_dir, metadata=delivery).ok
-    shard = out_dir / "shard-0000"
-    scan = verify._scan_data(shard, None, None, converter.Report("validate"), 2, True)
-    table = synth.read_data(shard)
-    owner = np.asarray(table.column("episode_index").to_pylist())
-    stamp = synth.column(table, "timestamp")
-    assert scan.counts == [int((owner == e).sum()) for e in range(2)]
-    assert all(np.array_equal(scan.stamps[e], stamp[owner == e]) for e in range(2))
-    assert all(not per_episode for per_episode in scan.nulls.values())

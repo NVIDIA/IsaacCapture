@@ -105,6 +105,7 @@ class Validator:
                         f"tracking rules failed: {type(error).__name__}: {error}",
                         phase="observation",
                         effect="publication_blocked",
+                        hard=True,
                         episode=self.shard.episodes[owner],
                         frame_index=row["frame_index"],
                     )
@@ -119,6 +120,7 @@ class Validator:
                 f"tracking rules lost queued rows: {gone}",
                 phase="observation",
                 effect="publication_blocked",
+                hard=True,
             )
         finally:
             for key in list(self._marks):

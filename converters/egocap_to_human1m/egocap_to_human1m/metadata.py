@@ -3,13 +3,14 @@
 
 """The versioned delivery file: identity, camera and tracker roles, transforms, calibration and overrides.
 
-Nothing missing is guessed. A required measurement that the file and the take's session files both lack is
-reported as missing evidence and blocks that take before any video is encoded."""
+Nothing missing is guessed. A transform, joint basis or head extrinsics that neither the file nor the session
+supplies is reported as ``evidence.unavailable`` and the fields that depend on it are delivered as nulls; supplied
+evidence that is unusable blocks the take before any video is encoded."""
 
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -32,6 +33,21 @@ R_HEADSET_TO_WORLD = np.array([[0.0, 0.0, -1.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.
 #: (all-zero) matrix as a known failure and everything else as unknown quality, never as proof of tracking.
 LEGACY_VALIDITY = "legacy_zero_matrix"
 UNAVAILABLE = "unavailable"
+#: Glove stream that replaces an absent default one; its keypoint layout is not verified, so no geometry is derived.
+AVATAR_GLOVE = "avatar_glove"
+DEFAULT_GLOVE = "manus_glove"
+#: Per-side pose array of each glove stream that does not call it ``{side}_hand_pose``.
+POSE_ARRAYS = {AVATAR_GLOVE: "{side}_hand_keypoints"}
+#: Extra per-side 22-value joint channels the Avatar stream records beside its keypoints.
+AVATAR_CHANNELS = ("raw", "robot")
+CHANNEL_JOINTS = 22
+
+
+def pose_array(glove: str, side: str) -> str:
+    """The recorded array holding ``side``'s 25 x 4 x 4 pose samples in stream ``glove``."""
+    return POSE_ARRAYS.get(glove, "{side}_hand_pose").format(side=side)
+
+
 LATENCY_CLICK_REFERENCE = "click_reference"
 REQUIRED_METADATA = (
     "rig_id",
@@ -44,6 +60,12 @@ REQUIRED_METADATA = (
     "task_diversity_id",
 )
 ROLE_VIEWS = {"ego": "main", "wrist_left": "wrist_left", "wrist_right": "wrist_right"}
+# Stream names the capture stack gives each role; used only when neither the session nor the delivery names the role.
+FALLBACK_CAMERAS = {
+    "ego": "head_human_camera",
+    "wrist_left": "wrist_human_camera_left",
+    "wrist_right": "wrist_human_camera_right",
+}
 ROLE_INTRINSICS = {
     "ego": "head_camera_intrinsics.json",
     "wrist_left": "left_wrist_camera_intrinsics.json",
@@ -74,6 +96,8 @@ class Delivery:
     roles: dict[str, str] = field(default_factory=dict)
     pico: str = "pico_controller"
     glove: str = "manus_glove"
+    #: True when the delivery names ``tracking.glove``; only an unnamed glove stream may fall back to Avatar.
+    glove_explicit: bool = False
     head_T_camera: Any = None
     controller_T_glove: dict[str, Any] = field(default_factory=dict)
     joint_basis: Any = None
@@ -83,6 +107,9 @@ class Delivery:
     calibration: Any = "from_session"
     extrinsics: dict[str, Any] = field(default_factory=dict)
     subtasks: dict[str, Any] = field(default_factory=dict)
+    #: Episode IDs for takes that record none, keyed by take path (relative to the delivery file, or a trailing part
+    #: of it that names one take).
+    episode_ids: dict[str, str] = field(default_factory=dict)
     offsets: dict[str, float] = field(default_factory=dict)
     accept_unqualified: list[str] = field(default_factory=list)
     accept_missing_continuity: list[str] = field(default_factory=list)
@@ -123,6 +150,7 @@ class Delivery:
                 if self.latency_by_type
                 else None
             ),
+            "supplied_episode_ids": len(self.episode_ids),
             "calibration": "explicit" if isinstance(self.calibration, Mapping) else self.calibration,
             "convention": self.convention,
         }
@@ -148,6 +176,7 @@ def load(path: str | Path | Mapping[str, Any] | None) -> Delivery:
         roles=dict(cameras.get("roles") or {}),
         pico=tracking.get("pico", "pico_controller"),
         glove=tracking.get("glove", "manus_glove"),
+        glove_explicit="glove" in tracking,
         head_T_camera=transforms.get("head_T_camera", "from_session"),
         controller_T_glove=dict(ctg) if isinstance(ctg := transforms.get("controller_T_glove"), Mapping) else {},
         joint_basis=transforms.get("joint_basis"),
@@ -157,6 +186,7 @@ def load(path: str | Path | Mapping[str, Any] | None) -> Delivery:
         calibration=raw.get("calibration", "from_session"),
         extrinsics=dict(raw.get("extrinsics") or {}),
         subtasks=dict(raw.get("subtasks") or {}),
+        episode_ids=_episode_ids(raw.get("episode_ids")),
         offsets={str(k): float(v) for k, v in (clock.get("offsets") or {}).items()},
         accept_unqualified=list(clock.get("accept_unqualified") or []),
         accept_missing_continuity=list(clock.get("accept_missing_continuity") or []),
@@ -175,6 +205,18 @@ def load(path: str | Path | Mapping[str, Any] | None) -> Delivery:
     if "max_bracket_s" in clock:
         delivery.max_bracket_s = float(clock["max_bracket_s"])
     return delivery
+
+
+def _episode_ids(spec: Any) -> dict[str, str]:
+    """``episode_ids``: a mapping of take path to a nonempty episode ID."""
+    if spec is None:
+        return {}
+    if not isinstance(spec, Mapping):
+        raise ValueError("episode_ids must be a mapping of take path to episode ID")  # noqa: TRY004
+    for key, value in spec.items():
+        if not isinstance(key, str) or not key or not isinstance(value, str) or not value:
+            raise ValueError(f"episode_ids[{key!r}] must map a nonempty take path to a nonempty episode ID")
+    return {str(k): str(v) for k, v in spec.items()}
 
 
 def _load_latency_overrides(delivery: Delivery, spec: Any) -> None:
@@ -216,15 +258,28 @@ def rigid(value: Any, shape: tuple[int, ...] = (4, 4)) -> np.ndarray | None:
     return array
 
 
-def camera_roles(delivery: Delivery, take: Take) -> tuple[dict[str, str], dict[str, str], list[str]]:
+ROLES_FILE = "camera_roles.json"
+
+
+def _roles_unreadable(take: Take) -> bool:
+    """Whether the session has a ``camera_roles.json`` that cannot be read, as opposed to none at all."""
+    return take.session_json(ROLES_FILE) is None and take.session_has(ROLES_FILE)
+
+
+def camera_roles(
+    delivery: Delivery, take: Take, *, fallback: bool = True
+) -> tuple[dict[str, str], dict[str, str], list[str]]:
     """``({role: camera}, {camera: role}, problems)``.
 
     The session's recorded roles are authoritative. The delivery's ``cameras.roles`` (camera -> role) may only
     name a role the session does not record for a camera it does not record; anything that contradicts the
     record, names an unsupported role or binds one role to two cameras is a problem and is not applied."""
-    recorded = (take.session_json("camera_roles.json") or {}).get("camera_roles") or {}
+    record = take.session_json(ROLES_FILE)
+    recorded = (record or {}).get("camera_roles") or {}
     roles = {r: c for r, c in recorded.items() if isinstance(r, str) and isinstance(c, str)}
     problems: list[str] = []
+    if _roles_unreadable(take):
+        problems.append(f"camera_roles: {ROLES_FILE} is unreadable or not a JSON object")
     for camera, role in delivery.roles.items():
         if role not in ROLE_VIEWS:
             problems.append(
@@ -238,10 +293,37 @@ def camera_roles(delivery: Delivery, take: Take) -> tuple[dict[str, str], dict[s
             continue
         else:
             roles[role] = camera
+    if fallback:  # role_fallbacks infers nothing when the record is unreadable
+        roles.update(role_fallbacks(delivery, take, roles))
     by_camera = {c: r for r, c in roles.items()}
     if len(by_camera) != len(roles):
         problems.append("cameras.roles: one camera is bound to two roles")
     return roles, by_camera, problems
+
+
+def role_fallbacks(delivery: Delivery, take: Take, roles: dict[str, str]) -> dict[str, str]:
+    """``{role: camera}`` inferred from the stream names for roles ``roles`` leaves unbound.
+
+    Only an unambiguous name is used: the stream must exist in the take, not already serve another role, and
+    not contradict the delivery (a declared view other than the role's view, or a declared reference other than
+    this ego camera, or a camera that ``cameras.views`` leaves out). Anything stated explicitly wins, and a role
+    with no such stream stays unknown."""
+    if _roles_unreadable(take):
+        return {}
+    taken = set(roles.values())
+    out: dict[str, str] = {}
+    for role, camera in FALLBACK_CAMERAS.items():
+        if role in roles or camera not in take.cameras or camera in taken:
+            continue
+        view = delivery.views.get(camera)
+        if delivery.views and view is None:
+            continue
+        if view is not None and full_id(view) != full_id(ROLE_VIEWS[role]):
+            continue
+        if role == "ego" and delivery.reference and delivery.reference != camera:
+            continue
+        out[role] = camera
+    return out
 
 
 def expected_cameras(delivery: Delivery, take: Take) -> tuple[list[str], str | None, list[str]]:
@@ -292,13 +374,18 @@ def view_ids(
 def head_T_camera(delivery: Delivery, take: Take) -> tuple[np.ndarray | None, str, str | None]:
     """The camera pose in the headset frame, its source, and why it is unusable (None when usable)."""
     value = delivery.head_T_camera
+    if isinstance(value, str) and value != "from_session":
+        return None, "delivery", f"head_T_camera must be from_session or a rigid 4x4 transform, not {value!r}"
     if isinstance(value, str) or value is None:
-        data = take.session_json("head_camera_extrinsics.json") or {}
+        name = "head_camera_extrinsics.json"
+        data = take.session_json(name)
+        source = f"session:{name}"
+        if data is None:
+            return None, source, ("unreadable or not a JSON object" if take.session_has(name) else Absent("absent"))
         legacy = delivery.convention == LEGACY_CONVENTION
-        raw = data.get("T_headset_camera" if legacy else "T_headset_camera_openxr")
-        matrix = rigid(raw)
-        why = None if matrix is not None else ("absent" if raw is None else "not a rigid 4x4 transform")
-        return matrix, "session:head_camera_extrinsics.json", why
+        key = "T_headset_camera" if legacy else "T_headset_camera_openxr"
+        matrix = rigid(data.get(key))
+        return matrix, source, None if matrix is not None else f"{key} is missing or not a rigid 4x4 transform"
     matrix = rigid(value)
     why = None
     if matrix is None:
@@ -309,7 +396,24 @@ def head_T_camera(delivery: Delivery, take: Take) -> tuple[np.ndarray | None, st
     return matrix, "delivery", why
 
 
-OMITTABLE_FIELDS = frozenset(f"{side}_hand_{kind}" for side in ("left", "right") for kind in ("mask", "confidence"))
+class Absent(str):
+    """A reason that evidence was never supplied, as opposed to supplied and unusable: the first leaves the
+    outputs that need it unavailable, the second blocks the take."""
+
+
+def geometry_fields(sides: Iterable[str]) -> frozenset[str]:
+    """The delivered hand geometry fields of ``sides``."""
+    return frozenset(f"observation.state.hand_{side}_cam{tail}" for side in sides for tail in ("", "_rotation"))
+
+
+#: The camera pose fields; they need the head pose and the head-to-camera transform.
+CAMERA_FIELDS = frozenset(["observation.state.camera_position", "observation.state.camera_rotation"])
+
+OMITTABLE_FIELDS = frozenset(
+    sorted(CAMERA_FIELDS)
+    + [f"{side}_hand_{kind}" for side in ("left", "right") for kind in ("mask", "confidence")]
+    + sorted(geometry_fields(("left", "right")))
+)
 
 
 def source_latency(take: Take, source: str, delivery: Delivery | None = None) -> tuple[float | None, str]:
@@ -360,6 +464,13 @@ def controller_T_glove(delivery: Delivery, take: Take | None = None) -> tuple[di
         if delivery.convention != LEGACY_CONVENTION or take is None:
             return None, "controller_T_glove: from_session is defined only for transforms.convention: legacy_umi"
         return _legacy_wrist_offsets(take, delivery)
+    supplied = delivery.raw.get("transforms", {}).get("controller_T_glove")
+    if supplied is not None and not isinstance(supplied, Mapping):
+        return None, "controller_T_glove must map left and right to rigid 4x4 transforms"
+    if all(delivery.controller_T_glove.get(s) is None for s in SIDES):
+        if delivery.controller_T_glove:
+            return None, "controller_T_glove needs a rigid 4x4 for left and right"
+        return None, Absent("controller_T_glove is not supplied")
     out = {s: rigid(delivery.controller_T_glove.get(s)) for s in SIDES}
     if any(m is None for m in out.values()):
         return None, "controller_T_glove needs a rigid 4x4 for left and right"
@@ -380,18 +491,13 @@ def _legacy_wrist_offsets(take: Take, delivery: Delivery) -> tuple[dict[str, np.
     session and must be stated by the delivery under ``transforms.legacy_joint_frame``."""
     from scipy.spatial.transform import Rotation
 
-    data = take.session_json("wrist_calibration_offsets.json")
+    name = "wrist_calibration_offsets.json"
+    data = take.session_json(name)
     if not isinstance(data, dict):
-        return None, "wrist_calibration_offsets.json is absent or unreadable"
-    frame = delivery.raw.get("transforms", {}).get("legacy_joint_frame")
-    try:
-        z_deg = {s: float(frame["z_deg"][s]) for s in SIDES}
-        flip = np.asarray(frame["flip_deg"], dtype=np.float64)
-        if flip.shape != (3,) or not np.isfinite(flip).all() or not np.isfinite(list(z_deg.values())).all():
-            raise ValueError
-    except (TypeError, KeyError, ValueError):
-        return None, "transforms.legacy_joint_frame needs z_deg for left and right and a 3-element flip_deg"
-    out: dict[str, np.ndarray] = {}
+        if take.session_has(name):
+            return None, f"{name} is unreadable or not a JSON object"
+        return None, Absent(f"{name} is absent")
+    parts: dict[str, tuple[np.ndarray, np.ndarray]] = {}
     for side in SIDES:
         entry = data.get(side) if isinstance(data.get(side), dict) else {}
         try:
@@ -406,6 +512,20 @@ def _legacy_wrist_offsets(take: Take, delivery: Delivery) -> tuple[dict[str, np.
         base[:3, :3], base[:3, 3] = rot, trans
         if rigid(base) is None:
             return None, f"{side} wrist offset rotation is not a rotation"
+        parts[side] = (base, corr)
+    # The supplied offsets are validated first so a malformed file is never reported as merely absent evidence.
+    frame = delivery.raw.get("transforms", {}).get("legacy_joint_frame")
+    if frame is None:
+        return None, Absent("transforms.legacy_joint_frame is not stated")
+    try:
+        z_deg = {s: float(frame["z_deg"][s]) for s in SIDES}
+        flip = np.asarray(frame["flip_deg"], dtype=np.float64)
+        if flip.shape != (3,) or not np.isfinite(flip).all() or not np.isfinite(list(z_deg.values())).all():
+            raise ValueError
+    except (TypeError, KeyError, ValueError):
+        return None, "transforms.legacy_joint_frame needs z_deg for left and right and a 3-element flip_deg"
+    out: dict[str, np.ndarray] = {}
+    for side, (base, corr) in parts.items():
         correction, joint = np.eye(4), np.eye(4)
         correction[:3, :3] = Rotation.from_euler("xyz", corr, degrees=True).as_matrix()
         joint[:3, :3] = (
@@ -421,7 +541,7 @@ def joint_basis(delivery: Delivery) -> tuple[np.ndarray | None, str | None]:
     if value == "identity":
         return np.broadcast_to(np.eye(4), (21, 4, 4)).copy(), None
     if value is None:
-        return None, "joint_basis is not set"
+        return None, Absent("joint_basis is not set")
     matrix = rigid(value, (21, 4, 4))
     return matrix, None if matrix is not None else "joint_basis must be 21 rigid 4x4 transforms"
 

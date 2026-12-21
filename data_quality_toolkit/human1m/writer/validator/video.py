@@ -189,6 +189,7 @@ class VideoWorker:
                         f"video analysis of {video_id} failed: {type(error).__name__}: {error}",
                         phase="episode_close",
                         effect="publication_blocked",
+                        hard=True,
                         episode=episode,
                         video_id=video_id,
                     )

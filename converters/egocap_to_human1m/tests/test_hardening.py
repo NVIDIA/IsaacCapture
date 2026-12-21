@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Source drift under validate, array shapes, malformed session intrinsics, partial hands, delivery camera roles."""
+"""Array shapes, malformed session intrinsics, partial hands, delivery camera roles."""
 
 import shutil
 
@@ -23,41 +23,7 @@ def _blocked(report, out_dir, *codes):
     assert not out_dir.exists() and synth.leftovers(out_dir.parent) == []
 
 
-@pytest.fixture
-def delivered(take, out_dir, delivery):
-    assert converter.convert(take, out_dir, metadata=delivery).ok
-    return out_dir
-
-
 # --- source changed after the delivery was prepared ---------------------------------------------------------------
-
-
-def _edit(take, source, name, change):
-    synth.set_writable(take.parent)
-    array = zarr.open_group(str(take), mode="r+")[source][name]
-    values = array[...]
-    change(values)
-    array[...] = values
-
-
-def test_validate_reports_a_source_whose_glove_became_partly_valid(delivered, take):
-    _edit(take, "manus_glove", "left_hand_joint_valid", lambda v: v.__setitem__((slice(None), 8), False))
-    report = converter.validate(delivered, source=take)
-    assert "verify.source_evidence" in synth.blocking_codes(report)
-
-
-def test_validate_reports_a_source_whose_head_pose_became_identity(delivered, take):
-    _edit(take, "pico_controller", "head_pose", lambda v: v.__setitem__(slice(None), np.eye(4)))
-    report = converter.validate(delivered, source=take)
-    assert "verify.source_evidence" in synth.blocking_codes(report)
-    finding = next(f for f in report.findings if f.code == "verify.source_evidence")
-    assert "head_pose" in finding.message and finding.detail["shard"] == "shard-0000"
-
-
-def test_validate_with_a_changed_source_does_not_raise_for_either_edit(delivered, take):
-    _edit(take, "manus_glove", "right_hand_joint_valid", lambda v: v.__setitem__((slice(None), 3), False))
-    _edit(take, "pico_controller", "left_pose", lambda v: v.__setitem__(slice(None), np.eye(4)))
-    assert not converter.validate(delivered, source=take).ok
 
 
 # --- array shapes ---------------------------------------------------------------------------------------------------
@@ -93,12 +59,6 @@ def test_malformed_array_shape_is_a_finding(make_take, out_dir, delivery, case):
     assert [f.detail for f in found] == [{"source": source, "array": array}]
     assert str(shape) in found[0].message
     _blocked(_convert(take, out_dir, delivery), out_dir, "source.array_shape")
-
-
-def test_validate_with_a_malformed_source_shape_returns_findings(delivered, take):
-    _reshape(take, *SHAPES["pose_3x4"][:2], SHAPES["pose_3x4"][2])
-    report = converter.validate(delivered, source=take)
-    assert not report.ok and "source.array_shape" in synth.blocking_codes(report)
 
 
 def test_correct_shapes_have_no_shape_finding(take, delivery):
@@ -310,32 +270,3 @@ def test_capture_time_that_is_not_one_dimensional_is_a_shape_finding(make_take, 
     found = [f for f in inspected.takes[0].findings if f.code == "source.array_shape"]
     assert any(f.detail == {"source": source, "array": "capture_time"} for f in found), synth.codes(inspected)
     _blocked(_convert(take, out_dir, delivery), out_dir, "source.array_shape")
-
-
-def test_validate_with_a_two_dimensional_capture_time_returns_findings(delivered, take):
-    synth.set_writable(take.parent)
-    group = zarr.open_group(str(take), mode="r+")["pico_controller"]
-    group.create_array("capture_time", data=np.zeros((5, 2)), overwrite=True)
-    assert "source.array_shape" in synth.blocking_codes(converter.validate(delivered, source=take))
-
-
-def test_source_change_in_the_second_episode_names_that_episode(make_take, out_dir, delivery):
-    make_take(synth.Spec(episode_id="first"), session="s1")
-    second = make_take(synth.Spec(episode_id="second"), session="s2")
-    assert _convert(make_take.archive, out_dir, delivery).ok
-    assert len(list(out_dir.glob("shard-*"))) == 1
-    _edit(second, "manus_glove", "left_hand_joint_valid", lambda v: v.__setitem__((slice(None), 8), False))
-    report = converter.validate(out_dir, source=make_take.archive)
-    found = [f for f in report.findings if f.code == "verify.source_evidence"]
-    assert found and all(f.detail["episode"] == 1 for f in found), [f.detail for f in found]
-    assert "second" in found[0].message or found[0].detail["episode"] == 1
-
-
-def test_source_change_in_the_first_episode_names_the_first(make_take, out_dir, delivery):
-    first = make_take(synth.Spec(episode_id="first"), session="s1")
-    make_take(synth.Spec(episode_id="second"), session="s2")
-    assert _convert(make_take.archive, out_dir, delivery).ok
-    _edit(first, "pico_controller", "head_pose", lambda v: v.__setitem__(slice(None), np.eye(4)))
-    report = converter.validate(out_dir, source=make_take.archive)
-    found = [f for f in report.findings if f.code == "verify.source_evidence"]
-    assert found and found[0].detail["episode"] == 0

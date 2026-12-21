@@ -240,6 +240,7 @@ class StationService:
         calibration_dir: Callable[[], Path] | None = None,
         camera_setup: Callable[[], OperatorSettings] | None = None,
         finished: Sequence[str] = (),
+        video_readiness: Callable[[], Mapping[str, Any] | None] | None = None,
     ) -> None:
         """``default_label`` is the deployment's own station label, used while no station is selected.
         ``streams`` is what the launcher started each bridged camera as in this run. ``calibration_dir`` is
@@ -247,12 +248,14 @@ class StationService:
         ``camera_setup`` reads the stored operator settings, whose camera roles are in effect while no station
         is in use; it is asked once here. ``finished`` is what a move of lens files left half-done by an
         earlier run did, as this start ended it: the first listing a holder of the control token asks for
-        says it."""
+        says it. ``video_readiness`` reads what the recorder's video source has observed of the room and each
+        camera: it is relayed as it is, and the listing has no ``video`` entry without it."""
         self._store = store
         self._session = session
         self._default_label = default_label
         self._streams = streams if streams is not None else StreamsState()
         self._calibration_dir = calibration_dir
+        self._video_readiness = video_readiness
         self._lenses = _LensReadings()
         # The camera setup's roles and labels, kept in memory so the gate never reads a file: read at start,
         # and replaced by every save of them, all of which go through this service.
@@ -365,11 +368,16 @@ class StationService:
         roles, labels = self.roles_in_effect(), _effective_labels(self._registry, self._setup)
         return await asyncio.to_thread(self._lenses.read, self._calibration_dir(), roles, labels)
 
-    def _cameras(self, offered: frozenset[str] | None) -> list[dict[str, Any]]:
+    def _cameras(
+        self, offered: frozenset[str] | None, video: Mapping[str, Any] | None = None
+    ) -> list[dict[str, Any]]:
         """Every camera the Station tab can assign: the streams the launcher bridges in this run, in its
-        order, then whatever else the capture session offers, by name."""
+        order, then whatever else the capture session offers, by name. ``video`` is what the recorder's video
+        source observed; a camera it observed carries that as ``video``, and one it did not has none."""
         bridged = self._streams.cameras
         others = sorted(name for name in (offered or ()) if name not in bridged)
+        # The observed facts by camera name, so each listed camera is matched to its own and no other.
+        seen = {entry["name"]: entry for entry in (video or {}).get("cameras", ())}
         return [
             {
                 "name": name,
@@ -378,6 +386,12 @@ class StationService:
                 # The number the sender's profile names the camera by; nothing here knows a port.
                 "device": device_words(self._streams.capture_backend, self._streams.devices.get(name)),
                 "launched_role": bridged[name].role if name in bridged else None,
+                # Only what was observed in the video room; absent when the source saw nothing of this camera.
+                **(
+                    {"video": {key: value for key, value in seen[name].items() if key != "name"}}
+                    if name in seen
+                    else {}
+                ),
             }
             for name in (*bridged, *others)
         ]
@@ -392,7 +406,12 @@ class StationService:
         for record, station in zip(listing["stations"], self._registry.stations, strict=True):
             # The port labels the station states; software reads none off a board.
             record["camera_labels"] = dict(station.camera_labels)
-        listing["cameras"] = self._cameras(self._session.offered_cameras())
+        # Observed, never derived: absent while the source reports nothing, so an older page is unchanged.
+        video = self._video_readiness() if self._video_readiness is not None else None
+        listing["cameras"] = self._cameras(self._session.offered_cameras(), video)
+        if video is not None:
+            # The room-wide facts; each camera's own sit on its entry in ``cameras``.
+            listing["video"] = {key: value for key, value in video.items() if key != "cameras"}
         note = self._restart_note()
         # Said once, and kept for a caller that may change the roles: a page without the token is not told.
         finished: tuple[str, ...] = ()

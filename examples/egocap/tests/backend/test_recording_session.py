@@ -854,6 +854,11 @@ class _MediaSource:
     def joined(self):
         return True
 
+    mock = frozenset()  # the sources this fake declares generated
+
+    def mock_source_names(self) -> frozenset[str]:
+        return self.mock
+
     def stop_feeding(self):
         pass
 

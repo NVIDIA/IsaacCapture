@@ -40,6 +40,11 @@ class CapturePolicy:
     rate_deviation: float = 0.10
     min_duration_s: float = 1.0
     max_duration_s: float = 600.0
+    freeze_angle_rad: float = 1e-6
+    freeze_version: float = 2.0  # exactly 1 (legacy) or 2
+    reference_offset_s: float = 0.100
+    reference_offset_fraction: float = 0.10
+    observation_gap_s: float = 0.25
 
     @classmethod
     def units(cls) -> dict[str, str]:
@@ -50,9 +55,15 @@ class CapturePolicy:
                 out[f.name] = "GiB"
             elif f.name.endswith("_s"):
                 out[f.name] = "seconds"
+            elif f.name == "freeze_version":
+                out[f.name] = "rule version (1 = legacy largest-component comparison, 2 = metres and radians)"
+            elif f.name == "freeze_tolerance":
+                out[f.name] = "metres (freeze_version 2); component units (freeze_version 1)"
+            elif f.name.endswith("_rad"):
+                out[f.name] = "radians"
             elif f.name.endswith("_drops"):
                 out[f.name] = "estimated dropped images"
-            elif f.name.endswith("ratio") or f.name == "rate_deviation":
+            elif f.name.endswith(("ratio", "_fraction")) or f.name == "rate_deviation":
                 out[f.name] = "fraction"
             else:
                 out[f.name] = "value of the checked field (pose units)"
@@ -60,7 +71,7 @@ class CapturePolicy:
 
     @classmethod
     def from_mapping(cls, overrides: Mapping[str, float] | None) -> CapturePolicy:
-        """The defaults with ``overrides`` applied; ``ValueError`` names an unknown or non-positive entry."""
+        """The defaults with ``overrides`` applied; ``ValueError`` names an unknown, boolean or invalid entry."""
         if overrides is None:
             return cls()
         if not isinstance(overrides, Mapping):
@@ -76,4 +87,8 @@ class CapturePolicy:
                 or value <= 0
             ):
                 raise ValueError(f"capture_policy {key} must be a positive finite number")
+            if key.endswith("_fraction") and value > 1:
+                raise ValueError(f"capture_policy {key} must be at most 1")
+        if "freeze_version" in overrides and overrides["freeze_version"] not in (1, 2):
+            raise ValueError("capture_policy freeze_version must be 1 or 2")
         return cls(**{k: float(v) for k, v in overrides.items()})

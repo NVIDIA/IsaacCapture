@@ -111,10 +111,12 @@ class EpisodeManifest:
     # True for a take started as exempt from the capture checks (a calibration recording): it is finalized
     # unjudged. Frozen at the start, so a recovery after a restart treats the take the same way.
     capture_checks_exempt: bool = False
-    # Whether the take's capture came from a synthetic source (a mock or a replayed recording) and not from live
-    # hardware, as whoever started the take was told by the capture side: True, False, or None when it was not
-    # known (and on manifests written before it existed). Frozen at the start; a practice take stays one.
+    # Whether any accepted sample came from a source its producer marked as generated (mock or replayed): set when
+    # the take is sealed. None on a take not yet sealed and on manifests written before it existed.
     synthetic_capture: bool | None = None
+    # The generated sources that wrote a row, sorted: what ``synthetic_capture`` summarizes. None when that is,
+    # and on manifests written before it existed.
+    synthetic_sources: list[str] | None = None
     # True for a take recorded in a batch its operator started as practice (learning, a rehearsal): recorded and
     # checked like any other, and never delivered. Frozen at the start, like the two marks above; False on
     # manifests written before it existed. Nothing turns a practice take into a real one afterwards.
@@ -123,9 +125,10 @@ class EpisodeManifest:
     # or wholly gone from then on, so the take is never finished as kept, and its emptied directory is still its
     # own: a discard interrupted at any point can be repeated.
     discard_requested: bool = False
-    # Diagnostic evidence {"timing": ..., "capture_session": ...} kept so a take retained after an interruption
-    # still describes itself when it is recovered, even by another process. None on manifests written before it
-    # existed, which says nothing about the take's pipeline; it never means "nothing was lost".
+    # Diagnostic evidence {"timing": ..., "capture_session": ..., "calibration": ...} kept so a take retained
+    # after an interruption still describes itself when it is recovered, even by another process. None on
+    # manifests written before it existed, which says nothing about the take's pipeline; it never means
+    # "nothing was lost".
     evidence: dict[str, Any] | None = None
     schema_version: int = MANIFEST_SCHEMA_VERSION
 
@@ -285,7 +288,7 @@ def _decode_older(data: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
-_EVIDENCE_BLOCKS = ("timing", "capture_session")
+_EVIDENCE_BLOCKS = ("timing", "capture_session", "calibration")
 
 
 def _readable_evidence(evidence: Any) -> dict[str, Any] | None:

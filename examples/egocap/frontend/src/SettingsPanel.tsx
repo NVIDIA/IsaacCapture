@@ -37,7 +37,9 @@ import {
   selectStation,
   updateStation,
   type LensConfirmation,
+  type CameraVideo,
   type RolesPreview,
+  type RoomVideo,
   type UnnamedAnswers,
   type StationChange,
   type StationListing,
@@ -73,6 +75,9 @@ export interface StationSetup {
 export interface SettingsBackend {
   loadDeployment: (signal: AbortSignal, controlToken?: string | null) => Promise<EffectiveSettings>;
   loadStationSetup: (signal: AbortSignal) => Promise<StationSetup>;
+  /** Reads the station listing again for its video observations while the Station tab is open. Absent from a
+   * stand-in that has none: the observations then stay as the listing first gave them. */
+  loadStations?: (signal: AbortSignal) => Promise<StationListing>;
   loadTaskFile: (name: string, signal: AbortSignal) => Promise<TaskFileContents>;
   saveOperator: (controlToken: string, changes: OperatorSettingsChange) => Promise<OperatorSettings>;
   importTaskFile: (controlToken: string, source: TaskFileSource) => Promise<TaskFileListing & { file: TaskFileContents }>;
@@ -106,6 +111,7 @@ export const REAL_SETTINGS_BACKEND: SettingsBackend = {
     ]);
     return { operator, tools, taskFiles, stations };
   },
+  loadStations: fetchStations,
   loadTaskFile: fetchTaskFile,
   saveOperator: saveOperatorSettings,
   importTaskFile,
@@ -193,6 +199,73 @@ function useLoaded<T>(open: boolean, load: (signal: AbortSignal) => Promise<T>):
   return [state, update];
 }
 
+/** How often the Station tab reads the video observations again while it is open. */
+const VIDEO_REFRESH_MS = 2000;
+
+/** The video observations of the latest successful read, by camera name, and the room's. */
+interface VideoObservations {
+  cameras: Map<string, CameraVideo | undefined>;
+  room: RoomVideo | undefined;
+}
+
+/** Reads the video observations again every few seconds while `active`, one read at a time. Only the
+ * observations are taken, never the listing itself, so nothing the operator has typed or saved is replaced.
+ * A read that was in flight when the tab closed, the backend changed or a new listing arrived is abandoned.
+ * `stale` is set while the latest read failed: the observations are then the last ones that were read. */
+function useVideoObservations(active: boolean, load: ((signal: AbortSignal) => Promise<StationListing>) | undefined, listing: StationListing | null): { observed: VideoObservations | null; stale: boolean } {
+  const [observed, setObserved] = useState<VideoObservations | null>(null);
+  const [stale, setStale] = useState(false);
+  useEffect(() => {
+    if (!active || load === undefined) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const poll = () => {
+      load(controller.signal).then(
+        (listing) => {
+          if (controller.signal.aborted) return;
+          setObserved({ cameras: new Map((listing.cameras ?? []).map((camera) => [camera.name, camera.video])), room: listing.video });
+          setStale(false);
+          timer = setTimeout(poll, VIDEO_REFRESH_MS);
+        },
+        () => {
+          if (controller.signal.aborted) return;
+          setStale(true);
+          timer = setTimeout(poll, VIDEO_REFRESH_MS);
+        },
+      );
+    };
+    timer = setTimeout(poll, VIDEO_REFRESH_MS);
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+      setObserved(null);
+      setStale(false);
+    };
+  // A new saved listing supersedes what was read before it: reading starts over, so a delayed answer cannot overlay it.
+  }, [active, load, listing]);
+  return { observed, stale };
+}
+
+/** The listing with the latest video observations laid over its cameras and room; the rest is untouched. Once a
+ * read has succeeded its answer is the whole truth: a room or camera it no longer reports shows nothing, not what
+ * the listing first said. */
+function withObservations(listing: StationListing, observed: VideoObservations | null): StationListing {
+  if (observed === null) return listing;
+  return {
+    ...listing,
+    video: observed.room,
+    cameras: listing.cameras?.map((camera) => ({ ...camera, video: observed.cameras.get(camera.name) })),
+  };
+}
+
+/** What the room as a whole is waiting for, once for all cameras; null when it waits for nothing. */
+export function roomVideoLine(room: RoomVideo | undefined): string | null {
+  if (room === undefined) return null;
+  if (room.waiting) return `Video room: ${room.waiting}`;
+  if (room.timing_problem) return `Video timing: ${room.timing_problem}`;
+  return null;
+}
+
 /** A dash for an absent value, so the row still shows the setting exists. */
 function orDash(value: string | number | null | undefined): string {
   return value === null || value === undefined || value === "" ? "—" : String(value);
@@ -224,6 +297,7 @@ function Row({ label, value, mono = false }: { label: string; value: string; mon
  * stations the camera setup is edited here instead, since no station holds it yet, with the same camera list. */
 function StationTab({
   stationSetup,
+  videoStale,
   setup,
   controlToken,
   backend,
@@ -236,6 +310,8 @@ function StationTab({
   onSetup,
 }: {
   stationSetup: Loaded<StationSetup>;
+  /** Whether the latest read of the video observations failed, so those on screen may be out of date. */
+  videoStale: boolean;
   setup: SetupStatus | null;
   controlToken: string | null;
   backend: SettingsBackend;
@@ -254,6 +330,7 @@ function StationTab({
   const [savingCameras, setSavingCameras] = useState(false);
   if (stationSetup.kind !== "loaded") return <LoadState state={stationSetup} what="Station setup" />;
   const { operator, stations } = stationSetup.value;
+  const roomLine = roomVideoLine(stations.video);
   const empty = stations.stations.length === 0;
   // With no station the camera setup on screen is what the first one inherits, so it must be the saved one.
   const unknownSetup = empty && setupUnread;
@@ -278,6 +355,8 @@ function StationTab({
   const cameraSetupShown = empty && !unknownSetup;
   return (
     <>
+      {roomLine !== null && <p className="settings-note">{roomLine}</p>}
+      {videoStale && <p className="settings-note tone-warning">The video status could not be read again; what is shown may be out of date.</p>}
       <StationsCard
         listing={stations}
         controlToken={controlToken}
@@ -786,6 +865,8 @@ export function SettingsPanel({
   const [deployment] = useLoaded(open && controlToken !== null, loadDeployment);
   const { loadStationSetup } = backend;
   const [stationSetup, applyStationSetup] = useLoaded(open, loadStationSetup);
+  const { observed, stale: videoStale } = useVideoObservations(open && tab === "station", backend.loadStations, stationSetup.kind === "loaded" ? stationSetup.value.stations : null);
+  const shownSetup: Loaded<StationSetup> = stationSetup.kind === "loaded" ? { kind: "loaded", value: { ...stationSetup.value, stations: withObservations(stationSetup.value.stations, observed) } } : stationSetup;
   // The newest read of the station setup asked for after a change, and whether it is still to answer. A read is
   // a picture of the backend from when it was sent, so only the newest may replace what the dialog shows.
   const reloads = useRef({ latest: 0, pending: false });
@@ -870,7 +951,7 @@ export function SettingsPanel({
           </header>
           <div className="settings-content-body">
             {stationSetup.kind === "loaded" && stationSetup.value.operator.warning && <p className="settings-note tone-warning">{stationSetup.value.operator.warning}</p>}
-            {tab === "station" && <StationTab stationSetup={stationSetup} setup={setup} controlToken={controlToken} backend={backend} cameraSources={cameraSources} liveKitStreams={liveKitStreams} renderPicture={renderPicture} setupUnread={setupUnread} onReload={reloadStationSetup} onStations={setStations} onSetup={updateStationSetup} />}
+            {tab === "station" && <StationTab videoStale={videoStale} stationSetup={shownSetup} setup={setup} controlToken={controlToken} backend={backend} cameraSources={cameraSources} liveKitStreams={liveKitStreams} renderPicture={renderPicture} setupUnread={setupUnread} onReload={reloadStationSetup} onStations={setStations} onSetup={updateStationSetup} />}
             {tab === "devices" && <DevicesTab setup={setup} controlToken={controlToken} loadSetup={backend.loadSetup} stationSetup={stationSetup} saveRequireCalibration={saveRequireCalibration} saveAutoAlign={saveAutoAlign} onOpenTool={onOpenTool} focusTool={focusTool} />}
             {tab === "tasks" && <TasksTab stationSetup={stationSetup} controlToken={controlToken} backend={backend} onSetup={updateStationSetup} />}
             {tab === "upload" && <UploadTab controlToken={controlToken} operatorName={operatorName} onQuestionChange={setQuestionOpen} backend={uploadBackend} />}

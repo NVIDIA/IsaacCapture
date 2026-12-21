@@ -77,6 +77,8 @@ class StandIn:
         self.damage_next = 0
         self.smallest_part = 0
         self.page_size = 1000
+        #: The next ``times`` listings leave out the names containing ``part``, as a listing that lags does.
+        self.omit_from_listings: tuple[int, str] = (0, "")
         #: Called with (method, path) for every request before it is answered, on the request's own thread.
         self.on_request: Callable[[str, str], None] | None = None
         #: A first part of the path that the storage's address ends with, as a storage behind a gateway has:
@@ -354,6 +356,11 @@ def _handler(store: StandIn):
 
         def _list(self, bucket: str, query: dict[str, str]) -> None:
             names = store.names(bucket, query.get("prefix", ""))
+            with store._guard:
+                times, part = store.omit_from_listings
+                if times > 0:
+                    store.omit_from_listings = (times - 1, part)
+                    names = [name for name in names if part not in name]
             start = int(query.get("continuation-token") or 0)
             page = names[start : start + store.page_size]
             more = start + len(page) < len(names)

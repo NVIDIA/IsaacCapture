@@ -95,7 +95,7 @@ def test_a_code_that_is_not_a_plain_word_is_not_passed_on():
 def test_the_clients_own_failures_have_their_kinds():
     address = "https://storage.example.com"
     cases = [
-        (botocore.exceptions.SSLError(endpoint_url=address, error="x"), uc.CERTIFICATE),
+        (botocore.exceptions.SSLError(endpoint_url=address, error="x"), uc.TLS_FAILED),
         (botocore.exceptions.EndpointConnectionError(endpoint_url=address), uc.UNREACHABLE),
         (botocore.exceptions.ConnectTimeoutError(endpoint_url=address), uc.UNREACHABLE),
         (botocore.exceptions.ReadTimeoutError(endpoint_url=address), uc.UNREACHABLE),
@@ -505,3 +505,64 @@ def test_a_level_set_on_the_librarys_loggers_or_on_the_root_still_reaches_no_han
     address = f"127.0.0.1:{stand_in.port}"
     for value in ("marked-session-token", "dated", address, STAND_IN_BUCKET, "marked-object-name"):
         assert value not in said
+
+
+def _pages(storage: uc.Storage, monkeypatch, pages: list[dict]) -> list[dict]:
+    """Make the storage answer each listing request with the next of ``pages``; returns the requests made."""
+    asked: list[dict] = []
+    answers = iter(pages)
+
+    def call(operation, **arguments):
+        asked.append(arguments)
+        return next(answers)
+
+    monkeypatch.setattr(storage, "_call", call)
+    return asked
+
+
+def test_a_listing_reports_how_many_pages_it_took(stand_in: StandIn):
+    storage = _storage(stand_in)
+    stand_in.buckets.add(STAND_IN_BUCKET)
+    for index in range(5):
+        stand_in.objects[(STAND_IN_BUCKET, f"take/{index}")] = b"x" * (index + 1)
+    stand_in.page_size = 2
+    found, pages = storage.listing("take/")
+    assert pages == 3 and found == {f"take/{index}": index + 1 for index in range(5)}
+
+
+@pytest.mark.parametrize("token", [None, ""])
+def test_a_truncated_listing_with_no_continuation_is_a_listing_error(stand_in: StandIn, monkeypatch, token):
+    storage = _storage(stand_in)
+    page = {"IsTruncated": True, "Contents": [{"Key": "take/a", "Size": 1}]}
+    if token is not None:
+        page["NextContinuationToken"] = token
+    _pages(storage, monkeypatch, [page])
+    failure = _kind(lambda: storage.sizes("take/"))
+    assert (failure.kind, failure.code) == (uc.UNEXPECTED, "ListingIncomplete") and not failure.retryable
+
+
+def test_a_listing_that_repeats_a_continuation_is_a_listing_error_and_not_a_loop(stand_in: StandIn, monkeypatch):
+    storage = _storage(stand_in)
+    page = {"IsTruncated": True, "NextContinuationToken": "same", "Contents": [{"Key": "take/a", "Size": 1}]}
+    asked = _pages(storage, monkeypatch, [page, page, page])
+    failure = _kind(lambda: storage.sizes("take/"))
+    assert failure.code == "ListingIncomplete" and len(asked) == 2
+
+
+@pytest.mark.parametrize("sizes", [(1, 2), (2, 1)])
+def test_one_name_with_two_sizes_across_pages_is_a_listing_error_in_either_order(
+    stand_in: StandIn, monkeypatch, sizes
+):
+    storage = _storage(stand_in)
+    first = {"IsTruncated": True, "NextContinuationToken": "t", "Contents": [{"Key": "take/a", "Size": sizes[0]}]}
+    last = {"IsTruncated": False, "Contents": [{"Key": "take/a", "Size": sizes[1]}]}
+    _pages(storage, monkeypatch, [first, last])
+    assert _kind(lambda: storage.sizes("take/")).code == "ListingIncomplete"
+
+
+def test_one_name_listed_twice_with_the_same_size_is_harmless(stand_in: StandIn, monkeypatch):
+    storage = _storage(stand_in)
+    first = {"IsTruncated": True, "NextContinuationToken": "t", "Contents": [{"Key": "take/a", "Size": 4}]}
+    last = {"IsTruncated": False, "Contents": [{"Key": "take/a", "Size": 4}]}
+    _pages(storage, monkeypatch, [first, last])
+    assert storage.sizes("take/") == {"take/a": 4}

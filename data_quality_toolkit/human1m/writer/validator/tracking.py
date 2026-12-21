@@ -21,6 +21,8 @@ CAMERA = ("observation.state.camera_position", "observation.state.camera_rotatio
 #: Source keys of ``source_timing`` that carry a hand's measurement time.
 HAND_SOURCES = {"left": "left_hand", "right": "right_hand"}
 Emit = Callable[..., None]
+#: Most ``timing.observation_gap`` findings reported for one episode.
+MAX_GAP_REPORTS = 5
 
 
 def _finite(value: Any) -> bool:
@@ -67,6 +69,12 @@ def _hand_fields(side: str) -> tuple[str, str]:
     return f"observation.state.hand_{side}_cam", f"observation.state.hand_{side}_cam_rotation"
 
 
+def _unit(quaternion: np.ndarray) -> np.ndarray:
+    """``quaternion`` scaled to unit length; a zero quaternion stays zero."""
+    norm = float(np.linalg.norm(quaternion))
+    return quaternion / norm if norm > 0.0 else quaternion
+
+
 class _Run:
     """A stretch of values that stay within a tolerance of its first value."""
 
@@ -110,9 +118,11 @@ class EpisodeTracking:
         self.policy = policy
         self._emit = emit
         self._reported: set[tuple[str, str]] = set()
-        self._freeze_ref: np.ndarray | None = None
+        self._freeze_ref: tuple[np.ndarray, np.ndarray] | None = None
         self._freeze_since = 0.0
         self._runs: dict[str, _Run] = {}
+        self._previous: tuple[int, float] | None = None
+        self._gaps = 0
         self._live: dict[str, dict[str, Any]] = {}
         #: Per source key, ``(frame_index, earliest, latest)`` measurement time of the samples that built
         #: each frame. A measured sample has ``earliest == latest``; an interpolated one keeps its bracket.
@@ -127,26 +137,90 @@ class EpisodeTracking:
     def observe(self, row: dict[str, Any]) -> None:
         fields, ts, index = row["fields"], row["timestamp"], row["frame_index"]
         timing = row.get("source_timing") or {}
+        self._gap(ts, index)
         self._freeze(fields, ts, index)
         self._timing(timing, ts, index)
         for side in ("left", "right"):
+            self._geometry(side, fields, index)
             self._hand(side, fields, timing, ts, index)
         self._flat(fields, ts, index)
 
+    # -- observation cadence -----------------------------------------------------------------------------------
+    def _gap(self, ts: float, index: int) -> None:
+        previous, self._previous = self._previous, (index, ts)
+        if previous is None:
+            return
+        interval = ts - previous[1]
+        if interval > self.policy.observation_gap_s and self._gaps < MAX_GAP_REPORTS:
+            self._gaps += 1
+            self._emit(
+                "timing.observation_gap",
+                f"{interval:.3g} s passed between stored rows {previous[0]} and {index}",
+                phase="observation", frame_index=index,
+                observed=interval, expected=self.policy.observation_gap_s, unit="s",
+            )  # fmt: skip
+
+    # -- hand geometry -----------------------------------------------------------------------------------------
+    def _geometry(self, side: str, fields: dict, index: int) -> None:
+        """A measured positive confidence with every joint position exactly zero: geometry never filled."""
+        confidence = fields.get(f"{side}_hand_confidence")
+        if confidence is None or not float(confidence) > 0.0:
+            return
+        name = _hand_fields(side)[0]
+        if name not in fields:
+            return  # the episode declares the hand geometry unavailable
+        if not np.any(fields[name]) and self._once("hand.geometry_missing", side):
+            self._emit(
+                "hand.geometry_missing",
+                f"the {side} hand has confidence {float(confidence):.3g} but every joint position is zero",
+                phase="observation", frame_index=index, source_id=HAND_SOURCES[side], field=name,
+                observed="all zero", expected="measured joint positions",
+            )  # fmt: skip
+
     # -- freeze ------------------------------------------------------------------------------------------------
     def _freeze(self, fields: dict, ts: float, index: int) -> None:
-        pose = np.concatenate([fields[name].reshape(-1) for name in CAMERA])
-        if self._freeze_ref is None or np.max(np.abs(pose - self._freeze_ref)) > self.policy.freeze_tolerance:
-            self._freeze_ref, self._freeze_since = pose, ts
+        if any(name not in fields for name in CAMERA):
+            return  # the episode declares the camera pose unavailable
+        if self._moved(fields):
+            self._freeze_since = ts
             return
         held = ts - self._freeze_since
         if held > self.policy.freeze_s and self._once("tracking.freeze", "camera"):
             self._emit(
                 "tracking.freeze",
-                f"the camera pose has not changed for {held:.3g} s",
+                f"the camera pose has not changed for {held:.3g} s (comparison version "
+                f"{int(self.policy.freeze_version)})",
                 phase="observation", frame_index=index, source_id="camera", field=CAMERA[0],
                 observed=held, expected=self.policy.freeze_s, unit="s",
+                rule_version=int(self.policy.freeze_version),
             )  # fmt: skip
+
+    def _moved(self, fields: dict) -> bool:
+        """True when the camera pose left the run's first pose (which it then becomes) or no run exists yet.
+
+        Version 2 compares position in metres and orientation as the rotation angle between unit quaternions,
+        so ``q`` and ``-q`` are the same orientation. ``freeze_version`` 1 keeps the largest absolute component
+        difference of position and quaternion together."""
+        position, rotation = (fields[name].reshape(-1).astype(np.float64) for name in CAMERA)
+        ref = self._freeze_ref
+        if ref is None:
+            self._freeze_ref = (position, rotation)
+            return True
+        if self.policy.freeze_version < 2:
+            moved = max(np.max(np.abs(position - ref[0])), np.max(np.abs(rotation - ref[1]))) > (
+                self.policy.freeze_tolerance
+            )
+        else:
+            a, b = (_unit(q) for q in (rotation, ref[1]))
+            sign = 1.0 if float(a @ b) >= 0.0 else -1.0
+            angle = 4.0 * math.asin(min(1.0, float(np.linalg.norm(a - sign * b)) / 2.0))
+            moved = (
+                float(np.linalg.norm(position - ref[0])) > self.policy.freeze_tolerance
+                or angle > self.policy.freeze_angle_rad
+            )
+        if moved:
+            self._freeze_ref = (position, rotation)
+        return moved
 
     # -- source timing -----------------------------------------------------------------------------------------
     def _timing(self, timing: dict, ts: float, index: int) -> None:
@@ -180,6 +254,8 @@ class EpisodeTracking:
         valid = (confidence is None or float(confidence) > 0.0) and not (
             source in timing and timing[source] is None
         )
+        if _hand_fields(side)[0] not in fields:
+            return  # the episode declares the hand geometry unavailable
         if valid:
             joints = fields[_hand_fields(side)[0]].reshape(-1)
             last = state["last"]
@@ -197,11 +273,15 @@ class EpisodeTracking:
             state["start"], state["varying"] = ts, 0
 
     def _flat(self, fields: dict, ts: float, index: int) -> None:
-        blocks = [(name, "camera", fields[name].reshape(-1)) for name in CAMERA]
+        blocks = [(name, "camera", fields[name].reshape(-1)) for name in CAMERA if name in fields]
         for side in ("left", "right"):
             confidence = fields.get(f"{side}_hand_confidence")
             if confidence is None or float(confidence) != 0.0:
-                blocks += [(name, HAND_SOURCES[side], fields[name].reshape(-1)) for name in _hand_fields(side)]
+                blocks += [
+                    (name, HAND_SOURCES[side], fields[name].reshape(-1))
+                    for name in _hand_fields(side)
+                    if name in fields
+                ]
             else:
                 for name in _hand_fields(side):
                     if name in self._runs:

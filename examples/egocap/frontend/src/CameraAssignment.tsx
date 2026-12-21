@@ -11,7 +11,7 @@
  */
 import type { ReactNode, Ref } from "react";
 import { ROLE_LABELS } from "./settingsApi";
-import type { StationCamera } from "./stationsApi";
+import type { CameraVideo, StationCamera } from "./stationsApi";
 import { roleOfCamera } from "./useOperatorSettings";
 
 /** Draws the live picture of the camera with that stream id: large for the one camera being identified, small in a list. */
@@ -79,6 +79,20 @@ export function CameraPicture({
   return <div className={`camera-picture${large ? " camera-picture--large" : ""}`}>{picture}</div>;
 }
 
+/** What the video room has shown of a camera, in a few words; null when nothing was observed to say. Never a
+ * verdict: a count that has stopped growing is said as the age of the last frame, not as a failure. */
+export function videoLine(video: CameraVideo | undefined): string | null {
+  if (video === undefined) return null;
+  // Nothing is known of a camera until the room is joined: that is not the same as a camera that is missing.
+  if (video.subscribed === null || video.frames_received === null) return "Video: not in the room yet";
+  // Subscription is requested before it is confirmed, so false is not evidence of a fault at the sender.
+  if (!video.subscribed) return "Video: waiting for the video subscription";
+  if (video.frames_received === 0) return "Video: no frame yet";
+  // Another camera's first frame can still be awaited: the count is known before any age is.
+  if (video.last_frame_age_s === null) return `Video: ${video.frames_received} frames, age not known yet`;
+  return `Video: ${video.frames_received} frames, last one ${video.last_frame_age_s} s ago`;
+}
+
 export interface CameraAssignmentProps {
   /** The cameras the backend lists, in its order: the bridged ones first. */
   cameras: readonly StationCamera[];
@@ -139,6 +153,7 @@ export function CameraAssignment({ cameras, alsoNamed, roles, cameraRoles, onRol
               <div className="camera-assign-body">
                 <CameraName camera={camera} label={labels[camera.name]} />
                 {!camera.offered && <span className="settings-note">Not in this session</span>}
+                {videoLine(camera.video) !== null && <span className="settings-note">{videoLine(camera.video)}</span>}
                 {startedOtherwise && <span className="settings-note">{camera.launched_role === null ? "Started with no role" : `Started as ${roleName(camera.launched_role)}`}</span>}
                 <div className="camera-assign-controls">
                   <label>

@@ -8,7 +8,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "egocap-to-human1m"
 version = "0.1.0"
-description = "Convert finalized native EgoCap takes to a verified Human-1M delivery"
+description = "Convert finalized native EgoCap takes to a Human-1M delivery"
 requires-python = ">=3.12"
 dependencies = [
   "numpy>=1.26",

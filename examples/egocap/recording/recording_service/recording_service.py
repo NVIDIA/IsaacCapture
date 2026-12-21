@@ -37,7 +37,7 @@ import threading
 import time
 import uuid
 from collections import deque
-from collections.abc import Awaitable, Callable, Collection, Coroutine
+from collections.abc import Awaitable, Callable, Collection, Coroutine, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -53,8 +53,9 @@ from egocap.recording.capture_qc import (
     finalization_for,
     policy_to_dict,
     quality_attributes,
+    with_synthetic_gate,
 )
-from egocap.recording.dataset_check import Outcome, report_from_dict, report_to_dict
+from egocap.recording.dataset_check import Outcome, QualityReport, report_from_dict, report_to_dict
 from egocap.recording.episode_error_log import ERROR_LOG_FILENAME, log_episode_errors
 from egocap.recording.episode_layout import (
     CALIBRATION_RECORD,
@@ -119,7 +120,7 @@ from .models import (
 )
 from .native_recorder import NativeFormat
 from .output_scan import OutputScan
-from .recorder import DataRecorder, EpisodeFormat, TakeContext
+from .recorder import DataRecorder, EpisodeFormat, FormatInputsError, TakeContext
 from .stage_clock import StageClock
 
 logger = logging.getLogger(__name__)
@@ -327,6 +328,9 @@ class _Take:
         self.queue: deque[NumericSample | VideoSample] = deque()
         self.wake = asyncio.Event()
         self.admission_closed = False
+        # Sources their producer declared generated (mock or replayed); None until the caller says (see
+        # set_episode_mock_sources), and the take then records no provenance rather than a guessed one.
+        self.mock_sources: frozenset[str] | None = None
         self.accepted = dict.fromkeys(sources, 0)
         self.written = dict.fromkeys(sources, 0)
         # Per source: whether its accepted rows were one unbroken stretch (see note_continuity).
@@ -342,6 +346,9 @@ class _Take:
         # The capture session behind this take (clock, effective configuration, streams, device status), likewise
         # saved in the manifest and written to the kept episode's attributes.
         self.capture_session: dict[str, Any] | None = None
+        # What the take's calibration was read from, as its recorder states it (hashes, camera lag taken off);
+        # saved in the manifest like the two above because the pending container does not outlive publication.
+        self.calibration: dict[str, Any] | None = None
         self.released = recorder is None
         # True while the last attempt to stop the take's encoders by force, made because its data was being
         # removed, left one that could not be confirmed gone.
@@ -372,7 +379,11 @@ class _Take:
         """The timing evidence and capture session this take holds, as its manifest stores them, or None."""
         record = {
             name: value
-            for name, value in (("timing", self.timing), ("capture_session", self.capture_session))
+            for name, value in (
+                ("timing", self.timing),
+                ("capture_session", self.capture_session),
+                ("calibration", self.calibration),
+            )
             if value is not None
         }
         return record or None
@@ -522,7 +533,6 @@ class RecordingService:
         task_details: str = "",
         *,
         exempt_from_capture_checks: bool = False,
-        synthetic_capture: bool | None = None,
         practice: bool = False,
     ) -> EpisodeInfo:
         """Allocate an episode, open real writers, and return only once samples can be admitted.
@@ -532,16 +542,15 @@ class RecordingService:
         kept with the decision SKIPPED, and its metadata says it was exempt. It is the caller's own decision,
         made in its code; an ordinary take never sets it.
 
-        ``synthetic_capture`` says whether what is about to be recorded comes from a synthetic source and not
-        from live hardware, as the capture side reported it to the caller; None when the caller does not know.
-        It is written into the take's record and its metadata as given, and changes nothing else here.
+        Whether the capture was synthetic is not asked here: the caller names the generated sources with
+        :meth:`set_episode_mock_sources`, and the take records, once sealed, whether any of them wrote a row.
 
         ``practice`` marks a take recorded in a batch its operator started as practice. It is written into the
         take's record and its metadata, and changes nothing else here: the take is recorded, checked and
         finalized like any other. Whoever delivers recordings reads the mark and leaves the take where it is.
         """
         return await self._run(
-            self._start_impl(task, operator, task_details, exempt_from_capture_checks, synthetic_capture, practice)
+            self._start_impl(task, operator, task_details, exempt_from_capture_checks, practice)
         )
 
     def submit_sample(self, episode_id: str, sample: NumericSample | VideoSample) -> SubmissionResult:
@@ -610,6 +619,14 @@ class RecordingService:
     def checking_episodes(self) -> tuple[str, ...]:
         """The takes sealed on disk whose checks have not ended, in the order they will be checked."""
         return tuple(self._checking)
+
+    def set_episode_mock_sources(self, episode_id: str, sources: Iterable[str]) -> None:
+        """Name the sources of the active episode that their producer declared generated (mock or replayed).
+
+        Same contract as :meth:`set_episode_timing`: call before ``stop_episode`` or ``interrupt_episode``. The
+        sealed take records ``synthetic_capture`` true when any of these wrote a row, false otherwise.
+        """
+        self._active(episode_id, "set mock sources").mock_sources = frozenset(sources)
 
     def set_episode_timing(self, episode_id: str, timing: dict[str, Any]) -> None:
         """Attach timing evidence (JSON-serializable) to the active episode; it is written with its attributes.
@@ -1497,7 +1514,6 @@ class RecordingService:
         operator: str,
         task_details: str,
         exempt: bool = False,
-        synthetic: bool | None = None,
         practice: bool = False,
     ) -> EpisodeInfo:
         """Checkpoint a WRITING manifest, then open the real store; enter RECORDING only on success."""
@@ -1534,12 +1550,13 @@ class RecordingService:
             # The studio is decided now, so a later change of task cannot reroute a take waiting for QC.
             studio=resolve_studio(task, self._config.routing) if self._config.routing is not None else None,
             capture_checks_exempt=exempt,
-            # Frozen with the take, like the exemption: what a recovery or a reader finds later is what was
-            # known when the take began.
-            synthetic_capture=synthetic,
             practice=practice,
         )
-        missing = self._format.unavailable(manifest)
+        try:
+            missing = self._format.unavailable(manifest)
+        except FormatInputsError as exc:
+            # A format's own refusal (a calibration file it will not build on) is worded for the operator.
+            raise StateError(f"the {self._format.kind} format cannot record: {exc}") from exc
         if missing:
             # Refused before anything is written, so the service stays idle and nothing is left to discard.
             raise StateError(f"the {self._format.kind} format cannot record: missing {', '.join(missing)}")
@@ -1561,6 +1578,8 @@ class RecordingService:
                     self._config.video_sources,
                 ),
             )
+            # Optional: only a recorder that read calibration for the take has any.
+            take.calibration = getattr(take.recorder, "calibration", None)
             await self._call(take, take.recorder.start)
         except Exception as exc:
             logger.warning("episode start failed: %s", exc)
@@ -1758,6 +1777,16 @@ class RecordingService:
                 take,
                 counts={s: {"accepted": take.accepted[s], "written": take.written[s]} for s in take.accepted},
                 continuity=take.continuity_record(),
+                synthetic_capture=(
+                    None
+                    if take.mock_sources is None
+                    else any(take.written.get(s, 0) > 0 for s in take.mock_sources)
+                ),
+                synthetic_sources=(
+                    None
+                    if take.mock_sources is None
+                    else sorted(s for s in take.mock_sources if take.written.get(s, 0) > 0)
+                ),
                 duration_seconds=take.duration(),
                 evidence=take.evidence_record(),
                 storage_phase="SEALED",
@@ -1830,6 +1859,14 @@ class RecordingService:
                             session_path / m.pending_path,
                             self._config.qc.capture,
                         )
+                        capture = with_synthetic_gate(capture, m.synthetic_capture)
+                elif (
+                    report.outcome is Outcome.PASSED
+                    and m.synthetic_capture is True
+                    and not m.capture_checks_exempt
+                ):
+                    # No capture policy, but a take from a generated source still fails its one check.
+                    capture = with_synthetic_gate(QualityReport(Outcome.PASSED, (), (), ()), True)
                 decision = decide(capture)
                 if decision is QcDecision.ERROR:
                     # Unlike a measured failure, an unmeasured gate says nothing about the take: keep it SEALED and
@@ -2013,6 +2050,7 @@ class RecordingService:
             "capture_qc_exempt": m.capture_checks_exempt,
             # Whether the capture was synthetic (a mock or a replay), stated only when it was known.
             **({"synthetic_capture": m.synthetic_capture} if m.synthetic_capture is not None else {}),
+            **({"synthetic_sources": m.synthetic_sources} if m.synthetic_sources is not None else {}),
             # That the take is a practice take, stated only on one that is: no other episode gets the word.
             **({"practice": True} if m.practice else {}),
             "config_digest": m.config_digest,
@@ -2288,6 +2326,7 @@ class RecordingService:
         take.timing = stored.get("timing")
         session = stored.get("capture_session")
         take.capture_session = {**session, "restored_from_manifest": True} if session is not None else None
+        take.calibration = stored.get("calibration")
         self._retained[episode_id] = take
         return take
 
