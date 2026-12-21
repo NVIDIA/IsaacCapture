@@ -86,6 +86,8 @@ The Synthetic XR feature client and example can consume Lab's locked public SDK;
 do not replace that dependency with the feature checkout merely to launch it.
 Observe the selected Lab recorder implementation, including its packaged CLI
 entrypoint; a thin script wrapper is not the native recording implementation.
+For the public recorder, select the task's documented Isaac Sim physics preset
+with Kit XR; do not assume it also declares a named renderer preset. Installing the Isaac Sim extra alone does not select its backends.
 
 ## CMake & include structure
 

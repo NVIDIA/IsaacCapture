@@ -23,7 +23,10 @@ certificate trust. It selects the latest stable Lab release unless you pass
 `--lab-root /absolute/path/to/IsaacLab` and validates an explicit `--sdk-version` against Lab's lock before
 installation. An existing Lab environment is unchanged. The observer supports the public
 packaged recorder entrypoint and the earlier script implementation, retaining
-native environment/device creation, success checks and export.
+native environment/device creation, success checks and export. For the public
+recorder it selects the documented `physics=isaacsim_physx`
+preset required by Kit XR; the automatic renderer follows Kit. Installing the Isaac Sim extra alone does not select
+that backend.
 Install Git, Git LFS, curl, uv, Node.js 20 or later, Chrome and `libnss3-tools` first.
 Accept the NVIDIA license and temporary certificate-trust prompts, or pass
 `--accept-eula --trust-localhost` for unattended runs.
@@ -159,7 +162,8 @@ SYNTHETIC_XR_VISIBLE=1 python -m isaaccapture_examples.synthetic_xr.franka.obser
   --output "$SYNTHETIC_RUN/observations" \
   --task IsaacContrib-Stack-Cube-Franka-IK-Abs \
   --dataset_file "$SYNTHETIC_RUN/franka.hdf5" \
-  --num_demos 1 --xr --viz kit --cloudxr_env none --no-auto_launch_cloudxr env.seed=42
+  --num_demos 1 --xr --viz kit --cloudxr_env none --no-auto_launch_cloudxr \
+  physics=isaacsim_physx env.seed=42
 ```
 
 The observation directory must not exist. Accept Kit's license prompt if this environment has not done so. After accepting its terms, unattended runs can set `OMNI_KIT_ACCEPT_EULA=YES`. Resolve any first-launch desktop or Kit setup dialogs before starting the task; decline optional telemetry if you do not want it. Confirm the observer supervisor/worker has started, then proceed to the browser step. Do not wait for XR readiness before connecting Chrome; simulator and browser initialization may depend on each other. The scene feedback endpoint is `http://127.0.0.1:8765/state`. No robot motion starts until the task driver starts teleoperation.

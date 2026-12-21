@@ -119,6 +119,16 @@ def browser_options(renderer):
     return [], resolution + "&warmupBeginTimeoutMs=0&warmupEndTimeoutMs=0"
 
 
+def native_launch_arguments(lab, seed):
+    args = ["--xr", "--viz", "kit", "--cloudxr_env", "none", "--no-auto_launch_cloudxr"]
+    if (
+        lab / "source/isaaclab_teleop/isaaclab_teleop/entrypoints/record_demos.py"
+    ).is_file():
+        # Franka declares a physics preset; its automatic renderer follows Kit.
+        args += ["physics=isaacsim_physx"]
+    return [*args, "env.seed=" + str(seed)]
+
+
 def free_port():
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -467,13 +477,7 @@ class Recording:
             str(a.dataset_file),
             "--num_demos",
             "1",
-            "--xr",
-            "--viz",
-            "kit",
-            "--cloudxr_env",
-            "none",
-            "--no-auto_launch_cloudxr",
-            "env.seed=" + str(a.seed),
+            *native_launch_arguments(a.lab_root, a.seed),
         ]
         shell = (
             "set -a; source "

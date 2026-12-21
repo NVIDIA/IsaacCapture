@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from isaaccapture_examples.synthetic_xr.franka import recorder_adapter as adapter
+from isaaccapture_examples.synthetic_xr.franka import record
 
 
 class RecorderAdapterTests(unittest.TestCase):
@@ -24,7 +25,16 @@ class RecorderAdapterTests(unittest.TestCase):
             source.touch()
             cli = Mock(return_value=17)
             native = SimpleNamespace(__file__=str(source), run_record_demos_cli=cli)
-            argv = ["--task", "native-task", "--num_demos", "1"]
+            argv = [
+                "--task",
+                "native-task",
+                "--num_demos",
+                "1",
+                *record.native_launch_arguments(root, 42),
+            ]
+            self.assertIn("physics=isaacsim_physx", argv)
+            self.assertFalse(any(arg.startswith("renderer=") for arg in argv))
+            self.assertIn("env.seed=42", argv)
             with patch.object(adapter.importlib, "import_module", return_value=native):
                 loaded, reference, run = adapter.load_recorder(root, argv)
                 self.assertIs(loaded, native)
@@ -35,6 +45,14 @@ class RecorderAdapterTests(unittest.TestCase):
             with patch.object(adapter.importlib, "import_module", return_value=native):
                 with self.assertRaisesRegex(RuntimeError, "outside the selected"):
                     adapter.load_recorder(root, argv)
+
+    def test_legacy_cli_keeps_original_backend_selection(self):
+        with TemporaryDirectory() as tmp:
+            argv = record.native_launch_arguments(Path(tmp), 7)
+            self.assertEqual(argv[-1], "env.seed=7")
+            self.assertFalse(
+                any(arg.startswith(("physics=", "renderer=")) for arg in argv)
+            )
 
     def test_public_loop_observes_unwrapped_native_environment_and_preserves_result(
         self,
