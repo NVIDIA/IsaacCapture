@@ -47,6 +47,11 @@ Pass ``validation_level`` once, when you open the shard. Every episode and frame
        the stored numeric fields.
      - Delivery verification.
 
+Pass ``validation_policy="warn"`` to run the same checks but turn every validation finding, blocking or not, into a
+warning that continues, keeping the value. Only validation findings change: misuse (``UsageError``), values that cannot
+be stored, and real write failures (encode, store, read back, publish) behave the same in both policies and still
+fail. The default, ``"strict"``, refuses and blocks as listed below.
+
 Levels are cumulative and fixed for the shard's life. An unsupported value raises ``UsageError`` before
 anything is created, so no staging directory is left behind. Each rule has exactly one minimum level; it runs
 once when the shard's level meets or exceeds that minimum and its evidence is available. A rule's severity and
@@ -396,7 +401,9 @@ Rules
 
 Every rule is listed once, under the lowest level that runs it. The tables give each rule's code, severity,
 effect and the condition that raises it; thresholds are named where a rule has one and are listed under
-:ref:`human1m-validation-policy`. Each code has ``rule_version`` 1 unless a later version is noted. The
+:ref:`human1m-validation-policy`. Each code has ``rule_version`` 1 unless a later version is noted; ``tracking.freeze``,
+``video.frame_count_mismatch``, ``episode.required_source`` and ``episode.timestamp_integrity`` are at
+version 2. The
 repository's ``validator/checks.md``, generated from the rule registry, adds each rule's inputs, finding
 fields and example evidence. Effects are ``continues`` (a warning), ``input_rejected`` (the call is refused)
 and ``publication_blocked`` (the shard cannot be published as verified).
@@ -421,6 +428,18 @@ The default level checks every input and stored result the writer needs to produ
      - error
      - ``input_rejected``
      - Episode metadata is invalid, or calibration has malformed intrinsics or a nonrigid transform. Threshold: Intrinsics count equals the declared model parameters; extrinsics are rigid 4x4.
+   * - ``calibration.inconsistent``
+     - error
+     - ``input_rejected``
+     - A view's intrinsics are well formed but cannot describe a camera: a parameter name appears twice, or a ``pinhole`` view has a zero or negative ``fx`` or ``fy``. Threshold: Each parameter name once; ``fx`` and ``fy`` of a ``pinhole`` view above 0.
+   * - ``episode.unavailable_fields``
+     - warning
+     - ``continues``
+     - An episode declares fields unavailable; they are stored as null. Emitted only under ``validation_policy="warn"``, once per episode, listing the fields.
+   * - ``validation.skipped``
+     - info
+     - ``continues``
+     - An episode declares a field unavailable, or a clock mapping states no uncertainty, so a check that needs it is not evaluated. Reported once per episode and check (per side for a hand), or per video; checks whose inputs are present still run.
    * - ``episode.duplicate``
      - error
      - ``input_rejected``
@@ -683,7 +702,7 @@ Adds recording-health checks of tracking, video output, clocks and cadence, whic
    * - ``tracking.freeze``
      - warning
      - ``continues``
-     - The camera pose (position and rotation together) stays within ``freeze_tolerance`` of the first pose of the run, by largest absolute component difference, for longer than ``freeze_s`` of frame timestamps. Reported once per episode. Threshold: ``freeze_s`` (default 1 s); ``freeze_tolerance`` (default 1e-6, pose units).
+     - The camera position stays within ``freeze_tolerance`` metres and its orientation within ``freeze_angle_rad`` radians of the first pose of the run, for longer than ``freeze_s`` of frame timestamps; orientations ``q`` and ``-q`` are equal. Reported once per episode. ``rule_version`` 2. Threshold: ``freeze_s`` (default 1 s); ``freeze_tolerance`` (default 1e-6 m); ``freeze_angle_rad`` (default 1e-6 rad). ``freeze_version`` 1 restores the version 1 comparison (largest absolute component difference of position and quaternion together against ``freeze_tolerance``); findings made under it carry ``rule_version`` 1.
    * - ``tracking.stale``
      - warning
      - ``continues``
@@ -696,6 +715,10 @@ Adds recording-health checks of tracking, video output, clocks and cadence, whic
      - warning
      - ``continues``
      - In a ``hand_liveness_s`` window of frame timestamps, a hand has no change between consecutive valid samples. A sample is valid when its confidence is above 0 and its ``source_timing`` entry is not ``None``; a change is a joint-position difference above ``hand_motion_tolerance``. The first valid sample is not a change. Windows run back to back from the first frame. Threshold: ``hand_liveness_s`` (default 2 s); ``hand_motion_tolerance`` (default 1e-6, position units).
+   * - ``hand.geometry_missing``
+     - warning
+     - ``continues``
+     - A hand reports a measured confidence above 0 while all 21 joint positions are exactly zero. Reported once per episode and side. Unknown confidence (reported as ``validation.skipped``), a measured 0 and a single zero joint are not reported.
    * - ``tracking.flat_pose``
      - warning
      - ``continues``
@@ -727,6 +750,18 @@ Adds recording-health checks of tracking, video output, clocks and cadence, whic
      - warning
      - ``continues``
      - Between fully mapped videos, the largest per-image difference of mapped capture time from the first view exceeds ``alignment_tolerance_s`` plus both mappings' stated uncertainties. For tracking, the distance from the first view's image time to the sample, or to its interpolation bracket (zero inside it), exceeds ``tracking_alignment_tolerance_s`` plus that view's stated uncertainty. Unknown uncertainty gives no finding. Threshold: ``alignment_tolerance_s`` (default 0.010 s); ``tracking_alignment_tolerance_s`` (default 0.050 s); both plus the stated mapping uncertainty.
+   * - ``timing.reference_offset``
+     - warning
+     - ``continues``
+     - A fully mapped video's exposure times, matched to the stored rows by position, are offset from the row times by more than ``reference_offset_s`` plus the mapping's stated uncertainty on more than ``reference_offset_fraction`` of rows, even when all cameras agree. Threshold: ``reference_offset_s`` (default 0.100 s); ``reference_offset_fraction`` (default 0.10). Unknown uncertainty or an image count different from the row count is reported as ``validation.skipped``.
+   * - ``timing.observation_gap``
+     - warning
+     - ``continues``
+     - Adjacent stored rows are more than ``observation_gap_s`` apart. At most five are reported per episode. Threshold: ``observation_gap_s`` (default 0.25 s).
+   * - ``subtask.no_observations``
+     - warning
+     - ``continues``
+     - A subtask occurrence has no stored observation assigned to it, by the same assignment the stored ``subtask_index`` uses (float32 timestamps, start inclusive, end exclusive). At most five are reported per episode.
 
 **Capture cadence, coverage and take duration**
 
@@ -794,6 +829,14 @@ Adds a readback of the written files to confirm the delivered shard holds what t
      - error
      - ``publication_blocked``
      - A file needed for the readback cannot be opened or decoded as Parquet. Threshold: Readable Parquet.
+   * - ``audit.index_mismatch``
+     - error
+     - ``publication_blocked``
+     - The written data file's own indices are inconsistent: a global ``index`` that differs from the row's position, episodes out of order, or a ``frame_index`` that is not the row's position within its episode. Every row is checked, in bounded batches.
+   * - ``audit.reference_mismatch``
+     - error
+     - ``publication_blocked``
+     - A reference in the written files points at the wrong place: an episode table bound, length, episode number, or data or video file reference that disagrees with the data file and the one-file-per-episode-and-view layout; a video interval that is not finite with ``from_timestamp < to_timestamp``; a task, environment or scene index no written dictionary defines (null -1 is allowed); or a stored ``subtask_index`` or ``annotation_tier`` that disagrees with the episode's occurrences. Null or unusable keys, intervals and subtask rows are reported at their location.
 
 .. _human1m-validation-policy:
 
@@ -829,7 +872,13 @@ rules: an unknown name, or a non-numeric, non-finite or non-positive value, make
      - seconds
    * - ``freeze_tolerance``
      - 1e-06
-     - value of the checked field (pose units)
+     - metres (``freeze_version`` 2); component units (``freeze_version`` 1)
+   * - ``freeze_angle_rad``
+     - 1e-06
+     - radians
+   * - ``freeze_version``
+     - 2
+     - exactly 1 (legacy) or 2
    * - ``stale_age_s``
      - 0.05
      - seconds
@@ -883,4 +932,13 @@ rules: an unknown name, or a non-numeric, non-finite or non-positive value, make
      - seconds
    * - ``max_duration_s``
      - 600
+     - seconds
+   * - ``reference_offset_s``
+     - 0.1
+     - seconds
+   * - ``reference_offset_fraction``
+     - 0.1
+     - fraction of rows
+   * - ``observation_gap_s``
+     - 0.25
      - seconds
