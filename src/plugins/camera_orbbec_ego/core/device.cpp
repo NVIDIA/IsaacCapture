@@ -5,12 +5,48 @@
 
 #include <camera/cuda_pool.hpp>
 #include <camera/options.hpp>
+#include <log_bridge/logger.hpp>
 
 #include <limits>
+#include <mutex>
 #include <stdexcept>
+#include <string_view>
 
 namespace plugins::camera_orbbec_ego
 {
+namespace
+{
+void configure_sdk_logging()
+{
+    const auto logger = isaaccapture::Logger::get("isaaccapture.camera.OrbbecEgo");
+    const auto forward = [logger](OBLogSeverity severity, const char* message) noexcept
+    {
+        std::string_view text = message ? message : "";
+        while (text.ends_with('\n') || text.ends_with('\r'))
+            text.remove_suffix(1);
+        if (text.empty())
+            return;
+
+        try
+        {
+            if (severity == OB_LOG_SEVERITY_WARN)
+                logger->warn("[SDK] {}", text);
+            else if (severity == OB_LOG_SEVERITY_ERROR)
+                logger->error("[SDK] {}", text);
+            else if (severity == OB_LOG_SEVERITY_FATAL)
+                logger->critical("[SDK] {}", text);
+        }
+        catch (...)
+        {
+            // Logging failures must not escape into the SDK.
+        }
+    };
+    ob::Context::setLoggerToConsole(OB_LOG_SEVERITY_OFF);
+    ob::Context::setLoggerToFile(OB_LOG_SEVERITY_OFF, "");
+    ob::Context::setLoggerToCallback(OB_LOG_SEVERITY_WARN, forward);
+}
+} // namespace
+
 Settings settings_for(const core::camera::CameraConfig& camera)
 {
     core::camera::OptionReader options(camera);
@@ -119,7 +155,9 @@ core::camera::GroupDescription Settings::describe(const std::string& id) const
 
 std::shared_ptr<ob::Context> make_context()
 {
-    ob::Context::setLoggerSeverity(OB_LOG_SEVERITY_NONE);
+    // All SDK contexts share one callback, including during device discovery.
+    static std::once_flag logging;
+    std::call_once(logging, configure_sdk_logging);
     auto context = std::make_shared<ob::Context>("");
     context->setUvcBackendType(OB_UVC_BACKEND_TYPE_LIBUVC);
     return context;
