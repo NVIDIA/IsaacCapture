@@ -18,6 +18,7 @@ from isaaccapture.retargeting_engine.deviceio_source_nodes import (
 from isaaccapture.retargeting_engine.tensor_types import TactileLBSLayoutIndex
 from isaaccapture.retargeting_engine.interface.base_retargeter import _make_output_group
 from isaaccapture.retargeting_engine.interface.tensor_group import TensorGroup
+from isaaccapture import schema as s
 from isaaccapture.schema import (
     HandJoint,
     HandSkeletonRef,
@@ -133,6 +134,30 @@ class TestTactileSource:
             array = np.asarray(group[index])
             array[...] = 7
         assert metadata.to_bytes() == encoded
+
+    def test_layout_tracker_snapshot_and_forces(self):
+        src = _source(layout_metadata=True)
+        assert src.get_tracker().get_name() == "TactileLayoutTracker"
+        asset = s.SomaMesh("v0.3.1", s.SomaLod.MID, s.SomaHandSide.RIGHT, bytes(32))
+        footprint = s.RectangleFootprint(0.003, 0.002)
+        rows = [
+            s.MeshTaxel(s.BarycentricBinding(i, (0, 0), (1, 0)), footprint)
+            for i in range(NUM_TAXELS)
+        ]
+        metadata = s.TactileLayoutMetadata(s.MeshTactileLayout(asset, rows))
+        forces = np.arange(9, dtype=np.float32).reshape(3, 3)
+        src._tracker = MagicMock()
+        src._tracker.get_data.return_value = TactileDataArray(forces)
+        src._tracker.get_metadata.return_value = metadata
+        inputs = src.poll_tracker(object())
+        assert inputs["deviceio_tactile"][DeviceIOTactileIndex.METADATA] is metadata
+        outputs = src(inputs)
+        assert outputs[TactileSource.LAYOUT].is_none
+        np.testing.assert_array_equal(outputs[TactileSource.FORCES][0], forces)
+
+        wrong_count = _source(layout_metadata=True, num_taxels=NUM_TAXELS + 1)
+        with pytest.raises(ValueError, match="metadata has 3 taxels"):
+            wrong_count(_inputs(wrong_count, None, metadata))
 
     def test_metadata_without_data(self):
         src = _source()

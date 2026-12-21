@@ -4,8 +4,8 @@
 """Tactile Source Node - DeviceIO to Retargeting Engine converter.
 
 ``TactileSource`` turns per-frame ``TactileDataArray`` into a force array, and the tracker's
-``TactileMetadata`` metadata into the arrays that lay those forces out. Taxel and joint counts are
-fixed at construction so the retargeting graph has a static spec.
+metadata into the arrays that lay those forces out. Taxel and joint counts are fixed at
+construction so the retargeting graph has a static spec.
 """
 
 from __future__ import annotations
@@ -13,6 +13,8 @@ from __future__ import annotations
 from typing import Any, Optional, TYPE_CHECKING
 
 import numpy as np
+
+from isaaccapture.schema import TactileLayoutMetadata
 
 from .interface import IDeviceIOSource
 from ..interface.retargeter_core_types import RetargeterIO, RetargeterIOType
@@ -37,7 +39,7 @@ class TactileSource(IDeviceIOSource):
         - :data:`FORCES`: :func:`TactileForces` of ``num_taxels``, in ``TactileMetadata`` taxel
           order; absent when the device is inactive.
         - :data:`LAYOUT`: :func:`TactileLBSLayout` of ``num_segments`` x ``num_taxels``; absent
-          until the tracker holds the device's metadata. The tracker publishes no forces before then.
+          unless the tracker holds an LBS layout. Mesh bindings expose only the force output.
 
     A frame or metadata whose counts differ from the constructor's raises ``ValueError``.
     Layout arrays are reused across frames; copy them before modifying them.
@@ -53,6 +55,8 @@ class TactileSource(IDeviceIOSource):
         num_segments: int,
         num_taxels: int,
         max_flatbuffer_size: Optional[int] = None,
+        *,
+        layout_metadata: bool = False,
     ) -> None:
         """Initialize the tactile source.
 
@@ -62,14 +66,21 @@ class TactileSource(IDeviceIOSource):
             num_segments: Referenced joint count; fixes the LBS layout output spec.
             num_taxels: Taxel count of the device; fixes the output specs.
             max_flatbuffer_size: Override for ``TactileTracker``'s default collection size.
+            layout_metadata: Read the layout snapshot with ``TactileLayoutTracker``.
         """
-        from isaaccapture.deviceio_trackers import TactileTracker
+        if layout_metadata:
+            from isaaccapture.deviceio_trackers import (
+                TactileLayoutTracker as tracker_type,
+            )
+        else:
+            from isaaccapture.deviceio_trackers import TactileTracker as tracker_type
 
         self._tracker = (
-            TactileTracker(collection_id)
+            tracker_type(collection_id)
             if max_flatbuffer_size is None
-            else TactileTracker(collection_id, max_flatbuffer_size)
+            else tracker_type(collection_id, max_flatbuffer_size)
         )
+        self._layout_metadata = layout_metadata
         self._num_segments = int(num_segments)
         self._num_taxels = int(num_taxels)
         self._layout_cache: (
@@ -78,19 +89,23 @@ class TactileSource(IDeviceIOSource):
         super().__init__(name)
 
     def get_tracker(self) -> "ITracker":
-        """Return the ``TactileTracker`` instance for ``TeleopSession`` to initialize."""
+        """Return the tactile tracker for ``TeleopSession`` to initialize."""
         return self._tracker
 
     def poll_tracker(self, deviceio_session: Any) -> RetargeterIO:
         """Poll the tracker's frame and metadata for the compute step."""
-        tg = TensorGroup(DeviceIOTactileTracked())
+        tg = TensorGroup(DeviceIOTactileTracked(layout_metadata=self._layout_metadata))
         tg[DeviceIOTactileIndex.TRACKED] = self._tracker.get_data(deviceio_session)
         tg[DeviceIOTactileIndex.METADATA] = self._tracker.get_metadata(deviceio_session)
         return {"deviceio_tactile": tg}
 
     def input_spec(self) -> RetargeterIOType:
         """Declare the raw DeviceIO tactile input."""
-        return {"deviceio_tactile": DeviceIOTactileTracked()}
+        return {
+            "deviceio_tactile": DeviceIOTactileTracked(
+                layout_metadata=self._layout_metadata
+            )
+        }
 
     def output_spec(self) -> RetargeterIOType:
         """Declare the force and LBS layout outputs (Optional -- may be absent)."""
@@ -106,9 +121,9 @@ class TactileSource(IDeviceIOSource):
         data: "TactileDataArray | None" = inputs["deviceio_tactile"][
             DeviceIOTactileIndex.TRACKED
         ]
-        metadata: "TactileMetadata | None" = inputs["deviceio_tactile"][
-            DeviceIOTactileIndex.METADATA
-        ]
+        metadata: "TactileMetadata | TactileLayoutMetadata | None" = inputs[
+            "deviceio_tactile"
+        ][DeviceIOTactileIndex.METADATA]
 
         forces_out = outputs[self.FORCES]
         if data is None:
@@ -122,7 +137,12 @@ class TactileSource(IDeviceIOSource):
             forces_out[0] = forces
 
         layout_out = outputs[self.LAYOUT]
-        if metadata is None:
+        if metadata is None or isinstance(metadata, TactileLayoutMetadata):
+            if metadata is not None and metadata.taxel_count != self._num_taxels:
+                raise ValueError(
+                    f"{self.name}: metadata has {metadata.taxel_count} taxels, "
+                    f"source expects {self._num_taxels}"
+                )
             layout_out.set_none()
             return
         geometry_mapping = metadata.geometry_mapping

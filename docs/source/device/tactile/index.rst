@@ -8,9 +8,9 @@ Tactile devices capture contact measurements. For actuator output, see
 :doc:`/references/haptic_feedback`.
 
 The common tactile interface separates each frame's force measurements from the
-device's static layout. A *taxel* is one tactile sensing element: its force has
-three components, and its layout describes where it is attached to a skeleton.
-The current geometry mapping is linear blend skinning (LBS) over hand joints.
+device's static layout. Each *taxel* measures three force components. Its
+binding places it on a hand skeleton using linear blend skinning (LBS) or
+on an ordered triangle of a SOMA hand mesh.
 
 .. contents:: On this page
    :local:
@@ -20,8 +20,9 @@ Data contract
 -------------
 
 The contract is defined by
-:code-file:`src/core/schema/fbs/tactile_array.fbs` and
-:code-file:`src/core/schema/fbs/tactile_metadata.fbs`:
+:code-file:`src/core/schema/fbs/tactile_array.fbs`,
+:code-file:`src/core/schema/fbs/tactile_metadata.fbs` and
+:code-file:`src/core/schema/fbs/tactile_layout_metadata.fbs`.
 
 .. list-table::
    :header-rows: 1
@@ -35,6 +36,10 @@ The contract is defined by
    * - ``TactileMetadata``
      - The static ``geometry_mapping`` and ``segment_source`` for that stream.
        Currently these select ``LBS`` and ``HandSkeletonRef``.
+   * - ``TactileLayoutMetadata``
+     - The SOMA mesh reference and ordered taxels. Each taxel stores a
+       triangle index, barycentric coordinates, a calibrated tangent and
+       a rectangular footprint in meters.
    * - ``HandSkeletonRef``
      - An ordered list of unique ``HandJoint`` identifiers from
        :code-file:`src/core/schema/fbs/hand.fbs`. ``NUM_JOINTS`` is a count,
@@ -118,10 +123,13 @@ A taxel pose's origin is its sensing location. Its orientation defines:
    * - ``+Y``
      - ``N cross T``. Thus ``+X cross +Y = +Z``.
 
-The producer chooses and calibrates ``T`` for each taxel, then stores the full
-orientation in ``taxel_bind_poses``. A normal alone cannot determine the tangent
-direction. In particular, taxel ``+Z`` is a surface normal, whereas hand-joint
-``+Z`` follows a bone; the two local frames generally differ.
+For LBS, the producer stores the full orientation in ``taxel_bind_poses``.
+Taxel ``+Z`` is a surface normal, whereas hand-joint ``+Z`` follows a bone.
+
+For a mesh, use the ordered face vertices A, B and C. The weights for
+``barycentric_uv = (u, v)`` are ``(1-u-v, u, v)``. The outward normal follows
+the face winding. For ``tangent_coefficients = (a, b)``, normalize
+``a*(B-A) + b*(C-A)`` to obtain ``T``. The rectangle's width follows ``T``.
 
 Forces ``(fx, fy, fz)`` are components in these taxel-local axes, rather than in
 the wrist or world frame. Positive ``fz`` points outward; this does not imply
@@ -195,30 +203,32 @@ producer can use ``TensorPushTracker``. The paired streams are:
 .. code-block:: text
 
    <collection_id>           tensor "tactile"  -> TactileDataArray
-   <collection_id>/metadata  tensor "metadata" -> TactileMetadata
+   <collection_id>/metadata  tensor "metadata" -> TactileMetadata or TactileLayoutMetadata
 
 Publish metadata on startup and periodically so consumers that start later can
 discover it. Publish the same encoded metadata throughout the tracker session.
-``TactileTracker`` validates and adopts the first metadata, records it once,
-and exposes it through ``get_metadata()``. It withholds force data until metadata
-is confirmed. Different or invalid metadata causes an error; after a producer
-restart, its metadata must be confirmed again. See :ref:`tracker-metadata`.
+Use ``TactileTracker`` for hand-skeleton metadata and ``TactileLayoutTracker``
+for mesh metadata. Each tracker validates and adopts the first snapshot,
+records it once and exposes it through ``get_metadata()``. It withholds force
+data until metadata is confirmed. Different or invalid metadata causes an error.
+After a producer restart, the tracker must confirm the metadata again.
+See :ref:`tracker-metadata`.
 
 The consumer's ``max_flatbuffer_size`` must be at least the producer's declared
-sample size, including FlatBuffer overhead. The default is
-``TactileTracker.DEFAULT_MAX_FLATBUFFER_SIZE``; pass a larger
-``max_flatbuffer_size`` to ``TactileTracker`` when the producer uses larger force
-samples. Metadata has its own
+sample size, including FlatBuffer overhead. Each tracker class defines
+``DEFAULT_MAX_FLATBUFFER_SIZE``. Pass a larger ``max_flatbuffer_size`` when
+the producer declares larger samples. Metadata has its own
 ``TRACKER_METADATA_MAX_SIZE`` limit, including FlatBuffer overhead.
 The data array length must match the metadata's taxel count.
 
-Applications can read ``TactileTracker`` directly for live or replay data.
+Applications can read either tracker directly for live or replay data.
 Retargeting graphs can instead use ``TactileSource(name, collection_id,
 num_segments, num_taxels)`` from
 ``isaaccapture.retargeting_engine.deviceio_source_nodes``. It emits
 ``taxel_forces`` and ``tactile_layout`` arrays; constructor counts fix their
-shapes. It adapts the frame and static layout to graph tensors; the application
-supplies hand motion and evaluates the geometry mapping separately.
+shapes. For a SOMA stream, set ``layout_metadata=True``. Only
+``taxel_forces`` is populated in this mode. The application supplies hand
+motion and evaluates the geometry mapping separately.
 
 The runnable feeder, direct tracker consumer, and MCAP replay commands are in
 :code-file:`examples/tactile/README.md`. The feeder uses synthetic geometry to
