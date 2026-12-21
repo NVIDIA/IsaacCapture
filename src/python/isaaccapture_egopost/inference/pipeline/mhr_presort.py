@@ -14,8 +14,8 @@ MHR's ``SparseLinear`` already coalesced (``is_coalesced=True``) upstream, or
 (2) the runtime upgrades to a PyTorch built with CCCL >= 3.0.3 / CUDA 13.1+.
 
 TODO: Follow up with the ``py-soma-x`` team to confirm whether a future release
-exports MHR's ``SparseLinear`` pre-coalesced (note: upgrading ``py-soma-x`` will
-also require OSRB review and end-to-end compatibility validation).
+exports MHR's ``SparseLinear`` pre-coalesced, then run end-to-end compatibility
+validation before upgrading.
 """
 
 from __future__ import annotations
@@ -30,8 +30,9 @@ from torch import nn
 
 log = logging.getLogger(__name__)
 
-# sha256[:16] of ``.code`` for methods reimplemented by PresortedMHR
-# (py-soma-x 0.3.0 asset MHR/mhr_model_lod1.pt, PyTorch 2.13.0).
+# sha256[:16] of ``.code`` for the Apache-2.0 MHR TorchScript submodules
+# (facebookresearch/MHR via py-soma-x 0.3.0 asset MHR/mhr_model_lod1.pt,
+# PyTorch 2.13.0) wrapped by PresortedMHR for interoperability.
 _KNOWN_CODE = {
     "": "9b6e6a25f5875f04",  # MHRDemo.forward
     "pose_correctives_model": "3bb8b1f2fb155b90",  # MHRPoseCorrectivesModel.forward

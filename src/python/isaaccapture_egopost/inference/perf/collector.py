@@ -11,9 +11,9 @@ class PerfStage(Enum):
     MODEL_LOAD = "model_load"  # one-time: checkpoint load + model construction + device placement
     BBOX_DETECTION = "bbox_detection"  # per-frame: pipeline.bbox_detector.run(...), whichever backend is configured
     INFERENCE = "inference"  # per-frame: the whole predictor.run() call -- superset of the five stages below (adaptive_smoothing only when not deferred)
-    PREPROCESSING = "preprocessing"  # per-frame: hand-crop preparation (perspective cropping OR bbox crop+resize, mutually exclusive per run)
-    BATCH_ASSEMBLY = "batch_assembly"  # per-frame: stacking crops/cameras into batch tensors + host-to-device copy, before forward
-    MODEL_FORWARD = "model_forward"  # per-frame: model.forward_step(...) only, CUDA-synchronized for an accurate GPU-inclusive number
+    PREPROCESSING = "preprocessing"  # per-frame: waiting for streamed hand-crop preparation (perspective cropping OR bbox crop+resize)
+    BATCH_ASSEMBLY = "batch_assembly"  # per-frame: stacking camera data + host-to-device copy and waiting for staged crop upload
+    MODEL_FORWARD = "model_forward"  # per-frame: model forward (and grouped SOMA layer when --soma_batch_size > 0), CUDA-synchronized
     POST_FORWARD = "post_forward"  # per-frame: camera math, right-hand mirror, device-to-host copy, result-dict assembly
     ADAPTIVE_SMOOTHING = "adaptive_smoothing"  # per-frame: smooth_adaptive_hand_results(...), only recorded when --postprocessing_smooth is on
     OVERLAY_RENDERING = "overlay_rendering"  # per-frame: render_clip(...) -- per-frame drawing plus video encoding, skipped with --no_save_videos
@@ -26,8 +26,8 @@ class PerfStage(Enum):
 STAGE_DESCRIPTIONS: dict[PerfStage, str] = {
     PerfStage.MODEL_LOAD: (
         "One-time cost: checkpoint load, model construction, and device "
-        "placement. Recorded once before the per-video loop, so it is "
-        "amortized across every video in a multi-video run."
+        "placement. Recorded once per run (overlapping first-video decode "
+        "and detection when --background_model_load is enabled)."
     ),
     PerfStage.BBOX_DETECTION: (
         "Per-frame wall time of hand bbox detection, whichever backend is "
@@ -35,24 +35,27 @@ STAGE_DESCRIPTIONS: dict[PerfStage, str] = {
     ),
     PerfStage.INFERENCE: (
         "Per-frame wall time of the whole EgoHand predictor call. A superset "
-        "of preprocessing, batch_assembly, model_forward, post_forward, and "
-        "adaptive_smoothing, which run one after another inside it and do "
-        "not overlap each other. Those five should sum close to this value; "
-        "the remainder is result regrouping, projecting results back to the "
-        "source camera, and optional per-frame NPZ writes. Exception: with "
-        "--frame_batch_size, smoothing runs once per clip after all batches, "
-        "outside this stage (still inside total_wall)."
+        "of preprocessing (wait for streamed crops), batch_assembly, "
+        "model_forward, post_forward, and adaptive_smoothing, which are timed "
+        "sequentially on the main thread inside it. Those five should sum "
+        "close to this value; the remainder is result regrouping, projecting "
+        "results back to the source camera, and optional per-frame NPZ "
+        "writes. Exception: with --frame_batch_size, smoothing runs once per "
+        "clip after all batches, outside this stage (still inside total_wall)."
     ),
     PerfStage.PREPROCESSING: (
-        "Per-frame wall time of hand-crop preparation: either perspective "
-        "cropping (--perspective_cropping) or bbox cropping + resizing, "
-        "whichever mode this run uses -- the two are mutually exclusive "
-        "per run, never both."
+        "Per-frame wall time the forward loop waits for hand crops: either "
+        "perspective cropping (--perspective_cropping) or bbox cropping + "
+        "resizing, whichever mode this run uses -- the two are mutually "
+        "exclusive per run, never both. Crops of later batches are prepared "
+        "on worker threads and uploaded while earlier batches run, so only "
+        "the crop time not hidden behind them is counted."
     ),
     PerfStage.BATCH_ASSEMBLY: (
-        "Per-frame wall time of stacking prepared crops and camera data into "
-        "batch tensors and copying them to the GPU, up to and including a "
-        "torch.cuda.synchronize() that waits for those copies to finish."
+        "Per-frame wall time of stacking camera data into batch tensors and "
+        "copying them to the GPU (the crop images are already uploaded), up "
+        "to and including a torch.cuda.synchronize() that waits for those "
+        "copies to finish."
     ),
     PerfStage.MODEL_FORWARD: (
         "Per-frame wall time of the model's forward pass only. Bracketed "
