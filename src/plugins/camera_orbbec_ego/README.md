@@ -31,6 +31,11 @@ On Linux, complete the prerequisites and one-time setup in
 Use the EGO edition of OrbbecSDK v2. The general SDK can have the same package
 name but lack support for the EGO's stereo sensors or calibration.
 
+For direct decoding into shared host memory, install libyuv with JPEG support
+(`libyuv-dev` on Ubuntu) before configuring. CMake enables `ORBBEC_EGO_HAS_LIBYUV`
+when it can link `MJPGToNV12`. A dynamically linked build needs the libyuv
+shared library at run time, including when using GPU output.
+
 ### Install the EGO SDK
 
 Extract the Linux package for your architecture from the
@@ -87,6 +92,9 @@ the SDK's USB UID in its place.
 
 **Publish both eyes on a GPU.** Build the plugin and readers with the CUDA Toolkit
 available to CMake. Both processes need access to the same NVIDIA GPU at run time.
+For GPU-assisted decoding, install the Toolkit's static nvJPEG, NPP and CUDA
+runtime libraries before configuring. CMake checks for the required APIs with
+`ORBBEC_EGO_HAS_NVJPEG`. Host output does not require CUDA.
 
 ```bash
 ./install/plugins/camera_orbbec_ego/camera_orbbec_ego_plugin \
@@ -147,12 +155,21 @@ and suppresses flicker while leaving exposure and white balance modes unchanged.
 
 ### Stereo images
 
-Each frame set contains a complete pair, left first. The SDK decodes each MJPEG image
-to NV12 in host memory. Plane 0 holds full-resolution luma (Y). Plane 1 holds
-interleaved U and V at half the width and height.
+Each frame set contains a complete pair, left first. The plugin decodes the two
+MJPEG images in parallel and publishes the pair when both NV12 buffers are ready.
+Plane 0 holds full-resolution luma (Y). Plane 1 holds interleaved U and V at
+half the width and height.
 
-With `memory=gpu`, the plugin uploads each eye once and publishes the pair after
-both copies finish. All readers share the same read-only buffers. Use
+- With `memory=host`, libyuv decodes each eye directly into its shared NV12
+  buffer. Builds without libyuv use one SDK converter per eye and copy each
+  result into shared memory. The SDK converter allocates its own output frame.
+- With `memory=gpu`, each eye uses nvJPEG's GPU hybrid decoder for supported
+  4:2:2 images. NPP converts the result to NV12 in the shared CUDA buffer.
+  If the build lacks the decoder, initialization fails or the JPEG profile is
+  unsupported, the plugin decodes with the SDK and uploads the NV12 image.
+  GPU and CPU decoding can produce slightly different pixel values.
+
+All readers share the same read-only buffers. For GPU output, use
 `image.cuda_plane(0)` for Y and `image.cuda_plane(1)` for UV. Keep the frame set
 until the GPU finishes reading it. See [Frames on a GPU](https://nvidia.github.io/IsaacCapture/main/device/cameras/index.html#frames-on-a-gpu).
 
@@ -207,6 +224,7 @@ file overrides. Restart the plugin after recalibrating or editing the file.
 | --- | --- |
 | CMake skips the plugin | Check that `ORBBEC_SDK_ROOT` points to the extracted [EGO SDK](#install-the-ego-sdk) and configure again. |
 | The plugin rejects `memory=gpu` | Check CUDA support in the build, the NVIDIA driver and the device index. To use host memory, omit both `memory` and `gpu`. |
+| GPU output still uses the CPU for decoding | Check the startup log for each eye. It reports nvJPEG initialization and when the plugin uses the SDK to decode and upload. |
 | The plugin runs but `head` is absent | Check `lsusb -d 2bc5:1201`, USB permissions and whether another program owns the EGO. Try `--camera=head` to use the default profile. |
 | A control is out of range | Use the range and step in the log for the selected profile. Correct the value and restart the plugin. |
 | The camera stays offline after reconnection | Check that the device still has the same serial number or UID. A USB UID can change after unplugging. Restart with the new UID if necessary. |
@@ -215,78 +233,40 @@ file overrides. Restart the plugin after recalibrating or editing the file.
 
 ## Measurements
 
-Start the plugin with the [quick start](#quick-start) command or the
-[GPU command](#run-the-plugin). Build and run `camera_bench` in a second terminal.
+Start the plugin with [host](#quick-start) or [GPU](#run-the-plugin) output.
+Run [`camera_bench`](../camera_synthetic/README.md#measuring) in another terminal.
 
 ```bash
 cmake --build build/camera-orbbec-ego --target camera_bench --parallel
 ./build/camera-orbbec-ego/src/plugins/camera_synthetic/tools/camera_bench --group=head --frames=600
 ```
 
-Each run used an EGO on USB 2.0, SDK 2.10.6, a Core i7-13700 and a Release build.
-The reader received 600 stereo pairs at 1600 × 1300 with the IMU set to 400 Hz.
-It skipped no published pairs and lost no samples from the IMU ring.
+The tested EGO (`2bc5:1201`, USB 2.0) offered YUYV only at 640 × 480 and no NV12.
+At 1600 × 1300 per eye, the plugin decodes both MJPEG images in parallel.
+`SDK ready → published` measures the time from receiving both images to
+publishing the NV12 pair, excluding camera encoding and USB transfer.
 
-| Date | Output | Elapsed | Pairs/s | IMU samples |
+| Output | Decoder | Pairs/s | p50 | p99 |
 | --- | --- | ---: | ---: | ---: |
-| 2026-12-15 | Host | 19.98 s | 30.0 | 7,960 |
-| 2026-12-16 | CUDA, RTX 3050 | 19.92 s | 30.1 | 7,940 |
+| Host | libyuv | 30.1 | 13.80 ms | 15.71 ms |
+| GPU | nvJPEG + NPP | 30.0 | 9.32 ms | 11.59 ms |
 
-| Output | Stage (µs) | p50 | p90 | p99 | Max |
-| --- | --- | ---: | ---: | ---: | ---: |
-| Host | SDK ready to published, including decode | 21885.7 | 22499.8 | 26902.9 | 29630.4 |
-| Host | Published to sent | 0.9 | 1.3 | 1.7 | 5.4 |
-| Host | Sent to reader | 24.0 | 47.1 | 119.9 | 141.7 |
-| CUDA | SDK ready to published, including decode and upload | 22344.1 | 23056.4 | 24264.3 | 27388.5 |
-| CUDA | Published to sent | 0.9 | 1.3 | 1.8 | 4.1 |
-| CUDA | Sent to reader | 22.3 | 40.5 | 56.4 | 113.0 |
+With SDK decoding, p50 was 15.42 ms for host memory and 15.59 ms including
+upload to the GPU.
 
-The first pair can predate the reader, so the tool excludes it from the latency
-distribution. These timings start when both images reach the plugin.
+Results are medians of three runs, each with 60 warm-up pairs and 600 measured
+pairs (December 2026, 30 fps, 400 Hz IMU, SDK 2.10.6, Core i7-13700, RTX 3050).
 
 ## Tests
 
-### Software tests
-
-With `BUILD_TESTING=ON` (the default), build the tests and run the cases that need
-no camera.
+From the repository root, run the tests that need no camera.
 
 ```bash
 cmake --build build/camera-orbbec-ego --target camera_orbbec_ego_tests --parallel
 ctest --test-dir build/camera-orbbec-ego -L camera_orbbec_ego -LE device --output-on-failure
 ```
 
-### Device tests
-
-Stop the plugin and any other program using the EGO. The tests need exclusive access
-and temporarily change image controls. Use a camera with stereo calibration at
-1600 × 1300, a 1600 × 1200 profile and a calibrated IMU supporting both sample rates.
-
-```bash
-ctest --test-dir build/camera-orbbec-ego -L camera_orbbec_ego -L device -V
-```
-
-With a CUDA device, repeat the GPU cases to check both eyes across processes
-while the reader holds an earlier pair.
-
-```bash
-ctest --test-dir build/camera-orbbec-ego -L camera_orbbec_ego -L gpu --repeat until-fail:20 -j 4 --output-on-failure
-```
-
-### Reconnection check
-
-Start the [quick start](#quick-start) command with the EGO unplugged. Connect it and
-wait for `head` to appear. In another terminal with the Python package installed,
-run this reader.
-
-```python
-from isaaccapture.camera import CameraReader
-
-with CameraReader.open("head") as reader:
-    while True:
-        frames = reader.next(1.0)
-        print("waiting" if frames is None else (frames.generation, frames.sequence))
-```
-
-Unplug the EGO until the plugin reports the loss, then reconnect the same unit.
-The reader should print `waiting` and then resume with a higher generation.
+For device tests, replace `-LE device` with `-L device`. Stop other programs
+using the EGO first. The tests temporarily change image controls and require
+stereo calibration at 1600 × 1300, a 1600 × 1200 profile and a calibrated IMU
+supporting 400 and 1000 Hz.

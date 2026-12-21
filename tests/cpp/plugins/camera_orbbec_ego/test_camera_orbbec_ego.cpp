@@ -11,6 +11,10 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#ifdef ORBBEC_EGO_HAS_NVJPEG
+#    include <camera_orbbec_ego/gpu_decoder.hpp>
+#endif
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -21,6 +25,7 @@
 #include <fstream>
 #include <limits>
 #include <memory>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -146,6 +151,83 @@ TEST_CASE("EGO places both NV12 streams on the selected GPU", "[gpu][camera_orbb
     const auto index = cuda_device_count() - 1;
     check_gpu("head:memory=gpu,imu=400,gpu=" + std::to_string(index), index);
 }
+
+#if defined(ORBBEC_EGO_HAS_NVJPEG) || defined(ORBBEC_EGO_HAS_LIBYUV)
+// One baseline JPEG MCU. With a DC quantizer of 128, a unit DC coefficient shifts the block by 16.
+static std::vector<std::uint8_t> test_jpeg(std::uint8_t width, std::uint8_t sampling)
+{
+    std::vector<std::uint8_t> data{ 0xff, 0xd8, 0xff, 0xdb, 0, 67, 0 };
+    data.insert(data.end(), 64, 128);
+    data.insert(data.end(), { 0xff, 0xc0, 0, 17, 8, 0, 8, 0, width, 3, 1, sampling, 0, 2, 0x11, 0, 3, 0x11, 0 });
+    // Single-symbol Huffman tables for a two-bit DC difference and end of block.
+    data.insert(data.end(), { 0xff, 0xc4, 0, 38, 0, 1 });
+    data.insert(data.end(), 15, 0);
+    data.insert(data.end(), { 2, 0x10, 1 });
+    data.insert(data.end(), 16, 0);
+    data.insert(data.end(), { 0xff, 0xda, 0, 12, 3, 1, 0, 2, 0, 3, 0, 0, 63, 0 });
+    data.push_back(0x06); // Y differences -3, +3.
+    if (sampling == 0x22)
+        data.push_back(0x06); // 4:2:0 pads the MCU with a second row of Y blocks.
+    data.insert(data.end(), { 0x24, 0xff, 0xd9 }); // Cb -2, Cr +2.
+    return data;
+}
+
+static void require_nv12_blocks(std::span<const std::byte> pixels, int tolerance)
+{
+    REQUIRE(pixels.size() == 16 * 8 * 3 / 2);
+    for (std::size_t i = 0; i < pixels.size(); ++i)
+    {
+        const int expected = i < 16 * 8 ? (i % 16 < 8 ? 80 : 128) : (i % 2 == 0 ? 96 : 160);
+        CAPTURE(i);
+        REQUIRE(std::abs(std::to_integer<int>(pixels[i]) - expected) <= tolerance);
+    }
+}
+#endif
+
+#ifdef ORBBEC_EGO_HAS_LIBYUV
+TEST_CASE("EGO decodes 4:2:2 JPEG within the host NV12 slot", "[unit][camera_orbbec_ego]")
+{
+    using plugins::camera_orbbec_ego::detail::decode_host;
+    const auto group = settings_for(parse_camera_argument("head:width=16,height=8", "orbbec_ego")).describe("head");
+    const auto& stream = group.streams.front();
+    const auto jpeg = test_jpeg(16, 0x21);
+    constexpr std::byte guard{ 0xa5 };
+    std::vector<std::byte> storage(stream.slot_bytes + 2, guard);
+    const auto slot = std::span{ storage }.subspan(1, stream.slot_bytes);
+
+    REQUIRE_THROWS_AS(decode_host(stream, jpeg, slot.first(slot.size() - 1)), std::runtime_error);
+    REQUIRE(std::ranges::all_of(storage, [](std::byte value) { return value == guard; }));
+    REQUIRE_THROWS_AS(decode_host(stream, std::span{ jpeg }.first(8), slot), std::runtime_error);
+    REQUIRE_THROWS_AS(decode_host(stream, test_jpeg(14, 0x21), slot), std::runtime_error);
+
+    decode_host(stream, jpeg, slot);
+    require_nv12_blocks(slot, 0);
+    REQUIRE(storage.front() == guard);
+    REQUIRE(storage.back() == guard);
+}
+#endif
+
+#ifdef ORBBEC_EGO_HAS_NVJPEG
+TEST_CASE("EGO decodes 4:2:2 JPEG into NV12 on the selected GPU", "[gpu][camera_orbbec_ego]")
+{
+    if (!cuda_unavailable().empty())
+        SKIP(cuda_unavailable());
+    const auto index = cuda_device_count() - 1;
+    const auto config =
+        parse_camera_argument("head:width=16,height=8,memory=gpu,gpu=" + std::to_string(index), "orbbec_ego");
+    const auto group = settings_for(config).describe("head");
+    const auto& stream = group.streams.front();
+    CudaPool pool(stream.cuda_device, 1, stream.slot_bytes);
+    plugins::camera_orbbec_ego::detail::GpuDecoder decoder(stream);
+
+    REQUIRE_FALSE(decoder.decode(test_jpeg(16, 0x22), pool.slot(0)));
+    REQUIRE_THROWS_AS(decoder.decode(test_jpeg(14, 0x21), pool.slot(0)), std::runtime_error);
+    REQUIRE(decoder.decode(test_jpeg(16, 0x21), pool.slot(0)));
+    std::vector<std::byte> pixels(stream.slot_bytes);
+    copy_from_cuda(stream.cuda_device, pixels, pool.slot(0));
+    require_nv12_blocks(pixels, 1);
+}
+#endif
 
 namespace
 {
@@ -544,6 +626,11 @@ static void require_stereo_pair(const FrameSet& frames)
     REQUIRE(static_cast<double>(std::abs(right - left)) <= half_frame_ns);
 }
 
+static auto stereo_pixels(const FrameSet& frames)
+{
+    return std::array{ pixels_of(frames.image(0)), pixels_of(frames.image(1)) };
+}
+
 TEST_CASE("EGO publishes stereo frames and inertial samples across processes", "[device][camera_orbbec_ego]")
 {
     if (ego_backend().discover().empty())
@@ -569,9 +656,10 @@ TEST_CASE("EGO publishes stereo frames and inertial samples across processes", "
     auto held = reader->next(10s);
     REQUIRE(held);
     require_stereo_pair(*held);
-    const auto pixels = pixels_of(held->image(0));
-    REQUIRE(is_a_picture(pixels));
-    REQUIRE(pixels != pixels_of(held->image(1)));
+    const auto pixels = stereo_pixels(*held);
+    REQUIRE(is_a_picture(pixels[0]));
+    REQUIRE(is_a_picture(pixels[1]));
+    REQUIRE_FALSE(std::ranges::equal(pixels[0], pixels[1]));
     const auto generation = held->generation();
     std::array previous{ held->image(0).info, held->image(1).info };
     const auto check_next = [&](const FrameSet& frames)
@@ -595,7 +683,7 @@ TEST_CASE("EGO publishes stereo frames and inertial samples across processes", "
         REQUIRE(frames->timeline().sdk_ready_ns > 0);
         REQUIRE(frames->timeline().sdk_ready_ns <= frames->timeline().published_ns);
     }
-    REQUIRE(pixels_of(held->image(0)) == pixels);
+    REQUIRE(std::ranges::equal(stereo_pixels(*held), pixels));
     held.reset();
     require_inertial_samples(*reader);
     std::uint64_t samples = 0;
@@ -840,7 +928,7 @@ TEST_CASE("EGO releases and reopens the SDK device while the reader stays connec
     const auto before = reader.next(10s);
     REQUIRE(before);
     require_stereo_pair(*before);
-    const auto pixels = pixels_of(before->image(0));
+    const auto pixels = stereo_pixels(*before);
     REQUIRE(host.release_lost() == std::vector<std::string>{ "head" });
     REQUIRE_FALSE(reader.next(100ms));
     auto reopened = backend.open(config);
@@ -854,5 +942,5 @@ TEST_CASE("EGO releases and reopens the SDK device while the reader stays connec
     const auto rejoined = CameraReader::open("head", {}, { .endpoint = endpoint });
     check_calibration(rejoined.group());
     require_stereo_pair(*after);
-    REQUIRE(pixels_of(before->image(0)) == pixels);
+    REQUIRE(std::ranges::equal(stereo_pixels(*before), pixels));
 }

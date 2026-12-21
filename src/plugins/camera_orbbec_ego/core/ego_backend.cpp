@@ -2,15 +2,25 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "device.hpp"
+#ifdef ORBBEC_EGO_HAS_NVJPEG
+#    include "inc/camera_orbbec_ego/gpu_decoder.hpp"
+#endif
 #include "inc/camera_orbbec_ego/stereo_pairs.hpp"
 
 #include <camera/cuda_pool.hpp>
+#ifdef ORBBEC_EGO_HAS_LIBYUV
+#    include <libyuv/convert.h>
+#endif
 #include <log_bridge/logger.hpp>
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstring>
+#include <exception>
 #include <map>
+#include <optional>
+#include <semaphore>
 #include <set>
 #include <span>
 #include <stdexcept>
@@ -20,17 +30,159 @@
 
 namespace plugins::camera_orbbec_ego
 {
+#ifdef ORBBEC_EGO_HAS_LIBYUV
+void detail::decode_host(const core::camera::StreamDescription& stream,
+                         std::span<const std::uint8_t> jpeg,
+                         std::span<std::byte> slot)
+{
+    if (slot.size() < stream.slot_bytes)
+        throw std::runtime_error("EGO host slot is too small for the NV12 frame");
+    auto* y = reinterpret_cast<std::uint8_t*>(slot.data());
+    auto* uv = y + stream.planes[1].offset_bytes;
+    if (jpeg.empty() || libyuv::MJPGToNV12(jpeg.data(), jpeg.size(), y, stream.planes[0].stride_bytes, uv,
+                                           stream.planes[1].stride_bytes, stream.width, stream.height, stream.width,
+                                           stream.height) != 0)
+        throw std::runtime_error("EGO MJPEG to NV12 decode failed with libyuv");
+}
+#endif
+
 namespace
 {
 using namespace core::camera;
 using namespace std::chrono_literals;
 using detail::device_ns;
 using Clock = std::chrono::steady_clock;
+using StereoPairs = detail::StereoPairs<ob::Frame>;
 
 std::int64_t now_ns()
 {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count();
 }
+
+class EyeDecoder
+{
+public:
+    void decode(const StreamDescription& stream, const std::shared_ptr<ob::VideoFrame>& frame, const WritableImage& slot)
+    {
+        if (frame->getFormat() != OB_FORMAT_MJPG || frame->getWidth() != stream.width ||
+            frame->getHeight() != stream.height)
+            throw std::runtime_error("unexpected EGO video profile");
+#ifdef ORBBEC_EGO_HAS_LIBYUV
+        if (!stream.on_gpu())
+            return detail::decode_host(stream, { frame->getData(), frame->getDataSize() }, slot.data);
+#endif
+#ifdef ORBBEC_EGO_HAS_NVJPEG
+        if (stream.on_gpu())
+        {
+            if (!m_gpu)
+                m_gpu.emplace(stream);
+            if (m_gpu->decode({ frame->getData(), frame->getDataSize() }, slot.cuda))
+                return;
+        }
+#endif
+        if (!m_converter)
+        {
+            m_converter.emplace().setFormatConvertType(FORMAT_MJPG_TO_NV12);
+            if (stream.on_gpu())
+                isaaccapture::Logger::get("isaaccapture.camera.OrbbecEgo")
+                    ->info("stream '{}': decoding MJPEG with the SDK and uploading NV12", stream.id);
+        }
+        const auto pixels = m_converter->process(frame);
+        if (!pixels || pixels->getFormat() != OB_FORMAT_NV12 || pixels->getDataSize() != stream.slot_bytes)
+            throw std::runtime_error("invalid NV12 frame from EGO converter");
+        const auto bytes = std::as_bytes(std::span{ pixels->getData(), stream.slot_bytes });
+        if (stream.on_gpu())
+            copy_to_cuda(stream.cuda_device, slot.cuda, bytes);
+        else
+        {
+            if (slot.data.size() < bytes.size())
+                throw std::runtime_error("EGO host slot is too small for the NV12 frame");
+            std::memcpy(slot.data.data(), bytes.data(), bytes.size());
+        }
+    }
+
+private:
+#ifdef ORBBEC_EGO_HAS_NVJPEG
+    std::optional<detail::GpuDecoder> m_gpu;
+#endif
+    std::optional<ob::FormatConvertFilter> m_converter;
+};
+
+class StereoDecoder
+{
+public:
+    explicit StereoDecoder(const GroupDescription& group) : m_group(group), m_worker(&StereoDecoder::decode_right, this)
+    {
+    }
+
+    ~StereoDecoder()
+    {
+        m_ready.release(); // Wake the idle worker with no pair before the jthread joins.
+    }
+
+    std::array<ImageInfo, 2> decode(const StereoPairs::Pair& pair, const std::array<WritableImage, 2>& slots)
+    {
+        // Both eyes borrow this pair and its slots until the worker finishes, even on a decode failure.
+        Work work{ pair, slots };
+        m_work = &work;
+        m_ready.release();
+        decode_eye(0, m_left);
+        m_done.acquire();
+        m_work = nullptr;
+        for (const auto& error : work.errors)
+            if (error)
+                std::rethrow_exception(error);
+        return work.images;
+    }
+
+private:
+    struct Work
+    {
+        const StereoPairs::Pair& pair;
+        const std::array<WritableImage, 2>& slots;
+        std::array<ImageInfo, 2> images{};
+        std::array<std::exception_ptr, 2> errors{};
+    };
+
+    void decode_right() noexcept
+    {
+        EyeDecoder right;
+        for (;;)
+        {
+            m_ready.acquire();
+            if (!m_work)
+                return;
+            decode_eye(1, right);
+            m_done.release();
+        }
+    }
+
+    void decode_eye(std::size_t i, EyeDecoder& decoder) noexcept
+    {
+        try
+        {
+            const auto& stream = m_group.streams[i];
+            const auto& slot = m_work->slots[i];
+            const auto frame = m_work->pair[i]->as<ob::VideoFrame>();
+            decoder.decode(stream, frame, slot);
+            auto& image = m_work->images[i];
+            image.slot = slot.slot;
+            image.device_frame_id = frame->getIndex();
+            image.device_time_ns = device_ns(*frame);
+        }
+        catch (...)
+        {
+            m_work->errors[i] = std::current_exception();
+        }
+    }
+
+    const GroupDescription& m_group;
+    EyeDecoder m_left;
+    Work* m_work = nullptr;
+    std::binary_semaphore m_ready{ 0 };
+    std::binary_semaphore m_done{ 0 };
+    std::jthread m_worker;
+};
 
 class EgoSource final : public CameraSource
 {
@@ -47,7 +199,6 @@ public:
     {
         const auto config = configure_video(*m_device, settings, m_group);
         m_calibration_warnings = read_calibration(*m_device, m_group);
-        m_convert.setFormatConvertType(FORMAT_MJPG_TO_NV12);
         m_video.start(config);
         m_controls.apply(m_video);
         if (settings.imu)
@@ -99,25 +250,25 @@ public:
     }
 
 private:
-    using StereoPairs = detail::StereoPairs<ob::Frame>;
-
     void capture(ob::Pipeline& pipeline, FrameOutput& output) noexcept
     {
         StereoPairs pairs(m_group.streams.front().frame_rate);
         try
         {
-            const bool video = &pipeline == &m_video;
+            std::optional<StereoDecoder> decoder;
+            if (&pipeline == &m_video)
+                decoder.emplace(m_group);
             auto deadline = Clock::now() + 10s;
             while (!m_stopping && !m_lost)
             {
                 const auto frames = pipeline.waitForFrameset(100);
-                if (frames && (video ? publish(*frames, pairs, output) : measure(*frames, output)))
+                if (frames && (decoder ? publish(*frames, pairs, *decoder, output) : measure(*frames, output)))
                     deadline = Clock::now() + 3s;
                 const auto now = Clock::now();
-                if (video)
+                if (decoder)
                     log_unpaired(pairs.take_due(now));
                 if (now > deadline)
-                    throw std::runtime_error(video ? "no complete stereo frame set" : "no paired IMU samples");
+                    throw std::runtime_error(decoder ? "no complete stereo frame set" : "no paired IMU samples");
             }
         }
         catch (const std::exception& error)
@@ -156,43 +307,35 @@ private:
         return true;
     }
 
-    bool publish(const ob::FrameSet& frames, StereoPairs& pairs, FrameOutput& output)
+    bool publish(const ob::FrameSet& frames, StereoPairs& pairs, StereoDecoder& decoder, FrameOutput& output)
     {
         const auto pair = pairs.match({ frames.getFrame(EYES[0]), frames.getFrame(EYES[1]) }, Clock::now());
         if (!pair)
             return false;
         FrameTimeline timeline;
         timeline.sdk_ready_ns = now_ns();
-        std::array<ImageInfo, 2> images{};
-        for (std::size_t i = 0; i < pair->size(); ++i)
+        std::array<WritableImage, 2> slots;
+        for (std::size_t i = 0; i < slots.size(); ++i)
         {
             const auto slot = output.acquire(i);
             if (!slot)
             {
                 if (i != 0)
-                    output.abandon(0, images[0].slot);
+                    output.abandon(0, slots[0].slot);
                 return true;
             }
-            const auto& stream = m_group.streams[i];
-            const auto frame = (*pair)[i]->as<ob::VideoFrame>();
-            if (frame->getFormat() != OB_FORMAT_MJPG || frame->getWidth() != stream.width ||
-                frame->getHeight() != stream.height)
-                throw std::runtime_error("unexpected EGO video profile");
-            const auto pixels = m_convert.process(frame);
-            if (!pixels || pixels->getFormat() != OB_FORMAT_NV12 || pixels->getDataSize() != stream.slot_bytes)
-                throw std::runtime_error("invalid NV12 frame from EGO converter");
-            const auto bytes = std::as_bytes(std::span{ pixels->getData(), stream.slot_bytes });
-            if (stream.on_gpu())
-                copy_to_cuda(stream.cuda_device, slot->cuda, bytes);
-            else
-            {
-                if (slot->data.size() < bytes.size())
-                    throw std::runtime_error("EGO host slot is too small for the NV12 frame");
-                std::memcpy(slot->data.data(), bytes.data(), bytes.size());
-            }
-            images[i].slot = slot->slot;
-            images[i].device_frame_id = frame->getIndex();
-            images[i].device_time_ns = device_ns(*frame);
+            slots[i] = *slot;
+        }
+        std::array<ImageInfo, 2> images;
+        try
+        {
+            images = decoder.decode(*pair, slots);
+        }
+        catch (...)
+        {
+            for (std::size_t i = 0; i < slots.size(); ++i)
+                output.abandon(i, slots[i].slot);
+            throw;
         }
         output.publish(images, timeline);
         return true;
@@ -203,7 +346,6 @@ private:
     GroupDescription m_group;
     std::vector<std::string> m_calibration_warnings;
     AppliedControls m_controls; // Restore after both pipelines release the device, including on startup failure.
-    ob::FormatConvertFilter m_convert;
     ob::Pipeline m_video;
     std::unique_ptr<ob::Pipeline> m_imu;
     std::shared_ptr<spdlog::logger> m_logger = isaaccapture::Logger::get("isaaccapture.camera.OrbbecEgo");

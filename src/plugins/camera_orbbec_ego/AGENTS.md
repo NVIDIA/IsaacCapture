@@ -10,6 +10,8 @@ Follow the [repository preflight](../../../AGENTS.md) and read “Publishing cam
 
 - Write the README for people using the camera. Explain what they receive,
   how to interpret it and what they can do when something goes wrong.
+  Keep measurements focused on the latency users can expect for each output.
+  Leave detailed benchmark comparisons in the review notes.
 - Keep a single EGO entry point. Leave recording to camera readers and keep
   EGO-specific trackers and replay schemas out of the plugin.
 - Apply only requested controls for the active profile and restore the original

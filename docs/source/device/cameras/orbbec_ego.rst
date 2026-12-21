@@ -61,10 +61,16 @@ Both eyes must support the requested ``width``, ``height`` and ``fps`` together.
 defaults, IMU rates and image controls, see "Camera options" in the
 :code-file:`plugin README <src/plugins/camera_orbbec_ego/README.md>`.
 
+For the default host output, install libyuv with JPEG support before configuring
+to decode both eyes directly into shared memory. Builds without libyuv use the
+SDK to decode each eye and copy the result into shared memory.
+
 To publish both eyes on a GPU, set ``memory: gpu`` under ``head``. The optional
-``gpu`` index defaults to 0 in the plugin process. The SDK decodes each image on
-the host, then the plugin uploads it once for all readers. Build the plugin and
-readers with the CUDA Toolkit available and give them access to the same GPU.
+``gpu`` index defaults to 0 in the plugin process. Build the plugin and readers
+with the CUDA Toolkit available and give them access to the same GPU. When the
+build includes nvJPEG and NPP, the plugin decodes supported 4:2:2 MJPEG images
+on the GPU and writes NV12 into the shared CUDA buffers. Otherwise it decodes
+with the SDK and uploads each image once for all readers.
 
 Read stereo images and IMU samples
 ----------------------------------

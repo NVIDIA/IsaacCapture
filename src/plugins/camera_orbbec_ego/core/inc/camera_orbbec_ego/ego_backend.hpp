@@ -5,16 +5,27 @@
 
 #include <camera/camera_source.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <vector>
 
 namespace plugins::camera_orbbec_ego
 {
 core::camera::Backend ego_backend();
+
+#ifdef ORBBEC_EGO_HAS_LIBYUV
+namespace detail
+{
+void decode_host(const core::camera::StreamDescription& stream,
+                 std::span<const std::uint8_t> jpeg,
+                 std::span<std::byte> slot);
+}
+#endif
 
 struct Settings
 {
