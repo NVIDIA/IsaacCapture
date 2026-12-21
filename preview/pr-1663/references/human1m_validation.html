@@ -530,6 +530,10 @@ the stored numeric fields.</p></td>
 </tbody>
 </table>
 </div>
+<p>Pass <code class="docutils literal notranslate"><span class="pre">validation_policy=&quot;warn&quot;</span></code> to run the same checks but turn every validation finding, blocking or not, into a
+warning that continues, keeping the value. Only validation findings change: misuse (<code class="docutils literal notranslate"><span class="pre">UsageError</span></code>), values that cannot
+be stored, and real write failures (encode, store, read back, publish) behave the same in both policies and still
+fail. The default, <code class="docutils literal notranslate"><span class="pre">&quot;strict&quot;</span></code>, refuses and blocks as listed below.</p>
 <p>Levels are cumulative and fixed for the shard’s life. An unsupported value raises <code class="docutils literal notranslate"><span class="pre">UsageError</span></code> before
 anything is created, so no staging directory is left behind. Each rule has exactly one minimum level; it runs
 once when the shard’s level meets or exceeds that minimum and its evidence is available. A rule’s severity and
@@ -645,7 +649,7 @@ Fields that do not apply are <code class="docutils literal notranslate"><span cl
 you supplied.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">severity</span></code></p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">warning</span></code> or <code class="docutils literal notranslate"><span class="pre">error</span></code>.</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">info</span></code>, <code class="docutils literal notranslate"><span class="pre">warning</span></code> or <code class="docutils literal notranslate"><span class="pre">error</span></code>.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">effect</span></code></p></td>
 <td><p>What the writer did: <code class="docutils literal notranslate"><span class="pre">continues</span></code> (processing carries on), <code class="docutils literal notranslate"><span class="pre">input_rejected</span></code> (the attempted call was
@@ -904,7 +908,9 @@ published as verified; <code class="docutils literal notranslate"><span class="p
 <h2><a class="toc-backref" href="#id12" role="doc-backlink">Rules</a><a class="headerlink" href="#rules" title="Link to this heading">#</a></h2>
 <p>Every rule is listed once, under the lowest level that runs it. The tables give each rule’s code, severity,
 effect and the condition that raises it; thresholds are named where a rule has one and are listed under
-<a class="reference internal" href="#human1m-validation-policy"><span class="std std-ref">Capture policy thresholds</span></a>. Each code has <code class="docutils literal notranslate"><span class="pre">rule_version</span></code> 1 unless a later version is noted. The
+<a class="reference internal" href="#human1m-validation-policy"><span class="std std-ref">Capture policy thresholds</span></a>. Each code has <code class="docutils literal notranslate"><span class="pre">rule_version</span></code> 1 unless a later version is noted; <code class="docutils literal notranslate"><span class="pre">tracking.freeze</span></code>,
+<code class="docutils literal notranslate"><span class="pre">video.</span><wbr><span class="pre">frame_</span><wbr><span class="pre">count_</span><wbr><span class="pre">mismatch</span></code>, <code class="docutils literal notranslate"><span class="pre">episode.required_source</span></code> and <code class="docutils literal notranslate"><span class="pre">episode.</span><wbr><span class="pre">timestamp_</span><wbr><span class="pre">integrity</span></code> are at
+version 2. The
 repository’s <code class="docutils literal notranslate"><span class="pre">validator/checks.md</span></code>, generated from the rule registry, adds each rule’s inputs, finding
 fields and example evidence. Effects are <code class="docutils literal notranslate"><span class="pre">continues</span></code> (a warning), <code class="docutils literal notranslate"><span class="pre">input_rejected</span></code> (the call is refused)
 and <code class="docutils literal notranslate"><span class="pre">publication_blocked</span></code> (the shard cannot be published as verified).</p>
@@ -932,62 +938,77 @@ and <code class="docutils literal notranslate"><span class="pre">publication_blo
 <td><p><code class="docutils literal notranslate"><span class="pre">input_rejected</span></code></p></td>
 <td><p>Episode metadata is invalid, or calibration has malformed intrinsics or a nonrigid transform. Threshold: Intrinsics count equals the declared model parameters; extrinsics are rigid 4x4.</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">episode.duplicate</span></code></p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">calibration.</span><wbr><span class="pre">inconsistent</span></code></p></td>
+<td><p>error</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">input_rejected</span></code></p></td>
+<td><p>A view’s intrinsics are well formed but cannot describe a camera: a parameter name appears twice, or a <code class="docutils literal notranslate"><span class="pre">pinhole</span></code> view has a zero or negative <code class="docutils literal notranslate"><span class="pre">fx</span></code> or <code class="docutils literal notranslate"><span class="pre">fy</span></code>. Threshold: Each parameter name once; <code class="docutils literal notranslate"><span class="pre">fx</span></code> and <code class="docutils literal notranslate"><span class="pre">fy</span></code> of a <code class="docutils literal notranslate"><span class="pre">pinhole</span></code> view above 0.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">episode.</span><wbr><span class="pre">unavailable_</span><wbr><span class="pre">fields</span></code></p></td>
+<td><p>warning</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
+<td><p>An episode declares fields unavailable; they are stored as null. Emitted only under <code class="docutils literal notranslate"><span class="pre">validation_policy=&quot;warn&quot;</span></code>, once per episode, listing the fields.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">validation.skipped</span></code></p></td>
+<td><p>info</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
+<td><p>An episode declares a field unavailable, or a clock mapping states no uncertainty, so a check that needs it is not evaluated. Reported once per episode and check (per side for a hand), or per video; checks whose inputs are present still run.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">episode.duplicate</span></code></p></td>
 <td><p>error</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">input_rejected</span></code></p></td>
 <td><p>The episode ID already exists in the shard.</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.rig_id</span></code></p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.rig_id</span></code></p></td>
 <td><p>warning</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">rig_id</span></code> was passed as an explicit null.</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.collector_id</span></code></p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.collector_id</span></code></p></td>
 <td><p>warning</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">collector_id</span></code> was passed as an explicit null.</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.scene_id</span></code></p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.scene_id</span></code></p></td>
 <td><p>warning</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">scene_id</span></code> was passed as an explicit null.</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.task</span></code></p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.task</span></code></p></td>
 <td><p>warning</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">task</span></code> was passed as an explicit null.</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.scene</span></code></p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.scene</span></code></p></td>
 <td><p>warning</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">scene</span></code> was passed as an explicit null.</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.environment</span></code></p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.environment</span></code></p></td>
 <td><p>warning</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">environment</span></code> was passed as an explicit null.</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.country</span></code></p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.country</span></code></p></td>
 <td><p>warning</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">country</span></code> was passed as an explicit null.</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.</span><wbr><span class="pre">capture_</span><wbr><span class="pre">privacy</span></code></p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.</span><wbr><span class="pre">capture_</span><wbr><span class="pre">privacy</span></code></p></td>
 <td><p>warning</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">capture_privacy</span></code> was passed as an explicit null.</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.</span><wbr><span class="pre">task_</span><wbr><span class="pre">diversity_</span><wbr><span class="pre">id</span></code></p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.</span><wbr><span class="pre">task_</span><wbr><span class="pre">diversity_</span><wbr><span class="pre">id</span></code></p></td>
 <td><p>warning</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">task_diversity_id</span></code> was passed as an explicit null.</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.calibration</span></code></p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.calibration</span></code></p></td>
 <td><p>warning</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
 <td><p>A view’s calibration was passed as an explicit null.</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.extrinsics</span></code></p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.extrinsics</span></code></p></td>
 <td><p>warning</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
 <td><p>An extrinsic transform was passed as an explicit null.</p></td>
@@ -1288,7 +1309,7 @@ and <code class="docutils literal notranslate"><span class="pre">publication_blo
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">tracking.freeze</span></code></p></td>
 <td><p>warning</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
-<td><p>The camera pose (position and rotation together) stays within <code class="docutils literal notranslate"><span class="pre">freeze_tolerance</span></code> of the first pose of the run, by largest absolute component difference, for longer than <code class="docutils literal notranslate"><span class="pre">freeze_s</span></code> of frame timestamps. Reported once per episode. Threshold: <code class="docutils literal notranslate"><span class="pre">freeze_s</span></code> (default 1 s); <code class="docutils literal notranslate"><span class="pre">freeze_tolerance</span></code> (default 1e-6, pose units).</p></td>
+<td><p>The camera position stays within <code class="docutils literal notranslate"><span class="pre">freeze_tolerance</span></code> metres and its orientation within <code class="docutils literal notranslate"><span class="pre">freeze_angle_rad</span></code> radians of the first pose of the run, for longer than <code class="docutils literal notranslate"><span class="pre">freeze_s</span></code> of frame timestamps; orientations <code class="docutils literal notranslate"><span class="pre">q</span></code> and <code class="docutils literal notranslate"><span class="pre">-q</span></code> are equal. Reported once per episode. <code class="docutils literal notranslate"><span class="pre">rule_version</span></code> 2. Threshold: <code class="docutils literal notranslate"><span class="pre">freeze_s</span></code> (default 1 s); <code class="docutils literal notranslate"><span class="pre">freeze_tolerance</span></code> (default 1e-6 m); <code class="docutils literal notranslate"><span class="pre">freeze_angle_rad</span></code> (default 1e-6 rad). <code class="docutils literal notranslate"><span class="pre">freeze_version</span></code> 1 restores the version 1 comparison (largest absolute component difference of position and quaternion together against <code class="docutils literal notranslate"><span class="pre">freeze_tolerance</span></code>); findings made under it carry <code class="docutils literal notranslate"><span class="pre">rule_version</span></code> 1.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">tracking.stale</span></code></p></td>
 <td><p>warning</p></td>
@@ -1305,7 +1326,12 @@ and <code class="docutils literal notranslate"><span class="pre">publication_blo
 <td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
 <td><p>In a <code class="docutils literal notranslate"><span class="pre">hand_liveness_s</span></code> window of frame timestamps, a hand has no change between consecutive valid samples. A sample is valid when its confidence is above 0 and its <code class="docutils literal notranslate"><span class="pre">source_timing</span></code> entry is not <code class="docutils literal notranslate"><span class="pre">None</span></code>; a change is a joint-position difference above <code class="docutils literal notranslate"><span class="pre">hand_motion_tolerance</span></code>. The first valid sample is not a change. Windows run back to back from the first frame. Threshold: <code class="docutils literal notranslate"><span class="pre">hand_liveness_s</span></code> (default 2 s); <code class="docutils literal notranslate"><span class="pre">hand_motion_tolerance</span></code> (default 1e-6, position units).</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">tracking.flat_pose</span></code></p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">hand.geometry_missing</span></code></p></td>
+<td><p>warning</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
+<td><p>A hand reports a measured confidence above 0 while all 21 joint positions are exactly zero. Reported once per episode and side. Unknown confidence (reported as <code class="docutils literal notranslate"><span class="pre">validation.skipped</span></code>), a measured 0 and a single zero joint are not reported.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">tracking.flat_pose</span></code></p></td>
 <td><p>warning</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
 <td><p>A pose block (camera, or a hand with confidence above 0) stays within <code class="docutils literal notranslate"><span class="pre">flat_tolerance</span></code> of the first value of the run for longer than <code class="docutils literal notranslate"><span class="pre">flat_s</span></code>. At episode close, a block constant over the whole take of at least <code class="docutils literal notranslate"><span class="pre">flat_s</span></code> is reported too. Threshold: <code class="docutils literal notranslate"><span class="pre">flat_s</span></code> (default 2 s); <code class="docutils literal notranslate"><span class="pre">flat_tolerance</span></code> (default 1e-3, field units). A zero-confidence hand is not evaluated.</p></td>
@@ -1348,6 +1374,21 @@ and <code class="docutils literal notranslate"><span class="pre">publication_blo
 <td><p>warning</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
 <td><p>Between fully mapped videos, the largest per-image difference of mapped capture time from the first view exceeds <code class="docutils literal notranslate"><span class="pre">alignment_tolerance_s</span></code> plus both mappings’ stated uncertainties. For tracking, the distance from the first view’s image time to the sample, or to its interpolation bracket (zero inside it), exceeds <code class="docutils literal notranslate"><span class="pre">tracking_</span><wbr><span class="pre">alignment_</span><wbr><span class="pre">tolerance_</span><wbr><span class="pre">s</span></code> plus that view’s stated uncertainty. Unknown uncertainty gives no finding. Threshold: <code class="docutils literal notranslate"><span class="pre">alignment_tolerance_s</span></code> (default 0.010 s); <code class="docutils literal notranslate"><span class="pre">tracking_</span><wbr><span class="pre">alignment_</span><wbr><span class="pre">tolerance_</span><wbr><span class="pre">s</span></code> (default 0.050 s); both plus the stated mapping uncertainty.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">timing.reference_offset</span></code></p></td>
+<td><p>warning</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
+<td><p>A fully mapped video’s exposure times, matched to the stored rows by position, are offset from the row times by more than <code class="docutils literal notranslate"><span class="pre">reference_offset_s</span></code> plus the mapping’s stated uncertainty on more than <code class="docutils literal notranslate"><span class="pre">reference_</span><wbr><span class="pre">offset_</span><wbr><span class="pre">fraction</span></code> of rows, even when all cameras agree. Threshold: <code class="docutils literal notranslate"><span class="pre">reference_offset_s</span></code> (default 0.100 s); <code class="docutils literal notranslate"><span class="pre">reference_</span><wbr><span class="pre">offset_</span><wbr><span class="pre">fraction</span></code> (default 0.10). Unknown uncertainty or an image count different from the row count is reported as <code class="docutils literal notranslate"><span class="pre">validation.skipped</span></code>.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">timing.observation_gap</span></code></p></td>
+<td><p>warning</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
+<td><p>Adjacent stored rows are more than <code class="docutils literal notranslate"><span class="pre">observation_gap_s</span></code> apart. At most five are reported per episode. Threshold: <code class="docutils literal notranslate"><span class="pre">observation_gap_s</span></code> (default 0.25 s).</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">subtask.no_observations</span></code></p></td>
+<td><p>warning</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
+<td><p>A subtask occurrence has no stored observation assigned to it, by the same assignment the stored <code class="docutils literal notranslate"><span class="pre">subtask_index</span></code> uses (float32 timestamps, start inclusive, end exclusive). At most five are reported per episode.</p></td>
 </tr>
 </tbody>
 </table>
@@ -1441,6 +1482,16 @@ and <code class="docutils literal notranslate"><span class="pre">publication_blo
 <td><p><code class="docutils literal notranslate"><span class="pre">publication_blocked</span></code></p></td>
 <td><p>A file needed for the readback cannot be opened or decoded as Parquet. Threshold: Readable Parquet.</p></td>
 </tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">audit.index_mismatch</span></code></p></td>
+<td><p>error</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">publication_blocked</span></code></p></td>
+<td><p>The written data file’s own indices are inconsistent: a global <code class="docutils literal notranslate"><span class="pre">index</span></code> that differs from the row’s position, episodes out of order, or a <code class="docutils literal notranslate"><span class="pre">frame_index</span></code> that is not the row’s position within its episode. Every row is checked, in bounded batches.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">audit.</span><wbr><span class="pre">reference_</span><wbr><span class="pre">mismatch</span></code></p></td>
+<td><p>error</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">publication_blocked</span></code></p></td>
+<td><p>A reference in the written files points at the wrong place: an episode table bound, length, episode number, or data or video file reference that disagrees with the data file and the one-file-per-episode-and-view layout; a video interval that is not finite with <code class="docutils literal notranslate"><span class="pre">from_timestamp</span> <span class="pre">&lt;</span> <span class="pre">to_timestamp</span></code>; a task, environment or scene index no written dictionary defines (null -1 is allowed); or a stored <code class="docutils literal notranslate"><span class="pre">subtask_index</span></code> or <code class="docutils literal notranslate"><span class="pre">annotation_tier</span></code> that disagrees with the episode’s occurrences. Null or unusable keys, intervals and subtask rows are reported at their location.</p></td>
+</tr>
 </tbody>
 </table>
 </div>
@@ -1486,7 +1537,15 @@ rules: an unknown name, or a non-numeric, non-finite or non-positive value, make
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">freeze_tolerance</span></code></p></td>
 <td><p>1e-06</p></td>
-<td><p>value of the checked field (pose units)</p></td>
+<td><p>metres (<code class="docutils literal notranslate"><span class="pre">freeze_version</span></code> 2); component units (<code class="docutils literal notranslate"><span class="pre">freeze_version</span></code> 1)</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">freeze_angle_rad</span></code></p></td>
+<td><p>1e-06</p></td>
+<td><p>radians</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">freeze_version</span></code></p></td>
+<td><p>2</p></td>
+<td><p>exactly 1 (legacy) or 2</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">stale_age_s</span></code></p></td>
 <td><p>0.05</p></td>
@@ -1558,6 +1617,18 @@ rules: an unknown name, or a non-numeric, non-finite or non-positive value, make
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">max_duration_s</span></code></p></td>
 <td><p>600</p></td>
+<td><p>seconds</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">reference_offset_s</span></code></p></td>
+<td><p>0.1</p></td>
+<td><p>seconds</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">reference_</span><wbr><span class="pre">offset_</span><wbr><span class="pre">fraction</span></code></p></td>
+<td><p>0.1</p></td>
+<td><p>fraction of rows</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">observation_gap_s</span></code></p></td>
+<td><p>0.25</p></td>
 <td><p>seconds</p></td>
 </tr>
 </tbody>
@@ -1719,7 +1790,7 @@ rules: an unknown name, or a non-numeric, non-finite or non-positive value, make
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 16, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 21, 2026.
       <br/>
     
   </p>
