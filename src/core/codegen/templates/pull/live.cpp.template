@@ -59,12 +59,8 @@ void @LIVE_IMPL@::update(int64_t /*monotonic_time_ns*/)
 {
 #if @HAS_METADATA@
     // Metadata first, so it is recorded ahead of the data it lets through on the same tick.
-    const bool publish = m_metadata_reader.update();
-    m_schema_reader.update(m_tracked, publish);
-    if (!publish)
-    {
-        m_tracked.reset();
-    }
+    const auto* metadata = m_metadata_reader.update() ? get_metadata().get() : nullptr;
+    m_schema_reader.update(m_tracked, metadata);
 #else
     m_schema_reader.update(m_tracked);
 #endif

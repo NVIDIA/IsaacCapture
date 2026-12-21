@@ -10,6 +10,7 @@
 #endif
 #include <schema/@SCHEMA@_bfbs_generated.h>
 
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -29,6 +30,11 @@ Serialized<@METADATA@> @REPLAY_IMPL@::read_metadata(std::unique_ptr<mcap::McapRe
     // MCAP verifies structure; apply the same schema semantics as live ingestion.
     if (metadata)
     {
+        if (const auto* identifier = metadata_file_identifier<@METADATA@>();
+            identifier != nullptr && !flatbuffers::BufferHasIdentifier(metadata.buffer().data(), identifier))
+        {
+            throw std::runtime_error(std::string(base_name) + ": invalid metadata file identifier");
+        }
         verify_metadata(*metadata, base_name);
     }
     return metadata;
@@ -48,7 +54,7 @@ Serialized<@METADATA@> @REPLAY_IMPL@::read_metadata(std::unique_ptr<mcap::McapRe
           std::vector<std::string>(@TRAITS@::replay_channels.begin(), @TRAITS@::replay_channels.end()),
           recorded)),
       logger_(isaaccapture::Logger::get("isaaccapture.core.@REPLAY_IMPL@")),
-      no_data_message_("no data (EOF or gap), base_name=" + std::string(base_name))
+      base_name_(base_name)
 #if @HAS_METADATA@
       , metadata_(std::move(metadata))
 #endif
@@ -79,8 +85,13 @@ void @REPLAY_IMPL@::update(int64_t /*monotonic_time_ns*/)
     if (record)
     {
 #if @HAS_METADATA@
-        // Live publishes data only with its metadata.
-        tracked_ = metadata_ ? record.narrow(record->data()) : Serialized<@FB_TABLE@>();
+        // Structural verification alone cannot enforce agreement with the stream's layout.
+        tracked_.reset();
+        if (const auto* frame = record->data(); metadata_ && frame != nullptr)
+        {
+            verify_frame_against_metadata(*metadata_, *frame, base_name_);
+            tracked_ = record.narrow(frame);
+        }
 #else
         tracked_ = record.narrow(record->data());
 #endif
@@ -90,7 +101,7 @@ void @REPLAY_IMPL@::update(int64_t /*monotonic_time_ns*/)
     {
         if (!warned_no_data_)
         {
-            logger_->warn("{}", no_data_message_);
+            logger_->warn("no data (EOF or gap), base_name={}", base_name_);
             warned_no_data_ = true;
         }
         tracked_.reset();

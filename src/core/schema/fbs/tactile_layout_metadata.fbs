@@ -1,0 +1,73 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+include "soma_common.fbs";
+
+namespace core;
+
+struct Sha256Digest {
+  bytes: [ubyte:32];
+}
+
+enum SomaLod : uint8 {
+  UNSPECIFIED = 0,
+  MID = 1,
+  LOW = 2,
+  XLO = 3,
+}
+
+table SomaMesh {
+  // SOMA-X release tag, e.g. "v0.3.1".
+  version: string (id: 0, required);
+  lod: SomaLod = UNSPECIFIED (id: 1);
+  hand_side: SomaHandSide = UNSPECIFIED (id: 2);
+  // SHA-256 of the complete SOMAHand.npz file, shared by both sides.
+  geometry_sha256: Sha256Digest (id: 3, required);
+}
+
+union MeshRef {
+  SomaMesh = 1,
+}
+
+table RectangleFootprint {
+  // Centered on the taxel and aligned to its +X and +Y axes. Dimensions are in meters.
+  width_m: float (id: 0);
+  height_m: float (id: 1);
+}
+
+union TaxelFootprint {
+  RectangleFootprint = 1,
+}
+
+struct BarycentricBinding {
+  // Row of the ordered mesh face array. The face corners are (A, B, C).
+  triangle_index: uint;
+  // The weights of A, B and C are (1-u-v, u, v).
+  barycentric_uv: [float:2];
+  // Unit coefficient pair (a,b), with +X = normalize(a*(B-A) + b*(C-A)).
+  // +Z follows outward face winding and +Y = +Z cross +X.
+  tangent_coefficients: [float:2];
+}
+
+// Keep the required footprint union alongside the fixed-size surface binding.
+table MeshTaxel {
+  binding: BarycentricBinding (id: 0, required);
+  footprint: TaxelFootprint (id: 2, required);
+}
+
+table MeshTactileLayout {
+  asset: MeshRef (id: 1, required);
+  // Taxel i describes TactileDataArray.taxel_forces[i].
+  taxels: [MeshTaxel] (id: 2, required);
+}
+
+// One immutable snapshot per force stream. All layouts share the same
+// taxel order and calibrated force axes.
+table TactileLayoutMetadata {
+  // The mesh-only validator requires this binding. Keep the field optional so
+  // a future binding can describe a stream without a mesh.
+  mesh: MeshTactileLayout (id: 0);
+}
+
+root_type TactileLayoutMetadata;
+file_identifier "TLAY";

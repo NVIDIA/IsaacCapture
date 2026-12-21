@@ -7,6 +7,7 @@
 #include <flatbuffers/flatbuffers.h>
 #include <schema/metadata_validation.hpp>
 #include <schema/serialized.hpp>
+#include <schema/tactile_layout_metadata_generated.h>
 #include <schema/tactile_metadata_generated.h>
 
 #include <array>
@@ -28,6 +29,7 @@ static_assert(core::LBS::VT_TAXEL_SEGMENT_INDICES == VT(2));
 static_assert(core::LBS::VT_TAXEL_SEGMENT_WEIGHTS == VT(3));
 static_assert(sizeof(core::UInt4) == 4 * sizeof(uint32_t));
 static_assert(sizeof(core::Float4) == 4 * sizeof(float));
+static_assert(sizeof(core::BarycentricBinding) == sizeof(uint32_t) + 4 * sizeof(float));
 
 namespace
 {
@@ -51,6 +53,30 @@ core::TactileMetadataT make_metadata()
 }
 
 } // namespace
+
+TEST_CASE("MeshTaxel requires both a surface binding and a footprint", "[unit][tactile_metadata]")
+{
+    const bool omit_binding = GENERATE(false, true);
+    const bool omit_footprint = GENERATE(false, true);
+    flatbuffers::FlatBufferBuilder builder;
+    const auto rectangle = core::CreateRectangleFootprint(builder, 0.004f, 0.002f);
+    const std::array<float, 2> uv = { 0.25f, 0.5f };
+    const std::array<float, 2> tangent = { 1.0f, 0.0f };
+    const core::BarycentricBinding binding(
+        0, flatbuffers::span<const float, 2>(uv), flatbuffers::span<const float, 2>(tangent));
+
+    // The generated builder asserts on missing required fields before the verifier can inspect the buffer.
+    const auto start = builder.StartTable();
+    if (!omit_binding)
+        builder.AddStruct(core::MeshTaxel::VT_BINDING, &binding);
+    builder.AddElement<uint8_t>(core::MeshTaxel::VT_FOOTPRINT_TYPE, core::TaxelFootprint_RectangleFootprint, 0);
+    if (!omit_footprint)
+        builder.AddOffset(core::MeshTaxel::VT_FOOTPRINT, rectangle);
+    builder.Finish(flatbuffers::Offset<core::MeshTaxel>(builder.EndTable(start)));
+
+    flatbuffers::Verifier verifier(builder.GetBufferPointer(), builder.GetSize());
+    CHECK(verifier.VerifyBuffer<core::MeshTaxel>(nullptr) == (!omit_binding && !omit_footprint));
+}
 
 TEST_CASE("TactileMetadata round-trips union tags and segment-local indices", "[unit][tactile_metadata]")
 {

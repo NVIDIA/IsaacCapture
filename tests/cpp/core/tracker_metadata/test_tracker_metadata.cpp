@@ -11,9 +11,12 @@
 #include "live_metadata_test_tracker_impl.hpp"
 #include "mcap_test_support.hpp"
 #include "replay_metadata_test_tracker_impl.hpp"
+#include "tactile_test_support.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
+#include <live_trackers/live_tactile_layout_tracker_impl.hpp>
 #include <live_trackers/live_tactile_tracker_impl.hpp>
 #include <live_trackers/schema_metadata_tracker.hpp>
 #include <live_trackers/schema_tracker.hpp>
@@ -35,6 +38,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -332,6 +336,60 @@ TEST_CASE("Replay tactile metadata is semantically verified before force data is
 }
 
 #if defined(XR_USE_TIMESPEC)
+
+template <typename Live, typename Tracker>
+static void check_tactile_batch(const Tracker& tracker, std::span<const uint8_t> metadata, const std::string& channel)
+{
+    FakeTensorRuntime runtime;
+    mcap_test::TemporaryMcapFile file;
+    auto writer = open_writer(file.path());
+    const bool record = GENERATE(false, true);
+    Live live(runtime.handles(), &tracker, record ? Live::create_mcap_channels(*writer, BASE_NAME) : nullptr);
+    runtime.create(DATA_COLLECTION, 1024, "tactile");
+    runtime.create(METADATA_COLLECTION, 1024, std::string(core::TRACKER_METADATA_TENSOR_IDENTIFIER));
+    runtime.push(METADATA_COLLECTION, metadata, 1);
+    auto push = [&](size_t count, int64_t time)
+    {
+        core::TactileDataArrayT frame;
+        frame.taxel_forces.resize(count);
+        runtime.push(DATA_COLLECTION, core::pack<core::TactileDataArray>(frame).buffer(), time);
+    };
+    push(2, 2);
+    live.update(2);
+    REQUIRE(live.get_data());
+    push(2, 3);
+    push(1, 4);
+    push(2, 5);
+    CHECK_THROWS_WITH(live.update(5), "pedals: tactile frame force count is 1, metadata taxel count is 2");
+    CHECK_FALSE(live.get_data());
+    push(2, 6);
+    live.update(6);
+    REQUIRE(live.get_data());
+    writer->close();
+    if (record)
+    {
+        CHECK(read_channel<core::TactileDataArrayRecord>(file.path(), channel).size() == 2);
+        CHECK(read_channel<core::TactileDataArrayRecord>(file.path(), channel + "_tracked").size() == 2);
+    }
+}
+
+TEST_CASE("Live tactile validates every sample before publishing or recording a batch", "[unit][tracker_metadata]")
+{
+    SECTION("LBS")
+    {
+        check_tactile_batch<core::LiveTactileTrackerImpl>(
+            core::TactileTracker(DATA_COLLECTION), mcap_test::make_tactile_metadata().buffer(), "tactile");
+    }
+    SECTION("SOMA")
+    {
+        flatbuffers::FlatBufferBuilder builder;
+        const auto native = mcap_test::make_tactile_layout();
+        core::FinishTactileLayoutMetadataBuffer(builder, core::TactileLayoutMetadata::Pack(builder, &native));
+        check_tactile_batch<core::LiveTactileLayoutTrackerImpl>(core::TactileLayoutTracker(DATA_COLLECTION),
+                                                                { builder.GetBufferPointer(), builder.GetSize() },
+                                                                "tactile_layout");
+    }
+}
 
 TEST_CASE("Schema trackers reject a different tensor before decoding or recording", "[unit][tracker_metadata]")
 {
