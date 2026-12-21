@@ -17,7 +17,7 @@ target_include_directories(camera_orbbec_ego_core INTERFACE
 )
 target_link_libraries(camera_orbbec_ego_core
     PUBLIC camera::camera
-    PRIVATE ob::OrbbecSDK glm::glm yaml-cpp::yaml-cpp log_bridge::log_bridge_core Threads::Threads
+    PRIVATE ob::OrbbecSDK yaml-cpp::yaml-cpp log_bridge::log_bridge_core Threads::Threads
 )
 
 # Some libyuv builds install the declaration but omit JPEG support.

@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <csignal>
 #include <cstddef>
 #include <cstdint>
@@ -492,10 +493,54 @@ TEST_CASE("EGO device lenses and stereo pose survive independent calibration err
     distortion: {k1: 0.1, k2: 0.2, k3: 0.3, k4: 0.4}
 )";
     const std::string left = "  - id: cam_0\n" + lens;
-    const std::string right = "  - id: cam_1\n" + lens + R"(    extrinsics:
-      rotation: [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
-      translation: [-120, 0, 0]
-)";
+    const auto right_with_rotation = [&lens](const std::string& rotation)
+    {
+        return "  - id: cam_1\n" + lens + "    extrinsics:\n      rotation: " + rotation +
+               "\n      translation: [-120, 0, 0]\n";
+    };
+    const auto right = right_with_rotation("[[1, 0, 0], [0, 1, 0], [0, 0, 1]]");
+    SECTION("inverting a quarter turn about Z also rotates the baseline")
+    {
+        const auto rotated = right_with_rotation("[[0, -1, 0], [1, 0, 0], [0, 0, 1]]");
+        REQUIRE(parse_stereo_calibration(reference + cameras + left + rotated, group).empty());
+        const auto& pose = group.streams[1].pose.value();
+        REQUIRE(pose.position == std::array{ 0.0, -0.12, 0.0 });
+        const auto& [x, y, z, w] = pose.orientation;
+        REQUIRE(x == 0.0);
+        REQUIRE(y == 0.0);
+        REQUIRE(std::abs(z + w) < 1e-12);
+        REQUIRE(std::abs(w * w - 0.5) < 1e-12);
+    }
+    SECTION("half turns yield unit quaternions even with calibration roundoff")
+    {
+        const std::array rotations{ "[[1.00001, 0, 0], [0, -1, 0], [0, 0, -1]]", "[[-1, 0, 0], [0, 1, 0], [0, 0, -1]]",
+                                    "[[-1, 0, 0], [0, -1, 0], [0, 0, 1]]" };
+        for (std::size_t axis = 0; axis < rotations.size(); ++axis)
+        {
+            CAPTURE(axis);
+            auto current = group;
+            const auto rotated = right_with_rotation(rotations[axis]);
+            REQUIRE(parse_stereo_calibration(reference + cameras + left + rotated, current).empty());
+            const auto& q = current.streams[1].pose.value().orientation;
+            for (std::size_t i = 0; i < q.size(); ++i)
+                REQUIRE(std::abs(std::abs(q[i]) - (i == axis ? 1.0 : 0.0)) < 1e-12);
+        }
+    }
+    SECTION("a reflection or shear invalidates only the right pose")
+    {
+        for (const auto* rotation : { "[[-1, 0, 0], [0, 1, 0], [0, 0, 1]]", "[[1, 0.01, 0], [0, 1, 0], [0, 0, 1]]" })
+        {
+            CAPTURE(rotation);
+            auto current = group;
+            const auto warnings =
+                parse_stereo_calibration(reference + cameras + left + right_with_rotation(rotation), current);
+            REQUIRE(warnings.size() == 1);
+            REQUIRE_THAT(warnings.front(), ContainsSubstring("invalid device pose"));
+            REQUIRE_FALSE(current.streams[1].pose);
+            REQUIRE(current.streams[0].intrinsics);
+            REQUIRE(current.streams[1].intrinsics);
+        }
+    }
     SECTION("a duplicate left eye leaves the unique right lens and baseline usable")
     {
         const auto warnings = parse_stereo_calibration(reference + cameras + left + right + left, group);

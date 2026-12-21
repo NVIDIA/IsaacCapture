@@ -3,10 +3,10 @@
 
 #include "device.hpp"
 
-#include <glm/gtc/quaternion.hpp>
-
+#include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <optional>
 #include <stdexcept>
 #include <utility>
@@ -61,33 +61,70 @@ std::string device_calibration(const ob::Device& device, OBPropertyID property)
     return data;
 }
 
+using Rotation = std::array<std::array<double, 3>, 3>;
+
+std::array<double, 4> quaternion(const Rotation& r)
+{
+    // Each term is four times the squared component minus one. Start with the
+    // largest to avoid a small divisor, preferring w, x, y, z in a tie.
+    const double trace = r[0][0] + r[1][1] + r[2][2];
+    const double x_term = r[0][0] - r[1][1] - r[2][2];
+    const double y_term = r[1][1] - r[0][0] - r[2][2];
+    const double z_term = r[2][2] - r[0][0] - r[1][1];
+    const double largest = std::max({ trace, x_term, y_term, z_term });
+    const double component = 0.5 * std::sqrt(1.0 + largest);
+    const double scale = 0.25 / component;
+    std::array<double, 4> q;
+    if (largest == trace)
+        q = { (r[2][1] - r[1][2]) * scale, (r[0][2] - r[2][0]) * scale, (r[1][0] - r[0][1]) * scale, component };
+    else if (largest == x_term)
+        q = { component, (r[0][1] + r[1][0]) * scale, (r[0][2] + r[2][0]) * scale, (r[2][1] - r[1][2]) * scale };
+    else if (largest == y_term)
+        q = { (r[0][1] + r[1][0]) * scale, component, (r[1][2] + r[2][1]) * scale, (r[0][2] - r[2][0]) * scale };
+    else
+        q = { (r[0][2] + r[2][0]) * scale, (r[1][2] + r[2][1]) * scale, component, (r[1][0] - r[0][1]) * scale };
+
+    const auto& [x, y, z, w] = q;
+    const double inverse_length = 1.0 / std::sqrt((w * w + x * x) + (y * y + z * z));
+    return { x * inverse_length, y * inverse_length, z * inverse_length, w * inverse_length };
+}
+
 std::optional<Pose> pose(const YAML::Node& rows, const YAML::Node& translation, bool invert)
 {
     // The IMU file gives T_cam_imu. The stereo file gives T_right_left, in the opposite direction.
-    glm::dmat3 rotation{};
-    glm::dvec3 offset{};
-    for (int row = 0; row < 3; ++row)
+    Rotation r{};
+    std::array<double, 3> offset{};
+    for (std::size_t row = 0; row < 3; ++row)
     {
-        for (int col = 0; col < 3; ++col)
-            rotation[col][row] = rows[row][col].as<double>();
+        for (std::size_t col = 0; col < 3; ++col)
+            r[row][col] = rows[row][col].as<double>();
         offset[row] = (invert ? translation[row] : rows[row][3]).as<double>() * 0.001;
         if (!std::isfinite(offset[row]))
             return {};
     }
     constexpr double tolerance = 1e-4;
-    if (!(std::abs(glm::determinant(rotation) - 1.0) < tolerance))
+    const double determinant = r[0][0] * (r[1][1] * r[2][2] - r[1][2] * r[2][1]) -
+                               r[0][1] * (r[1][0] * r[2][2] - r[1][2] * r[2][0]) +
+                               r[0][2] * (r[1][0] * r[2][1] - r[1][1] * r[2][0]);
+    if (!(std::abs(determinant - 1.0) < tolerance))
         return {};
-    for (int i = 0; i < 3; ++i)
-        for (int j = i; j < 3; ++j)
-            if (std::abs(glm::dot(rotation[i], rotation[j]) - (i == j ? 1.0 : 0.0)) > tolerance)
+    for (std::size_t i = 0; i < 3; ++i)
+        for (std::size_t j = i; j < 3; ++j)
+        {
+            const double dot = r[0][i] * r[0][j] + r[1][i] * r[1][j] + r[2][i] * r[2][j];
+            if (std::abs(dot - (i == j ? 1.0 : 0.0)) > tolerance)
                 return {};
+        }
     if (invert)
     {
-        rotation = glm::transpose(rotation);
-        offset = -(rotation * offset);
+        std::swap(r[0][1], r[1][0]);
+        std::swap(r[0][2], r[2][0]);
+        std::swap(r[1][2], r[2][1]);
+        const auto [x, y, z] = offset;
+        for (std::size_t i = 0; i < 3; ++i)
+            offset[i] = -(r[i][0] * x + r[i][1] * y + r[i][2] * z);
     }
-    const auto q = glm::normalize(glm::quat_cast(rotation));
-    return Pose{ { offset.x, offset.y, offset.z }, { q.x, q.y, q.z, q.w } };
+    return Pose{ offset, quaternion(r) };
 }
 
 Intrinsics intrinsics(const YAML::Node& camera, const core::camera::StreamDescription& stream)
