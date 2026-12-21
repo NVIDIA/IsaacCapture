@@ -175,14 +175,14 @@ Use a fresh dedicated profile and the local service certificate configured in th
 ```bash
 google-chrome --user-data-dir="$SYNTHETIC_RUN/browser-profile" \
   --remote-debugging-address=127.0.0.1 --remote-debugging-port=9222 \
-  'https://localhost:48322/client/?syntheticXR=1&immersiveMode=vr&oobEnable=1&serverIP=localhost&port=48322&codec=h264&warmupBeginTimeoutMs=0&warmupEndTimeoutMs=0#/sim/isaaclab'
+  'https://localhost:48322/client/?syntheticXR=1&immersiveMode=vr&oobEnable=1&serverIP=localhost&port=48322&codec=h264&perEyeWidth=512&perEyeHeight=448&warmupBeginTimeoutMs=0&warmupEndTimeoutMs=0#/sim/isaaclab'
 ```
 
 Click **CONNECT** and wait for the Synthetic XR panel to say **Connected**. Before starting the driver, require fresh browser XR frames with both controller grip poses and fresh scene feedback containing the tool/cube poses and matching observer `run_id`. For unattended startup, bound the complete service/observer/browser readiness sequence to 300 seconds; check process exits while polling and report the failed phase, frame/feedback ages and sanitized logs on timeout. Keep exactly one `syntheticXR=1` tab. The script starts teleoperation and moves the controllers; you do not need to select or manually move a controller.
 
 If the OOB hub requires a control token, use the supported client fragment `#/sim/isaaclab?controlToken=...` (the client transfers it into session storage). Use the token enforced by the running service; an unattended launcher can generate `CONTROL_TOKEN` privately before starting the service. Keep it out of reports and shared logs. Do not put it in the URL query before `#`.
 
-If Lab and the browser cannot create GPU contexts together, add `--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader --disable-gpu-compositing` and append `&perEyeWidth=512&perEyeHeight=448` before the URL's `#` fragment. This is a functional fallback, not a performance baseline. Resolve browser sandbox or certificate errors using your host/browser installation guidance; disabling those protections is not part of the supported setup recipe.
+If Lab and the browser cannot create GPU contexts together, add `--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader --disable-gpu-compositing`. This is a functional fallback, not a performance baseline. Resolve browser sandbox or certificate errors using your host/browser installation guidance; disabling those protections is not part of the supported setup recipe.
 
 ## 4. Run stacking
 
