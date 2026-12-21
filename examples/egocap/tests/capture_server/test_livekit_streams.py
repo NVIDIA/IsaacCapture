@@ -445,12 +445,12 @@ def test_client_validate_layout_ignores_livekit_entries():
 
 def test_cli_rejects_a_bad_streams_file_with_exit_code_2(tmp_path, capsys):
     bad = _write(tmp_path, "livekit: {url: http://lk, room: r, publisher: o, streams: [{name: A, track: t}]}\n")
-    assert main(["--mock", "--livekit-streams", str(bad)]) == 2
+    assert main(["--mock", "pico", "manus", "--livekit-streams", str(bad)]) == 2
     assert "ws:// or wss://" in capsys.readouterr().err
 
 
 def test_cli_rejects_a_missing_streams_file_with_exit_code_2(tmp_path, capsys):
-    assert main(["--mock", "--livekit-streams", str(tmp_path / "nope.yaml")]) == 2
+    assert main(["--mock", "pico", "manus", "--livekit-streams", str(tmp_path / "nope.yaml")]) == 2
     assert "cannot read" in capsys.readouterr().err
 
 
@@ -467,14 +467,14 @@ def test_cli_passes_the_network_check_policy_into_the_server_config(tmp_path, mo
 
     monkeypatch.setattr("capture_server.server.CaptureServer", fake_server)
     with pytest.raises(_Stop):
-        main(["--mock", "--livekit-streams", str(path)])
+        main(["--mock", "pico", "manus", "--livekit-streams", str(path)])
     assert seen[0].network_check == NetworkCheckPolicy(window_s=12)
     assert [s.name for s in seen[0].livekit_streams] == ["A"]
 
 
 def test_cli_rejects_a_bad_network_check_with_exit_code_2(tmp_path, capsys):
     path = _with_check(tmp_path, "  network_check: {bogus: 1}\n")
-    assert main(["--mock", "--livekit-streams", str(path)]) == 2
+    assert main(["--mock", "pico", "manus", "--livekit-streams", str(path)]) == 2
     assert "bogus" in capsys.readouterr().err
 
 
@@ -487,7 +487,7 @@ def test_server_config_rejects_a_network_check_on_a_stream_without_geometry_or_r
 
 def test_cli_rejects_a_network_check_on_a_stream_without_fps_with_exit_code_2(tmp_path, capsys):
     text = _NC_HEAD.replace(", fps: 30", "") + "  network_check: {}\n"
-    assert main(["--mock", "--livekit-streams", str(_write(tmp_path, text))]) == 2
+    assert main(["--mock", "pico", "manus", "--livekit-streams", str(_write(tmp_path, text))]) == 2
     assert "width, height and fps for every LiveKit stream: ['A']" in capsys.readouterr().err
 
 
@@ -506,6 +506,8 @@ async def test_cli_serves_the_streams_from_the_file(tmp_path, unused_tcp_port):
             "-m",
             "capture_server",
             "--mock",
+            "pico",
+            "manus",
             "--host",
             "127.0.0.1",
             "--port",
@@ -631,7 +633,7 @@ def test_plain_ws_non_loopback_streams_are_fine_without_a_network_check():
 
 def test_cli_rejects_a_network_check_on_a_plain_ws_non_loopback_url_with_exit_code_2(tmp_path, capsys):
     text = _NC_HEAD.replace("wss://lk", "ws://example.com") + "  network_check: {}\n"
-    assert main(["--mock", "--livekit-streams", str(_write(tmp_path, text))]) == 2
+    assert main(["--mock", "pico", "manus", "--livekit-streams", str(_write(tmp_path, text))]) == 2
     assert "wss://" in capsys.readouterr().err
 
 

@@ -87,7 +87,7 @@ def capture_facts(
     return CaptureFacts(
         running=running,
         error=None if running else (monitor.snapshot().error_message or "capture is not running"),
-        mock=started is not None and started.mode is p.CaptureMode.MOCK,
+        mock=bool(livekit) and all(s.mock for s in livekit),
         tracking_fresh=tracking is not None and now - tracking.received_monotonic <= _FRESH_SECONDS,
         devices=tuple(
             DeviceFact(

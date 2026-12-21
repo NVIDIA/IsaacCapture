@@ -21,7 +21,20 @@ VALIDATOR = Path(rules.__file__).resolve().parent
 REPO = Path(rules.__file__).resolve().parents[4]
 CODE = re.compile(r"^(?!observation\.state\.)[a-z_]+(\.[a-z_]+)+$")  # observation.state.* are field names
 #: Call targets whose first or second positional string is a finding code.
-EMITTERS = {"emit", "_emit", "_refuse", "refuse", "block", "_block", "_warn", "once", "finding", "Issue", "err"}
+EMITTERS = {
+    "emit",
+    "_emit",
+    "_refuse",
+    "_flag",
+    "refuse",
+    "block",
+    "_block",
+    "_warn",
+    "once",
+    "finding",
+    "Issue",
+    "err",
+}
 EMIT_DYNAMIC_PREFIX = "backfill."
 
 
@@ -45,7 +58,13 @@ def emitted_codes() -> tuple[dict[str, set[str]], set[str]]:
         if path.name in ("rules.py", "__main__.py"):
             continue
         for node in ast.walk(ast.parse(path.read_text())):
-            if isinstance(node, ast.Tuple) and node.elts and _is_code(node.elts[0]):  # ("code", problem) pairs
+            is_check_input = (  # ("check ID", "confidence") names a skipped check, not a finding
+                isinstance(node, ast.Tuple)
+                and len(node.elts) == 2
+                and isinstance(node.elts[1], ast.Constant)
+                and node.elts[1].value in ("confidence", "mask")
+            )
+            if isinstance(node, ast.Tuple) and node.elts and _is_code(node.elts[0]) and not is_check_input:
                 found.setdefault(node.elts[0].value, set()).add(path.name)
             if not isinstance(node, ast.Call) or _callee(node) not in EMITTERS:
                 continue
@@ -96,12 +115,12 @@ def test_registry_entries_are_well_formed():
     for code, rule in RULES.items():
         assert rule.code == code and CODE.match(code), code
         assert rule.level in LEVELS, code  # exactly one minimum level, drawn from the cumulative order
-        assert rule.severity in ("warning", "error")
+        assert rule.severity in ("info", "warning", "error")
         assert rule.outcomes and len(set(rule.outcomes)) == len(rule.outcomes)
         for phase, effect in rule.outcomes:
             assert phase in ("declaration", "observation", "video", "episode_close", "shard_close")
             assert effect in ("continues", "input_rejected", "publication_blocked")
-            assert (effect == "continues") == (rule.severity == "warning"), code
+            assert (effect == "continues") == (rule.severity in ("info", "warning")), code
         assert rule.version >= 1 and rule.trigger
 
 
@@ -241,6 +260,16 @@ def test_every_other_writer_rule_is_integrity_except_the_readback_failure():
     others = {c: r.level for c, r in RULES.items() if c not in PLAN_LEVELS}
     read_failed_level = others.pop("audit.read_failed")
     assert read_failed_level == "audit"
+    later = {  # rules added after the plan, each with its minimum level
+        "hand.geometry_missing": "capture",
+        "timing.observation_gap": "capture",
+        "timing.reference_offset": "capture",
+        "subtask.no_observations": "capture",
+        "audit.index_mismatch": "audit",
+        "audit.reference_mismatch": "audit",
+    }
+    popped = {c: others.pop(c) for c in later}
+    assert popped == later
     assert others and set(others.values()) == {"integrity"}
 
 

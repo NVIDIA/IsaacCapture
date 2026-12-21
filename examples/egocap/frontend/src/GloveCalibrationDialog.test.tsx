@@ -5,7 +5,7 @@
 /** The guided glove calibration dialog: the operator's files and whose files are in use, each step as the glove software words it and started on the operator's word, a timed step's progress, cancelling, how a calibration ended and whether capture is back, and never leaving one running behind a closed dialog. */
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { COPY_FOLDER_LABEL, GIVEN_FILES_TITLE, TAKE_OUT_TITLE, copiedWords, downloadedWords, replaceQuestion, takeOutNote, GLOVE_CALIBRATION_NOTES, GLOVE_KEYS_NOTE, GLOVE_REFRESH_MS, GloveCalibrationDialog, NEW_OPERATOR_STEPS_TITLE, REAL_GLOVE_CALIBRATION_BACKEND, SOFTWARE_SAYS, newOperatorHint, outcomeLines, givenFileTooLarge, givenFilesNote, givenFilesSaved, savedHint, type GloveCalibrationDialogProps } from "./GloveCalibrationDialog";
+import { COPY_FOLDER_LABEL, GIVEN_FILES_TITLE, TAKE_OUT_TITLE, copiedWords, downloadedWords, replaceQuestion, takeOutNote, GLOVE_CALIBRATION_NOTES, GLOVE_KEYS_NOTE, GLOVE_REFRESH_MS, READS_LOST_NOTE, GloveCalibrationDialog, NEW_OPERATOR_STEPS_TITLE, REAL_GLOVE_CALIBRATION_BACKEND, SOFTWARE_SAYS, newOperatorHint, outcomeLines, givenFileTooLarge, givenFilesNote, givenFilesSaved, savedHint, type GloveCalibrationDialogProps } from "./GloveCalibrationDialog";
 import { GLOVE_FILE_MAX_BYTES, cancelGloveCalibration, confirmGloveStep, copyGloveFiles, fetchGloveFiles, fetchGloves, lookUpGloveFiles, saveInBrowser, sendGloveFiles, startGloveCalibration, type GloveState } from "./glovesApi";
 import { CANCELLED, COMING_BACK, GLOVES_ELSEWHERE, GLOVES_LOADED, GLOVES_MISSING, KEPT, NOT_MCAL, NO_PAIR, RESTARTING, RIGHT_REFUSED, SAVED, STALE_STEP, TAKE_FIRST, fakeGloves, refusal, step, withRun, type FakeGloves } from "./glovesTestDoubles";
 import { pendingTake } from "./recordingTestDoubles";
@@ -750,6 +750,180 @@ describe("the S and A keys", () => {
     }
     await settle();
     expect(asked(backend)).toEqual([0, 0, 0]);
+  });
+
+  /** One key event on what has focus, as the browser acts on it: an Enter that is not cancelled clicks a button. */
+  const nativeEnter = (init: KeyboardEventInit = {}) => {
+    const target = document.activeElement ?? document.body;
+    if (fireEvent.keyDown(target, { key: "Enter", ...init })) fireEvent.click(target);
+  };
+  const releaseEnter = async () => {
+    fireEvent.keyUp(document.activeElement ?? document.body, { key: "Enter" });
+    await settle();
+  };
+  /** The steps the dialog is offered one after another, each with its own token. */
+  const stepAt = (index: number) => withRun({ step: step("left", index), offered: [step("left", 0), step("left", 1), step("left", 2)] });
+
+  it("starts one step for one held Enter, however the key repeats across the next prompt, and the next press starts the next", async () => {
+    const backend = fakeGloves(stepAt(0));
+    await renderDialog(backend);
+    nativeEnter();
+    await settle();
+    // The next prompt appears and Ready has focus again, while the same key is still down and repeating.
+    await becomes(backend, stepAt(1));
+    expect(document.activeElement).toBe(button("Ready"));
+    nativeEnter({ repeat: true });
+    nativeEnter({ repeat: true });
+    await becomes(backend, stepAt(2));
+    nativeEnter({ repeat: true });
+    await settle();
+    expect(backend.confirm).toHaveBeenCalledTimes(1);
+    expect(backend.confirm).toHaveBeenCalledWith("tok", "Alex", "c1", "left-0");
+    // Released: a new press is a new step, and it names the step then offered.
+    await releaseEnter();
+    nativeEnter();
+    await settle();
+    expect(backend.confirm).toHaveBeenCalledTimes(2);
+    expect(backend.confirm).toHaveBeenLastCalledWith("tok", "Alex", "c1", "left-2");
+  });
+
+  it("ignores the click a held Space makes on release, and starts the next step on the press after", async () => {
+    const backend = fakeGloves(stepAt(1));
+    await renderDialog(backend);
+    fireEvent.keyDown(button("Ready"), { key: " ", repeat: true });
+    fireEvent.keyUp(button("Ready"), { key: " " });
+    fireEvent.click(button("Ready"));
+    await settle();
+    expect(backend.confirm).not.toHaveBeenCalled();
+    fireEvent.click(button("Ready"));
+    await settle();
+    expect(backend.confirm).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts a step on a click of Ready only once for a pointer held down, and S does not repeat", async () => {
+    const backend = fakeGloves(stepAt(0));
+    await renderDialog(backend);
+    fireEvent.pointerDown(button("Ready"));
+    await settle(2000);
+    expect(backend.confirm).not.toHaveBeenCalled();
+    fireEvent.pointerUp(button("Ready"));
+    fireEvent.click(button("Ready"));
+    await becomes(backend, stepAt(1));
+    // S held across the next prompt: its repeats are no presses, so even its second press never comes.
+    once("s");
+    for (let n = 0; n < 6; n += 1) once("s", { repeat: true });
+    await settle(SECOND_PRESS_MS);
+    expect(backend.confirm).toHaveBeenCalledTimes(1);
+  });
+
+  /** A Space held on Ready and released: its repeat, then the release, which the browser may follow with a click. */
+  const holdSpace = () => {
+    fireEvent.keyDown(button("Ready"), { key: " ", repeat: true });
+    fireEvent.keyUp(button("Ready"), { key: " " });
+  };
+
+  it("lets a fresh click work after a held Space's release was lost with the window's focus", async () => {
+    const backend = fakeGloves(stepAt(0));
+    await renderDialog(backend);
+    holdSpace();
+    fireEvent.blur(window);
+    fireEvent.click(button("Ready"));
+    await settle();
+    expect(backend.confirm).toHaveBeenCalledTimes(1);
+  });
+
+  it("never gates a pointer click, repeats of an unrelated key, or an unrelated key's release", async () => {
+    const backend = fakeGloves(stepAt(0));
+    await renderDialog(backend);
+    holdSpace();
+    fireEvent.click(button("Ready"), { detail: 1 });
+    await settle();
+    expect(backend.confirm).toHaveBeenCalledTimes(1);
+    await becomes(backend, stepAt(1));
+    // Neither a repeat of another key nor its release is a hold of Space or ends one.
+    expect(fireEvent.keyDown(button("Ready"), { key: "x", repeat: true })).toBe(true);
+    fireEvent.keyUp(button("Ready"), { key: "x" });
+    fireEvent.click(button("Ready"));
+    await settle();
+    expect(backend.confirm).toHaveBeenCalledTimes(2);
+  });
+
+  it("swallows the click of a held Space's release once, and a fresh Enter after it starts the next step", async () => {
+    const backend = fakeGloves(stepAt(1));
+    await renderDialog(backend);
+    fireEvent.keyDown(button("Ready"), { key: " ", repeat: true });
+    // Enter pressed fresh while Space is still held: its activation is its own.
+    nativeEnter();
+    await settle();
+    expect(backend.confirm).toHaveBeenCalledTimes(1);
+    await becomes(backend, stepAt(2));
+    fireEvent.keyUp(button("Ready"), { key: " " });
+    fireEvent.click(button("Ready"));
+    await settle();
+    expect(backend.confirm).toHaveBeenCalledTimes(1);
+    await settle(1);
+    nativeEnter();
+    await settle();
+    expect(backend.confirm).toHaveBeenCalledTimes(2);
+    expect(backend.confirm).toHaveBeenLastCalledWith("tok", "Alex", "c1", "left-2");
+  });
+
+  it("starts a step on a fresh Space while Enter is held, and still ignores Enter's repeats", async () => {
+    const backend = fakeGloves(stepAt(1));
+    await renderDialog(backend);
+    nativeEnter({ repeat: true });
+    // Space pressed and released fresh: it clicks on release.
+    fireEvent.keyDown(button("Ready"), { key: " " });
+    fireEvent.keyUp(button("Ready"), { key: " " });
+    fireEvent.click(button("Ready"));
+    await settle();
+    expect(backend.confirm).toHaveBeenCalledTimes(1);
+    await becomes(backend, stepAt(2));
+    nativeEnter({ repeat: true });
+    await settle();
+    expect(backend.confirm).toHaveBeenCalledTimes(1);
+    await releaseEnter();
+    nativeEnter();
+    await settle();
+    expect(backend.confirm).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not let an earlier hold's delayed reset clear a newer hold", async () => {
+    const backend = fakeGloves(stepAt(1));
+    await renderDialog(backend);
+    holdSpace();
+    // A second hold begins before the first one's reset has run; that reset must leave it alone.
+    fireEvent.keyDown(button("Ready"), { key: " ", repeat: true });
+    await settle();
+    fireEvent.keyUp(button("Ready"), { key: " " });
+    fireEvent.click(button("Ready"));
+    await settle();
+    expect(backend.confirm).not.toHaveBeenCalled();
+    await settle(1);
+    fireEvent.click(button("Ready"));
+    await settle();
+    expect(backend.confirm).toHaveBeenCalledTimes(1);
+  });
+
+  it("warns that a silent backend cancels the calibration, and drops the warning once it answers", async () => {
+    const backend = fakeGloves(stepAt(0));
+    await renderDialog(backend);
+    (backend.read as Mock).mockRejectedValueOnce(new Error("offline"));
+    await settle(GLOVE_REFRESH_MS);
+    expect(within(line()).getByRole("alert").textContent).toBe(READS_LOST_NOTE);
+    // The step stays shown, as before.
+    expect(button("Ready")).toBeTruthy();
+    await settle(GLOVE_REFRESH_MS);
+    expect(within(line()).queryByRole("alert")).toBeNull();
+  });
+
+  it("shows why the backend cancelled a calibration whose page stopped asking after it", async () => {
+    const gone = "the calibration was cancelled because the page that started it stopped answering; nothing was saved, and the calibration there was before stays";
+    const backend = fakeGloves(stepAt(0));
+    await renderDialog(backend);
+    await becomes(backend, withRun({ phase: "cancelled", active: false, step: null, message: gone }));
+    const ended = within(dialog()).getByRole("region", { name: "Last calibration" });
+    expect(ended.querySelector(".glovecal-instruction")?.textContent).toBe("The calibration was cancelled because the page that started it stopped answering.");
   });
 
   it("presses neither Ready nor Cancel under the question the tool asks before it closes over its calibration", async () => {

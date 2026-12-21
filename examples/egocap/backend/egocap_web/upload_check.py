@@ -165,7 +165,7 @@ class ConnectionTest:
             # No key is sent to an address that has not answered and been verified.
             took, ahead = unsigned.reach()
         except client.StorageError as failure:
-            if failure.kind == client.CERTIFICATE:
+            if failure.kind in (client.CERTIFICATE, client.TLS_FAILED):
                 self._pass("address", ("Reachable", "The address answered."))
                 raise self._fail("secure", failure.kind) from None
             raise self._fail("address", failure.kind) from None

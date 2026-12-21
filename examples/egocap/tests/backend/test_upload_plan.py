@@ -266,3 +266,20 @@ async def test_real_takes_are_planned_by_what_the_checks_made_of_them(tmp_path: 
 
 def test_a_file_that_went_away_is_not_a_file_of_the_take(tmp_path: Path):
     assert plan._own_file(tmp_path / "gone") is False
+
+
+def test_a_kept_human1m_take_is_planned_by_the_owner_in_its_episode_table(tmp_path: Path):
+    pa = pytest.importorskip("pyarrow")
+    pq = pytest.importorskip("pyarrow.parquet")
+    schema = pytest.importorskip("data_quality_toolkit.human1m.schema")
+    session = make_session(tmp_path)
+    mine = add_take(session, 0, "kept")
+    theirs = add_take(session, 1, "kept")
+    for index, owner in ((0, mine.episode_id), (1, "another/episode_9")):
+        shard = session / f"episode_{index}"
+        (shard / "zarr.json").write_text("{}")  # no Zarr stamp: ownership lives in the episode table
+        table_path = shard / schema.EPISODES_PATH.format(chunk_index=0, file_index=0)
+        table_path.parent.mkdir(parents=True, exist_ok=True)
+        pq.write_table(pa.table({"episode_id": [owner]}), table_path)
+    planned = {take.episode_id for take in _plan(tmp_path, session).takes}
+    assert planned == {mine.episode_id} and theirs.episode_id not in planned

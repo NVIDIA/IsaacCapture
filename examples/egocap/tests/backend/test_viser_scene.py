@@ -199,9 +199,9 @@ def test_non_finite_joints_are_not_drawn():
 
 def test_the_mock_hands_point_away_from_the_body_in_the_scene():
     """The mock operator faces -Z with its fingers pointing forward; the drawn hand must keep that direction."""
-    from capture_server.mock import mock_isaac_capture as mock
+    from capture_server.mock import synthetic_tracking as mock
 
-    _, left, right = mock._Operator("demo", 0).core(3.0)
+    _, left, right = mock.Operator().core(3.0)
     for hand, side in ((left, "left"), (right, "right")):
         values = _blank()
         values.update(_hand(side, hand.joints[:, :3].astype(np.float32)))

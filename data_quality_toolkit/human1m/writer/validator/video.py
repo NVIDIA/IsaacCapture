@@ -47,6 +47,10 @@ def check_timing(timing: Any, frame_count: int) -> str | None:
         return "timing must be a VideoTiming"
     if timing.basis not in ("capture", "playback"):
         return "timing.basis must be 'capture' or 'playback'"
+    if not isinstance(timing.omitted_frames, int) or isinstance(timing.omitted_frames, bool):
+        return "timing.omitted_frames must be an integer"
+    if timing.omitted_frames < 0:
+        return "timing.omitted_frames must not be negative"
     try:
         segments = list(timing.segments)
     except TypeError:
@@ -185,6 +189,7 @@ class VideoWorker:
                         f"video analysis of {video_id} failed: {type(error).__name__}: {error}",
                         phase="episode_close",
                         effect="publication_blocked",
+                        hard=True,
                         episode=episode,
                         video_id=video_id,
                     )

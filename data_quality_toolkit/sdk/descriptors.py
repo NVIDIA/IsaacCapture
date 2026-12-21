@@ -17,7 +17,7 @@ from typing import Any
 import jsonschema
 
 SCHEMA_DIALECT = "https://json-schema.org/draft/2020-12/schema"
-RESULT_SCHEMA_VERSION = 3
+RESULT_SCHEMA_VERSION = 4
 
 STATUSES = ("completed", "unavailable", "error")
 #: A gate's readiness verdict. Criteria carry a score and a level, never a verdict.
@@ -67,6 +67,11 @@ class CriterionDescriptor:
     score_interpretation: str = ""
     #: The level rubric: level number -> what it means. The highest level is "fully met"; 0 is "not met".
     levels: dict[int, str] = field(default_factory=lambda: {0: "not met", 2: "met"})
+    #: Whether the criterion reads the delivered observation times; one that does not never has them loaded.
+    reads_delivered_times: bool = True
+    #: Whether the criterion reads the per-camera acquisition timing summary; only then can damage in it end
+    #: the criterion in ``error``, and no other criterion opens it.
+    reads_camera_timing: bool = False
 
     @property
     def max_level(self) -> int:

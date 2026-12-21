@@ -23,7 +23,13 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 from egocap.recording.capture_qc import QcDecision, advisory_results, deciding_results
-from egocap.recording.dataset_check import CheckResult, Outcome, QualityReport, report_from_dict
+from egocap.recording.dataset_check import (
+    CheckResult,
+    Outcome,
+    QualityReport,
+    no_posed_row_issue,
+    report_from_dict,
+)
 from egocap.recording.episode_layout import (
     FINALIZATION_KEEP,
     FINALIZATION_QUARANTINE,
@@ -36,7 +42,7 @@ from recording_service import Disposition, EpisodeResult, PendingEpisode
 from recording_service.recording_service import ENCODER_STILL_RUNNING
 
 from .readiness_text import readiness_sentence
-from .recording_adapter import MANUS_GLOVE_SOURCE, PICO_CONTROLLER_SOURCE
+from .recording_adapter import MANUS_GLOVE_SOURCE, MANUS_HAND_FIELDS, PICO_CONTROLLER_SOURCE
 
 __all__ = [
     "NEEDS_RESTART",
@@ -84,6 +90,10 @@ _SOURCE_HINTS = {
 }
 
 
+#: What a row of a source holds when it counts as tracked, where that is more than one pose.
+_WHOLE_POSE = {MANUS_GLOVE_SOURCE: "a pose for both hands"}
+
+
 def _stream(item: str) -> tuple[str, str]:
     """The label and the hint for a ``<source>/<field>`` check item; an unknown stream is named as recorded."""
     source, _, field = item.partition("/")
@@ -104,6 +114,17 @@ def _with_hint(sentence: str, hint: str) -> str:
 def _gap_sentence(item: str, m: Mapping[str, Any]) -> str:
     """A tracking source that went without data, or that recorded next to nothing."""
     label, hint = _source(item)
+    recorded = m.get("rows_recorded")
+    # Rows that hold no pose were recorded. Unless the source also sent nothing for as long as the limit, what
+    # was missing is a pose, so nothing is said of data not sent or of a battery.
+    if recorded is not None and m.get("longest_row_gap_s", 0.0) < m["limit_s"]:
+        whole = _WHOLE_POSE.get(item, "a pose")
+        if m["rows"] < 2:
+            return f"The {label} held {whole} in {m['rows']:.0f} of {recorded:.0f} rows of the take."
+        return f"The {label} went {m['longest_gap_s']:.1f} s without {whole} (limit {m['limit_s']:g} s)."
+    if recorded is not None:
+        found = f"The {label} sent no data for {m['longest_row_gap_s']:.1f} s (limit {m['limit_s']:g} s)."
+        return _with_hint(found, hint)
     if m["rows"] < 2:
         rows = "1 row" if m["rows"] == 1 else "no row"
         return _with_hint(f"The {label} recorded {rows} in the whole take.", hint)
@@ -195,6 +216,14 @@ def _dead_sentence(item: str, _m: Mapping[str, Any]) -> str:
     return f"The {label} did not change for the whole take."
 
 
+#: The sentence for an integrity finding that has one of its own, by the finding as the check writes it.
+_INTEGRITY_SENTENCES = {
+    no_posed_row_issue(MANUS_GLOVE_SOURCE, MANUS_HAND_FIELDS): (
+        "The take holds no moment with a pose for both hands. Check that both gloves are tracked and sending, "
+        "then record the take again."
+    ),
+}
+
 #: The sentence for a failed check, by the check's name. Each reads only the measurements its check stores. A
 #: check without an entry is described by its own finding, which is written by the checker and holds no path.
 _SENTENCES = {
@@ -238,7 +267,10 @@ def _reasons(
     A failed integrity check is the whole reason: capture quality is not judged on data that failed it.
     """
     if integrity is not None and integrity.outcome is Outcome.FAILED:
-        return [f"The recorded data failed an integrity check: {issue}." for issue in integrity.issues], []
+        return [
+            _INTEGRITY_SENTENCES.get(issue, f"The recorded data failed an integrity check: {issue}.")
+            for issue in integrity.issues
+        ], []
     decided = deciding_results(capture, decision) if decision is not None else ()
     return [_finding(result) for result in decided], [_finding(result) for result in advisory_results(capture)]
 

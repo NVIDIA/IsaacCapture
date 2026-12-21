@@ -2,10 +2,12 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+import dataclasses
+
 import pytest
 from batch_support import Recorder, make_episode, make_registry
 from data_quality_toolkit.batch_processing.artifacts import ArtifactStore, job_key
-from data_quality_toolkit.batch_processing.episodes import Episode
+from data_quality_toolkit.batch_processing.episodes import scan
 from data_quality_toolkit.batch_processing.planner import build_plan, inputs_for, plan_counts
 from data_quality_toolkit.batch_processing.registry import (
     ArtifactHandle,
@@ -83,8 +85,15 @@ def test_bad_option_values_are_rejected(process, overrides, message):
         make_registry(Recorder()).effective_options(process, overrides)
 
 
-def episodes_for(tmp_path, names=("e1", "e2")):
-    return [Episode(n, make_episode(tmp_path / n), f"rev-{n}") for n in names]
+def episodes_for(tmp_path, names=("e1", "e2"), **kwargs):
+    for n in names:
+        make_episode(tmp_path / "delivery" / n, **kwargs)
+    return scan(tmp_path / "delivery").episodes
+
+
+def with_revision(episode, revision):
+    """The same episode as a reference to a shard revision that no longer matches."""
+    return dataclasses.replace(episode, locator=dataclasses.replace(episode.locator, revision=revision))
 
 
 def test_prerequisites_are_expanded_once_per_episode(tmp_path):
@@ -117,7 +126,7 @@ def test_keys_change_with_options_revisions_source_and_prerequisite_keys(tmp_pat
     revised = keys_of(build_plan(eps, make_registry(Recorder(), {"mid": "mid-2"}), ["top"]))
     assert revised["base"] == base["base"] and revised["mid"] != base["mid"] and revised["top"] != base["top"]
 
-    moved = [Episode("e1", eps[0].path, "other"), eps[1]]
+    moved = [with_revision(eps[0], "other"), eps[1]]
     changed_source = keys_of(build_plan(moved, make_registry(Recorder()), ["top"]))
     assert all(changed_source[n] != base[n] for n in base)
     # The other episode is untouched.
@@ -142,10 +151,9 @@ def test_options_for_a_process_outside_the_run_are_refused(tmp_path):
 
 
 def test_plan_counts_ready_cached_and_missing_inputs(tmp_path):
-    episodes = [
-        Episode("with", make_episode(tmp_path / "with", video=("cam",)), "r1"),
-        Episode("without", make_episode(tmp_path / "without"), "r2"),
-    ]
+    make_episode(tmp_path / "d" / "with", video=True)
+    make_episode(tmp_path / "d" / "without")
+    episodes = scan(tmp_path / "d").episodes
     registry = make_registry(Recorder())
     plan = build_plan(episodes, registry, ["after_video", "solo"])
     assert plan.jobs["without"][0].unavailable == "no video recorded"

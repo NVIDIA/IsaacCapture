@@ -96,8 +96,39 @@ MANUS_GLOVE_SPEC = NumericSourceSpec(
     ),
     "ManusFrame",
 )
-#: The glove source of a session that requested the raw fingertip sensors: per hand, the sensor transforms
-#: and how many of them the glove reported.
+#: Glove layouts that takes on disk can have besides the one above: the hands alone, and the hands with the
+#: raw fingertip sensors as transforms only. A take waiting with one of them is finished by it
+#: (``ServiceConfig.earlier_layouts``). Each is written out in full and shares nothing with the specs above,
+#: so that a field added to those cannot change a layout already on disk.
+MANUS_GLOVE_EARLIER_SPECS = (
+    NumericSourceSpec(
+        MANUS_GLOVE_SOURCE,
+        (
+            FieldSpec("left_hand_pose", "float64", (25, 4, 4)),
+            FieldSpec("right_hand_pose", "float64", (25, 4, 4)),
+            FieldSpec("left_hand_joint_valid", "bool", (25,)),
+            FieldSpec("right_hand_joint_valid", "bool", (25,)),
+        ),
+        "ManusFrame",
+    ),
+    NumericSourceSpec(
+        MANUS_GLOVE_SOURCE,
+        (
+            FieldSpec("left_hand_pose", "float64", (25, 4, 4)),
+            FieldSpec("right_hand_pose", "float64", (25, 4, 4)),
+            FieldSpec("left_hand_joint_valid", "bool", (25,)),
+            FieldSpec("right_hand_joint_valid", "bool", (25,)),
+            FieldSpec("left_sensor_pose", "float64", (5, 4, 4)),
+            FieldSpec("right_sensor_pose", "float64", (5, 4, 4)),
+            FieldSpec("left_sensor_count", "int64"),
+            FieldSpec("right_sensor_count", "int64"),
+        ),
+        "ManusFrame",
+    ),
+)
+#: The glove source of a session that runs the Manus plugin: per hand, the raw fingertip sensors as transforms,
+#: how many of them the glove reported, and the same sensors as sent (flat positions, flat ``[w, x, y, z]``
+#: quaternions). Fields are only ever added at the end: a layout a take was written with is never reordered.
 MANUS_GLOVE_SENSORS_SPEC = NumericSourceSpec(
     MANUS_GLOVE_SOURCE,
     (
@@ -106,6 +137,10 @@ MANUS_GLOVE_SENSORS_SPEC = NumericSourceSpec(
         FieldSpec("right_sensor_pose", "float64", (5, 4, 4)),
         FieldSpec("left_sensor_count", "int64"),
         FieldSpec("right_sensor_count", "int64"),
+        FieldSpec("left_sensor_position", "float64", (15,)),
+        FieldSpec("right_sensor_position", "float64", (15,)),
+        FieldSpec("left_sensor_orientation", "float64", (20,)),
+        FieldSpec("right_sensor_orientation", "float64", (20,)),
     ),
     "ManusFrame",
 )
@@ -120,6 +155,9 @@ def _pose_streams(spec: NumericSourceSpec) -> tuple[tuple[str, str], ...]:
 #: is a float too, but it rests at one value for a whole take, so only transforms are poses.
 PICO_POSE_STREAMS = _pose_streams(PICO_CONTROLLER_SPEC)
 MANUS_POSE_STREAMS = _pose_streams(MANUS_GLOVE_SPEC)
+#: The fields a glove row holds both hands in. A row kept for the sensors while a wrist is untracked holds no
+#: pose in one of them, and is not a row of the hands: a take needs a row with a pose in both.
+MANUS_HAND_FIELDS = tuple(field for _source, field in MANUS_POSE_STREAMS)
 
 
 class RecordingAdapterError(ValueError):
@@ -357,8 +395,9 @@ def build_manus_glove_row(
 ) -> tuple[dict[str, np.ndarray] | None, tuple[int, int]]:
     """One glove row and per-hand reasons when the row is omitted.
 
-    Without sensors both wrist frames are required. Requested sensors keep a row when a glove reports them;
-    a hand without its wrist frame then has zero pose and no valid output joint slots.
+    Without sensors both wrist frames are required. With them (a session that runs the Manus plugin) a row is
+    kept when a glove reports them; a hand without its wrist frame then has zero pose and no valid output joint
+    slots.
     """
     hands = {side: convert_hand(tracking, side) for side in ("left", "right")}
     counts = {side: 5 * int(tracking[f"manus_{side}.sensor_present"]) for side in hands} if sensors else {}
@@ -381,24 +420,69 @@ def build_manus_glove_row(
         for side in hands:
             row[f"{side}_sensor_pose"] = convert_sensor_pose(tracking, side)
             row[f"{side}_sensor_count"] = np.int64(counts[side])
+            row[f"{side}_sensor_position"], row[f"{side}_sensor_orientation"] = convert_sensor_values(
+                tracking, side
+            )
     return row, (SKIP_NONE, SKIP_NONE)
 
 
-def convert_sensor_pose(tracking: dict[str, np.ndarray], side: Side) -> np.ndarray:
-    """One hand's (5,4,4) raw fingertip-sensor transforms in the Manus SDK frame, thumb to little finger; all
-    zero, like an invalid hand joint, when the glove reported none this tick (``{side}_sensor_count`` is 0).
+#: A sensor quaternion shorter than this is no rotation: it is recorded as a sensor without a value.
+_NO_ROTATION = 1e-6
 
-    Recorded as transforms, not quaternions: the SDK flips a quaternion's sign between samples, which the
-    element-wise interpolation of time alignment cannot cross. A rotation matrix has no second form."""
+
+def usable_sensors(tracking: dict[str, np.ndarray], side: Side) -> np.ndarray:
+    """Which of one glove's five sensors hold a value this tick, as a (5,) mask: none unless the glove reported
+    them, and of a reported set those whose position and quaternion are finite and whose quaternion is a
+    rotation. The rest are recorded as zero slots, so one bad sensor never fails the row or the take.
+
+    ``{side}_sensor_count`` is not reduced for them: it stays what the glove reported, 5 or 0."""
+    prefix = f"manus_{side}"
+    # Placeholder values of an unreported set are not data.
+    if not bool(tracking[f"{prefix}.sensor_present"]):
+        return np.zeros(5, dtype=bool)
+    positions = np.asarray(tracking[f"{prefix}.sensor_positions"], dtype=np.float64)
+    quats = np.asarray(tracking[f"{prefix}.sensor_orientations"], dtype=np.float64)
+    finite = np.isfinite(positions).all(axis=1) & np.isfinite(quats).all(axis=1)
+    # Finite values can still be too large to have a length, and a quaternion without one cannot be made a
+    # rotation. The norm is taken of finite rows only, so that it never meets a NaN.
+    with np.errstate(over="ignore"):
+        length = np.linalg.norm(np.where(finite[:, None], quats, 0.0), axis=1)
+    return finite & np.isfinite(length) & (length > _NO_ROTATION)
+
+
+def convert_sensor_pose(tracking: dict[str, np.ndarray], side: Side) -> np.ndarray:
+    """One hand's (5,4,4) raw fingertip-sensor transforms in the Manus SDK frame, thumb to little finger. A
+    sensor without a value (:func:`usable_sensors`) is all zero, like an invalid hand joint.
+
+    The row carries the same sensors as sent too (:func:`convert_sensor_values`). These transforms are the
+    form whose element-wise interpolation is sound: a rotation matrix has no second form, where the SDK flips
+    a quaternion's sign between samples."""
     prefix = f"manus_{side}"
     pose = np.zeros((5, 4, 4), dtype=np.float64)
-    # Only a reported set is converted: placeholder quaternions are not data.
-    if bool(tracking[f"{prefix}.sensor_present"]):
-        quats = np.asarray(tracking[f"{prefix}.sensor_orientations"], dtype=np.float64)
-        pose[:, :3, :3] = Rotation.from_quat(quats).as_matrix()
-        pose[:, :3, 3] = tracking[f"{prefix}.sensor_positions"]
-        pose[:, 3, 3] = 1.0
+    usable = usable_sensors(tracking, side)
+    # Only usable sensors are converted: a quaternion that is no rotation cannot be.
+    if usable.any():
+        quats = np.asarray(tracking[f"{prefix}.sensor_orientations"], dtype=np.float64)[usable]
+        pose[usable, :3, :3] = Rotation.from_quat(quats).as_matrix()
+        pose[usable, :3, 3] = np.asarray(tracking[f"{prefix}.sensor_positions"], dtype=np.float64)[usable]
+        pose[usable, 3, 3] = 1.0
     return pose
+
+
+def convert_sensor_values(tracking: dict[str, np.ndarray], side: Side) -> tuple[np.ndarray, np.ndarray]:
+    """One hand's raw fingertip sensors as the glove sent them, thumb to little finger, in the Manus SDK frame:
+    flat (15,) positions in metres and flat (20,) ``[w, x, y, z]`` quaternions.
+
+    A sensor without a value (:func:`usable_sensors`) is zero in both: a zero quaternion is no rotation, so
+    a reader cannot take the wire's placeholder, or a value that could not be used, for one."""
+    prefix = f"manus_{side}"
+    positions, quaternions = np.zeros((5, 3), dtype=np.float64), np.zeros((5, 4), dtype=np.float64)
+    usable = usable_sensors(tracking, side)
+    positions[usable] = np.asarray(tracking[f"{prefix}.sensor_positions"], dtype=np.float64)[usable]
+    # The wire's quaternions are x, y, z, w.
+    xyzw = np.asarray(tracking[f"{prefix}.sensor_orientations"], dtype=np.float64)
+    quaternions[usable] = xyzw[usable][:, [3, 0, 1, 2]]
+    return positions.reshape(15), quaternions.reshape(20)
 
 
 def build_manus_glove_fields(
@@ -464,11 +548,23 @@ class TrackingSkipLog:
             }
 
 
+def mock_tracking_sources(description: FrameDescription) -> frozenset[str]:
+    """The recording sources fed by tracking groups the producer declared generated."""
+    p = capture_protocol
+    mock = set(description.mock_sources)
+    names = set()
+    if mock & {p.SourceType.HEAD, p.SourceType.CONTROLLERS}:
+        names.add(PICO_CONTROLLER_SOURCE)
+    if p.SourceType.HANDS in mock:
+        names.add(MANUS_GLOVE_SOURCE)
+    return frozenset(names)
+
+
 def convert_capture_frame(
     frame: CaptureFrame,
     latency: Mapping[str, float] | None = None,
     skips: TrackingSkipLog | None = None,
-    manus_sensors: bool = False,
+    manus_plugin: bool = False,
 ) -> list[NumericSample]:
     """Decodes one raw tracking payload and converts it into zero, one or
     two ``NumericSample``s (``pico_controller``/``manus_glove``), each
@@ -492,7 +588,7 @@ def convert_capture_frame(
                 PICO_CONTROLLER_SOURCE, capture_time, receive_time, pico_fields, continuity, frame.sequence
             )
         )
-    manus_fields, skip_reasons = build_manus_glove_row(tracking, manus_sensors)
+    manus_fields, skip_reasons = build_manus_glove_row(tracking, manus_plugin)
     if manus_fields is None and skips is not None:
         # Deliberate gating, kept with its sequence so it is not mistaken for a gap of unknown cause.
         skips.record(frame.sequence, *skip_reasons)
@@ -530,13 +626,13 @@ def convert_raw_item(
     raw_item: RawItem,
     latency: Mapping[str, float] | None = None,
     skips: TrackingSkipLog | None = None,
-    manus_sensors: bool = False,
+    manus_plugin: bool = False,
 ) -> list[NumericSample | VideoSample]:
     """The default, real conversion dispatch -- CPU-bound (pose math), so ``RecordingIngress`` always runs this
     inside its bounded consumer (off the synchronous capture-callback path that
     calls ``offer()``), via a worker executor, never before the queue."""
     if isinstance(raw_item, CaptureFrame):
-        return list(convert_capture_frame(raw_item, latency, skips, manus_sensors))
+        return list(convert_capture_frame(raw_item, latency, skips, manus_plugin))
     if isinstance(raw_item, VideoSample):
         # Already a decoded frame with its capture time (LiveKit video): nothing to convert.
         return [raw_item]

@@ -11,9 +11,9 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from ..sdk.config import resolve_configuration
 from ..sdk.errors import ValidationError
-from ..sdk.profile import Profile
-from .app import EXIT_OK, EXIT_USAGE, RunSettings, resume_run, saved_profile, start_run
+from .app import EXIT_OK, EXIT_USAGE, RunSettings, resume_run, start_run
 from .processes import default_registry
 from .registry import Registry
 
@@ -36,11 +36,22 @@ def _build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("processes", help="list the available criteria, gates and processes")
     run = commands.add_parser("run", help="scan a path and run the selected processes")
-    run.add_argument("source", type=Path, help="a recordings tree, one episode, or a collection manifest")
+    run.add_argument(
+        "source",
+        type=Path,
+        help="a Human-1M delivery or shard directory (convert native recordings with egocap-to-human1m first)",
+    )
     run.add_argument("--process", action="append", required=True, help="a target process (repeatable)")
     run.add_argument("--option", action="append", default=[], help="process.option=value (repeatable)")
     run.add_argument("--run-id", help="name the run instead of using the start time")
-    run.add_argument("--profile", type=Path, help="quality profile JSON (expected rates and thresholds)")
+    run.add_argument(
+        "--delivery-version", help="the delivery's version directory to read: a name or latest_complete"
+    )
+    run.add_argument(
+        "--profile",
+        type=Path,
+        help="a benchmark directory (or its profile.json) with per-gate files, or a legacy profile JSON",
+    )
     resume = commands.add_parser("resume", help="finish an interrupted run")
     resume.add_argument("run_id")
     for sub in (run, resume):
@@ -71,21 +82,18 @@ def main(argv: Sequence[str] | None = None, registry: Registry | None = None) ->
         return EXIT_OK
     settings = RunSettings(args.workers, args.retries)
     if args.command == "resume":
-        try:
-            saved = saved_profile(args.run_id, args.work_dir)
-            registry = registry or default_registry(Profile.from_json(saved) if saved else None)
-        except ValidationError as exc:
-            print(exc, file=sys.stderr)
-            return EXIT_USAGE
-        code, message = resume_run(args.run_id, args.work_dir, registry, settings=settings)
+        code, message = resume_run(
+            args.run_id, args.work_dir, registry, settings=settings, bind=None if registry else default_registry
+        )
     else:
         try:
             overrides = _parse_options(args.option)
-            profile = Profile.load(args.profile) if args.profile else None
+            configuration = resolve_configuration(args.profile) if args.profile else None
         except (ValueError, ValidationError, OSError) as exc:
             print(exc, file=sys.stderr)
             return EXIT_USAGE
-        registry = registry or default_registry(profile)
+        legacy = configuration.legacy if configuration is not None else None
+        registry = registry or default_registry(configuration)
         code, message = start_run(
             args.source,
             args.work_dir,
@@ -94,7 +102,9 @@ def main(argv: Sequence[str] | None = None, registry: Registry | None = None) ->
             overrides=overrides,
             run_id=args.run_id,
             settings=settings,
-            profile=profile.to_json() if profile else None,
+            profile=legacy.to_json() if legacy else None,
+            configuration=configuration if configuration is not None and legacy is None else None,
+            delivery_version=args.delivery_version,
         )
     print(message)
     return code

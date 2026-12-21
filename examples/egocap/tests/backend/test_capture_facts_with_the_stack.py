@@ -45,7 +45,7 @@ def _sequences(take: Path, source: str) -> list[int]:
 
 async def test_every_take_the_station_starts_carries_the_capture_facts_and_each_rows_sequence(tmp_path):
     root = tmp_path / "recordings"
-    coordinator = make_coordinator(root, capture_facts=lambda: dict(FACTS), capture_is_synthetic=lambda: False)
+    coordinator = make_coordinator(root, capture_facts=lambda: dict(FACTS))
     coordinator.set_task("pour water")
     try:
         page = await _recorded(coordinator)
@@ -87,7 +87,7 @@ async def test_every_take_the_station_starts_carries_the_capture_facts_and_each_
 
 async def test_upload_sends_the_sequences_and_the_facts_as_files_of_the_take(tmp_path):
     root = tmp_path / "recordings"
-    coordinator = make_coordinator(root, capture_facts=lambda: dict(FACTS), capture_is_synthetic=lambda: False)
+    coordinator = make_coordinator(root, capture_facts=lambda: dict(FACTS))
     coordinator.set_task("pour water")
     try:
         kept = await _recorded(coordinator)

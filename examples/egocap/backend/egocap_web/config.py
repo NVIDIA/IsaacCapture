@@ -12,11 +12,18 @@ paths/addresses.
 
 from __future__ import annotations
 
+import logging
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from capture_server import protocol as p
+
+_logger = logging.getLogger("isaaccapture.egocap.backend.config")
+
+#: What the backend asks the Manus plugin for, always: the hand skeleton and each glove's raw fingertip sensors,
+#: which CaptureServer sends only on request. Nothing a station is started with takes one of them away.
+MANUS_DATASETS: tuple[p.ManusDataset, ...] = (p.ManusDataset.HUMAN, p.ManusDataset.SENSORS)
 
 
 @dataclass(frozen=True)
@@ -35,17 +42,15 @@ class CaptureStatusConfig:
         p.SourceType.HANDS,
     )
     plugins: tuple[p.PluginType, ...] = field(default_factory=tuple)
-    #: The Manus plugin outputs to request. The raw fingertip sensors are sent and recorded only when asked for.
-    manus_datasets: tuple[p.ManusDataset, ...] = (p.ManusDataset.HUMAN,)
 
     @property
-    def manus_sensors(self) -> bool:
-        """Whether this session requests the gloves' raw fingertip sensors."""
-        return p.PluginType.MANUS in self.plugins and p.ManusDataset.SENSORS in self.manus_datasets
+    def manus_plugin(self) -> bool:
+        """Whether this session runs the Manus plugin, and so records the gloves' raw fingertip sensors."""
+        return p.PluginType.MANUS in self.plugins
 
 
 class PluginConfigError(ValueError):
-    """Raised for a malformed EGOCAP_CAPTURE_PLUGINS or EGOCAP_MANUS_DATASETS value. Raised while the
+    """Raised for a malformed EGOCAP_CAPTURE_PLUGINS value. Raised while the
     backend is starting, so a typo in a deployment stops the process with a
     message naming the bad value instead of silently running without the
     plugin an operator asked for."""
@@ -87,32 +92,6 @@ def _parse_plugins(raw: str | None) -> tuple[p.PluginType, ...]:
             raise PluginConfigError(f"EGOCAP_CAPTURE_PLUGINS lists {name!r} more than once")
         plugins.append(plugin)
     return tuple(plugins)
-
-
-#: Operator-facing Manus dataset names -> wire types, derived from the protocol enum like ``_PLUGIN_NAMES``.
-_MANUS_DATASET_NAMES: dict[str, p.ManusDataset] = {member.name.lower(): member for member in p.ManusDataset}
-
-
-def _parse_manus_datasets(raw: str | None) -> tuple[p.ManusDataset, ...] | None:
-    """Parses EGOCAP_MANUS_DATASETS: a comma-separated list of Manus dataset names (``human``, ``sensors``;
-    case-insensitive), e.g. ``human,sensors`` to also record the gloves' raw fingertip sensors. Returns
-    ``None`` when unset or blank, meaning "keep the default datasets"."""
-    if raw is None or raw.strip() == "":
-        return None
-    datasets: list[p.ManusDataset] = []
-    for item in raw.split(","):
-        name = item.strip().lower()
-        dataset = _MANUS_DATASET_NAMES.get(name)
-        # A blank or unknown entry fails fast with the accepted spellings rather than recording without it.
-        if dataset is None:
-            raise PluginConfigError(
-                f"EGOCAP_MANUS_DATASETS entry {item.strip()!r} is not a known dataset; "
-                f"valid names: {sorted(_MANUS_DATASET_NAMES)}"
-            )
-        if dataset in datasets:
-            raise PluginConfigError(f"EGOCAP_MANUS_DATASETS lists {name!r} more than once")
-        datasets.append(dataset)
-    return tuple(datasets)
 
 
 class SourceConfigError(ValueError):
@@ -157,9 +136,12 @@ def config_from_env() -> CaptureStatusConfig:
     sources = _parse_sources(os.environ.get("EGOCAP_CAPTURE_SOURCES"))
     if sources is not None:
         overrides["sources"] = sources
-    manus_datasets = _parse_manus_datasets(os.environ.get("EGOCAP_MANUS_DATASETS"))
-    if manus_datasets is not None:
-        overrides["manus_datasets"] = manus_datasets
+    # The variable selects nothing, so its value is not read: one warning, whatever it says.
+    if os.environ.get("EGOCAP_MANUS_DATASETS", "").strip():
+        _logger.warning(
+            "EGOCAP_MANUS_DATASETS is ignored and can be removed: with the manus plugin the hand skeleton and "
+            "the raw fingertip sensors are always requested and recorded."
+        )
     return CaptureStatusConfig(
         capture_server_url=os.environ.get("EGOCAP_CAPTURE_SERVER_URL", "ws://127.0.0.1:8082"),
         plugins=_parse_plugins(os.environ.get("EGOCAP_CAPTURE_PLUGINS")),

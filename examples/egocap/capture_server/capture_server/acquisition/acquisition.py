@@ -29,6 +29,11 @@ __all__ = ["Acquisition"]
 class Acquisition:
     tracking: IsaacCaptureAdapter | None
 
+    @property
+    def mock_sources(self) -> frozenset[p.SourceType]:
+        """The requested tracking sources this session generates (synthetic or replayed)."""
+        return frozenset() if self.tracking is None else self.tracking.mock_sources
+
     async def enter(self) -> None:
         """Start tracking when it was requested; its startup failure is fatal and propagates."""
         if self.tracking is not None:

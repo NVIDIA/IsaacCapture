@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import shutil
 import socket
+import subprocess
 import sys
 import tempfile
 import threading
@@ -16,6 +17,8 @@ import time
 import unittest
 import unittest.mock
 from pathlib import Path
+
+import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -72,7 +75,10 @@ class EnsureSourcesTest(unittest.TestCase):
         self._dir = tempfile.TemporaryDirectory()
         self.addCleanup(self._dir.cleanup)
         self.cache = Path(self._dir.name)
-        self.final = self.cache / f"t_{SPEC.width}x{SPEC.height}_{SPEC.fps}.hevc"
+        self.final = (
+            self.cache
+            / f"{ms.CACHE_PREFIX}t_{SPEC.width}x{SPEC.height}_{SPEC.fps}.hevc"
+        )
         which = unittest.mock.patch.object(
             ms.shutil, "which", return_value="/usr/bin/ffmpeg"
         )
@@ -129,6 +135,111 @@ class EnsureSourcesTest(unittest.TestCase):
         with unittest.mock.patch.object(ms.shutil, "which", return_value=None):
             with self.assertRaises(SystemExit):
                 ms.ensure_sources([SPEC], self.cache)
+
+
+W, H = 320, 180
+CHANGED = 16  # luma levels; above x265 noise on a static grey picture
+
+
+def _decode_luma(path: Path) -> np.ndarray:
+    """Decode the clip at ``path`` into an (frames, H, W) uint8 luma array."""
+    raw = subprocess.run(
+        ["ffmpeg", "-loglevel", "error", "-i", str(path), "-f", "rawvideo", "-pix_fmt", "gray", "-"],
+        check=True, capture_output=True,
+    ).stdout  # fmt: skip
+    return np.frombuffer(raw, np.uint8).reshape(-1, H, W)
+
+
+@unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg with libx265 is required")
+class MockClipContentTest(unittest.TestCase):
+    """The clip is steady grey; only the counter digits change, four times a second."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._dir = tempfile.TemporaryDirectory()
+        cls.clips = {}
+        for fps in (30, 60):
+            path = Path(cls._dir.name) / f"c{fps}.hevc"
+            ms.make_stream_file(path, ms.StreamSpec("c", W, H, fps))
+            cls.clips[fps] = _decode_luma(path)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._dir.cleanup()
+
+    @staticmethod
+    def _label_limits():
+        size = max(H // 12, 16)
+        return 16 + 2 * size, 16 + 12 * size  # y and x bounds of the label
+
+    def test_dimensions_and_frame_count(self):
+        for fps, frames in self.clips.items():
+            with self.subTest(fps=fps):
+                self.assertEqual(frames.shape, (fps * ms.LOOP_SECONDS, H, W))
+
+    def test_background_is_steady_mid_grey(self):
+        for fps, frames in self.clips.items():
+            with self.subTest(fps=fps):
+                max_y, _ = self._label_limits()
+                background = frames[:, max_y:, :].astype(int)
+                self.assertLess(np.abs(background - 0x80).max(), 4)
+                means = frames.reshape(len(frames), -1).mean(axis=1)
+                self.assertLess(np.abs(np.diff(means)).max(), 1.0)
+
+    def test_only_the_label_region_changes(self):
+        max_y, max_x = self._label_limits()
+        for fps, frames in self.clips.items():
+            with self.subTest(fps=fps):
+                diff = np.abs(np.diff(frames.astype(int), axis=0)) > CHANGED
+                self.assertLess(diff.mean(axis=(1, 2)).max(), 0.01)
+                ys, xs = np.nonzero(diff.any(axis=0))
+                self.assertLess(ys.max(), max_y)
+                self.assertLess(xs.max(), max_x)
+
+    def test_label_is_darker_than_background(self):
+        frames = self.clips[30]
+        self.assertLess(int(frames[0].min()), 0x80 - 40)
+
+    def test_label_changes_four_times_a_second(self):
+        for fps, frames in self.clips.items():
+            with self.subTest(fps=fps):
+                counter = np.arange(len(frames)) * ms.COUNTER_HZ // fps
+                self.assertEqual(counter[-1] + 1, ms.LOOP_SECONDS * ms.COUNTER_HZ)
+                for value in range(counter[-1]):
+                    same = np.flatnonzero(counter == value)
+                    nxt = np.flatnonzero(counter == value + 1)
+                    held = (
+                        np.abs(frames[same[1:]].astype(int) - frames[same[0]]) > CHANGED
+                    )
+                    flipped = (
+                        np.abs(frames[nxt[0]].astype(int) - frames[same[-1]]) > CHANGED
+                    )
+                    self.assertFalse(held.any(), value)
+                    self.assertTrue(flipped.any(), value)
+
+    def test_loop_wraps_label(self):
+        frames = self.clips[30]
+        self.assertTrue((np.abs(frames[-1].astype(int) - frames[0]) > CHANGED).any())
+
+
+class CachePrefixTest(unittest.TestCase):
+    def test_cache_is_prefixed_and_old_named_file_not_reused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp)
+            old = cache / f"t_{SPEC.width}x{SPEC.height}_{SPEC.fps}.hevc"
+            _write_valid(old)
+            with unittest.mock.patch.object(
+                ms.shutil, "which", return_value="/usr/bin/ffmpeg"
+            ):
+                with unittest.mock.patch.object(
+                    ms,
+                    "make_stream_file",
+                    side_effect=lambda path, spec: _write_valid(path),
+                ) as enc:
+                    sources = ms.ensure_sources([SPEC], cache)
+            enc.assert_called_once()
+            self.assertTrue(sources[SPEC].name.startswith(ms.CACHE_PREFIX))
+            self.assertNotEqual(sources[SPEC], old)
 
 
 class ServeDurationTest(unittest.TestCase):

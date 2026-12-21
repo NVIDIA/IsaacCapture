@@ -22,12 +22,12 @@ import pytest
 
 from capture_server import protocol as p
 from capture_server.client import ManusPluginConfig
-from capture_server.launch import build_mock_source_factory
 from egocap_web.capture_status import CaptureStatusMonitor
-from egocap_web.config import CaptureStatusConfig
+from egocap_web.config import MANUS_DATASETS, CaptureStatusConfig
 from tests.support.capture_server import poll_until as _poll_until
 from tests.support.capture_server import start_capture_server as _start_server
 from tests.support.capture_server import stop_capture_server as _stop_server
+from tests.support.fake_isaac_capture import build_mock_source_factory
 
 pytestmark = pytest.mark.asyncio
 
@@ -55,39 +55,35 @@ async def test_monitor_reaches_begun_against_real_mock_server(unused_tcp_port):
         await _stop_server(server)
 
 
-@pytest.mark.parametrize(
-    "datasets",
-    [(p.ManusDataset.HUMAN,), (p.ManusDataset.HUMAN, p.ManusDataset.SENSORS)],
-    ids=["default", "sensors"],
-)
-async def test_monitor_requests_the_configured_manus_datasets(unused_tcp_port, datasets):
+async def test_monitor_always_requests_the_raw_sensors_with_the_manus_plugin(unused_tcp_port):
     server = await _start_server(unused_tcp_port)
     try:
-        config = _config(unused_tcp_port, plugins=(p.PluginType.MANUS,), manus_datasets=datasets)
+        config = _config(unused_tcp_port, plugins=(p.PluginType.MANUS,))
         monitor = CaptureStatusMonitor(config, backend_instance_id="b1")
         await monitor.start()
         await _poll_until(lambda: monitor.snapshot().running)
 
-        assert monitor.native.started.effective_config.plugins[0].datasets == datasets
+        assert monitor.native.started.effective_config.plugins[0].datasets == MANUS_DATASETS
 
         previous_session = monitor.native.started.session_id
+        # A plugin choice made elsewhere (the glove calibration files) names no datasets of its own.
         monitor.set_plugins([ManusPluginConfig()])
         await monitor.restart("refresh glove configuration")
         await _poll_until(lambda: monitor.snapshot().running and monitor.snapshot().session_id != previous_session)
-        assert monitor.native.started.effective_config.plugins[0].datasets == datasets
+        assert monitor.native.started.effective_config.plugins[0].datasets == MANUS_DATASETS
 
         await monitor.stop()
     finally:
         await _stop_server(server)
 
 
-async def test_sensor_selection_preserves_calibration_files_when_plugins_are_replaced(unused_tcp_port):
-    datasets = (p.ManusDataset.HUMAN, p.ManusDataset.SENSORS)
-    monitor = CaptureStatusMonitor(_config(unused_tcp_port, manus_datasets=datasets), backend_instance_id="b1")
+async def test_the_sensor_request_preserves_calibration_files_when_plugins_are_replaced(unused_tcp_port):
+    monitor = CaptureStatusMonitor(_config(unused_tcp_port), backend_instance_id="b1")
     monitor.set_plugins([ManusPluginConfig(left_calibration="left.mcal", right_calibration="right.mcal")])
 
+    assert MANUS_DATASETS == (p.ManusDataset.HUMAN, p.ManusDataset.SENSORS)
     assert monitor.plugins == (
-        ManusPluginConfig(datasets=datasets, left_calibration="left.mcal", right_calibration="right.mcal"),
+        ManusPluginConfig(datasets=MANUS_DATASETS, left_calibration="left.mcal", right_calibration="right.mcal"),
     )
 
 
@@ -289,7 +285,7 @@ async def test_a_restart_starts_the_next_session_with_the_plugins_chosen_meanwhi
         assert monitor.plugins == () and monitor.native.started.effective_config.plugins == ()
         monitor.set_plugins([p.PluginType.MANUS])
         # Choosing is not restarting: the running session keeps what it began with.
-        assert monitor.plugins == (p.PluginType.MANUS,)
+        assert monitor.plugins == (ManusPluginConfig(datasets=MANUS_DATASETS),)
         assert monitor.native.started.effective_config.plugins == ()
         await monitor.restart("capture is restarting with the glove plugin")
         await _poll_until(lambda: monitor.snapshot().running)

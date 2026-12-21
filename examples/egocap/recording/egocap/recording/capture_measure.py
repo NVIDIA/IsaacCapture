@@ -107,6 +107,18 @@ def zeroed_pose_rows(values: np.ndarray, eps: float) -> int:
     return int(np.any(zeroed, axis=1).sum())
 
 
+def rows_without_pose(values: np.ndarray) -> np.ndarray:
+    """Which rows of a transform stream hold no pose at all: every value of the row is zero.
+
+    A homogeneous transform has a 1 in its last row, so such a row was written for a device that was not
+    tracked. A field that is not made of transforms has no such rows: its values may be zero.
+    """
+    rows = values.shape[0] if values.ndim >= 1 else 0
+    if rows == 0 or values.shape[-2:] != (4, 4):
+        return np.zeros(rows, dtype=bool)
+    return ~np.any(values.reshape(rows, -1) != 0, axis=1)
+
+
 def video_frame_size(path: Path) -> tuple[int, int]:
     """The (width, height) a video file's frames are encoded at, read from its header.
 

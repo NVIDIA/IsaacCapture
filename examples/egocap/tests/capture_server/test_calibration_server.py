@@ -294,16 +294,26 @@ async def test_a_stop_for_an_unknown_calibration_is_rejected(make_station):
 # ---------------------------------------------------------------------------
 
 
-async def test_failed_cleanup_keeps_both_capture_and_calibration_rejected(make_station, monkeypatch):
-    station = await make_station()
+@pytest.mark.parametrize("trigger", ["stopped", "worker_exited_abruptly"])
+async def test_failed_cleanup_keeps_both_capture_and_calibration_rejected(make_station, monkeypatch, trigger):
+    scenario = {"exit_at_confirm": 139} if trigger == "worker_exited_abruptly" else None
+    station = await make_station(scenario=scenario)
     # The supervisor's unreleased latch is modelled directly: a worker that could not be reaped.
     monkeypatch.setattr(CalibrationSession, "cleanup_ok", property(lambda self: False))
     ws = await connect(station.url)
     try:
         await start_over_raw(ws, "cal-1")
-        terminal = await _stop_calibration_and_wait(ws, "cal-1")
+        if trigger == "stopped":
+            terminal = await _stop_calibration_and_wait(ws, "cal-1")
+        else:
+            token = (await next_prompt(ws)).step.token
+            await send(ws, p.ConfirmCalibrationStepRequest("cal-1", token))
+            terminal = await terminal_of(ws)
+            assert terminal.reason is p.CalibrationStopReason.UNCERTAIN
+            assert terminal.result is None
         await asyncio.sleep(0.3)
         assert station.server._active_session is not None
+        assert not station.directory.exists() or list(station.directory.iterdir()) == []
 
         await send(ws, _begin("cap-2"))
         capture = await _rejection(ws)
@@ -695,3 +705,66 @@ async def test_a_confirm_in_flight_when_the_calibration_stops_ends_with_calibrat
         assert [type(e) for e in run.errors] == [CalibrationEndedError]
     finally:
         await run.aclose()
+
+
+# ---------------------------------------------------------------------------
+# A worker that exits abruptly (os._exit, no cleanup; not a signal death or native fault)
+# ---------------------------------------------------------------------------
+
+
+async def _a_station_with_a_worker_exiting_at_confirm(make_station):
+    station = await make_station(scenario={"exit_at_confirm": 139})
+    ws = await connect(station.url)
+    await start_over_raw(ws, "cal-1")
+    token = (await next_prompt(ws)).step.token
+    await send(ws, p.ConfirmCalibrationStepRequest("cal-1", token))
+    return station, ws
+
+
+async def test_a_worker_exiting_abruptly_during_a_confirm_ends_the_calibration_with_one_terminal_and_no_files(
+    make_station,
+):
+    station, ws = await _a_station_with_a_worker_exiting_at_confirm(make_station)
+    try:
+        terminal = await terminal_of(ws)
+        assert terminal.reason is p.CalibrationStopReason.UNCERTAIN
+        assert terminal.result is None
+        assert "exit code 139" in terminal.error_message
+        await poll_until(lambda: station.server._active_session is None, timeout_s=10)
+        assert not station.directory.exists() or list(station.directory.iterdir()) == []
+
+        # A retried stop replays the one terminal rather than producing a second outcome.
+        await send(ws, p.StopCalibrationRequest("cal-1"))
+        assert await terminal_of(ws) == terminal
+
+        # The server is alive and the station is free: a new calibration is admitted on the same connection.
+        assert isinstance(await start_over_raw(ws, "cal-2"), p.CalibrationStarted)
+    finally:
+        await ws.close()
+
+
+async def test_a_worker_exiting_during_a_confirm_fails_the_pending_confirm_and_ends_the_run(make_station):
+    station = await make_station(scenario={"exit_at_confirm": 139})
+    run = CalibrationRun(station.url)
+    try:
+        await run.start()
+        stopped = await run.wait()
+        assert stopped.result is None
+        assert stopped.reason is p.CalibrationStopReason.UNCERTAIN
+        # The pending confirmation settles with the end of the run rather than hanging or succeeding.
+        await poll_until(lambda: bool(run.errors))
+        await poll_until(lambda: not run._tasks)
+        assert [type(e) for e in run.errors] == [CalibrationEndedError]
+        assert run.confirmed == []
+        assert len(run.stopped) == 1
+    finally:
+        await run.aclose()
+
+
+async def test_the_owner_disconnecting_after_the_worker_exited_still_clears_the_session(make_station):
+    station, ws = await _a_station_with_a_worker_exiting_at_confirm(make_station)
+    # The worker logs the confirm it read just before exiting; only then is the disconnect after the exit.
+    await poll_until(lambda: "confirm" in station.commands(), timeout_s=10)
+    await ws.close()
+    await poll_until(lambda: station.server._active_session is None, timeout_s=20)
+    assert not station.directory.exists() or list(station.directory.iterdir()) == []

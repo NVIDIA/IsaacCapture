@@ -343,6 +343,7 @@ def open_world(
     name: str = "shard",
     handler: Any = "record",
     config: Any = None,
+    validation_policy: str = "strict",
     **cfg: Any,
 ) -> World:
     """Begin a shard at ``tmp_path/name``; ``level`` omitted leaves the argument out (the documented default)."""
@@ -350,7 +351,13 @@ def open_world(
     destination = tmp_path / name
     callback = findings.append if handler == "record" else handler
     kwargs = {} if level is UNSET else {"validation_level": level}
-    shard = begin_shard(destination, config or make_config(policy=policy, **cfg), on_validation=callback, **kwargs)
+    shard = begin_shard(
+        destination,
+        config or make_config(policy=policy, **cfg),
+        validation_policy=validation_policy,
+        on_validation=callback,
+        **kwargs,
+    )
     world = World(destination, shard, findings)
     ALL_WORLDS.append(world)
     return world
