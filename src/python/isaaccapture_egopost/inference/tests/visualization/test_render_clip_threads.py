@@ -9,6 +9,8 @@ CPU only; no checkpoint. ``--no_mesh`` style (skeleton only), as in the document
 import hashlib
 import threading
 from concurrent.futures import Future
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import cv2
 import numpy as np
@@ -129,17 +131,26 @@ def test_bbox_writer_error_is_raised(tmp_path, monkeypatch):
         _render(tmp_path / "out")
 
 
+def test_encoder_open_failure_is_not_a_success(tmp_path, monkeypatch):
+    writer = Mock()
+    writer.isOpened.return_value = False
+    monkeypatch.setattr(cv2, "VideoWriter", lambda *_: writer)
+    with pytest.raises(OSError, match=r"Cannot open overlay video writer: .*\.mp4"):
+        _render(tmp_path)
+    writer.release.assert_called()
+
+
+def test_image_write_failure_is_not_a_success(tmp_path, monkeypatch):
+    monkeypatch.setattr(cv2, "imwrite", lambda *_: False)
+    with pytest.raises(OSError, match=r"Cannot write overlay image: .*\.jpg"):
+        _render(tmp_path, save_images=True)
+
+
 def test_fullimg_error_joins_bbox_worker(tmp_path, monkeypatch):
     started = threading.Event()
     cancelled = threading.Event()
     real_draw = overlay.draw_bbox_on_image
-    real_event_cls = overlay.threading.Event
     draw_calls = 0
-
-    class _TrackedEvent(real_event_cls):
-        def set(self):
-            super().set()
-            cancelled.set()
 
     def slow_draw(*args, **kwargs):
         nonlocal draw_calls
@@ -148,14 +159,16 @@ def test_fullimg_error_joins_bbox_worker(tmp_path, monkeypatch):
         if draw_calls == 1:
             # Wait until render_clip has actually set cancel_event before
             # returning from frame 0, eliminating any race with full_writer.release().
-            cancelled.wait(5)
+            assert cancelled.wait(5)
         return real_draw(*args, **kwargs)
 
     def boom(*args, **kwargs):
-        started.wait(5)
+        assert started.wait(5)
         raise ValueError("skeleton drawing failed")
 
-    monkeypatch.setattr(overlay.threading, "Event", _TrackedEvent)
+    # Patching threading.Event globally also intercepts Thread._started.set(),
+    # releasing the worker before the renderer actually cancels it.
+    monkeypatch.setattr(overlay, "threading", SimpleNamespace(Event=lambda: cancelled))
     monkeypatch.setattr(overlay, "draw_bbox_on_image", slow_draw)
     monkeypatch.setattr(overlay, "draw_hand_skeleton", boom)
     before = {t.name for t in threading.enumerate()}
