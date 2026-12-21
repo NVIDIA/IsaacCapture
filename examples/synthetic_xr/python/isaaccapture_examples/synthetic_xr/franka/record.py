@@ -90,16 +90,17 @@ def scene_has_xr_feedback(scene, run_id):
 
 
 def browser_options(renderer):
+    resolution = "&perEyeWidth=512&perEyeHeight=448"
     if renderer == "swiftshader":
         return [
             "--use-gl=angle",
             "--use-angle=swiftshader",
             "--enable-unsafe-swiftshader",
             "--disable-gpu-compositing",
-        ], "&perEyeWidth=512&perEyeHeight=448"
+        ], resolution
     if renderer != "default":
         raise ValueError("Unsupported browser renderer")
-    return [], "&warmupBeginTimeoutMs=0&warmupEndTimeoutMs=0"
+    return [], resolution + "&warmupBeginTimeoutMs=0&warmupEndTimeoutMs=0"
 
 
 def free_port():

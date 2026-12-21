@@ -34,7 +34,7 @@ filename for each run. Require exit zero and `PASS` in the adjacent
 `franka.run/verification.json`; an HDF5 file alone is not success. The run directory
 retains logs, observations and command receipts. Ctrl+C requests shutdown.
 `--browser /path/to/chrome` selects a browser; `--browser-renderer swiftshader`
-selects the documented software-rendering fallback. Normal rendering is the default.
+selects the documented software-rendering fallback. The launcher requests 512×448 pixels per eye for both renderers to limit streaming load during recording. Normal rendering is the default.
 `--check` checks prerequisites and `--setup-only` prepares dependencies.
 
 ## Run with a coding agent

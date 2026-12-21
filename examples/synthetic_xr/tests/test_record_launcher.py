@@ -31,7 +31,10 @@ class ArgumentTests(unittest.TestCase):
         # The native app starts paused: decoder watchdogs must not tear down idle XR.
         self.assertEqual(
             record.browser_options("default"),
-            ([], "&warmupBeginTimeoutMs=0&warmupEndTimeoutMs=0"),
+            (
+                [],
+                "&perEyeWidth=512&perEyeHeight=448&warmupBeginTimeoutMs=0&warmupEndTimeoutMs=0",
+            ),
         )
         flags, query = record.browser_options("swiftshader")
         self.assertIn("--use-angle=swiftshader", flags)
