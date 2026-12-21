@@ -467,10 +467,10 @@ def test_a_picture_exactly_at_the_start_is_included_and_at_the_end_excluded(tmp_
 def test_a_bound_one_microsecond_inside_either_edge_keeps_the_same_pictures(tmp_path):
     # start_s a hair late would drop picture 3; the 1e-6 s tolerance keeps it, and a hair-early end keeps 7 out
     root = timing_shard(tmp_path, TIMING_TICKS[3], TIMING_TICKS[7], 4)
+    file = next((root / "meta" / "episodes").glob("chunk-*/file-*.parquet"))
+    original = pq.read_table(file)
     for low, high in ((-5e-7, -5e-7), (5e-7, 5e-7)):
-        info = root / "meta" / "episodes"
-        file = next(info.glob("chunk-*/file-*.parquet"))
-        table = pq.read_table(file)
+        table = original
         for name, delta in ((f"videos/{MAIN}/from_timestamp", low), (f"videos/{MAIN}/to_timestamp", high)):
             values = [v + delta for v in table.column(name).to_pylist()]
             table = rs.replace_column(table, name, pa.array(values, pa.float64()))

@@ -74,13 +74,20 @@ from .human1m_station import station_inputs
 from .livekit_preview import router as livekit_preview_router
 from .livekit_recording import (
     LiveKitRecordingSource,
+    camera_time_basis,
     recordable_livekit_streams,
     sensor_capture_names,
     unrecordable_reason,
 )
 from .livekit_sightings import LiveKitSightings
 from .network_gate import network_check_block, tested_tracks
-from .operator_settings import CAMERA_ROLES, OperatorSettingsStore, operator_settings_path
+from .operator_settings import (
+    CAMERA_ROLES,
+    CAMERA_TIMING_ENV,
+    EPISODE_WRITER_ENV,
+    OperatorSettingsStore,
+    operator_settings_path,
+)
 from .operator_settings import router as operator_settings_router
 from .preview_protocol import capture_session_facts
 from .preview_routes import router as preview_router
@@ -176,6 +183,18 @@ _LIVEKIT_INGRESS_FRAMES_PER_STREAM = 6
 # opened and its encoders start. The ingress is given room for this long of every stream at its own rate; a start
 # that outlasts it is refused, in words, with nothing left recording.
 _LIVEKIT_START_HOLD_SECONDS = 0.5
+
+
+def _camera_time_basis_provider(monitor: Any) -> Callable[[], dict[str, tuple[str, str | None]] | None] | None:
+    """The per-take request for the camera timing summary, or None when the run did not ask for it.
+
+    The summary belongs to the Human-1M shard; asking for it under the native writer is a configuration error.
+    """
+    if os.environ.get(CAMERA_TIMING_ENV) != "1":
+        return None
+    if os.environ.get(EPISODE_WRITER_ENV, "egocap") != "human1m":
+        raise ConfigurationError(f"{CAMERA_TIMING_ENV} needs {EPISODE_WRITER_ENV}=human1m")
+    return lambda: camera_time_basis(recordable_livekit_streams(monitor.native.started))
 
 
 def _livekit_frame_bytes(started: Any) -> list[int]:
@@ -967,6 +986,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             lambda: station_service.roles_in_effect().get("ego"),
             resolved_station.latency if resolved_station is not None else None,
             streams.corrected_camera,
+            _camera_time_basis_provider(monitor),
         ),
         capture_facts=lambda: capture_session_facts(monitor.native),
         # A practice batch stays one across a restart of the backend: nothing recorded after it becomes data
@@ -1018,6 +1038,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         calibration_dir=calibration_dir,
         camera_setup=app.state.operator_settings_store.current,
         finished=moves_finished,
+        # What the recorder's own video source has observed: shown beside each camera, never used as a gate.
+        video_readiness=livekit_source.readiness,
     )
     app.state.station_service = station_service
     monitor.set_station_label(station_service.label())

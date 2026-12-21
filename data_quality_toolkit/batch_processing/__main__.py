@@ -9,12 +9,10 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Sequence
-from dataclasses import replace
 from pathlib import Path
 
-from ..sdk.config import Configuration, resolve_configuration
+from ..sdk.config import resolve_configuration
 from ..sdk.errors import ValidationError
-from ..sdk.profile import Profile
 from .app import EXIT_OK, EXIT_USAGE, RunSettings, resume_run, start_run
 from .processes import default_registry
 from .registry import Registry
@@ -38,10 +36,17 @@ def _build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("processes", help="list the available criteria, gates and processes")
     run = commands.add_parser("run", help="scan a path and run the selected processes")
-    run.add_argument("source", type=Path, help="a recordings tree, one episode, or a collection manifest")
+    run.add_argument(
+        "source",
+        type=Path,
+        help="a Human-1M delivery or shard directory (convert native recordings with egocap-to-human1m first)",
+    )
     run.add_argument("--process", action="append", required=True, help="a target process (repeatable)")
     run.add_argument("--option", action="append", default=[], help="process.option=value (repeatable)")
     run.add_argument("--run-id", help="name the run instead of using the start time")
+    run.add_argument(
+        "--delivery-version", help="the delivery's version directory to read: a name or latest_complete"
+    )
     run.add_argument(
         "--profile",
         type=Path,
@@ -69,16 +74,6 @@ def _list_processes(registry: Registry) -> str:
     return "\n".join(blocks)
 
 
-def _with_absolute_robot_profile(profile: Profile) -> Profile:
-    """The profile with ``joint_quality.robot_profile`` made absolute, so a resume elsewhere finds it."""
-    settings = profile.joint_quality
-    if not settings or not isinstance(settings.get("robot_profile"), str):
-        return profile
-    return replace(
-        profile, joint_quality={**settings, "robot_profile": str(Path(settings["robot_profile"]).resolve())}
-    )
-
-
 def main(argv: Sequence[str] | None = None, registry: Registry | None = None) -> int:
     """Entry point; returns the process exit status."""
     args = _build_parser().parse_args(argv)
@@ -94,8 +89,6 @@ def main(argv: Sequence[str] | None = None, registry: Registry | None = None) ->
         try:
             overrides = _parse_options(args.option)
             configuration = resolve_configuration(args.profile) if args.profile else None
-            if configuration is not None and configuration.legacy is not None:
-                configuration = Configuration.from_profile(_with_absolute_robot_profile(configuration.legacy))
         except (ValueError, ValidationError, OSError) as exc:
             print(exc, file=sys.stderr)
             return EXIT_USAGE
@@ -111,6 +104,7 @@ def main(argv: Sequence[str] | None = None, registry: Registry | None = None) ->
             settings=settings,
             profile=legacy.to_json() if legacy else None,
             configuration=configuration if configuration is not None and legacy is None else None,
+            delivery_version=args.delivery_version,
         )
     print(message)
     return code

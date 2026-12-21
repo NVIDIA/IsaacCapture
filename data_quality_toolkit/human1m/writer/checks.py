@@ -5,15 +5,16 @@
 
 from __future__ import annotations
 
+import copy
 import math
 import numbers
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
 
-from .. import schema
+from .. import data_sources, schema
 
 
 @dataclass(frozen=True)
@@ -103,18 +104,27 @@ def shape_evidence(name: Any, value: Any, declared: Mapping[str, Any]) -> dict[s
     return {"observed": list(shape), "expected": list(spec[0]), "unit": "shape"}
 
 
-def check_value(name: str, value: Any, declared: Mapping[str, Any]) -> np.ndarray | str:
-    """The accepted copy of ``value`` as float64/int64, or a message saying why it is refused."""
+def check_value(name: str, value: Any, declared: Mapping[str, Any], *, semantic: bool = True) -> np.ndarray | str:
+    """The accepted copy of ``value`` as float64/int64, or a message saying why it is refused.
+
+    ``semantic=False`` refuses only what cannot be stored: an unknown field, a non-number or a wrong shape."""
     spec = field_spec(name, declared)
     if spec is None:
         return f"unknown observation field {name!r}"
-    shape, kind = spec
+    shape, _ = spec
     try:
         arr = np.array(value, dtype=np.float64, copy=True)
     except (TypeError, ValueError):
         return f"{name} is not numeric"
     if arr.shape != shape:
         return f"{name} must have shape {shape}, got {arr.shape}"
+    problem = semantic_problem(name, arr, declared) if semantic else None
+    return problem or arr
+
+
+def semantic_problem(name: str, arr: np.ndarray, declared: Mapping[str, Any]) -> str | None:
+    """Why the stored-shape ``arr`` is not a valid ``name`` value, or ``None``."""
+    _, kind = field_spec(name, declared)  # type: ignore[misc]
     if not np.all(np.isfinite(arr)):
         return f"{name} holds a non-finite value"
     if kind == "mask" and arr not in (0, 1):
@@ -127,7 +137,7 @@ def check_value(name: str, value: Any, declared: Mapping[str, Any]) -> np.ndarra
         return "observation.state.camera_rotation must be a unit quaternion"
     if kind == "rigid" and not is_rigid(arr):
         return f"{name} is not a rigid 4x4 transform"
-    return arr
+    return None
 
 
 def normalize_unavailable(names: Any) -> frozenset[str]:
@@ -152,33 +162,86 @@ _FIELD_CHECKS = (
     ("hand.geometry_missing", "confidence", "the missing hand geometry check"),
     ("observation.invalid", "mask", "the hand mask range check"),
 )
+#: Checks that need a hand's geometry: ``(rule code, what is not checked, applies)``, where ``applies`` takes
+#: ``(position unavailable, rotation unavailable)`` and says whether the check is lost. The field named in the
+#: notice is the rotation only when it alone is unavailable.
+_GEOMETRY_CHECKS = (
+    ("observation.invalid", "the hand rotation and zero-confidence sentinel check", lambda p, r: p and r),
+    ("observation.invalid", "the hand rotation check", lambda p, r: r and not p),
+    ("observation.invalid", "the zero-confidence sentinel check on joint positions", lambda p, r: p and not r),
+    ("observation.invalid", "the zero-confidence sentinel check on joint rotations", lambda p, r: r and not p),
+    ("hand.geometry_missing", "the missing hand geometry check", lambda p, r: p),
+    ("hand.joint_far", "the hand joint range check", lambda p, r: p),
+    ("tracking.hand_liveness", "the hand liveness check", lambda p, r: p),
+    ("tracking.flat_pose", "the flat hand pose check", lambda p, r: p and r),
+)
 
 
-def skipped_checks(unavailable: frozenset[str]) -> list[tuple[str, str, str, str]]:
-    """``(side, rule code, what is not checked, missing field)`` for each check whose input is unavailable."""
-    return [
-        (side, code, what, f"{side}_hand_{kind}")
-        for side in schema.SIDES
-        for code, kind, what in _FIELD_CHECKS
-        if f"{side}_hand_{kind}" in unavailable
-    ]
+#: Checks that need the camera pose: ``(rule code, what is not checked)``.
+_CAMERA_CHECKS = (
+    ("tracking.freeze", "the camera freeze check"),
+    ("tracking.flat_pose", "the flat camera pose check"),
+)
+CAMERA_FIELDS = ("observation.state.camera_position", "observation.state.camera_rotation")
+
+
+def skipped_checks(unavailable: frozenset[str]) -> list[tuple[str, str, str, str, str]]:
+    """``(subject, source id, rule code, what is not checked, missing field)`` per check lacking an input."""
+    return (
+        [
+            (f"the {side} hand", f"{side}_hand", code, what, f"{side}_hand_{kind}")
+            for side in schema.SIDES
+            for code, kind, what in _FIELD_CHECKS
+            if f"{side}_hand_{kind}" in unavailable
+        ]
+        + [
+            (
+                f"the {side} hand",
+                f"{side}_hand",
+                code,
+                what,
+                f"observation.state.hand_{side}_cam_rotation"
+                if rot_only
+                else f"observation.state.hand_{side}_cam",
+            )
+            for side in schema.SIDES
+            for pos, rot in [
+                (
+                    f"observation.state.hand_{side}_cam" in unavailable,
+                    f"observation.state.hand_{side}_cam_rotation" in unavailable,
+                )
+            ]
+            for code, what, applies in _GEOMETRY_CHECKS
+            for rot_only in [rot and not pos]
+            if applies(pos, rot)
+        ]
+        + [
+            ("the camera", "camera", code, what, missing)
+            for missing in [next((n for n in CAMERA_FIELDS if n in unavailable), None)]
+            if missing is not None
+            for code, what in _CAMERA_CHECKS
+        ]
+    )
 
 
 def check_hand(side: str, row: Mapping[str, np.ndarray]) -> tuple[str | None, bool]:
     """``(error, far_joint)`` for one hand of a complete row: the zero-confidence sentinel and unit rotations.
 
     A hand whose confidence is unavailable keeps its real geometry: only a measured zero confidence implies the
-    zero sentinel."""
-    pos = row[f"observation.state.hand_{side}_cam"]
-    rot = row[f"observation.state.hand_{side}_cam_rotation"]
+    zero sentinel. Each check runs on the geometry the episode supplies: a hand with only one of position and
+    rotation declared unavailable still has the other checked."""
+    pos = row.get(f"observation.state.hand_{side}_cam")
+    rot = row.get(f"observation.state.hand_{side}_cam_rotation")
+    if pos is None and rot is None:
+        return None, False  # the episode declares the hand geometry unavailable: nothing to check
     conf = float(row[f"{side}_hand_confidence"]) if f"{side}_hand_confidence" in row else None
     if conf == 0.0:
-        if np.any(pos != 0) or np.any(rot != 0):
+        if (pos is not None and np.any(pos != 0)) or (rot is not None and np.any(rot != 0)):
             return f"{side} hand has confidence 0 but nonzero positions or rotations", False
         return None, False
-    if not np.allclose(np.linalg.norm(rot, axis=-1), 1.0, atol=1e-3):
+    if rot is not None and not np.allclose(np.linalg.norm(rot, axis=-1), 1.0, atol=1e-3):
         return f"{side} hand has a tracked joint with a non-unit quaternion", False
-    return None, bool(np.any(np.linalg.norm(pos, axis=-1) > schema.MAX_JOINT_RANGE_M))
+    return None, pos is not None and bool(np.any(np.linalg.norm(pos, axis=-1) > schema.MAX_JOINT_RANGE_M))
 
 
 def check_metadata(metadata: Mapping[str, Any], collection: bool) -> tuple[list[Issue], list[str]]:
@@ -208,3 +271,27 @@ def check_metadata(metadata: Mapping[str, Any], collection: bool) -> tuple[list[
     if isinstance(env, str) and not any(env.endswith(f" - {c}") for c in schema.ENVIRONMENT_CATEGORIES):
         errors.append("environment must read '<description> - <category>' with a documented category")
     return findings, errors
+
+
+def _plain(value: Any) -> Any:
+    """``value`` with every mapping a ``dict`` and every sequence a ``list``, so it serializes to JSON."""
+    if isinstance(value, Mapping):
+        return {k: _plain(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_plain(v) for v in value]
+    return copy.deepcopy(value)
+
+
+def take_data_sources(
+    value: Mapping[str, Any] | None, views: Iterable[str] | None = None
+) -> dict[str, Any] | None:
+    """A validated private copy of the shard's ``data_sources`` (``hands`` and ``cameras``, the cameras naming only
+    ``views`` when given); ``UsageError`` if invalid."""
+    if value is None:
+        return None
+    try:
+        declared = {"version": data_sources.VERSION, **_plain(value)}
+        data_sources.check(declared, writing=True, views=views)
+    except (data_sources.DataSourcesError, TypeError, ValueError, copy.Error) as error:
+        raise UsageError(f"data_sources: {error}") from None
+    return declared

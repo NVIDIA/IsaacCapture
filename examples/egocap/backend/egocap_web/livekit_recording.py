@@ -89,6 +89,20 @@ def sensor_capture_names(streams: Sequence[p.LiveKitCameraStream]) -> frozenset[
     return frozenset(s.name for s in streams if _RECORDABLE_BASES.get(s.timestamp_basis) == "sensor_capture")
 
 
+def camera_time_basis(streams: Sequence[p.LiveKitCameraStream]) -> dict[str, tuple[str, str | None]]:
+    """What each recordable stream's saved times are, for the camera timing summary.
+
+    A sensor capture time is qualified; a frame-ready time is when the frame was ready to publish, not when the
+    sensor captured it, so it is recorded as unavailable for that reason.
+    """
+    return {
+        s.name: ("mapped_capture", None)
+        if _RECORDABLE_BASES.get(s.timestamp_basis) == "sensor_capture"
+        else ("unavailable", "frame_ready_time")
+        for s in streams
+    }
+
+
 def tracking_event_time(latency: Mapping[str, float]) -> dict[str, dict[str, Any]]:
     """What each tracking source's saved time is, and whether it is a qualified event time.
 
@@ -499,6 +513,54 @@ class LiveKitRecordingSource:
                 return f"{stream.name}: no frame for {now - since:.0f} s"
         return self._mapping_problem(receiver)
 
+    def readiness(self) -> dict[str, Any] | None:
+        """What this source has observed of the video room and each recordable camera, for a status response.
+
+        Only observed facts. A camera is ``None`` in every observed field while no room is joined, and while
+        the join itself is still under way (the receiver exists then but no track can have been subscribed
+        yet); that is not the same as a camera known to be missing. ``frames_received`` counts this join's
+        frames. ``last_frame_age_s`` is None until the poll has seen one arrive (a positive count can precede it
+        while another camera's first frame is awaited) and is measured from when the count was
+        last seen to grow, at the poll's resolution. ``prepared`` is whether the join found a checked first
+        frame of every camera and a usable clock mapping, not that frames still flow: read it with the ages.
+        None when this source does not stand or the session offers no recordable stream.
+        """
+        recordable = tuple(self._recordable_streams())
+        # A source that is not standing in the room, or has nothing to record, has nothing to report.
+        if not self._standing or not recordable:
+            return None
+        # The receiver is held from before the join starts; until the join returns, nothing in it was observed.
+        # Counters of a receiver made for other streams are not paired with these descriptors either.
+        receiver = self._receiver if self.stage != JOINING and recordable == self._streams else None
+        now = time.monotonic()
+        cameras = []
+        for stream in recordable:
+            seen: dict[str, Any] = {
+                "name": stream.name,
+                "subscribed": None,
+                "frames_received": None,
+                "last_frame_age_s": None,
+            }
+            # Observed facts exist only for a room that is joined; before that every one stays unknown.
+            if receiver is not None and stream.stream_id in receiver.counters:
+                counter = receiver.counters[stream.stream_id]
+                seen["subscribed"] = counter.subscribed
+                seen["frames_received"] = counter.received
+                # A count of zero has no last frame, however long the room has been joined.
+                if counter.received > 0 and stream.stream_id in self._last_frame:
+                    seen["last_frame_age_s"] = round(now - self._last_frame[stream.stream_id][1], 1)
+            cameras.append(seen)
+        return {
+            "joined": receiver is not None,
+            # Both describe the room joined for these streams, not one prepared for an earlier offer.
+            "prepared": self._ready and receiver is not None,
+            "feeding": self._feed is not None and recordable == self._streams,
+            "stage": self.stage,
+            "waiting": self._waiting,
+            "timing_problem": None if receiver is None else self._mapping_problem(receiver),
+            "cameras": cameras,
+        }
+
     def _rejoin_reason(self, streams: tuple[p.LiveKitCameraStream, ...]) -> str | None:
         """Why the room joined now has to be left and joined again, for the log; None when it need not be."""
         receiver = self._receiver
@@ -589,6 +651,8 @@ class LiveKitRecordingSource:
         on any failure the room is left again and the failure raised."""
         self.stage = None
         self._streams = streams
+        # Frame times of an earlier join say nothing of this one, even for a reused stream id.
+        self._last_frame = {}
         # A bad budget setting fails the join here, before the room is joined.
         self._budget_ns = uncertainty_budget_ns()
         receiver = LiveKitFrameReceiver(streams, self._make_token(streams[0].room), clock_sync=True)

@@ -30,8 +30,8 @@ from data_quality_toolkit.batch_processing.processes import default_registry  # 
 from data_quality_toolkit.batch_processing.runstate import run_dir  # noqa: E402
 from data_quality_toolkit.sdk.config import resolve_configuration  # noqa: E402
 from data_quality_toolkit.sdk.gates import GATES  # noqa: E402
-from gate_config_support import GATE, TOTAL, install, write_bundle  # noqa: E402
-from sdk_support import CAM, clean_times, make_episode, profile  # noqa: E402
+from gate_config_support import GATE, TOTAL, install, make_episode, write_bundle  # noqa: E402
+from sdk_support import CAM, clean_times, profile  # noqa: E402
 
 PREPARE = f"{GATE}_prepare"
 TIMING = {"streams": {CAM: {"expected_hz": 32.0}}, "camera_streams": [CAM], "minimum_rate_threshold": 0.9}
@@ -251,7 +251,7 @@ def test_a_work_dir_inside_a_recording_leaves_the_recording_untouched(tmp_path, 
     code, message = start_run(
         source, work, [GATE], default_registry(), configuration=resolve_configuration(str(bundle))
     )
-    assert code == EXIT_USAGE and "overlaps a raw episode" in message
+    assert code == EXIT_USAGE and "overlaps a delivered shard" in message
     assert tree(source) == before
 
 

@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""``inspect``, ``convert`` and ``validate``: native takes in, one verified Human-1M delivery out."""
+"""``inspect`` and ``convert``: native takes in, one Human-1M delivery out. Quality is not judged here."""
 
 from __future__ import annotations
 
@@ -14,15 +14,15 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from . import hands, rows, video
+from . import camera_timing as timing
+from . import extension, hands, rows, sources, video
 from . import metadata as meta
 from .native import discover, sha256_file
 from .prepare import Prepared, prepare_take
-from .reports import Report
+from .reports import Report, TakeReport
 
 DELIVERY_FILE = "delivery.json"
-#: Header of the converter's delivery record, checked by ``validate``. A live recorder's take ledger is a
-#: different file with its own kind.
+#: Header of the converter's delivery record. A live recorder's take ledger is a different file with its own kind.
 RECORD_KIND = "converter_delivery"
 RECORD_VERSION = 1
 MAX_SHARD_HOURS = 50.0
@@ -39,7 +39,7 @@ def inspect(
     report = Report("inspect", policy=delivery.policy())
     labels = hands.load_for(delivery, report)
     for path in discover(source):
-        take_report, _ = prepare_take(path, delivery, labels, fields=False)
+        take_report, _ = prepare_take(path, delivery, labels)
         report.takes.append(take_report)
     if not report.takes:
         report.add("source.empty", "no finalized takes were found")
@@ -93,11 +93,22 @@ class _Collector:
 
 
 def convert(
-    source: str | Path | Sequence[str | Path], output: str | Path, *, metadata: str | Path | Mapping[str, Any]
+    source: str | Path | Sequence[str | Path],
+    output: str | Path,
+    *,
+    metadata: str | Path | Mapping[str, Any],
+    camera_timing: bool = False,
+    data_sources: Mapping[str, Any] | None = None,
 ) -> Report:
-    """Run inspection, alignment, writing and verification, then publish a complete verified delivery."""
-    from . import verify
+    """Run inspection, alignment and writing, then publish the takes that were written.
 
+    With ``camera_timing`` each shard also carries the optional camera timing summary of its takes.
+
+    Each take is written on its own merits: a take that cannot be written is reported with its findings and left
+    out, and the delivery holds every take that was written. Nothing is published when none was.
+
+    ``data_sources`` (``{"hands": ...}``, see :mod:`.sources`) is declared on every shard written; every take of
+    one conversion shares it, so it never splits a group. Nothing is inferred when it is omitted."""
     if metadata is None:
         raise ValueError("convert needs delivery metadata")
     output = Path(output)
@@ -106,6 +117,8 @@ def convert(
     if not output.parent.is_dir():
         raise FileNotFoundError(f"the parent of {output} is not a directory")
     video.tool("ffmpeg"), video.tool("ffprobe")
+    if data_sources is not None:
+        sources.check(data_sources)
     delivery = meta.load(metadata)
     if delivery.missing_view == "omit":
         video.require_timed()
@@ -113,19 +126,21 @@ def convert(
     labels = hands.load_for(delivery, report)
     prepared: list[Prepared] = []
     for path in discover(source):
-        take_report, item = prepare_take(path, delivery, labels, fields=True)
+        take_report, item = prepare_take(path, delivery, labels)
         report.takes.append(take_report)
         if item is not None:
             prepared.append(item)
     if not report.takes:
         report.add("source.empty", "no finalized takes were found")
+    _warn_on_shared_ids(report, prepared)
     seen: dict[str, Prepared] = {}
     for item in prepared:
         if item.episode_id in seen:
             for each in (item, seen[item.episode_id]):
                 each.report.add("episode_id.duplicate", f"episode ID {item.episode_id} occurs in more than one take")
         seen.setdefault(item.episode_id, item)
-    if not report.ok:
+    ready = [item for item in prepared if item.report.ok]
+    if any(f.blocking for f in report.findings) or not ready:
         return report
     staging = output.parent / f".{output.name}.partial"
     if staging.exists():
@@ -133,16 +148,10 @@ def convert(
     staging.mkdir()
     published = False
     try:
-        written = []
-        for number, group in enumerate(_group(prepared, delivery.max_episodes_per_shard)):
-            shard_dir = staging / f"shard-{number:04d}"
-            _write_shard(group, shard_dir, delivery, report)
-            if not report.ok:
-                return report
-            written.append((shard_dir, group))
-        for shard_dir, group in written:
-            verify.verify_shard(shard_dir, group, delivery, report)
-        if not report.ok:
+        written: list[tuple[Path, list[Prepared]]] = []
+        for group in _group(ready, delivery.max_episodes_per_shard):
+            _publish_group(group, staging, written, delivery, report, camera_timing, data_sources)
+        if not written:
             return report
         _write_delivery_record(staging, report, delivery, written)
         os.rename(staging, output)
@@ -154,15 +163,71 @@ def convert(
             shutil.rmtree(staging, ignore_errors=True)
 
 
+def _publish_group(
+    group: list[Prepared],
+    staging: Path,
+    written: list[tuple[Path, list[Prepared]]],
+    delivery: meta.Delivery,
+    report: Report,
+    with_timing: bool = False,
+    data_sources: Mapping[str, Any] | None = None,
+) -> None:
+    """Write ``group`` as one shard. A shard that failed to write is discarded and, if it held several takes, each
+    is retried alone so one take's failure never costs another its delivery; a failed single take keeps its
+    findings and publishes nothing. Warnings never cause a retry."""
+    shard_dir = staging / f"shard-{len(written):04d}"
+    marks = [len(item.report.findings) for item in group]
+    scratch = Report("convert")
+    try:
+        _write_shard(group, shard_dir, delivery, scratch, data_sources)
+        if scratch.ok and all(item.report.ok for item in group):
+            extension.write(shard_dir, group)
+            if with_timing:
+                timing.write(shard_dir, group)
+    except Exception as error:  # noqa: BLE001 - one take's failure must not stop the others
+        scratch.add("convert.failed", f"{type(error).__name__}: {error}")
+    if scratch.ok and all(item.report.ok for item in group):
+        report.findings.extend(scratch.findings)
+        written.append((shard_dir, group))
+        return
+    shutil.rmtree(shard_dir, ignore_errors=True)
+    shutil.rmtree(f"{shard_dir}.partial", ignore_errors=True)
+    if len(group) > 1:
+        for item, mark in zip(group, marks, strict=True):
+            del item.report.findings[mark:]
+        for item in group:
+            _publish_group([item], staging, written, delivery, report, with_timing, data_sources)
+        return
+    group[0].report.findings.extend(scratch.findings)
+
+
+def _warn_on_shared_ids(report: Report, prepared: list[Prepared]) -> None:
+    """Warn when discovered takes resolve to one episode ID. Prepared pairs are already blocked as
+    ``episode_id.duplicate``; this covers pairs with a take that failed preparation."""
+    ready = {id(item.report) for item in prepared}
+    first: dict[str, TakeReport] = {}
+    for take in report.takes:
+        if not take.episode_id:
+            continue
+        other = first.setdefault(take.episode_id, take)
+        if other is not take and not (id(take) in ready and id(other) in ready):
+            report.add(
+                "episode_id.collision",
+                f"takes {other.source} and {take.source} share episode ID {take.episode_id}",
+                "warning",
+            )
+
+
 def _write_delivery_record(staging: Path, report: Report, delivery: meta.Delivery, written: list) -> None:
     episodes = {}
     for shard_dir, group in written:
         for index, item in enumerate(group):
-            episodes[item.episode_id] = {"source": str(item.take.path), "shard": shard_dir.name, "index": index}
-    for take in report.takes:
-        take.output = episodes.get(take.episode_id or "", {})
+            episodes[item.episode_id] = item.report.output = {
+                "source": str(item.take.path),
+                "shard": shard_dir.name,
+                "index": index,
+            }
     report.shards = [d.name for d, _ in written]
-    outputs = {p.relative_to(staging).as_posix(): sha256_file(p) for p in sorted(staging.rglob("*")) if p.is_file()}
     record = report.to_dict()
     metadata = json.loads(json.dumps(delivery.raw, default=str))
     inputs: dict[str, str] = {}
@@ -175,9 +240,7 @@ def _write_delivery_record(staging: Path, report: Report, delivery: meta.Deliver
         schema_version=RECORD_VERSION,
         delivery_metadata=metadata,
         episodes=episodes,
-        outputs=outputs,
         external_inputs=inputs,
-        validation=_validation_summary(report),
     )
     path = staging / DELIVERY_FILE
     path.write_text(json.dumps(record, indent=2, sort_keys=True, default=str))
@@ -185,31 +248,13 @@ def _write_delivery_record(staging: Path, report: Report, delivery: meta.Deliver
         os.fsync(handle.fileno())
 
 
-def _validation_summary(report: Report) -> dict[str, Any]:
-    """What validation reported over the run, per code: how many findings, their severities and the rule
-    versions that produced them, so a reader of the record can tell which rules were applied."""
-    codes: dict[str, dict[str, Any]] = {}
-    for finding in [*report.findings, *(f for take in report.takes for f in take.findings)]:
-        entry = codes.setdefault(finding.code, {"count": 0, "severities": set(), "rule_versions": set()})
-        entry["count"] += 1
-        entry["severities"].add(finding.severity)
-        version = finding.detail.get("rule_version")
-        if version is not None:
-            entry["rule_versions"].add(version)
-    return {
-        "blocking": sum(f.blocking for f in [*report.findings, *(f for t in report.takes for f in t.findings)]),
-        "codes": {
-            code: {
-                "count": entry["count"],
-                "severities": sorted(entry["severities"]),
-                "rule_versions": sorted(entry["rule_versions"]),
-            }
-            for code, entry in sorted(codes.items())
-        },
-    }
-
-
-def _write_shard(group: Sequence[Prepared], shard_dir: Path, delivery: meta.Delivery, report: Report) -> None:
+def _write_shard(
+    group: Sequence[Prepared],
+    shard_dir: Path,
+    delivery: meta.Delivery,
+    report: Report,
+    data_sources: Mapping[str, Any] | None = None,
+) -> None:
     """Write ``group`` through the public writer; on any refusal discard the shard and block the take."""
     from data_quality_toolkit.human1m import schema
     from data_quality_toolkit.human1m.writer import begin_shard
@@ -226,7 +271,7 @@ def _write_shard(group: Sequence[Prepared], shard_dir: Path, delivery: meta.Deli
         "calibration_features": features,
         schema.MOCK_DATA_KEY: any(p.take.mock for p in group),
     }
-    shard = begin_shard(shard_dir, config, validation_level="audit", on_validation=collector)
+    shard = begin_shard(shard_dir, config, validation_policy="warn", on_validation=collector)
     if shard is None:
         raise RuntimeError(f"the writer refused to open {shard_dir}: {collector.rejections()}")
     encoders: dict[str, video.Encoder] = {}
@@ -235,13 +280,17 @@ def _write_shard(group: Sequence[Prepared], shard_dir: Path, delivery: meta.Deli
         for item in group:
             current = item
             _write_take(shard, item, delivery, encoders)
-        ok = shard.end_shard()
+        ok = shard.end_shard(data_sources=data_sources)
         _attribute(collector.snapshot(), group, report)
         if not ok:
-            report.add("writer.not_published", "the writer did not publish the shard as verified")
+            report.add("writer.not_published", "the writer did not publish the shard")
     except _Refused as error:
         assert current is not None
         current.report.add("writer.refused", str(error), reasons=collector.rejections())
+        _cleanup(shard, encoders, shard_dir, report)
+    except rows.MissingEvidence as error:
+        assert current is not None
+        current.report.add("evidence.missing", str(error), evidence=error.what)
         _cleanup(shard, encoders, shard_dir, report)
     except BaseException:
         _cleanup(shard, encoders, shard_dir, report)
@@ -298,8 +347,9 @@ def _write_take(shard: Any, item: Prepared, delivery: meta.Delivery, encoders: d
                 else video.Encoder(path, width, height, plan.fps)
             )
             readers[camera] = video.Selection(take.video_path(camera), plan.index[camera])
-        for start, fields in rows.iter_fields(take, delivery, plan, item.inputs, batch=_IMAGE_BATCH):
-            count = next(iter(fields.values())).shape[0]
+        stats: dict[str, int] = {}
+        for start, fields in rows.iter_fields(take, delivery, plan, item.inputs, batch=_IMAGE_BATCH, stats=stats):
+            count = min(_IMAGE_BATCH, plan.frames - start)
             images = {camera: readers[camera].take(count) for camera in item.cameras}  # one decoded image at a time
             for n in range(count):
                 _write_row(episode, start + n, float(plan.times[start + n]), {k: v[n] for k, v in fields.items()})
@@ -308,6 +358,15 @@ def _write_take(shard: Any, item: Prepared, delivery: meta.Delivery, encoders: d
     finally:
         for reader in readers.values():
             reader.close()
+    for key, count in stats.items():
+        item.report.add(
+            "hand.tracking_failed",
+            f"{key}: {count} rows delivered with zero confidence",
+            "warning",
+            rows=count,
+            side=key,
+        )
+    item.report.streams["row_stats"] = stats
     for occurrence in item.occurrences:
         if not episode.write_subtask(
             occurrence.label,
@@ -343,10 +402,3 @@ def _write_row(episode: Any, index: int, timestamp: float, values: Mapping[str, 
     if not frame.end():
         frame.discard()
         raise _Refused(f"the writer refused to end row {index}")
-
-
-def validate(output: str | Path, *, source: str | Path | Sequence[str | Path] | None = None) -> Report:
-    """Recheck an existing delivery without rewriting it; ``source`` enables comparison with native evidence."""
-    from . import verify
-
-    return verify.validate_delivery(Path(output), source)

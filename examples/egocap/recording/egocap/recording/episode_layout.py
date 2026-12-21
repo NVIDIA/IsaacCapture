@@ -114,6 +114,9 @@ class EpisodeManifest:
     # Whether any accepted sample came from a source its producer marked as generated (mock or replayed): set when
     # the take is sealed. None on a take not yet sealed and on manifests written before it existed.
     synthetic_capture: bool | None = None
+    # The generated sources that wrote a row, sorted: what ``synthetic_capture`` summarizes. None when that is,
+    # and on manifests written before it existed.
+    synthetic_sources: list[str] | None = None
     # True for a take recorded in a batch its operator started as practice (learning, a rehearsal): recorded and
     # checked like any other, and never delivered. Frozen at the start, like the two marks above; False on
     # manifests written before it existed. Nothing turns a practice take into a real one afterwards.

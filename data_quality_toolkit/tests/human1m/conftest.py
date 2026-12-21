@@ -48,7 +48,8 @@ def finding_contract():
         for f in world.findings:
             assert f.destination == world.destination
             assert f.severity in ("info", "warning", "error")
-            if f.code in RULES:  # every registered finding is emitted with its registered severity and outcome
+            if f.code in RULES and not world.shard.warn:  # the warn policy lowers a registered error to a warning
+                # every registered finding is emitted with its registered severity and outcome
                 assert f.severity == RULES[f.code].severity, f
                 assert (f.phase, f.effect) in RULES[f.code].outcomes, f
             assert f.phase in ("declaration", "observation", "video", "episode_close", "shard_close")

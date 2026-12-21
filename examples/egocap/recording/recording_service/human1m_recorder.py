@@ -48,6 +48,7 @@ from egocap.recording.episode_layout import (
 )
 from egocap.recording.episode_store import NumericSourceSpec, VideoSourceSpec
 
+from . import human1m_camera_timing as camera_timing
 from .human1m_align import Aligner, AlignmentError, Row
 from .human1m_encoder import create_human1m_encoder
 from .human1m_fields import (
@@ -91,6 +92,8 @@ REFUSAL_WAIT_S = 1.0
 #: How long a frame may wait for the writer to have capacity before the take fails.
 FRAME_WAIT_S = 10.0
 _FRAME_POLL_S = 0.005
+# The recording source that feeds each declared hand-device type.
+_DEVICE_SOURCES = {"glove": "manus_glove", "controller": "pico_controller"}
 #: Geometry of a hand that carries none.
 _NO_POSITIONS = np.zeros((21, 3))
 _NO_ROTATIONS = np.zeros((21, 4))
@@ -139,7 +142,12 @@ class Human1MDataRecorder:
         self._encoders: dict[str, Any] = {}
         self._frames: dict[str, int] = {}
         self._rows = 0
+        # Sides whose glove joints and controller wrist pose were used in an accepted row; fixes the hand source.
+        self._glove_sides: set[str] = set()
         self._published = False
+        self._timing = (
+            camera_timing.CameraTimingAccumulator(self._views) if inputs.camera_time_basis is not None else None
+        )
         self._encoder_released: dict[str, bool] = {}
 
     @property
@@ -256,6 +264,9 @@ class Human1MDataRecorder:
 
     def append(self, sample: NumericSample | VideoSample) -> None:
         """Consume one sample; every row it completes is delivered before this returns."""
+        if self._timing is not None and isinstance(sample, VideoSample):
+            # Before alignment and before any lag correction: every accepted camera sample, used or not.
+            self._timing.add(sample.source, sample.capture_time)
         try:
             rows = self._aligner.push(sample)
         except AlignmentError as error:
@@ -298,6 +309,7 @@ class Human1MDataRecorder:
                 frame, row, "observation.state.camera_rotation", Rotation.from_matrix(camera[:3, :3]).as_quat()
             )
             camera_inverse = None  # computed once, and only if a hand has geometry
+            tracked: set[str] = set()
             for side in SIDES:
                 confidence = 1.0 if label is None else label.confidence[side]
                 try:
@@ -317,6 +329,7 @@ class Human1MDataRecorder:
                 else:
                     if camera_inverse is None:
                         camera_inverse = np.linalg.inv(camera)
+                    tracked.add(side)
                     chain = camera_inverse @ pose_at(pico, f"{side}_pose") @ self._glove[side]
                     positions, rotations = in_camera(chain, joints, self._basis)
                 self._write(frame, row, f"observation.state.hand_{side}_cam", positions)
@@ -330,6 +343,7 @@ class Human1MDataRecorder:
             frame.discard()
             raise
         self._rows += 1
+        self._glove_sides |= tracked
         for name, image in {self._reference: exposure, **row.views}.items():
             self._write_image(name, image)
 
@@ -383,7 +397,7 @@ class Human1MDataRecorder:
                 raise Human1MError(f"the writer refused the video of {name}: {self._refusals()}")
         episode_ended = self._episode.end_episode()
         # end_shard() still runs when the episode was not accepted, so the writer closes and drains.
-        published = self._shard.end_shard()
+        published = self._shard.end_shard(data_sources=self._data_sources())
         blocking = [f for f in self.findings if f.effect == "publication_blocked"]
         if not episode_ended and not blocking:
             raise Human1MError("the writer did not accept the episode: " + self._refusals())
@@ -392,10 +406,41 @@ class Human1MDataRecorder:
                 "the writer blocked publication: "
                 + ("; ".join(f"{f.code}: {f.message}" for f in blocking) or "no verified shard was published")
             )
-        self._published = True
         ledger = self._aligner.ledger()
+        if self._timing is not None:
+            self._write_camera_timing(ledger)
+        self._published = True
         self._write_delivery(ledger)
         return {name: entry.consumed for name, entry in ledger.items()}
+
+    def _data_sources(self) -> dict[str, Any] | None:
+        """The hardware that supplied each tracked side's hands (glove joints and the controller's wrist pose), or
+        ``None`` when no hand was tracked."""
+        devices = []
+        for side in SIDES:
+            if side in self._glove_sides:
+                devices.append({"type": "glove", "manufacturer": "Manus", "side": side})
+                devices.append({"type": "controller", "manufacturer": "PICO", "side": side})
+        return {"hands": {"type": "hardware", "devices": devices}} if devices else None
+
+    def _write_camera_timing(self, ledger: Mapping[str, Any]) -> None:
+        """Write the camera timing summary into the published shard and hold it to what was recorded."""
+        for name, count in self._timing.counts().items():
+            entry = ledger.get(name)
+            if entry is None or entry.consumed != count:
+                raise Human1MError(f"the camera sample count of {name!r} disagrees with the aligner's ledger")
+        rows = self._timing.rows(self._ctx.manifest.episode_id, self._inputs.camera_time_basis)
+        identity = self.container / IDENTITY_FILE
+        shard = self.container / SHARD_DIR
+        camera_timing.seal(identity, shard, rows)
+        qualified = sum(r.basis != "unavailable" for r in rows)
+        omitted = len(self._views) - len(rows)
+        logger.info(
+            "camera timing summary: %d qualified, %d unavailable, %d omitted",
+            qualified,
+            len(rows) - qualified,
+            omitted,
+        )
 
     def _write_delivery(self, ledger: Mapping[str, Any]) -> None:
         record = {
@@ -582,7 +627,12 @@ class Human1MFormat:
         # Built first: its constructor refuses a reference view the take does not record.
         recorder = Human1MDataRecorder(context, inputs)
         context.pending_dir.mkdir()
-        write_json_atomic(context.pending_dir / IDENTITY_FILE, {IDENTITY_ATTR: manifest.episode_id})
+        # The request, when there is one, is in the same atomic write: recovery can tell a missing summary from
+        # none asked for.
+        identity: dict[str, Any] = {IDENTITY_ATTR: manifest.episode_id}
+        if inputs.camera_time_basis is not None:
+            identity[camera_timing.BLOCK] = {"requested": True}
+        write_json_atomic(context.pending_dir / IDENTITY_FILE, identity)
         fsync_tree(context.pending_dir)
         fsync_dir(context.pending_dir.parent)
         return recorder
@@ -617,6 +667,10 @@ class Human1MFormat:
             issues.append("staging was left beside the published shard")
         elif delivery is not None:
             issues.extend(self._compare(pending_dir, delivery, video, required_sources, expected_counts))
+            try:
+                camera_timing.verify(pending_dir / IDENTITY_FILE, shard, shard_identity(shard) or "")
+            except Human1MError as exc:
+                issues.append(str(exc))
         outcome = Outcome.FAILED if issues else Outcome.PASSED
         result = CheckResult("human1m_integrity", outcome, tuple(issues))
         return QualityReport(outcome, tuple(issues), (), (result,))
@@ -724,7 +778,10 @@ class Human1MFormat:
     # -- late attributes, locate, publish, remove ---------------------------------------------------------------
     def write_attributes(self, episode_dir: Path, attributes: dict[str, object]) -> None:
         """Mark a take recorded from a generated source in its shard's info; nothing else of the attributes has a
-        place there. A real or unknown take is left as it is, and repeating the call changes nothing."""
+        place there. When the take names which sources were generated (``synthetic_sources``), each declared hand
+        device and each camera view is marked ``mock`` true or false by its own source; otherwise only the
+        take-level marker is written and the devices and cameras say nothing. A real or unknown take is left as it
+        is, and repeating the call changes nothing."""
         if attributes.get("synthetic_capture") is not True:
             return
         from data_quality_toolkit.human1m import schema
@@ -733,11 +790,43 @@ class Human1MFormat:
         info = _read_json(info_path)
         if info is None:
             raise Human1MError(f"the shard's info file cannot be read: {info_path}")
-        extensions = info.get(schema.EXTENSION_KEY) or {}
-        if extensions.get(schema.MOCK_DATA_KEY) is True:
+        from data_quality_toolkit.human1m import data_sources
+
+        extensions = dict(info.get(schema.EXTENSION_KEY) or {})
+        declared = extensions.get(data_sources.KEY)
+        marked = declared
+        if isinstance(declared, dict) and isinstance(declared.get("hands"), dict):
+            hands = declared["hands"]
+            generated = attributes.get("synthetic_sources")
+            devices = (
+                [
+                    {**d, "mock": _DEVICE_SOURCES.get(d.get("type")) in generated}
+                    for d in hands.get("devices", [])
+                    if isinstance(d, dict)
+                ]
+                if isinstance(generated, list)
+                else []
+            )
+            if devices:
+                marked = {**declared, "hands": {**hands, "devices": devices}}
+        cameras = self._camera_mocks(episode_dir, attributes.get("synthetic_sources"))
+        if cameras:
+            marked = {**(marked or {"version": data_sources.VERSION}), data_sources.CAMERAS: cameras}
+        if extensions.get(schema.MOCK_DATA_KEY) is True and marked == declared:
             return
+        if marked is not None:
+            extensions[data_sources.KEY] = marked
         info[schema.EXTENSION_KEY] = {**extensions, schema.MOCK_DATA_KEY: True}
         write_json_atomic(info_path, info)
+
+    @staticmethod
+    def _camera_mocks(episode_dir: Path, generated: object) -> dict[str, dict[str, bool]]:
+        """Per view ID, whether its camera was a generated source; empty unless the take names its generated
+        sources and its delivery record maps every source to a view."""
+        video_ids = (_read_json(episode_dir / DELIVERY_FILE) or {}).get("video_ids")
+        if not isinstance(generated, list) or not isinstance(video_ids, dict) or not video_ids:
+            return {}
+        return {str(view): {"mock": name in generated} for name, view in video_ids.items()}
 
     def _owned_container(self, pending: Path, manifest: EpisodeManifest) -> None:
         identity = self._marker(pending)
@@ -805,7 +894,9 @@ class Human1MFormat:
         shard = pending / SHARD_DIR
         if not shard.exists():
             if final.exists() and shard_identity(final) == manifest.episode_id:
-                # The rename already happened; only the container is left to clear.
+                # The rename already happened; only the container is left to clear. What it holds about the
+                # camera timing is checked against the published shard first.
+                camera_timing.verify(pending / IDENTITY_FILE, final, manifest.episode_id)
                 self._destroy_published_container(session_path, pending, final, manifest)
                 return final
             raise FileNotFoundError(f"{shard} is not published")
@@ -814,9 +905,11 @@ class Human1MFormat:
         # Ownership of both the container and the shard is checked right before the rename that publishes it.
         if self._marker(pending) != manifest.episode_id or shard_identity(shard) != manifest.episode_id:
             raise PermissionError(f"{shard} is not owned by episode {manifest.episode_id!r}")
+        camera_timing.verify(pending / IDENTITY_FILE, shard, manifest.episode_id)
         final.parent.mkdir(parents=True, exist_ok=True)
         shard.rename(final)
         fsync_dir(final.parent)
+        camera_timing.published(pending / IDENTITY_FILE, final)
         self._destroy_published_container(session_path, pending, final, manifest)
         return final
 

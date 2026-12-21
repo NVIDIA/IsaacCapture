@@ -76,6 +76,28 @@ async def test_a_take_with_no_handoff_does_not_say(tmp_path, own):
     assert "synthetic_capture" not in zarr.open_group(str(result.final_path), mode="r").attrs
 
 
+async def test_the_sealed_sources_are_sorted_and_only_those_that_wrote_rows(tmp_path, own):
+    service, session = await _service(tmp_path, own)
+    result = await _record(service, {"tracker", "cam", "never_written"})
+    sealed = read_manifest(manifest_path(session.session_path, 0)).synthetic_sources
+    assert sealed == ["cam", "tracker"]
+    assert list(zarr.open_group(str(result.final_path), mode="r").attrs["synthetic_sources"]) == sealed
+
+
+async def test_a_real_take_seals_an_empty_source_list(tmp_path, own):
+    service, session = await _service(tmp_path, own)
+    result = await _record(service, {"never_written"})
+    assert read_manifest(manifest_path(session.session_path, 0)).synthetic_sources == []
+    assert list(zarr.open_group(str(result.final_path), mode="r").attrs["synthetic_sources"]) == []
+
+
+async def test_a_take_with_no_handoff_names_no_sources(tmp_path, own):
+    service, session = await _service(tmp_path, own)
+    result = await _record(service)
+    assert read_manifest(manifest_path(session.session_path, 0)).synthetic_sources is None
+    assert "synthetic_sources" not in zarr.open_group(str(result.final_path), mode="r").attrs
+
+
 async def test_a_failed_handoff_never_seals_a_take_as_real(tmp_path, own):
     service, session = await _service(tmp_path, own)
     episode = await service.start_episode("t", "op")

@@ -4,7 +4,6 @@
 """Unsupported or malformed inputs are findings, never exceptions: legacy gloves, missing arrays, labels, bindings."""
 
 import json
-import shutil
 import stat
 
 import pytest
@@ -24,6 +23,14 @@ def _blocked(report, out_dir, *codes):
     assert not out_dir.exists() and synth.leftovers(out_dir.parent) == []
 
 
+_GEOMETRY = (
+    "observation.state.hand_left_cam",
+    "observation.state.hand_left_cam_rotation",
+    "observation.state.hand_right_cam",
+    "observation.state.hand_right_cam_rotation",
+)
+
+
 def _writable(path):
     synth.set_writable(path)
 
@@ -31,34 +38,27 @@ def _writable(path):
 # --- legacy gloves and missing arrays --------------------------------------------------------------------------------
 
 
-def test_legacy_glove_is_reported_by_inspect(make_take, delivery):
+def test_legacy_glove_is_reported_by_inspect_as_unavailable_evidence(make_take, delivery):
     take = make_take(synth.Spec(legacy_glove=True))
     report = converter.inspect(take, metadata=delivery)
-    found = [f for f in report.takes[0].findings if f.code == "source.legacy_glove"]
-    assert [f.detail["source"] for f in found] == ["manus_glove", "manus_glove"]  # one per side
-    assert {"left_hand_joint_valid", "right_hand_joint_valid"} == {
-        n for n in ("left_hand_joint_valid", "right_hand_joint_valid") if any(n in f.message for f in found)
-    }
-    assert not report.ok
+    found = [f for f in report.takes[0].findings if f.code == "evidence.unavailable"]
+    assert {f.detail["evidence"] for f in found} == {"left_hand_joint_valid", "right_hand_joint_valid"}
+    assert {f.severity for f in found} == {"warning"}
+    assert "source.legacy_glove" not in synth.codes(report)
+    assert report.ok, synth.blocking_codes(report)
 
 
-def test_legacy_glove_blocks_convert_without_writing(make_take, out_dir, delivery):
+def test_legacy_glove_converts_with_the_hand_geometry_unavailable(make_take, out_dir, delivery):
     take = make_take(synth.Spec(legacy_glove=True))
-    _blocked(_convert(take, out_dir, delivery), out_dir, "source.legacy_glove")
+    report = _convert(take, out_dir, delivery)
+    assert report.ok, synth.blocking_codes(report)
+    declared = synth.read_episodes(out_dir / "shard-0000").column("unavailable_fields").to_pylist()
+    assert declared == [sorted(_GEOMETRY)]
 
 
-def test_legacy_glove_blocks_even_when_every_hand_label_is_zero(make_take, out_dir, delivery):
+def test_legacy_glove_converts_even_when_every_hand_label_is_zero(make_take, out_dir, delivery):
     take = make_take(synth.Spec(legacy_glove=True, left_confidence=0.0, right_confidence=0.0))
-    _blocked(_convert(take, out_dir, delivery), out_dir, "source.legacy_glove")
-
-
-def test_validate_with_a_legacy_source_returns_findings(delivered, take):
-    _writable(take.parent)
-    for side in ("left", "right"):
-        shutil.rmtree(take / "manus_glove" / f"{side}_hand_joint_valid")
-    report = converter.validate(delivered, source=take)
-    assert not report.ok
-    assert "source.legacy_glove" in synth.blocking_codes(report)
+    assert _convert(take, out_dir, delivery).ok
 
 
 @pytest.fixture
@@ -90,15 +90,6 @@ def test_missing_native_array_is_a_finding_for_inspect_and_convert(make_take, ou
     _blocked(_convert(take, out_dir, delivery), out_dir, "source.array_missing")
 
 
-@pytest.mark.parametrize(("source", "array"), [ARRAYS[1], ARRAYS[5], ARRAYS[8]])
-def test_validate_with_a_source_missing_an_array_returns_findings(delivered, take, source, array):
-    _writable(take.parent)
-    shutil.rmtree(take / source / array)
-    report = converter.validate(delivered, source=take)
-    assert not report.ok
-    assert "source.array_missing" in synth.blocking_codes(report)
-
-
 # --- hand label files ------------------------------------------------------------------------------------------------
 
 
@@ -118,20 +109,24 @@ MALFORMED = {
     "fractional_frame": _bad(frame=3.5),
     "boolean_frame": _bad(frame=True),
     "string_frame": _bad(frame="3"),
-    "mask_two": _bad(left_mask=2),
+    "empty_episode": _bad(episode_id=""),
+    "numeric_episode": _bad(episode_id=7),
+}
+
+BAD_VALUES = {
+    "fractional_mask": _bad(left_mask=0.5),
     "boolean_mask": _bad(left_mask=True),
     "null_mask": _bad(right_mask=None),
     "string_confidence": _bad(left_confidence="0.5"),
     "boolean_confidence": _bad(right_confidence=True),
     "inf_confidence": _bad(left_confidence=float("inf")),
-    "empty_episode": _bad(episode_id=""),
-    "numeric_episode": _bad(episode_id=7),
+    "nan_confidence": _bad(left_confidence=float("nan")),
 }
 
 
 @pytest.mark.parametrize("kind", MALFORMED)
 @pytest.mark.parametrize("operation", ["inspect", "convert"])
-def test_malformed_label_record_is_a_finding(make_take, out_dir, delivery, tmp_path, kind, operation):
+def test_label_record_with_a_bad_key_makes_the_file_unusable(make_take, out_dir, delivery, tmp_path, kind, operation):
     spec = synth.Spec()
     take = make_take(spec)
     records = synth.label_records(spec)
@@ -159,7 +154,22 @@ def test_a_non_object_row_after_valid_rows_is_a_finding(make_take, out_dir, deli
     _blocked(_convert(take, out_dir, delivery), out_dir, "evidence.hand_labels")
 
 
-def test_parquet_labels_with_nan_time_or_bad_mask_are_findings(make_take, out_dir, delivery, labels_path):
+@pytest.mark.parametrize("kind", BAD_VALUES)
+def test_label_record_with_a_bad_value_blocks_only_its_own_take(make_take, out_dir, delivery, tmp_path, kind):
+    spec = synth.Spec()
+    take = make_take(spec)
+    records = synth.label_records(spec)
+    records[4] = {**records[4], **BAD_VALUES[kind]}
+    delivery["hands"]["evidence"] = str(_jsonl(tmp_path / "bad.jsonl", records))
+    report = _convert(take, out_dir, delivery)
+    codes = synth.blocking_codes(report)
+    assert "evidence.missing" in codes and "evidence.hand_labels" not in codes, synth.codes(report)
+    assert not out_dir.exists()
+
+
+def test_parquet_labels_with_nan_time_are_a_file_finding_and_a_range_is_the_writers_to_judge(
+    make_take, out_dir, delivery, labels_path
+):
     spec = synth.Spec()
     take = make_take(spec)
     records = synth.label_records(spec)
@@ -169,7 +179,8 @@ def test_parquet_labels_with_nan_time_or_bad_mask_are_findings(make_take, out_di
     records = synth.label_records(spec)
     records[2]["right_mask"] = 2
     synth.write_labels(labels_path, records)
-    _blocked(_convert(take, out_dir, delivery), out_dir, "evidence.hand_labels")
+    report = _convert(take, out_dir, delivery)
+    assert "evidence.hand_labels" not in synth.blocking_codes(report)
 
 
 def test_integral_float_frame_keys_are_accepted(make_take, out_dir, delivery, tmp_path):
@@ -178,13 +189,6 @@ def test_integral_float_frame_keys_are_accepted(make_take, out_dir, delivery, tm
     records = [{**r, "frame": float(r["frame"])} for r in synth.label_records(spec)]
     delivery["hands"]["evidence"] = str(_jsonl(tmp_path / "ok.jsonl", records))
     assert _convert(take, out_dir, delivery).ok
-
-
-def test_validate_with_source_reports_unreadable_labels_as_findings(delivered, take, labels_path):
-    labels_path.write_text("not parquet")
-    report = converter.validate(delivered, source=take)
-    assert not report.ok
-    assert {"evidence.hand_labels"} & synth.blocking_codes(report)
 
 
 # --- camera bindings, reference and view IDs -------------------------------------------------------------------------
@@ -293,9 +297,10 @@ def test_readme_documents_only_codes_the_package_emits():
     root = Path(__file__).resolve().parents[1]
     readme = (root / "README.md").read_text()
     source = "".join(p.read_text() for p in (root / "egocap_to_human1m").glob("*.py"))
-    prefixes = ("source", "hand", "verify", "timing", "continuity", "align", "evidence", "calibration", "subtask")
+    prefixes = ("source", "hand", "timing", "continuity", "align", "evidence", "calibration", "subtask")
     documented = {token for token in re.findall(r"`([a-z_]+\.[a-z_]+)`", readme) if token.split(".")[0] in prefixes}
-    assert {"source.legacy_glove", "source.unsupported_format", "verify.content_unverified"} <= documented
+    assert {"source.unsupported_format"} <= documented
+    assert not [c for c in sorted(documented) if c.startswith("verify.")]
     assert [c for c in sorted(documented) if f'"{c}"' not in source] == []
 
 

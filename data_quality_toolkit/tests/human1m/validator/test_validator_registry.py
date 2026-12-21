@@ -21,7 +21,20 @@ VALIDATOR = Path(rules.__file__).resolve().parent
 REPO = Path(rules.__file__).resolve().parents[4]
 CODE = re.compile(r"^(?!observation\.state\.)[a-z_]+(\.[a-z_]+)+$")  # observation.state.* are field names
 #: Call targets whose first or second positional string is a finding code.
-EMITTERS = {"emit", "_emit", "_refuse", "refuse", "block", "_block", "_warn", "once", "finding", "Issue", "err"}
+EMITTERS = {
+    "emit",
+    "_emit",
+    "_refuse",
+    "_flag",
+    "refuse",
+    "block",
+    "_block",
+    "_warn",
+    "once",
+    "finding",
+    "Issue",
+    "err",
+}
 EMIT_DYNAMIC_PREFIX = "backfill."
 
 

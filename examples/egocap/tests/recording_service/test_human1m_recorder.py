@@ -280,6 +280,7 @@ class FakeShard:
         self.episode = FakeEpisode(self, blocked_attempts)
         self.findings, self.ended, self.discarded = findings, False, False
         self.discard_script, self.discard_calls, self.end_shard_calls = [], 0, 0
+        self.declared = None
 
     def reject(self):
         """Deliver the finding of a refused call, unless the script says none has arrived yet."""
@@ -294,8 +295,9 @@ class FakeShard:
             return None
         return self.episode
 
-    def end_shard(self):
+    def end_shard(self, **declared):
         self.ended = True
+        self.declared = declared
         self.end_shard_calls += 1
         for finding in self.findings:
             self.on_validation(finding)
@@ -554,7 +556,7 @@ def test_a_blocking_finding_with_a_true_end_shard_still_fails_the_seal(tmp_path)
     recorder, holder = scripted(tmp_path, findings=(blocking,))
     recorder.start()
     feed(recorder, rows=2)
-    holder.shard.end_shard = lambda: (holder.shard.on_validation(blocking), True)[1]
+    holder.shard.end_shard = lambda **_: (holder.shard.on_validation(blocking), True)[1]
     with pytest.raises(Human1MError, match="video.bad: frames disagree"):
         recorder.seal()
     assert not (recorder.container / DELIVERY_FILE).exists()
@@ -1495,3 +1497,191 @@ def test_the_camera_inverse_is_computed_once_per_row_for_both_hands(tmp_path, mo
     recorder.seal()
     assert len(holder.shard.episode.frames) == ROWS
     assert len(calls) == ROWS
+
+
+def _glove(side: str) -> dict:
+    return {"type": "glove", "manufacturer": "Manus", "side": side}
+
+
+def _controller(side: str) -> dict:
+    return {"type": "controller", "manufacturer": "PICO", "side": side}
+
+
+def _sealed_declaration(tmp_path, confidence: dict[str, float]) -> dict:
+    """What the take declared at end_shard when the label carried these per-side confidences."""
+    evidence = HandEvidence({"left": 1, "right": 1}, confidence)
+    inputs = dataclasses.replace(full_inputs(), hand_evidence=lambda view, continuity, sequence: evidence)
+    recorder, holder = scripted(tmp_path, inputs=inputs)
+    recorder.start()
+    feed(recorder)
+    recorder.seal()
+    return holder.shard.declared["data_sources"]
+
+
+@pytest.mark.parametrize(
+    ("confidence", "sides"),
+    [
+        ({"left": 0.9, "right": 0.8}, ("left", "right")),
+        ({"left": 0.0, "right": 0.8}, ("right",)),
+        ({"left": 0.9, "right": 0.0}, ("left",)),
+    ],
+)
+def test_the_hardware_is_declared_for_exactly_the_sides_that_had_joints(tmp_path, confidence, sides):
+    devices = [d for s in sides for d in (_glove(s), _controller(s))]
+    hands = {"type": "hardware", "devices": devices}
+    assert _sealed_declaration(tmp_path, confidence) == {"hands": hands}
+
+
+def test_no_declaration_is_made_when_no_hand_was_tracked(tmp_path):
+    assert _sealed_declaration(tmp_path, {"left": 0.0, "right": 0.0}) is None
+
+
+def _info_with(tmp_path, extensions: dict) -> Path:
+    meta = tmp_path / SHARD_DIR / "meta"
+    meta.mkdir(parents=True)
+    path = meta / "info.json"
+    path.write_text(json.dumps({"isaac_capture_extensions": extensions, "fps": 30}))
+    return path
+
+
+def test_a_synthetic_take_marks_each_declared_device_by_its_own_source_and_keeps_the_mock_marker(tmp_path):
+    hands = {"version": 1, "hands": {"type": "hardware", "devices": [_glove("left"), _controller("left")]}}
+    path = _info_with(tmp_path, {"recorded_with_mock_data": True, "data_sources": hands, "other": 1})
+    attributes = {"synthetic_capture": True, "synthetic_sources": [MANUS, PICO]}
+    fmt().write_attributes(tmp_path, attributes)
+    once = path.read_bytes()
+    marked = [{**_glove("left"), "mock": True}, {**_controller("left"), "mock": True}]
+    assert json.loads(once)["isaac_capture_extensions"] == {
+        "recorded_with_mock_data": True,
+        "data_sources": {"version": 1, "hands": {"type": "hardware", "devices": marked}},
+        "other": 1,
+    }
+    fmt().write_attributes(tmp_path, attributes)
+    assert path.read_bytes() == once
+
+
+@pytest.mark.parametrize(
+    ("attributes", "glove_mock", "controller_mock"),
+    [
+        ({"synthetic_capture": True, "synthetic_sources": [PICO]}, False, True),
+        ({"synthetic_capture": True, "synthetic_sources": [MANUS]}, True, False),
+        ({"synthetic_capture": True, "synthetic_sources": ["cam"]}, False, False),
+    ],
+)
+def test_a_device_is_marked_mock_only_when_its_own_source_was_generated(
+    tmp_path, attributes, glove_mock, controller_mock
+):
+    hands = {"version": 1, "hands": {"type": "hardware", "devices": [_glove("left"), _controller("left")]}}
+    path = _info_with(tmp_path, {"data_sources": hands})
+    fmt().write_attributes(tmp_path, attributes)
+    extensions = json.loads(path.read_text())["isaac_capture_extensions"]
+    glove, controller = extensions["data_sources"]["hands"]["devices"]
+    assert (glove["mock"], controller["mock"]) == (glove_mock, controller_mock)
+    assert extensions["recorded_with_mock_data"] is True
+
+
+def test_a_synthetic_take_that_names_no_sources_leaves_the_devices_unspecified(tmp_path):
+    hands = {"version": 1, "hands": {"type": "hardware", "devices": [_glove("left"), _controller("left")]}}
+    path = _info_with(tmp_path, {"data_sources": hands})
+    fmt().write_attributes(tmp_path, {"synthetic_capture": True})
+    extensions = json.loads(path.read_text())["isaac_capture_extensions"]
+    assert extensions["data_sources"] == hands
+    assert extensions["recorded_with_mock_data"] is True
+
+
+@pytest.mark.parametrize("attributes", [{"synthetic_capture": False}, {}])
+def test_a_take_not_marked_synthetic_leaves_its_declaration_unmarked(tmp_path, attributes):
+    path = _info_with(tmp_path, {"data_sources": {"version": 1, "hands": {"type": "unknown"}}})
+    before = path.read_bytes()
+    fmt().write_attributes(tmp_path, attributes)
+    assert path.read_bytes() == before
+
+
+VIEW_IDS = {"head": "observation.images.main", "side": "observation.images.side"}
+
+
+def _delivery(tmp_path, video_ids=VIEW_IDS) -> None:
+    (tmp_path / DELIVERY_FILE).write_text(json.dumps({"video_ids": video_ids} if video_ids is not None else {}))
+
+
+def _cameras(path: Path) -> dict | None:
+    sources = json.loads(path.read_text())["isaac_capture_extensions"].get("data_sources") or {}
+    return sources.get("cameras")
+
+
+def test_a_generated_source_marks_its_camera_view_mock_and_the_others_not_mock(tmp_path):
+    path = _info_with(tmp_path, {})
+    _delivery(tmp_path)
+    fmt().write_attributes(tmp_path, {"synthetic_capture": True, "synthetic_sources": ["side"]})
+    assert _cameras(path) == {
+        "observation.images.main": {"mock": False},
+        "observation.images.side": {"mock": True},
+    }
+
+
+def test_a_take_with_no_hands_declaration_still_gets_cameras_at_version_one(tmp_path):
+    path = _info_with(tmp_path, {})
+    _delivery(tmp_path)
+    fmt().write_attributes(tmp_path, {"synthetic_capture": True, "synthetic_sources": ["head"]})
+    extensions = json.loads(path.read_text())["isaac_capture_extensions"]
+    assert extensions["data_sources"] == {
+        "version": 1,
+        "cameras": {"observation.images.main": {"mock": True}, "observation.images.side": {"mock": False}},
+    }
+    assert extensions["recorded_with_mock_data"] is True
+
+
+def test_cameras_join_a_hands_declaration_without_changing_it(tmp_path):
+    hands = {"type": "hardware", "devices": [_glove("left")]}
+    path = _info_with(tmp_path, {"data_sources": {"version": 1, "hands": hands}})
+    _delivery(tmp_path)
+    fmt().write_attributes(tmp_path, {"synthetic_capture": True, "synthetic_sources": [MANUS]})
+    sources = json.loads(path.read_text())["isaac_capture_extensions"]["data_sources"]
+    assert sources["hands"] == {"type": "hardware", "devices": [{**_glove("left"), "mock": True}]}
+    assert sources["cameras"] == {
+        "observation.images.main": {"mock": False},
+        "observation.images.side": {"mock": False},
+    }
+
+
+@pytest.mark.parametrize("video_ids", [None, {}, ["head"]])
+def test_no_cameras_are_written_when_the_delivery_record_maps_no_views(tmp_path, video_ids):
+    path = _info_with(tmp_path, {})
+    _delivery(tmp_path, video_ids)
+    fmt().write_attributes(tmp_path, {"synthetic_capture": True, "synthetic_sources": ["head"]})
+    assert _cameras(path) is None
+
+
+def test_no_cameras_are_written_without_a_delivery_record(tmp_path):
+    path = _info_with(tmp_path, {})
+    fmt().write_attributes(tmp_path, {"synthetic_capture": True, "synthetic_sources": ["head"]})
+    assert _cameras(path) is None
+
+
+@pytest.mark.parametrize(
+    "attributes", [{"synthetic_capture": True}, {"synthetic_capture": True, "synthetic_sources": "head"}]
+)
+def test_no_cameras_are_written_when_the_take_names_no_generated_sources(tmp_path, attributes):
+    path = _info_with(tmp_path, {})
+    _delivery(tmp_path)
+    fmt().write_attributes(tmp_path, attributes)
+    assert _cameras(path) is None
+
+
+@pytest.mark.parametrize("attributes", [{"synthetic_capture": False, "synthetic_sources": ["head"]}, {}])
+def test_a_take_not_marked_synthetic_gets_no_cameras(tmp_path, attributes):
+    path = _info_with(tmp_path, {})
+    _delivery(tmp_path)
+    before = path.read_bytes()
+    fmt().write_attributes(tmp_path, attributes)
+    assert path.read_bytes() == before
+
+
+def test_marking_cameras_again_changes_nothing(tmp_path):
+    path = _info_with(tmp_path, {})
+    _delivery(tmp_path)
+    attributes = {"synthetic_capture": True, "synthetic_sources": ["head"]}
+    fmt().write_attributes(tmp_path, attributes)
+    once = path.read_bytes()
+    fmt().write_attributes(tmp_path, attributes)
+    assert path.read_bytes() == once

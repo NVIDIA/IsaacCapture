@@ -185,9 +185,6 @@ def test_trimming_without_margin_also_trims_wrist_view_coverage(make_take, out_d
     ("spec", "mutate", "code", "needle"),
     [
         pytest.param(
-            synth.Spec(), "no_glove", "evidence.missing", "controller_to_glove_offsets", id="controller_T_glove"
-        ),
-        pytest.param(
             synth.Spec(), "no_evidence", "evidence.missing", "hand_visibility_and_confidence", id="no_hand_evidence"
         ),
         pytest.param(synth.Spec(identity_head_row=5), None, "evidence.missing", "head_pose", id="identity_head_pose"),
@@ -198,14 +195,11 @@ def test_trimming_without_margin_also_trims_wrist_view_coverage(make_take, out_d
         pytest.param(synth.Spec(backward_ref_time=4), None, "align.order", None, id="backward_times"),
         pytest.param(synth.Spec(video_extra_frames=2), None, "source.frame_count", None, id="mp4_frame_count"),
         pytest.param(synth.Spec(attrs={"index_source": "x"}), None, "source.aligned", None, id="aligned_copy"),
-        pytest.param(synth.Spec(streams=("pico_controller",)), None, "source.missing", None, id="no_glove_stream"),
     ],
 )
 def test_blocking_cases_leave_nothing_behind(make_take, out_dir, delivery, spec, mutate, code, needle):
     take = make_take(spec)
-    if mutate == "no_glove":
-        delivery["transforms"].pop("controller_T_glove")
-    elif mutate == "no_evidence":
+    if mutate == "no_evidence":
         delivery["hands"] = {}
     before = synth.sha_tree(make_take.archive)
     report = _convert(take, out_dir, delivery)
@@ -219,13 +213,14 @@ def test_blocking_cases_leave_nothing_behind(make_take, out_dir, delivery, spec,
     assert synth.sha_tree(make_take.archive) == before
 
 
-def test_one_blocked_take_blocks_the_batch(make_take, out_dir, delivery):
+def test_one_blocked_take_is_left_out_and_the_others_publish(make_take, out_dir, delivery):
     make_take(synth.Spec(episode_id="good"), session="s", episode="episode_0")
     make_take(synth.Spec(episode_id="bad", identity_head_row=4), session="s", episode="episode_1")
     report = _convert(make_take.archive / "s", out_dir, delivery)
-    assert not report.ok
-    assert not out_dir.exists() and synth.leftovers(out_dir.parent) == []
+    assert not report.ok  # the report still says a take was blocked
     assert report.takes[0].ok and not report.takes[1].ok
+    assert synth.read_episodes(out_dir / "shard-0000").column("episode_id").to_pylist() == ["good"]
+    assert synth.leftovers(out_dir.parent) == []
 
 
 def test_takes_with_different_camera_size_use_separate_shards(make_take, out_dir, delivery):
@@ -281,3 +276,23 @@ def test_published_only_by_rename(take, out_dir, delivery, monkeypatch):
     assert seen["src"].endswith(".batch.partial") and seen["dst"] == str(out_dir)
     assert seen["staged"][1]
     assert not (out_dir.parent / ".batch.partial").exists()
+
+
+def test_blocked_take_sharing_an_id_with_a_delivered_one_has_no_output_and_a_warning_is_recorded(
+    make_take, out_dir, delivery
+):
+    make_take(synth.Spec(episode_id="same"), session="s", episode="episode_0")
+    make_take(synth.Spec(episode_id="same", video_extra_frames=2), session="s", episode="episode_1")
+    report = _convert(make_take.archive / "s", out_dir, delivery)
+    good, bad = report.takes
+    assert good.ok and not bad.ok
+    assert good.output["shard"] == "shard-0000" and bad.output == {}
+    (warning,) = [f for f in report.findings if f.code == "episode_id.collision"]
+    assert warning.severity == "warning" and good.source in warning.message and bad.source in warning.message
+
+
+def test_distinct_episode_ids_record_no_collision_warning(make_take, out_dir, delivery):
+    make_take(synth.Spec(episode_id="a"), session="s", episode="episode_0")
+    make_take(synth.Spec(episode_id="b"), session="s", episode="episode_1")
+    report = _convert(make_take.archive / "s", out_dir, delivery)
+    assert report.ok and not [f for f in report.findings if f.code == "episode_id.collision"]

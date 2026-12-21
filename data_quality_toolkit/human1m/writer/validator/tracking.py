@@ -167,6 +167,8 @@ class EpisodeTracking:
         if confidence is None or not float(confidence) > 0.0:
             return
         name = _hand_fields(side)[0]
+        if name not in fields:
+            return  # the episode declares the hand geometry unavailable
         if not np.any(fields[name]) and self._once("hand.geometry_missing", side):
             self._emit(
                 "hand.geometry_missing",
@@ -177,6 +179,8 @@ class EpisodeTracking:
 
     # -- freeze ------------------------------------------------------------------------------------------------
     def _freeze(self, fields: dict, ts: float, index: int) -> None:
+        if any(name not in fields for name in CAMERA):
+            return  # the episode declares the camera pose unavailable
         if self._moved(fields):
             self._freeze_since = ts
             return
@@ -250,6 +254,8 @@ class EpisodeTracking:
         valid = (confidence is None or float(confidence) > 0.0) and not (
             source in timing and timing[source] is None
         )
+        if _hand_fields(side)[0] not in fields:
+            return  # the episode declares the hand geometry unavailable
         if valid:
             joints = fields[_hand_fields(side)[0]].reshape(-1)
             last = state["last"]
@@ -267,11 +273,15 @@ class EpisodeTracking:
             state["start"], state["varying"] = ts, 0
 
     def _flat(self, fields: dict, ts: float, index: int) -> None:
-        blocks = [(name, "camera", fields[name].reshape(-1)) for name in CAMERA]
+        blocks = [(name, "camera", fields[name].reshape(-1)) for name in CAMERA if name in fields]
         for side in ("left", "right"):
             confidence = fields.get(f"{side}_hand_confidence")
             if confidence is None or float(confidence) != 0.0:
-                blocks += [(name, HAND_SOURCES[side], fields[name].reshape(-1)) for name in _hand_fields(side)]
+                blocks += [
+                    (name, HAND_SOURCES[side], fields[name].reshape(-1))
+                    for name in _hand_fields(side)
+                    if name in fields
+                ]
             else:
                 for name in _hand_fields(side):
                     if name in self._runs:

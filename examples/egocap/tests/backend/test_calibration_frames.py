@@ -55,6 +55,10 @@ class Source:
         self.calls.append("loss")
         return {HEAD: {"received": 3, "missing_frames": 1}}
 
+    def readiness(self):
+        self.calls.append("readiness")
+        return {"joined": True, "cameras": []}
+
     def stand(self) -> None:
         self.calls.append("stand")
 
@@ -246,6 +250,12 @@ async def test_the_watched_source_passes_standing_in_the_room_on_and_forgets_its
     assert source.calls == ["stand", "problem", "start", "close"] and frames.newest(HEAD) is None
 
 
+def test_the_watched_source_passes_the_sources_readiness_on_as_it_is():
+    source = Source()
+    assert WatchedLiveKitSource(source, NewestFrames()).readiness() == {"joined": True, "cameras": []}
+    assert source.calls == ["readiness"]
+
+
 def test_the_watched_source_ends_the_feed_through_the_source():
     source = Source()
     WatchedLiveKitSource(source, NewestFrames()).stop_feeding()
@@ -262,6 +272,7 @@ def test_the_watched_source_answers_every_call_the_recorder_makes_of_its_livekit
     assert public == {
         "stand",
         "problem",
+        "readiness",
         "close",
         "prepare",
         "start",

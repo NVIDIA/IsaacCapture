@@ -27,7 +27,7 @@ def tool(name: str) -> str:
     """Path of a required media tool, or an operational error naming it."""
     found = shutil.which(name)
     if found is None:
-        raise RuntimeError(f"{name} is required on PATH to convert and verify video")
+        raise RuntimeError(f"{name} is required on PATH to convert video")
     return found
 
 

@@ -18,11 +18,14 @@ from .readiness import readiness
 
 DESCRIPTOR = GateDescriptor(
     id="timing",
-    version="3.2",
-    purpose="Do the streams carry clean, advancing timestamps, and do the cameras reach their configured rate?",
-    members={"timestamp_integrity": "3.2", "minimum_camera_rate": "2.2"},
+    version="5.0",
+    purpose=(
+        "Are the delivered observation timestamps clean and advancing, and did the cameras sample at their "
+        "configured rate? The rate half needs acquisition evidence the delivery may not carry."
+    ),
+    members={"timestamp_integrity": "4.0", "minimum_camera_rate": "4.0"},
     gate_rule_id="timing_gate_rule",
-    gate_rule_version="3.0",
+    gate_rule_version="5.0",
     scoring_rule=(
         "composite = the lower of the two member scores. Verdict: Incomplete if a member is unavailable or "
         "errored, or one of its required streams or cameras cannot be assessed, even when the other member is "
@@ -79,12 +82,16 @@ def _gaps(members: Mapping[str, dict[str, Any]]) -> list[str]:
     gaps: list[str] = []
     for criterion, key in _ENTRIES.items():
         member = members[criterion]
-        if member["status"] != "completed":
+        # An unavailable result that still lists its streams names each required one it could not assess.
+        listed = member["status"] in ("completed", "unavailable") and (member.get("evidence") or {}).get(key)
+        named = [
+            f"{criterion} cannot assess required stream {entry['stream']}: {entry['reason']}"
+            for entry in listed or ()
+            if entry["required"] and not entry["assessed"]
+        ]
+        if member["status"] != "completed" and not named:
             gaps.append(f"{criterion}: {(member['diagnostic'] or {}).get('reason', member['status'])}")
-            continue
-        for entry in member["evidence"][key]:
-            if entry["required"] and not entry["assessed"]:
-                gaps.append(f"{criterion} cannot assess required stream {entry['stream']}: {entry['reason']}")
+        gaps.extend(named)
     return gaps
 
 

@@ -136,6 +136,10 @@ class WatchedLiveKitSource:
         """Why a take's video could not begin now, as the source says it; None when it could."""
         return self._source.problem()
 
+    def readiness(self) -> Any:
+        """What the source has observed of the video room and its cameras, as it reports it."""
+        return self._source.readiness()
+
     async def close(self) -> None:
         """Have the source leave the video room for good: the frames noted are of a room that was left."""
         try:

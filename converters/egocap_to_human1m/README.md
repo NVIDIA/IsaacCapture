@@ -5,8 +5,10 @@ SPDX-License-Identifier: Apache-2.0
 
 # egocap-to-human1m
 
-Converts finalized native EgoCap takes (Zarr v3 groups, MP4s and the session files beside them) to a verified
-standard Human-1M delivery through the public shard writer. It reads source files and never modifies them. Only
+Converts finalized native EgoCap takes (Zarr v3 groups, MP4s and the session files beside them) to a standard
+Human-1M delivery through the public shard writer. It is a utility for existing recordings, not a validation tool:
+it writes what the sources hold and reports what is missing, and leaves quality checks to the separate Human-1M
+checks run on the output. It reads source files and never modifies them. Only
 Zarr v3 takes are read; a take in another Zarr version is reported as `source.unsupported_format`. It needs
 `ffmpeg` and `ffprobe` on `PATH`, and neither the station runtime nor the Human-1M reader.
 
@@ -17,7 +19,7 @@ a pip-installable package yet. Until it is, the converter runs from a checkout; 
 
 ```sh
 python -m venv .venv && . .venv/bin/activate
-pip install ./converters/egocap_to_human1m          # numpy, scipy, zarr, pyyaml, jsonschema, pyarrow, opencv
+pip install "./converters/egocap_to_human1m[timed]"   # numpy, scipy, zarr, pyyaml, jsonschema, pyarrow, opencv; [timed] adds PyAV, required by alignment.missing_view: omit
 export PYTHONPATH="$PWD"                           # repository root, for data_quality_toolkit
 egocap-to-human1m --help
 ```
@@ -25,8 +27,10 @@ egocap-to-human1m --help
 ```sh
 egocap-to-human1m inspect /archive/session
 egocap-to-human1m convert /archive/session --metadata delivery.yaml --output /exports/batch
-egocap-to-human1m validate /exports/batch --source /archive/session
 ```
+
+Add `--camera-timing` to `convert` to write each shard's optional camera timing summary (off by default); the
+format and the qualification rule are in [`extensions.md`](../../data_quality_toolkit/human1m/extensions.md).
 
 The same operations exist in Python and return the same report:
 
@@ -42,27 +46,43 @@ if not report.ok:
 | Call | Contract |
 |---|---|
 | `inspect(source, *, metadata=None)` | Inventory one take, a session or group directory, or a list of take paths. Reports streams, counts, missing evidence and possible backfills. Writes nothing. |
-| `convert(source, output, *, metadata)` | Inspect, align, write and verify in one blocking call, then publish the complete delivery at `output` by one rename. |
-| `validate(output, *, source=None)` | Recheck a delivery without rewriting it. With `source`, also compare it with the native evidence. |
+| `convert(source, output, *, metadata, data_sources=None)` | Inspect, align and write in one blocking call, then publish the takes that were written at `output` by one rename. `data_sources` declares the hand source on every shard written. |
+| `sources.edit(shard, output, assignment, *, apply=False)` | Copy one shard to a new `output` with its hand source set or removed (`sources.REMOVE`). A dry run unless `apply`; the copy is read back through the public reader before the rename. |
+
+**Hand source.** `convert --hand-model-name N --hand-model-version V` (or `--hand-unknown`) declares how the hand
+poses were produced, in each shard's `meta/info.json` only. The name and version are required together and kept
+exactly; nothing is inferred from folder names or missing evidence. `edit SHARD --output NEW [--apply]` with the
+same options, or `--remove-hand-source`, labels an existing shard as a whole: it is a dry run unless `--apply`,
+writes a new destination, leaves every other file, extension and unknown sibling as it was, and does nothing when
+the shard already carries the declaration. A shard holding episodes from different sources has to be regrouped by
+converting again, not edited. Hash inventories outside the shard, such as a `delivery.json` beside it, are not
+carried to the copy.
 
 The command line prints the report as JSON and exits 0 on success, 1 when the report is not `ok` and 2 for
 invalid arguments or an operational failure (for example an existing output or a missing `ffmpeg`). Invalid
 recording data is a finding, never an exception. `convert` refuses an existing `output` and an existing
 `.<output>.partial` directory beside it.
 
+Exit code 1 can accompany a partial delivery: takes that passed are published and takes that failed are listed
+with their findings and left out. Read the printed report to see which is which, fix the failed takes
+(or drop them), and convert them again to a new `output`; a rerun starts from scratch and never amends a
+published delivery.
+
 ## What conversion does
 
 A take is a native raw recording. Aligned copies, quarantined takes and pending takes are reported and not
-converted. Every take is checked before any video is encoded, including a full pass over the row math; if any
-take is blocked, nothing is written.
+converted. Each take is prepared before any video is encoded; a take whose evidence is unusable is reported and
+left out, and the others continue.
 
 **Evidence the take must carry.** Each camera and tracking stream used needs a qualified event time in the
-take's `timing` attribute, and each tracking stream needs qualified continuity evidence in the session's
-`.recording/episode_<N>.json` manifest. Times must be strictly increasing, tracking source sequences must
-increase outside a restart, and no tracking bracket may cross a restart, however short. The delivery file can
-accept a stream with unqualified timing (`clock.accept_unqualified`) or without continuity evidence
-(`clock.accept_missing_continuity`); every acceptance is recorded in the report and the correspondence of that
-camera is then reported as `accepted_unqualified`.
+take's `timing` attribute. Times must be strictly increasing, tracking source sequences must increase outside a
+restart, and no tracking bracket may cross a restart the manifest records, however short. Continuity evidence for each tracking stream
+comes from the session's `.recording/episode_<N>.json` manifest; when a stream has no usable entry (absent,
+malformed or explicitly unknown), the report carries `continuity.missing`, the stream's break list is empty and no
+restart is assumed, so the restart check cannot fire for it (`clock.accept_missing_continuity` records the acceptance as
+`continuity.accepted` instead). The delivery file can accept a stream with unqualified timing
+(`clock.accept_unqualified`); every acceptance is recorded in the report and the correspondence of that camera is
+then reported as `accepted_unqualified`.
 
 **Alignment.** The reference camera produces one row per exposure. Other cameras are matched one to one to the
 nearest exposure within half a reference period. Tracking is bracketed by the nearest samples around each
@@ -70,18 +90,62 @@ exposure and interpolated (linear translation, shortest-arc SLERP) across gaps o
 seconds (default 0.25). Nothing is extrapolated or reused. Exposures outside the tracking span, or without a
 match, are trimmed from the ends and reported as omissions; a missing match inside the recording blocks the take.
 
-**Episode ID.** A take's ID is the one it recorded (`recording_episode_id`). A take that records none is blocked
-with `episode_id.missing`; the converter does not invent one.
+**Episode ID.** A take's ID is the one it recorded (`recording_episode_id`). Otherwise it is the ID the
+delivery's optional `episode_ids` mapping (source-relative take path to ID) supplies, and otherwise a UUIDv5
+derived from the take's content digest, so it is stable across reruns and moves. The report records the origin
+(`recorded`, `supplied`, `derived`) with the findings `episode_id.supplied` and `episode_id.derived`; a supplied
+ID that differs from a recorded one is reported as `episode_id.conflict` and the recorded one is kept, and an
+ambiguous mapping key is `episode_id.ambiguous`.
 
 **Cameras.** The expected cameras come from the delivery file or the session's `camera_roles.json`, never from
 the files found. The session's recorded roles are authoritative: the delivery's optional `cameras.roles`
 (camera to `ego`, `wrist_left` or `wrist_right`) only fills roles the session does not record, and a mapping that
 contradicts the record, names another role or binds one role twice blocks the take. A missing stream or MP4, a role bound to the wrong view, or a duplicate video ID blocks the take.
-The writer is told the complete view list.
+The writer is told the complete view list. When neither the session nor the delivery binds a role, the stream
+names `head_human_camera` (ego, reference), `wrist_human_camera_left` and `wrist_human_camera_right` are taken as
+those roles, recorded as `camera_roles.fallback`; an explicit view, role or reference always wins over the
+fallback.
 
-**Historical takes.** Per-joint validity (`left_hand_joint_valid`, `right_hand_joint_valid`) is normally a
-prerequisite, and a take without it is reported as `source.legacy_glove` and blocked. Takes from the earlier
-recorder can be converted only through explicit delivery options, each recorded in the report policy:
+**Missing evidence.** The controller-to-glove transform, the joint basis and per-joint validity
+(`left_hand_joint_valid`, `right_hand_joint_valid`) are never defaulted. When one was not supplied, the take
+still converts: the camera-space hand geometry of the affected hands is declared unavailable for that episode
+(stored as nulls), each missing input is reported as `evidence.unavailable`, and every other check runs. Evidence
+that is supplied but unusable still blocks the take as `evidence.missing`. The original glove samples of such an
+episode are kept in the `native_glove` shard extension (`isaac_capture_extensions.native_glove`, version 1, rows in
+`extensions/native_glove/v1/samples.parquet`).
+
+**Avatar gloves.** When `tracking.glove` is not named and the take has no `manus_glove` stream but has
+`avatar_glove` (Sharpa AvatarExo), that stream is used and `glove.source_selected` (info) says so; an explicitly
+named stream is never replaced. Its `{side}_hand_keypoints` arrays stand in for `{side}_hand_pose`. The recorded
+keypoint layout is not verified: the recorder is not in this repository, and the Avatar plugin builds its OpenXR
+joints from the SDK's own landmark indices through a mapping that is not the identity, with no world-space wrist
+pose. So no camera-space hand geometry is derived: the hand fields are declared unavailable and reported as
+`evidence.unavailable` naming `avatar_glove_keypoint_layout`, whatever the delivery supplies, and the glove stream
+is then not aligned, so it needs no continuity or qualified timing. Every sample is still kept in the
+`native_glove` extension, which adds a `source` column and,
+per side, the recorded 22-value `raw` and `robot` joint channels (null when the stream has none), with per-joint
+validity null because the stream records none. The extension has one schema for every glove stream, so a shard may
+mix Manus and Avatar episodes.
+
+**Missing streams and head extrinsics.** A session without `head_camera_extrinsics.json` (and none supplied in the
+delivery file), or a take without the pico stream, still converts: `observation.state.camera_position` and
+`camera_rotation` are declared unavailable for that episode, and so is every hand pose, which is expressed in the
+camera frame. Each missing input is reported as `evidence.unavailable`. A take without the glove stream delivers
+no hand geometry, and a recorded stream that is not delivered (a different glove, for example) is reported as
+`source.not_delivered`. An extrinsics file that exists but is not a rigid transform still blocks. A take with no
+stream arrays at all, only videos and metadata, has no sample times and fails as `source.no_streams`.
+
+**Writer findings.** The converter opens each shard with the writer's `validation_policy="warn"` at its default
+level: every writer validation finding (for example a frame rate or omitted-exposure count that disagrees with the
+delivered timeline) is a warning in the report and the take is still written with its values. Misuse, real write
+failures (encode, store, publish) and a media mismatch (a declared view never submitted, or a video whose images
+differ from the reported count or the rows) fail the take as in any writer use. A successful write is not a quality verdict.
+
+**Per-take publication.** Each take is written on its own; a take that cannot be written is reported and left
+out, and the delivery holds every take that was written. Nothing is published when none was.
+
+**Historical takes.** Takes from the earlier recorder can be converted only through explicit delivery options,
+each recorded in the report policy:
 
 ```yaml
 tracking: {validity: legacy_zero_matrix}   # an all-zero native matrix is a known failure; any other rigid pose is
@@ -106,8 +170,8 @@ all-zero marker blocks the take.
 
 **Legacy geometry is unverified.** The `legacy_umi` chain has been observed to place hands well away from their
 position in the image, and the cause is not resolved. A conversion that uses it reports `ok`, but each take carries
-the warning `hand.geometry_unverified`, which is recorded in `delivery.json`; `validate` recomputes with the same chain,
-so it cannot detect the offset. Check hand overlays on the delivered video before relying on such a delivery.
+the warning `hand.geometry_unverified`, which is recorded in `delivery.json`; nothing in the converter can
+detect the offset. Check hand overlays on the delivered video before relying on such a delivery.
 
 `clock.latency: click_reference` reproduces the historical calibration timebase: `receive_time - latency` for every
 source, with `capture_time` ignored because the recorders applied different corrections to it. The latency is the
@@ -140,7 +204,9 @@ constant stands in for a measured confidence. Visibility and confidence come fro
 (`hands.evidence`, `.parquet` or `.jsonl`) with one record per reference exposure:
 `episode_id, frame, capture_time, left_mask, left_confidence, right_mask, right_confidence`. `frame` is the native
 row of the reference camera and `capture_time` must match that exposure; a delivered exposure without a label,
-with a mismatched time or with an invalid value blocks the take. Geometry is delivered for a side only when the
+with a mismatched time or with a mask that is not an integer or a confidence that is not a finite number blocks
+that take only; a mask or confidence outside the expected range is passed through unchanged and the writer reports
+it as a warning. A record without a usable episode ID, row key or capture time makes the label file unusable. Geometry is delivered for a side only when the
 glove tracked all 21 delivered joints and the labelled confidence is above zero. A zero label confidence, or a
 side whose tracking failed entirely, is delivered as the format's zero sentinel with the mask preserved; a
 tracking failure also forces that row's confidence to zero and is reported (`hand.tracking_failed`). A partly
@@ -160,22 +226,10 @@ they are shifted to the episode clock, clipped to the delivered rows and must th
 or overlap. With none supplied the episode is tier T1.
 
 **Writing and publishing.** Takes with the same frame rate, view sizes and annotation columns share a shard.
-Each camera is encoded once (libx264, CRF 12, keyframe interval 15) into a private staging directory, the writer
-runs at audit level and waits for validation, and the result is verified independently with `pyarrow` and
-`ffprobe` before one atomic rename publishes it. Output holds one `shard-NNNN` directory per shard and
-`delivery.json`, the full report with policy, omissions, source and output digests, external inputs and the
-episode-to-source mapping. A failed run leaves `output` untouched and removes its staging directory.
-
-**Verification.** The converter recomputes every delivered observation field from the source and compares the
-whole data table in bounded batches, reconciles the shard and file inventory and digests in `delivery.json`,
-rejects duplicate episode IDs, checks codec, size and span of every video, and compares the stored tier,
-subtask intervals, source IDs, attributes and every row's subtask assignment with the trimmed source intervals.
-It also decodes sampled delivered pictures and compares them with the source exposure the plan selected and its
-neighbors, so a shifted or swapped video of the same size and frame count is caught. Sample coverage is
-reported per camera. A camera is `verified_by_content` only when at least one sample could tell a shift from a
-match and none failed; when neighboring pictures are alike the correspondence is reported as unverified by
-content (`verify.content_unverified`). Source comparison in `validate` checks the logical identity of each input
-recorded at conversion, including session files, and reports a missing or changed input.
+Each camera is encoded once (libx264, CRF 12, keyframe interval 15) into a private staging directory, and one
+atomic rename publishes the written shards. Output holds one `shard-NNNN` directory per shard and `delivery.json`,
+the full report with policy, omissions, source digests, external inputs and the episode-to-source mapping. When no
+take is written, `output` is not created. The staging directory is removed in every case.
 
 ## Delivery file
 
@@ -219,10 +273,9 @@ shard: {max_episodes: 100}
 
 ## Scope and deviations
 
-Delivered checks are the writer's audit checks and the verification above, which test the delivered Human-1M
-tables and videos. They are not the acquisition checks that need each original stream's full timestamp array, its
-configured rate and its counters; the delivery does not carry those, so original-rate and loss verdicts cannot be
-reproduced from it. A later acquisition profile of the shared Human-1M library is the place to persist them.
+The converter performs no validation of the delivered tables and videos beyond what the writer reports as
+findings. Quality assessment belongs to the separate Human-1M checks (reader, benchmark and data-quality tooling)
+run on the output.
 
 Not provided: resuming a partial conversion (a rerun starts from scratch), copying media without re-encoding, and
 per-frame calibration transforms.

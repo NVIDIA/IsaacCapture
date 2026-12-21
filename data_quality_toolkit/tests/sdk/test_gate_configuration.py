@@ -13,12 +13,11 @@ from pathlib import Path
 
 import pytest
 from data_quality_toolkit import sdk
-from data_quality_toolkit.sdk import dataset as dataset_module
 from data_quality_toolkit.sdk.config import Configuration, export_bundle, resolve_configuration
 from data_quality_toolkit.sdk.errors import EvidenceUnavailable
-from data_quality_toolkit.sdk.readers import reader_for
-from gate_config_support import GATE, STREAMS, TOTAL, install, write_bundle
-from sdk_support import CAM, clean_times, make_episode, profile
+from data_quality_toolkit.sdk.readers import human1m
+from gate_config_support import GATE, STREAMS, TOTAL, install, make_episode, write_bundle
+from sdk_support import CAM, clean_times, profile
 
 TIMING = {"streams": {CAM: {"expected_hz": 32.0}}, "camera_streams": [CAM], "minimum_rate_threshold": 0.9}
 
@@ -262,13 +261,12 @@ def test_a_gate_view_digest_tracks_the_profile_id(tmp_path, processor):
 
 
 class OpenRecorder:
-    """Stands in for the episode's reader, records opens and optionally fails them as the source would."""
+    """Stands in for the Human-1M read, records opens and optionally fails them as the source would."""
 
-    def __init__(self, real, failure=None):
-        self.id, self.revision = real.id, real.revision
+    def __init__(self, failure=None):
         self.failure, self.opened = failure, []
 
-    def open(self, ref):
+    def read(self, ref, scope=None, **kwargs):
         self.opened.append(ref.episode_id)
         if self.failure is not None:
             raise self.failure
@@ -282,8 +280,8 @@ def test_unconfigured_gate_never_opens_the_episode(tmp_path, processor, monkeypa
     episode = make_episode(tmp_path / "ep", {CAM: clean_times(32.0)})
     dataset = sdk.open_dataset(episode, root)
     ref = dataset.episodes[0]
-    recorder = OpenRecorder(reader_for(ref), failure)
-    monkeypatch.setattr(dataset_module, "reader_for", lambda _ref: recorder)
+    recorder = OpenRecorder(failure)
+    monkeypatch.setattr(human1m, "read", recorder.read)
     result = run(dataset, "criterion", member, ref)
     assert result["status"] == "unavailable"
     assert "not configured by profile 'bench/v1'" in result["diagnostic"]["reason"]

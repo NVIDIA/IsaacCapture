@@ -32,10 +32,12 @@ class Labels:
     """Labels of one take keyed by native reference row."""
 
     by_frame: dict[int, dict[str, Any]]
+    #: What makes this take's labels unusable, kept per take so one take's bad record does not stop its siblings.
+    flaws: list[str] | None = None
 
 
-def _valid(record: Any) -> bool:
-    """Whether a record has every column with an integral row key, a finite time, a 0/1 mask and a finite confidence."""
+def _keyed(record: Any) -> bool:
+    """Whether a record has every column, an episode ID, an integral row key and a finite capture time."""
     if not isinstance(record, dict) or any(c not in record for c in COLUMNS):
         return False
     frame, stamp = record["frame"], record["capture_time"]
@@ -43,15 +45,21 @@ def _valid(record: Any) -> bool:
         return False
     if isinstance(stamp, bool) or not isinstance(stamp, (int, float)) or not math.isfinite(stamp):
         return False
-    for side in SIDES:
-        mask, confidence = record[f"{side}_mask"], record[f"{side}_confidence"]
-        if isinstance(mask, bool) or mask not in (0, 1):
-            return False
-        if isinstance(confidence, bool) or not isinstance(confidence, (int, float)):
-            return False
-        if not (math.isfinite(confidence) and 0.0 <= confidence <= 1.0):
-            return False
     return isinstance(record["episode_id"], str) and bool(record["episode_id"])
+
+
+def _integral(value: Any) -> bool:
+    """A mask value that converts to an integer without loss; its range is the writer's to judge."""
+    return (
+        not isinstance(value, bool)
+        and isinstance(value, (int, float))
+        and math.isfinite(value)
+        and float(value).is_integer()
+    )
+
+
+def _finite(value: Any) -> bool:
+    return not isinstance(value, bool) and isinstance(value, (int, float)) and math.isfinite(value)
 
 
 def load(path: Path) -> tuple[dict[str, Labels], str | None]:
@@ -73,16 +81,17 @@ def load(path: Path) -> tuple[dict[str, Labels], str | None]:
     out: dict[str, Labels] = {}
     malformed = 0
     for record in records:
-        if not _valid(record):
+        if not _keyed(record):
             malformed += 1
             continue
         labels = out.setdefault(record["episode_id"], Labels({}))
         frame = int(record["frame"])
         if frame in labels.by_frame:
-            return {}, f"{path.name} has two records for episode {record['episode_id']} frame {frame}"
+            labels.flaws = [*(labels.flaws or []), f"two records name frame {frame}"]
+            continue
         labels.by_frame[frame] = record
     if malformed:
-        return {}, f"{path.name} has {malformed} malformed records (key, time, mask or confidence)"
+        return {}, f"{path.name} has {malformed} records without a usable episode, row key or capture time"
     return out, None
 
 
@@ -116,7 +125,7 @@ def per_row(
     capture times."""
     if labels is None:
         return None, ["no labels for this take"]
-    problems: list[str] = []
+    problems: list[str] = list(labels.flaws or [])
     out = {f"{side}_{kind}": np.zeros(native_rows.size) for side in SIDES for kind in ("mask", "confidence")}
     missing = bad_time = bad_value = 0
     for n, (row, time) in enumerate(zip(native_rows.tolist(), native_times.tolist(), strict=True)):
@@ -129,7 +138,7 @@ def per_row(
             continue
         for side in SIDES:
             mask, confidence = record[f"{side}_mask"], record[f"{side}_confidence"]
-            if mask not in (0, 1) or confidence is None or not (math.isfinite(confidence) and 0.0 <= confidence <= 1.0):
+            if not (_integral(mask) and _finite(confidence)):
                 bad_value += 1
                 continue
             out[f"{side}_mask"][n], out[f"{side}_confidence"][n] = mask, confidence
@@ -138,5 +147,5 @@ def per_row(
     if bad_time:
         problems.append(f"{bad_time} labels name a capture time that is not their exposure's")
     if bad_value:
-        problems.append(f"{bad_value} label values are not a mask of 0 or 1 and a confidence in [0, 1]")
+        problems.append(f"{bad_value} label values are not an integral mask and a finite confidence")
     return (None if problems else out), problems

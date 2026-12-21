@@ -78,6 +78,10 @@ class Human1MInputs:
     intrinsics: Mapping[str, ViewIntrinsics] = field(default_factory=dict)
     #: Output fields this take has no source for, declared to the writer and left out of every row.
     unavailable_fields: frozenset[str] = frozenset()
+    #: Asks for the shard's camera timing summary: camera source name -> (basis, reason). The basis is
+    #: ``mapped_capture`` or ``capture`` for a documented capture clock, else ``unavailable`` with a reason.
+    #: A camera not listed is ``unavailable`` for ``unknown_clock``. None means the summary is not requested.
+    camera_time_basis: Mapping[str, tuple[str, str | None]] | None = None
 
     @property
     def labels_unavailable(self) -> bool:

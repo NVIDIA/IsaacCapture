@@ -6,7 +6,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
-import { CameraAssignment, NO_PICTURE_NOTE, cameraLine, roleName } from "./CameraAssignment";
+import { CameraAssignment, NO_PICTURE_NOTE, cameraLine, roleName, videoLine } from "./CameraAssignment";
 import { CAMERAS_FIXTURE, fakePicture } from "./settingsTestDoubles";
 import type { StationCamera } from "./stationsApi";
 
@@ -73,7 +73,41 @@ describe("a camera in words", () => {
   });
 });
 
+describe("what the video room has shown of a camera, in words", () => {
+  it("says nothing for a backend that does not report it", () => {
+    expect(videoLine(undefined)).toBeNull();
+  });
+
+  it("says the camera is not in the room yet while nothing is observed, which is not a missing camera", () => {
+    expect(videoLine({ subscribed: null, frames_received: null, last_frame_age_s: null })).toBe("Video: not in the room yet");
+  });
+
+  it("says a camera whose track is not subscribed is waiting for the subscription, not that its sender is at fault", () => {
+    expect(videoLine({ subscribed: false, frames_received: 0, last_frame_age_s: null })).toBe("Video: waiting for the video subscription");
+  });
+
+  it("says no frame yet for a subscribed camera that has delivered none", () => {
+    expect(videoLine({ subscribed: true, frames_received: 0, last_frame_age_s: null })).toBe("Video: no frame yet");
+  });
+
+  it("says a positive count whose age is not known yet, rather than that no frame arrived", () => {
+    expect(videoLine({ subscribed: true, frames_received: 3, last_frame_age_s: null })).toBe("Video: 3 frames, age not known yet");
+  });
+
+  it("says the frames received and the age of the last, without calling a stale one a failure", () => {
+    expect(videoLine({ subscribed: true, frames_received: 120, last_frame_age_s: 0.4 })).toBe("Video: 120 frames, last one 0.4 s ago");
+    expect(videoLine({ subscribed: true, frames_received: 120, last_frame_age_s: 45 })).toBe("Video: 120 frames, last one 45 s ago");
+  });
+});
+
 describe("the camera list", () => {
+  it("shows the video line of a camera that has one, and nothing for a camera that has none", () => {
+    const withVideo: StationCamera = { ...CAMERAS_FIXTURE[0], video: { subscribed: true, frames_received: 5, last_frame_age_s: 0.2 } };
+    renderList({ cameras: [withVideo, CAMERAS_FIXTURE[1]] });
+    expect(within(rowOf("cam_a")).getByText("Video: 5 frames, last one 0.2 s ago").classList.contains("settings-note")).toBe(true);
+    expect(within(rowOf("cam_b")).queryByText(/^Video:/)).toBeNull();
+  });
+
   it("lists every camera in the order given, with its label, stream id and device", () => {
     renderList();
     expect(rowNames()).toEqual(["J1 · cam_a · Argus device 0", "J2 · cam_b · Argus device 1", "J3 · cam_c · Argus device 2"]);

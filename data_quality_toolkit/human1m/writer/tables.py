@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from .. import schema
+from .. import data_sources, schema
 from ..types import ShardConfig
 from . import media
 from .checks import Issue, is_int, is_real, is_rigid
@@ -399,20 +399,20 @@ def finalize_episode(episode: EpisodeWriter) -> None:
             no_data.add(video_id)
             block(
                 "episode.required_source", f"{video_id} was not submitted",
-                video_id=video_id, observed=0, expected=1, unit="data items",
+                hard=True, video_id=video_id, observed=0, expected=1, unit="data items",
             )  # fmt: skip
             continue
         shard.validator.await_video(episode, video_id)
         if not entry["path"].is_file():
             block(
                 "video.missing", f"{video_id} has no file at its reserved path", "video",
-                video_id=video_id, path=str(entry["path"].relative_to(shard.staging)),
+                hard=True, video_id=video_id, path=str(entry["path"].relative_to(shard.staging)),
             )  # fmt: skip
             continue
         try:
             info = media.probe(entry["path"])
         except OSError as error:
-            block("video.unreadable", f"{video_id}: {error}", "video", video_id=video_id)
+            block("video.unreadable", f"{video_id}: {error}", "video", hard=True, video_id=video_id)
             continue
         entry["info"] = info
         decoded[video_id] = info.frames
@@ -480,6 +480,7 @@ def finalize_episode(episode: EpisodeWriter) -> None:
                 "video.codec.unrecognized",
                 f"{video_id}: the codec could not be identified",
                 "video",
+                hard=True,
                 video_id=video_id,
             )
         elif known is not None and info.codec != known[2]:
@@ -497,7 +498,8 @@ def finalize_episode(episode: EpisodeWriter) -> None:
             block(
                 "video.frame_count_mismatch",
                 f"{video_id}: decoded {info.frames} images, {entry['frames']} reported",
-                "video", video_id=video_id, observed=info.frames, expected=entry["frames"], unit="frames",
+                "video", hard=True, video_id=video_id,
+                observed=info.frames, expected=entry["frames"], unit="frames",
             )  # fmt: skip
         for issue in media.encoder_findings(entry["path"], video_id, info.packets):
             shard.emit_issue(issue, episode)
@@ -508,7 +510,7 @@ def finalize_episode(episode: EpisodeWriter) -> None:
                 "video.frame_parity",
                 f"{video_id} decodes {count} images for {frames} observation rows"
                 + (f"; compared with {others}" if others else ""),
-                video_id=video_id, observed=count, expected=frames, unit="frames",
+                hard=True, video_id=video_id, observed=count, expected=frames, unit="frames",
             )  # fmt: skip
     shard.validator.episode_verified(episode, stamps, decoded)
     tier, per_frame = _annotations(episode, stamps, block)
@@ -685,7 +687,7 @@ class ShardSink:
         shard = self.shard
 
         def block(code: str, message: str) -> None:
-            shard.emit(code, message, phase="shard_close", effect="publication_blocked")
+            shard.emit(code, message, phase="shard_close", effect="publication_blocked", hard=True)
 
         if self.writer is not None:
             self.writer.close()
@@ -714,6 +716,7 @@ class ShardSink:
                     "validation findings were lost before delivery; nothing is published",
                     phase="shard_close",
                     effect="publication_blocked",
+                    hard=True,
                 )
                 return
             shutil.rmtree(shard.staging / ".rows", ignore_errors=True)
@@ -760,6 +763,8 @@ class ShardSink:
             extensions[schema.UNAVAILABLE_COLUMN] = schema.UNAVAILABLE_FIELDS_VERSION
         if shard.config.recorded_with_mock_data:
             extensions[schema.MOCK_DATA_KEY] = True
+        if shard.data_sources is not None:
+            extensions[data_sources.KEY] = shard.data_sources
         if extensions:
             info[schema.EXTENSION_KEY] = extensions
         (root / "meta").mkdir(exist_ok=True)

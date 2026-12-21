@@ -9,6 +9,7 @@ import asyncio
 import hashlib
 import threading
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -17,22 +18,17 @@ import jsonschema
 from .config import Configuration, criterion_owner, resolve_configuration
 from .criteria import CRITERIA
 from .descriptors import CriterionDescriptor, GateDescriptor, validate_result
-from .discovery import ScanResult, scan, source_revision
-from .errors import EvidenceUnavailable, ValidationError
+from .discovery import ScanResult, scan
+from .errors import EvidenceUnavailable, StaleReference, ValidationError
 from .gates import GATES
 from .preparation import PreparationCache
 from .profile import Profile
-from .readers import reader_for
+from .readers import human1m
 from .refs import EpisodeRef
 from .results import criterion_result
 
 #: Episodes a shard run evaluates at once.
 _SHARD_WORKERS = 4
-
-
-def _reader(ref: EpisodeRef):
-    """The reader a reference names, or a validation error for a format this SDK does not ship."""
-    return reader_for(ref)
 
 
 class _Once:
@@ -64,23 +60,32 @@ def evaluate_criterion(
     ref: EpisodeRef,
     profile: Profile,
     prepare: Callable[[], Any] | None = None,
+    scope: human1m.ShardScope | None = None,
 ) -> dict[str, Any]:
     """One criterion on one episode, synchronously: the single code path every entry point uses.
 
-    ``prepare`` returns what the criterion reads; without it that is the episode opened by its reader. A failure
-    to prepare is reported like a failure to compute. Never raises. Missing evidence gives an ``unavailable``
-    result and any other failure an ``error`` result, each with a diagnostic. Every returned result, whatever
-    its status, is validated against the descriptor's
-    schema.
+    ``prepare`` returns what the criterion reads; without it that is the episode read from its Human-1M shard,
+    through the scope's open shard when there is a ``scope``. A failure to prepare is reported like a failure to
+    compute. Never raises. Missing evidence gives an ``unavailable`` result and any other failure an ``error``
+    result, each with a diagnostic. Every returned result, whatever its status, is validated against the
+    descriptor's schema.
     """
-    reader = _reader(ref)
 
     def result(**fields: Any) -> dict[str, Any]:
         """The envelope for this episode with the given outcome fields."""
-        return criterion_result(descriptor, ref, profile, (reader.id, reader.revision), **fields)
+        return criterion_result(descriptor, ref, profile, (ref.reader, human1m.REVISION), **fields)
 
     try:
-        out = result(**compute(prepare() if prepare is not None else reader.open(ref), profile))
+        if prepare is not None:
+            data = prepare()
+        else:
+            data = human1m.read(
+                ref,
+                scope,
+                times=descriptor.reads_delivered_times,
+                camera_timing=descriptor.reads_camera_timing,
+            )
+        out = result(**compute(data, profile))
     except EvidenceUnavailable as exc:
         out = result(status="unavailable", diagnostic={"reason": str(exc)})
     except Exception as exc:  # noqa: BLE001 -- a failure while reading or computing is reported on the result
@@ -172,12 +177,22 @@ class Dataset:
         validate_minimum_levels(self.profile)
         self.preparations = PreparationCache(None if work_dir is None else Path(work_dir) / "preparations")
         self.episodes: list[EpisodeRef] = list(scan_result.episodes)
+        self._reindex()
         self.shards: dict[str, list[str]] = {k: list(v) for k, v in scan_result.shards.items()}
         self.unreadable = list(scan_result.unreadable)
+        self.conflicts = list(scan_result.conflicts)
         digest = hashlib.sha256()
         for ref in sorted(self.episodes, key=lambda r: r.episode_id):
             digest.update(f"{ref.episode_id}\0{ref.revision}\0{ref.shard_id}\n".encode())
         self.revision = digest.hexdigest()[:16]
+
+    def _reindex(self) -> None:
+        """Rebuild the episode-id lookup from ``episodes``."""
+        self._by_id: dict[str, list[EpisodeRef]] = {}
+        self._by_shard_id: dict[tuple[str, str], EpisodeRef] = {}
+        for ref in self.episodes:
+            self._by_id.setdefault(ref.episode_id, []).append(ref)
+            self._by_shard_id[(ref.shard_id, ref.episode_id)] = ref
 
     def get_criterion(self, criterion_id: str) -> Criterion:
         """The criterion called ``criterion_id``, or a validation error listing the known ids."""
@@ -198,7 +213,7 @@ class Dataset:
         return Gate(self, descriptor, gate_rule)
 
     def _preparer(self, gate_id: str | None, ref: EpisodeRef) -> Callable[[], Any] | None:
-        """A shared call that prepares ``ref`` for a gate, or None when the gate reads the native episode."""
+        """A shared call that prepares ``ref`` for a gate, or None when the gate reads the shard directly."""
         preparation = self.configuration.preparation_for(gate_id)
         if preparation is None:
             return None
@@ -211,6 +226,7 @@ class Dataset:
         ref: EpisodeRef,
         gate_id: str | None,
         prepare: Callable[[], Any] | None = None,
+        scope: human1m.ShardScope | None = None,
     ) -> dict[str, Any]:
         """One criterion under ``gate_id``'s configuration; unavailable if the benchmark does not enable it."""
         configuration = self.configuration
@@ -221,9 +237,12 @@ class Dataset:
                 raise EvidenceUnavailable(reason)
 
             # Preparing raises before the episode is opened, so an unconfigured gate never reads the source.
-            return evaluate_criterion(descriptor, compute, ref, configuration.base_profile, unconfigured)
+            return evaluate_criterion(descriptor, compute, ref, configuration.base_profile, unconfigured, scope)
         prepare = prepare or self._preparer(gate_id, ref)
-        return evaluate_criterion(descriptor, compute, ref, configuration.profile_for(gate_id), prepare)
+        if prepare is not None and scope is not None:
+            # A cached preparation never opens the shard, so note the ref for the release-time staleness check.
+            scope.note(ref)
+        return evaluate_criterion(descriptor, compute, ref, configuration.profile_for(gate_id), prepare, scope)
 
     def select(self, episode_id: str | None = None, shard_id: str | None = None) -> EpisodeRef | list[EpisodeRef]:
         """Resolve the identifiers of a run: one episode, or every episode of a shard in manifest order.
@@ -240,9 +259,8 @@ class Dataset:
         if shard_id is not None and shard_id not in self.shards:
             raise ValidationError(f"unknown shard {shard_id!r}; known: {', '.join(sorted(self.shards))}")
         if episode_id is None:
-            by_id = {ref.episode_id: ref for ref in self.episodes}
-            return [by_id[i] for i in self.shards[shard_id]]
-        matches = [ref for ref in self.episodes if ref.episode_id == episode_id]
+            return [self._by_shard_id[(shard_id, i)] for i in self.shards[shard_id]]
+        matches = self._by_id.get(episode_id, [])
         if not matches:
             raise ValidationError(f"unknown episode {episode_id!r}")
         if len(matches) > 1:
@@ -252,21 +270,6 @@ class Dataset:
         return matches[0]
 
 
-def _require_unchanged(ref: EpisodeRef) -> None:
-    """Refuse a reference whose source changed since it was frozen; the caller reopens the dataset."""
-    try:
-        current = source_revision(ref.path)
-    except OSError as exc:
-        raise ValidationError(
-            f"episode {ref.episode_id!r} can no longer be read: {exc}; reopen the dataset"
-        ) from exc
-    if current != ref.revision:
-        raise ValidationError(
-            f"episode {ref.episode_id!r} changed since the dataset was opened "
-            f"(revision {ref.revision} -> {current}); reopen the dataset"
-        )
-
-
 class _Runner:
     """What criteria and gates share: selection, bounded concurrency and the shard envelope."""
 
@@ -274,8 +277,8 @@ class _Runner:
         """Bind to a dataset."""
         self.dataset = dataset
 
-    def _one(self, ref: EpisodeRef) -> dict[str, Any]:
-        """Evaluate one episode synchronously; supplied by the subclass."""
+    def _one(self, ref: EpisodeRef, scope: human1m.ShardScope) -> dict[str, Any]:
+        """Evaluate one episode synchronously, reading through ``scope``; supplied by the subclass."""
         raise NotImplementedError
 
     async def run(
@@ -288,23 +291,37 @@ class _Runner:
         One episode returns its result. A shard returns the dataset revision, the shard id and the episodes in
         manifest order with their individual results, errors and unavailable outcomes included; an empty shard
         returns an empty list. Work runs in threads, so calls can overlap without blocking the event loop, and
-        cancellation propagates to the caller.
+        cancellation propagates to the caller. Each shard is opened once for the whole call and checked against
+        the references afterwards; ``StaleReference`` if its files changed meanwhile.
         """
         selected = self.dataset.select(episode_id, shard_id)
-        for ref in [selected] if isinstance(selected, EpisodeRef) else selected:
-            _require_unchanged(ref)
-        if isinstance(selected, EpisodeRef):
-            return await asyncio.to_thread(self._one, selected)
-        limit = asyncio.Semaphore(_SHARD_WORKERS)
+        # One thread owns the scope and joins its workers before releasing it, so a cancelled caller cannot
+        # release a shard a worker is still reading.
+        report, stale = await asyncio.to_thread(self._run_scoped, selected, shard_id)
+        if stale:
+            detail = "; ".join(f"{i}: {r}" for i, r in sorted(stale.items()))
+            raise StaleReference(f"the source changed while the results were computed: {detail}")
+        return report
 
-        async def bounded(ref: EpisodeRef) -> dict[str, Any]:
-            """One episode, holding a concurrency slot while it runs."""
-            async with limit:
-                return {"episode_id": ref.episode_id, "result": await asyncio.to_thread(self._one, ref)}
-
-        # gather keeps the input order, so the report preserves manifest order whatever finishes first.
-        entries = await asyncio.gather(*(bounded(ref) for ref in selected))
-        return {"dataset_revision": self.dataset.revision, "shard_id": shard_id, "episodes": list(entries)}
+    def _run_scoped(
+        self, selected: EpisodeRef | list[EpisodeRef], shard_id: str | None
+    ) -> tuple[dict[str, Any], dict[str, str]]:
+        """The report for ``selected`` and the episodes found stale afterwards."""
+        scope = human1m.ShardScope()
+        try:
+            if isinstance(selected, EpisodeRef):
+                report = self._one(selected, scope)
+            else:
+                with ThreadPoolExecutor(max_workers=_SHARD_WORKERS) as pool:
+                    # map keeps the input order, so the report preserves manifest order whatever finishes first.
+                    results = list(pool.map(lambda ref: self._one(ref, scope), selected))
+                entries = [
+                    {"episode_id": ref.episode_id, "result": r} for ref, r in zip(selected, results, strict=True)
+                ]
+                report = {"dataset_revision": self.dataset.revision, "shard_id": shard_id, "episodes": entries}
+        finally:
+            stale = scope.release_all()
+        return report, stale
 
 
 class Criterion(_Runner):
@@ -315,10 +332,10 @@ class Criterion(_Runner):
         super().__init__(dataset)
         self.descriptor, self._compute = descriptor, compute
 
-    def _one(self, ref: EpisodeRef) -> dict[str, Any]:
+    def _one(self, ref: EpisodeRef, scope: human1m.ShardScope) -> dict[str, Any]:
         """The criterion's result on one episode, under the configuration of the gate that owns it."""
         owner = criterion_owner(self.descriptor.id)
-        return self.dataset._evaluate(self.descriptor, self._compute, ref, owner)
+        return self.dataset._evaluate(self.descriptor, self._compute, ref, owner, scope=scope)
 
 
 class Gate(_Runner):
@@ -329,12 +346,12 @@ class Gate(_Runner):
         super().__init__(dataset)
         self.descriptor, self._gate_rule = descriptor, gate_rule
 
-    def _one(self, ref: EpisodeRef) -> dict[str, Any]:
+    def _one(self, ref: EpisodeRef, scope: human1m.ShardScope) -> dict[str, Any]:
         """The gate report on one episode: prepare once, each member once, then the gate rule."""
         gate_id = self.descriptor.id
         prepare = self.dataset._preparer(gate_id, ref)
         members = {
-            criterion_id: self.dataset._evaluate(*CRITERIA[criterion_id], ref, gate_id, prepare)
+            criterion_id: self.dataset._evaluate(*CRITERIA[criterion_id], ref, gate_id, prepare, scope)
             for criterion_id in self.descriptor.members
         }
         return apply_gate_rule(
@@ -346,16 +363,28 @@ def open_dataset(
     source: str | Path,
     profile: Profile | Configuration | dict[str, Any] | str | Path | None = None,
     work_dir: Path | None = None,
+    version: str | None = None,
 ) -> Dataset:
-    """Discover the episodes at ``source`` (tree, episode, collection or dataset manifest) and freeze them.
+    """Discover the Human-1M episodes at ``source`` (a delivery or one shard) and freeze them.
 
     ``profile`` may be a ``Profile``, its JSON form, a ``Configuration``, a path to a legacy profile file, a path
     to a per-gate benchmark directory or its ``profile.json``, or None for the default profile. ``work_dir``
-    keeps gate preparations between runs.
+    keeps gate preparations between runs. ``version`` selects a delivery's version directory
+    (``latest_complete`` or a name). Native recordings are not read: convert them with ``egocap-to-human1m``
+    first. An episode id claimed by two shards raises ``ValidationError``.
     """
     resolved = resolve_configuration(profile)
     path = Path(source)
-    found = scan(path)
+    found = scan(path, version=version)
     if not found.episodes and not found.shards:
-        raise ValidationError(f"no episodes found at {path}")
+        reasons = "; ".join(f"{u['path']}: {u['reason']}" for u in found.unreadable) or "no Human-1M shard found"
+        raise ValidationError(
+            f"no Human-1M episodes found at {path} ({reasons}); native recordings must be converted with "
+            "egocap-to-human1m first"
+        )
+    if found.conflicts:
+        raise ValidationError(
+            "ambiguous episode ids: "
+            + "; ".join(f"{c['episode_id']} in {', '.join(c['paths'])}" for c in found.conflicts)
+        )
     return Dataset(found, resolved, work_dir)

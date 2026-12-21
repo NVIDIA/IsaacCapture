@@ -13,6 +13,7 @@ from dataclasses import dataclass
 
 LEVELS = ("integrity", "capture", "audit")
 DEFAULT_LEVEL = "integrity"
+POLICIES = ("strict", "warn")
 
 _PHASES = {
     "decl": "declaration",
@@ -114,6 +115,17 @@ _r(
     "Episode, ``video_id`` and ``field`` of the first problem.",
     "observed 0; expected > 0.",
     why="Nothing is written, and ``begin_episode`` can be called again with a corrected declaration.",
+)
+_r(
+    "episode.unavailable_fields",
+    "integrity",
+    _W,
+    "decl:warn",
+    "The episode declares fields unavailable and the shard uses ``validation_policy='warn'``; they are stored as null.",
+    "``unavailable_fields`` of ``begin_episode``.",
+    "One finding per episode that declares any; never emitted when strict.",
+    "Episode; ``observed`` lists the field names.",
+    "",
 )
 _r(
     "episode.duplicate",
@@ -919,11 +931,11 @@ _r(
     "info",
     "decl:warn ep:warn",
     "An episode declares a field unavailable, or a clock mapping states no uncertainty, so a check that needs "
-    "it is not evaluated. Reported once per episode, side and check, or per video; checks whose inputs are "
+    "it is not evaluated. Reported once per episode and check (per side for a hand), or per video; checks whose inputs are "
     "present still run.",
     "``unavailable_fields`` of ``begin_episode``, and the clock mappings and image counts of submitted videos.",
     "",
-    "Episode; ``field`` is the unavailable input, ``source_id`` the hand (or ``video_id`` the video) and "
+    "Episode; ``field`` is the unavailable input, ``source_id`` the hand or ``camera`` (or ``video_id`` the video) and "
     "``expected`` the code of the rule whose check was not evaluated.",
     "field left_hand_confidence; source_id left_hand; expected observation.invalid.",
 )

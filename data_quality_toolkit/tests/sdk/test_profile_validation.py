@@ -103,16 +103,19 @@ def test_directly_constructed_profile_fails_validate():
         sdk.Profile(minimum_rate_threshold=2).validate()
 
 
-@pytest.mark.parametrize(
-    "budgets",
-    [
-        {"full_fraction": -1},
-        {"minimum_fraction": NAN},
-        {"minimum_fraction": 0.9, "full_fraction": 0.5},
-        {"full_fraction": 1.5},
-    ],
-    ids=repr,
-)
-def test_joint_quality_fractions_must_be_ordered_in_range(budgets):
-    """A fraction outside (0, 1] or a minimum above full credit is rejected."""
-    bad({"profile_id": "x", "joint_quality": {"budgets": budgets}})
+def test_profile_digest_follows_the_floor_and_the_must_have_levels():
+    assert sdk.Profile().digest != sdk.Profile(minimum_rate_threshold=0.5).digest
+    assert sdk.Profile().digest != sdk.Profile(minimum_levels={"timestamp_integrity": 2}).digest
+
+
+def test_open_dataset_accepts_a_profile_as_a_dict_or_a_json_file(tmp_path):
+    import json
+
+    from sdk_support import Ep, write_shard
+
+    shard = write_shard(tmp_path / "s", [Ep("a")])
+    spec = {"profile_id": "x/v1", "streams": {"cam": {"expected_hz": 60.0}}}
+    path = tmp_path / "p.json"
+    path.write_text(json.dumps(spec))
+    assert sdk.open_dataset(shard, spec).profile.profile_id == "x/v1"
+    assert sdk.open_dataset(shard, path).profile == sdk.open_dataset(shard, spec).profile
