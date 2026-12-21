@@ -19,6 +19,8 @@ ordinary source.
 [`README.md`](README.md) has the evolution rules and what to do when the conform test
 fails. The short version:
 
+- Use the agreed base and explicitly supported releases as the compatibility baseline
+  for tactile schemas.
 - **Append, with a fresh `id`, and leave it optional.** Never renumber or reuse an id;
   `(required)` breaks every message recorded before the field existed.
 - **Deprecate, never delete.** `(deprecated)` keeps the ids after it in their slots.
@@ -29,3 +31,5 @@ fails. The short version:
   existing offset survives; `check_schema_compat()` catches it on the struct's size.
 - **Never refresh `golden/` to clear a failing test.** The failure is the signal. Refresh
   only once breaking existing recordings is a decision you have made and stated.
+- When a schema change is requested as one commit per module, fold revisions into the
+  owning commits and verify the whole branch against its agreed base before handoff.

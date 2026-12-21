@@ -29,6 +29,7 @@ pybind11_add_module(schema_py
     spacemouse_bindings.h
     steering_wheel_bindings.h
     tactile_array_bindings.h
+    tactile_layout_metadata_bindings.h
     tactile_metadata_bindings.h
     tracker_metadata_bindings.h
 )
