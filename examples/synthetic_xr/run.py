@@ -11,6 +11,7 @@ import math
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -18,20 +19,16 @@ from urllib.request import urlopen
 
 TASK = "IsaacContrib-Stack-Cube-Franka-IK-Abs"
 ROOT = Path(__file__).resolve().parents[2]
-BUILD_OPTIONS = (
-    "-DISAAC_TELEOP_PYTHON_VERSION=3.12",
-    "-DBUILD_VIZ=OFF",
-    "-DBUILD_TESTING=OFF",
-    "-DBUILD_EXAMPLES=OFF",
-    "-DENABLE_CLOUDXR_EXP_BUNDLE=OFF",
-    "-DENABLE_CLOUDXR_BUNDLE_CHECK=ON",
-)
 
 
 def parser():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument(
         "--lab-root", type=Path, help="Existing Lab source; its .venv is left unchanged"
+    )
+    p.add_argument(
+        "--sdk-version",
+        help="Require this exact SDK version from the selected Lab lockfile",
     )
     p.add_argument("--task", default=TASK, choices=[TASK])
     p.add_argument("--dataset_file", type=Path, default=Path("recordings/franka.hdf5"))
@@ -119,16 +116,22 @@ def lab_check(lab):
     ):
         if not (lab / name).is_file():
             raise RuntimeError(f"Unsupported Lab checkout: missing {lab / name}")
-    processor = (
-        lab / "source/isaaclab_teleop/isaaclab_teleop/teleop_message_processor.py"
+
+
+def locked_sdk(lab, requested=None):
+    # The release lock owns the published SDK and its artifact hashes.
+    match = re.search(
+        r'(?ms)^\[\[package\]\]\nname = "isaaccapture"\nversion = "([^"\n]+)"',
+        (lab / "uv.lock").read_text(),
     )
-    if (
-        "from isaacteleop" in processor.read_text()
-        and not (ROOT / "src/compat/isaacteleop.py").is_file()
-    ):
+    if not match:
+        raise RuntimeError("Selected Lab has no locked isaaccapture SDK")
+    version = match.group(1)
+    if requested is not None and requested != version:
         raise RuntimeError(
-            "This Lab imports isaacteleop, but this Isaac Capture checkout removed that alias. Use a compatible released combination; Lab source will not be modified."
+            f"Selected SDK {requested} differs from Lab locked SDK {version}"
         )
+    return version
 
 
 def preflight(a):
@@ -155,9 +158,6 @@ def preflight(a):
         "git",
         "git-lfs",
         "uv",
-        "cmake",
-        "clang-format-14",
-        "patchelf",
         "node",
         "npm",
         "certutil",
@@ -204,6 +204,7 @@ def preflight(a):
     )
     if a.lab_root:
         lab_check(a.lab_root)
+        locked_sdk(a.lab_root, a.sdk_version)
 
 
 def identity(path, sdk_only=False):
@@ -286,10 +287,12 @@ def prepare(a):
                 cache / "lab-clone.log",
             )
     lab_check(a.lab_root)
+    a.sdk_version = locked_sdk(a.lab_root, a.sdk_version)
     lock = {
-        "capture": identity(ROOT, sdk_only=True),
+        "schema": 2,
+        "sdk_version": a.sdk_version,
+        "client": identity(ROOT, sdk_only=True),
         "lab": identity(a.lab_root),
-        "build_options": BUILD_OPTIONS,
     }
     key = hashlib.sha256(json.dumps(lock, sort_keys=True).encode()).hexdigest()[:20]
     work = cache / key
@@ -317,56 +320,6 @@ def prepare(a):
                 ROOT,
                 dict(env, UV_PROJECT_ENVIRONMENT=str(work / "venv")),
                 work / "lab-install.log",
-            )
-            # CMake's stubgen has its own uv project; never point it at Lab's env.
-            command(
-                [
-                    "cmake",
-                    "-S",
-                    ROOT,
-                    "-B",
-                    work / "build",
-                    *BUILD_OPTIONS,
-                    "-DCMAKE_INSTALL_PREFIX=" + str(work / "install"),
-                ],
-                ROOT,
-                env,
-                work / "sdk-configure.log",
-            )
-            command(
-                ["cmake", "--build", work / "build", "--parallel", "6"],
-                ROOT,
-                env,
-                work / "sdk-build.log",
-            )
-            command(
-                ["cmake", "--install", work / "build"],
-                ROOT,
-                env,
-                work / "sdk-install.log",
-            )
-            wheels = work / "install/wheels"
-            sdk_wheels = list(wheels.glob("isaaccapture-*.whl"))
-            if len(sdk_wheels) != 1:
-                raise RuntimeError(
-                    "Expected exactly one SDK wheel from this source build"
-                )
-            command(
-                [
-                    uv,
-                    "pip",
-                    "install",
-                    "--python",
-                    python,
-                    "--find-links",
-                    wheels,
-                    "isaaccapture[retargeters-lite,cloudxr,ui] @ "
-                    + sdk_wheels[0].as_uri(),
-                    *wheels.glob("isaacteleop-*.whl"),
-                ],
-                ROOT,
-                env,
-                work / "sdk-python.log",
             )
             stamp.write_text(json.dumps(lock, indent=2) + "\n")
         # The client output lives in the checkout, shared by different SDK caches.
@@ -417,7 +370,7 @@ def prepare(a):
             "-I",
             "-c",
             "from isaaccapture_examples.synthetic_xr.franka.record import check_environment; "
-            "import json; print(json.dumps(check_environment(), indent=2))",
+            f"import json; print(json.dumps(check_environment({a.sdk_version!r}), indent=2))",
         ],
         ROOT,
         env,
@@ -455,6 +408,8 @@ def main(argv=None):
             "-I",
             "-m",
             "isaaccapture_examples.synthetic_xr.franka.record",
+            "--sdk-version",
+            a.sdk_version,
             "--capture-root",
             str(ROOT),
             "--lab-root",

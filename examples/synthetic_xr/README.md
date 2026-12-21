@@ -17,17 +17,20 @@ From a desktop terminal in the repository root:
   --dataset_file ./recordings/franka.hdf5
 ```
 
-The launcher prepares a dedicated environment, builds this checkout's SDK/client,
+The launcher prepares a dedicated environment, installs Lab's locked public SDK and builds this checkout's feature client,
 connects Chrome, records, verifies and cleans up its processes and temporary
 certificate trust. It selects the latest stable Lab release unless you pass
-`--lab-root /absolute/path/to/IsaacLab` and checks SDK/Lab compatibility before
-building. An existing Lab environment is unchanged.
-Install the source-build prerequisites below, Chrome and `libnss3-tools` first.
+`--lab-root /absolute/path/to/IsaacLab` and validates an explicit `--sdk-version` against Lab's lock before
+installation. An existing Lab environment is unchanged. The observer supports the public
+packaged recorder entrypoint and the earlier script implementation, retaining
+native environment/device creation, success checks and export.
+Install Git, Git LFS, curl, uv, Node.js 20 or later, Chrome and `libnss3-tools` first.
 Accept the NVIDIA license and temporary certificate-trust prompts, or pass
 `--accept-eula --trust-localhost` for unattended runs.
 
-If Lab still imports `isaacteleop` and this checkout no longer provides that
-alias, recording is blocked until Lab migrates.
+Pass `--sdk-version 1.7.135` to require that exact published SDK. The selected
+Lab lockfile must select the same version. The launcher preserves its published
+artifact hashes and checks the installed version and Lab imports before recording.
 
 The supported task is Franka stacking, one episode, seed 42. Use a new dataset
 filename for each run. Require exit zero and `PASS` in the adjacent
@@ -53,14 +56,14 @@ available for diagnosis and custom application integration.
 
 ## Supported setup
 
-This integration targets **one local Linux x86-64 simulation environment** with Isaac Capture built from this branch, the latest stable Isaac Lab release, task `IsaacContrib-Stack-Cube-Franka-IK-Abs`, and the CloudXR version selected by this checkout's SDK build. See [VALIDATION.txt](VALIDATION.txt) for historical executed identities and results.
+This integration targets **one local Linux x86-64 simulation environment** with the feature client/example from this branch, the public SDK locked by the selected stable Isaac Lab release, task `IsaacContrib-Stack-Cube-Franka-IK-Abs`, and the CloudXR runtime selected by the installed public SDK. See [VALIDATION.txt](VALIDATION.txt) for historical executed identities and results.
 
 
 You need a supported NVIDIA GPU/driver, a graphical desktop, Chrome with its normal sandbox enabled, and the product's CloudXR network and license prerequisites. The Python driver and observer share a local filesystem. Keep CDP and observations on loopback; no headset or ADB is required.
 
 ### Install in a fresh environment
 
-Use this candidate's complete source checkout or source archive as `CAPTURE_ROOT`. The public prebuilt client does not contain this feature. Install Git, Git LFS, curl, [uv](https://docs.astral.sh/uv/getting-started/installation/), Node.js 20 or later, and the [Isaac Capture source-build prerequisites](../../docs/source/development/build_from_source/index.rst). Use a new directory for Lab:
+Use this candidate's complete source checkout or source archive as `CAPTURE_ROOT`. The public prebuilt client does not contain this feature. Install Git, Git LFS, curl, [uv](https://docs.astral.sh/uv/getting-started/installation/), Node.js 20 or later, Chrome and `libnss3-tools`. Use a new directory for Lab:
 
 ```bash
 export CAPTURE_ROOT=/absolute/path/to/IsaacCapture
@@ -78,24 +81,17 @@ uv sync --locked --extra teleop --extra isaacsim --extra ov
 source .venv/bin/activate
 ```
 
-The released Lab checkout manages its own native dependencies and explicit dependency overrides. Follow its release installation instructions; the `uv sync` command above applies to the release checked here. Use its locked environment rather than combining packages from an existing installation. Verify that this checkout's SDK is compatible before replacing Lab's SDK dependency. Install this branch's SDK **after** Lab setup; another `uv sync` would restore Lab's older SDK selection.
-
-Build the SDK wheels, or use the matching prebuilt Linux/Python 3.12 wheels distributed with this candidate:
+The released Lab checkout manages its native dependencies and public Isaac Capture
+SDK through `uv.lock`, including publisher wheel hashes. Keep that SDK installed;
+do not overwrite it with the feature checkout's SDK. Install only the feature example:
 
 ```bash
 cd "$CAPTURE_ROOT"
-cmake -B build -DISAAC_TELEOP_PYTHON_VERSION=3.12 \
-  -DBUILD_VIZ=OFF -DBUILD_TESTING=OFF -DBUILD_EXAMPLES=OFF \
-  -DENABLE_CLOUDXR_EXP_BUNDLE=OFF -DENABLE_CLOUDXR_BUNDLE_CHECK=ON \
-  -DCMAKE_INSTALL_PREFIX="$CAPTURE_ROOT/install"
-cmake --build build --parallel 6
-cmake --install build
-uv pip install "isaaccapture[retargeters-lite,cloudxr,ui]==$(cut -d. -f1,2 VERSION)+local" \
-  --find-links="$CAPTURE_ROOT/install/wheels"
-uv pip install './examples/synthetic_xr[franka]'
+uv pip install --python "$LAB_ROOT/.venv/bin/python" './examples/synthetic_xr[franka]'
 ```
 
-A local build is versioned `X.Y+local`, where `X.Y` is the first two numbers of the `VERSION` file; the `cut` above reads them. Keep all matching build-produced wheels together in `install/wheels` so installation can resolve this checkout's dependencies. The feature's `[franka]` extra supplies its browser transport and numerical dependencies. This recipe builds the SDK without the visualization module; the Franka example uses Lab's Kit viewport.
+The launcher uses a separate cache environment and records both release and
+feature identities. Its `--sdk-version` check rejects a different Lab SDK pin.
 
 Build the client with its committed dependency lockfile:
 

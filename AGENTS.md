@@ -82,6 +82,10 @@ Keep instructions canonical in `skills/`; `.agents/skills/` and `.claude/skills/
 provide discovery. Skills should invoke the example launcher rather than duplicate
 its setup, readiness, verification and cleanup. Keep SDK/Lab compatibility failures
 visible; do not patch Lab or substitute an SDK to turn a failed recording into PASS.
+The Synthetic XR feature client and example can consume Lab's locked public SDK;
+do not replace that dependency with the feature checkout merely to launch it.
+Observe the selected Lab recorder implementation, including its packaged CLI
+entrypoint; a thin script wrapper is not the native recording implementation.
 
 ## CMake & include structure
 

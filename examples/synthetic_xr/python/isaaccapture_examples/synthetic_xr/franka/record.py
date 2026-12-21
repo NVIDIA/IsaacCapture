@@ -28,7 +28,7 @@ import numpy as np
 import websocket
 
 
-def check_environment():
+def check_environment(expected_sdk=None):
     import isaaccapture
     import isaaclab_teleop.teleop_message_processor
 
@@ -47,8 +47,24 @@ def check_environment():
     if foreign:
         raise RuntimeError("Foreign site-packages in worker: " + str(foreign))
     distribution = importlib.metadata.distribution("isaaccapture")
+    if expected_sdk is not None and distribution.version != expected_sdk:
+        raise RuntimeError(
+            f"Installed SDK {distribution.version} differs from selected SDK {expected_sdk}"
+        )
+    native_files = {}
+    for entry in distribution.files or []:
+        if str(entry).endswith((".so", ".so.1")) or str(entry) in {
+            "isaaccapture/__init__.py",
+            "isaacteleop.py",
+        }:
+            filename = Path(distribution.locate_file(entry)).resolve()
+            native_files[str(filename)] = hashlib.sha256(
+                filename.read_bytes()
+            ).hexdigest()
     return {
         "python": sys.executable,
+        "expected_sdk_version": expected_sdk,
+        "sdk_file_sha256": native_files,
         "sdk_version": distribution.version,
         "sdk_module": isaaccapture.__file__,
         "sdk_direct_url": json.loads(
@@ -377,7 +393,7 @@ class Recording:
         from isaaccapture.cloudxr.wss import run as proxy_run
 
         a = self.args
-        snapshot(self.run / "environment.json", check_environment())
+        snapshot(self.run / "environment.json", check_environment(a.sdk_version))
         backend = inspect.signature(proxy_run).parameters["backend_port"].default
         if int(self.env.get("NV_CXR_SERVER_PORT", backend)) != backend:
             raise RuntimeError(
@@ -680,6 +696,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     for name in ("capture-root", "lab-root", "work-dir", "dataset_file"):
         p.add_argument("--" + name, type=Path, required=True)
+    p.add_argument("--sdk-version", required=True)
     p.add_argument("--browser", required=True)
     p.add_argument(
         "--browser-renderer", choices=["default", "swiftshader"], default="default"

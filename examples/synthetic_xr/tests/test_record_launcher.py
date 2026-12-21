@@ -94,7 +94,7 @@ class ArgumentTests(unittest.TestCase):
         with patch.object(record.time, "time", return_value=106):
             self.assertFalse(record.scene_has_xr_feedback(scene, "this-run"))
 
-    def test_lab_environment_override_does_not_reach_sdk_build(self):
+    def test_lab_locked_sdk_is_not_replaced_by_feature_checkout(self):
         with TemporaryDirectory() as tmp:
             capture = Path(tmp) / "Capture"
             example = capture / "examples/synthetic_xr"
@@ -114,12 +114,6 @@ class ArgumentTests(unittest.TestCase):
                     build = capture / "deps/cloudxr/webxr_client/build"
                     build.mkdir(parents=True, exist_ok=True)
                     (build / "index.html").write_text("built client")
-                if log.stem == "sdk-install":
-                    wheels = log.parent / "install/wheels"
-                    wheels.mkdir(parents=True)
-                    (
-                        wheels / "isaaccapture-1.8+local-cp312-cp312-linux_x86_64.whl"
-                    ).touch()
 
             with (
                 patch.object(bootstrap, "ROOT", capture),
@@ -127,6 +121,7 @@ class ArgumentTests(unittest.TestCase):
                     bootstrap, "identity", side_effect=lambda p, **kw: {"path": str(p)}
                 ),
                 patch.object(bootstrap, "lab_check"),
+                patch.object(bootstrap, "locked_sdk", return_value="1.7.135"),
                 patch.object(bootstrap, "tool", return_value="uv"),
                 patch.object(bootstrap, "command", side_effect=command),
                 patch.dict(
@@ -140,8 +135,8 @@ class ArgumentTests(unittest.TestCase):
                 for name, _, env in calls:
                     if name != "lab-install":
                         self.assertNotIn("UV_PROJECT_ENVIRONMENT", env, name)
-                install = next(c for c in calls if c[0] == "sdk-python")
-                self.assertTrue(any("@ file://" in str(v) for v in install[1]))
+                self.assertFalse(any(c[0].startswith("sdk-") for c in calls))
+                self.assertEqual(args.sdk_version, "1.7.135")
                 calls.clear()
                 bootstrap.prepare(args)
                 self.assertEqual([c[0] for c in calls], ["imports"])
@@ -230,7 +225,7 @@ class ArgumentTests(unittest.TestCase):
             prepare.assert_not_called()
             self.assertTrue(dataset.with_suffix(".run").is_dir())
 
-    def test_namespace_mismatch_fails_without_modifying_lab(self):
+    def test_lab_namespace_is_supplied_by_locked_release_without_modifying_lab(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             for name in [
@@ -246,14 +241,24 @@ class ArgumentTests(unittest.TestCase):
                 / "source/isaaclab_teleop/isaaclab_teleop/teleop_message_processor.py"
             )
             processor.write_text("from isaacteleop import retargeters\n")
-            with (
-                patch.object(bootstrap, "ROOT", root),
-                self.assertRaisesRegex(RuntimeError, "removed that alias"),
-            ):
-                bootstrap.lab_check(root)
+            bootstrap.lab_check(root)
             self.assertEqual(
                 processor.read_text(), "from isaacteleop import retargeters\n"
             )
+
+    def test_requested_sdk_must_match_lab_lock_before_installation(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "uv.lock").write_text(
+                '[[package]]\nname = "isaaccapture"\nversion = "1.7.135"\n'
+            )
+            self.assertEqual(bootstrap.locked_sdk(root), "1.7.135")
+            self.assertEqual(bootstrap.locked_sdk(root, "1.7.135"), "1.7.135")
+            with self.assertRaisesRegex(RuntimeError, "differs from Lab locked"):
+                bootstrap.locked_sdk(root, "1.9.0")
+            (root / "uv.lock").write_text("")
+            with self.assertRaisesRegex(RuntimeError, "no locked"):
+                bootstrap.locked_sdk(root)
 
 
 class NativeVerificationTests(unittest.TestCase):

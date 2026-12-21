@@ -32,13 +32,13 @@ tag and immutable commit or platform artifact identity. Check SDK/Lab imports
 and locked dependencies before installation; a prepared environment or old
 README pin does not establish compatibility.
 
-The launcher builds this checkout's SDK/client; it has no SDK-version selector.
-If that differs from the selected SDK, explain the mismatch and obtain a
-compatible choice before setup. Do not silently substitute or downgrade either
-selection. For latest Lab, use the launcher's default selection and record its
-resolved tag/commit. For a specific Lab ref, resolve it to an immutable checkout
-and pass `--lab-root /absolute/path/to/IsaacLab`. Version selection does not
-accept license terms or certificate trust.
+The launcher builds this checkout's feature client and installs the selected Lab's
+locked public SDK in a private environment. Pass `--sdk-version <exact-version>`
+to bind the user's SDK choice; a mismatch with Lab's lock fails before setup.
+For latest Lab, use the launcher's default selection and record its resolved
+tag/commit. For a specific Lab ref, resolve it to an immutable checkout and pass
+`--lab-root /absolute/path/to/IsaacLab`. Version selection does not accept
+license terms or certificate trust.
 
 ## Record
 
@@ -48,8 +48,8 @@ accept license terms or certificate trust.
 - Check the README's host prerequisites and graphical session. Install missing
   ordinary tools when permitted; report hardware or access blockers precisely.
   Apply the Lab choice above before invoking the launcher.
-  If Lab still imports `isaacteleop` but this SDK has no alias, report the
-  compatibility blocker and retain the selected versions.
+  The public SDK supplies its own supported imports; require the post-install
+  SDK identity and Lab import checks to pass.
 - Obtain any missing NVIDIA license acceptance and temporary localhost
   certificate-trust decision. Prior authorization remains valid. After consent,
   pass `--accept-eula --trust-localhost` to run without prompts.
@@ -64,7 +64,7 @@ From the repository root, using a fresh dataset filename:
 
 Use the default renderer. Apply the README's software-rendering fallback only
 when diagnosing a demonstrated browser problem. Preserve sandboxing and use
-this checkout's SDK/client; do not patch Lab, copy compatibility modules,
+the selected public SDK with this checkout's feature client; do not patch Lab, copy compatibility modules,
 replace the SDK, teleport objects or generate success flags to make a run pass.
 For several episodes, run separate one-episode sessions with fresh filenames.
 
