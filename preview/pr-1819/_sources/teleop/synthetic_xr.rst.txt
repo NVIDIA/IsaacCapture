@@ -60,9 +60,8 @@ Record one episode
 ------------------
 
 Use a graphical Linux x86-64 host with a supported NVIDIA GPU/driver, Chrome,
-Git LFS, uv, Node.js 20+, npm and ``libnss3-tools``. Install the
-:doc:`source-build prerequisites <../development/build_from_source/index>`, then
-run from a desktop terminal in the repository root:
+Git, Git LFS, curl, uv, Node.js 20+, npm and ``libnss3-tools``. Run from a
+desktop terminal in the repository root:
 
 .. code-block:: bash
 
@@ -71,15 +70,16 @@ run from a desktop terminal in the repository root:
      --dataset_file ./recordings/franka.hdf5
 
 The launcher selects the latest stable Isaac Lab release and checks its
-compatibility with this checkout before building the SDK/client. It then
+SDK version against Lab's lock before installing the public SDK and building the feature client. It then
 connects the browser, records one seed-42 stacking episode, verifies native
 export and cleans up. This is the currently supported task.
 Add ``--lab-root /absolute/path/to/IsaacLab`` to use an existing checkout.
 Accept the NVIDIA license and temporary certificate-trust prompts, or pass
 ``--accept-eula --trust-localhost`` for unattended runs.
 
-If Lab still imports ``isaacteleop`` and this checkout no longer provides that
-alias, recording is blocked until Lab migrates.
+Pass ``--sdk-version 1.7.135`` to require an exact public SDK version.
+The selected Lab lock must agree; the launcher preserves that SDK and checks
+its installed identity and Lab imports before recording.
 
 Success prints ``PASS`` and saves the native ``franka.hdf5`` dataset plus
 ``franka.run/verification.json`` and logs. Use a new filename for every run;

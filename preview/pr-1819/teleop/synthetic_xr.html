@@ -500,23 +500,23 @@ Trigger values close or open the gripper, just as a physical trigger would.</p>
 <section id="record-one-episode">
 <span id="try-the-example"></span><h2>Record one episode<a class="headerlink" href="#record-one-episode" title="Link to this heading">#</a></h2>
 <p>Use a graphical Linux x86-64 host with a supported NVIDIA GPU/driver, Chrome,
-Git LFS, uv, Node.js 20+, npm and <code class="docutils literal notranslate"><span class="pre">libnss3-tools</span></code>. Install the
-<a class="reference internal" href="../development/build_from_source/index.html"><span class="doc">source-build prerequisites</span></a>, then
-run from a desktop terminal in the repository root:</p>
+Git, Git LFS, curl, uv, Node.js 20+, npm and <code class="docutils literal notranslate"><span class="pre">libnss3-tools</span></code>. Run from a
+desktop terminal in the repository root:</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>./examples/synthetic_xr/run.sh<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--task<span class="w"> </span>IsaacContrib-Stack-Cube-Franka-IK-Abs<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--dataset_file<span class="w"> </span>./recordings/franka.hdf5
 </pre></div>
 </div>
 <p>The launcher selects the latest stable Isaac Lab release and checks its
-compatibility with this checkout before building the SDK/client. It then
+SDK version against Lab’s lock before installing the public SDK and building the feature client. It then
 connects the browser, records one seed-42 stacking episode, verifies native
 export and cleans up. This is the currently supported task.
 Add <code class="docutils literal notranslate"><span class="pre">--lab-root</span> <span class="pre">/absolute/path/to/IsaacLab</span></code> to use an existing checkout.
 Accept the NVIDIA license and temporary certificate-trust prompts, or pass
 <code class="docutils literal notranslate"><span class="pre">--accept-eula</span> <span class="pre">--trust-localhost</span></code> for unattended runs.</p>
-<p>If Lab still imports <code class="docutils literal notranslate"><span class="pre">isaacteleop</span></code> and this checkout no longer provides that
-alias, recording is blocked until Lab migrates.</p>
+<p>Pass <code class="docutils literal notranslate"><span class="pre">--sdk-version</span> <span class="pre">1.7.135</span></code> to require an exact public SDK version.
+The selected Lab lock must agree; the launcher preserves that SDK and checks
+its installed identity and Lab imports before recording.</p>
 <p>Success prints <code class="docutils literal notranslate"><span class="pre">PASS</span></code> and saves the native <code class="docutils literal notranslate"><span class="pre">franka.hdf5</span></code> dataset plus
 <code class="docutils literal notranslate"><span class="pre">franka.run/verification.json</span></code> and logs. Use a new filename for every run;
 an exported file alone is not success.</p>
