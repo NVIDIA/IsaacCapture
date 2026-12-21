@@ -235,9 +235,9 @@ public:
         for (const auto& warning : m_calibration_warnings)
             m_logger->warn("camera '{}': {}", m_group.id, warning);
         m_stopping = false;
-        m_video_thread = std::thread([this, &output] { capture(m_video, output); });
+        m_video_thread = std::thread([this, &output] { capture_video(output); });
         if (m_imu)
-            m_imu_thread = std::thread([this, &output] { capture(*m_imu, output); });
+            m_imu_thread = std::thread([this, &output] { capture_imu(output); });
     }
 
     void stop() override
@@ -250,26 +250,57 @@ public:
     }
 
 private:
-    void capture(ob::Pipeline& pipeline, FrameOutput& output) noexcept
+    static constexpr auto STARTUP_TIMEOUT = 10s;
+    static constexpr std::uint32_t WAIT_MS = 100;
+
+    static void check_deadline(Clock::time_point& deadline, Clock::time_point now, bool paired, const char* reason)
+    {
+        if (paired)
+            deadline = now + 3s;
+        else if (now > deadline)
+            throw std::runtime_error(reason);
+    }
+
+    void capture_video(FrameOutput& output) noexcept
     {
         StereoPairs pairs(m_group.streams.front().frame_rate);
+        on_thread(
+            [&]
+            {
+                StereoDecoder decoder(m_group);
+                auto deadline = Clock::now() + STARTUP_TIMEOUT;
+                while (!m_stopping && !m_lost)
+                {
+                    const auto frames = m_video.waitForFrameset(WAIT_MS);
+                    const bool paired = frames && publish(*frames, pairs, decoder, output);
+                    const auto now = Clock::now();
+                    log_unpaired(pairs.take_due(now));
+                    check_deadline(deadline, now, paired, "no complete stereo frame set");
+                }
+            });
+        log_unpaired(pairs.take_unpaired());
+    }
+
+    void capture_imu(FrameOutput& output) noexcept
+    {
+        on_thread(
+            [&]
+            {
+                auto deadline = Clock::now() + STARTUP_TIMEOUT;
+                while (!m_stopping && !m_lost)
+                {
+                    const auto frames = m_imu->waitForFrameset(WAIT_MS);
+                    const bool paired = frames && measure(*frames, output);
+                    check_deadline(deadline, Clock::now(), paired, "no paired IMU samples");
+                }
+            });
+    }
+
+    void on_thread(const auto& work) noexcept
+    {
         try
         {
-            std::optional<StereoDecoder> decoder;
-            if (&pipeline == &m_video)
-                decoder.emplace(m_group);
-            auto deadline = Clock::now() + 10s;
-            while (!m_stopping && !m_lost)
-            {
-                const auto frames = pipeline.waitForFrameset(100);
-                if (frames && (decoder ? publish(*frames, pairs, *decoder, output) : measure(*frames, output)))
-                    deadline = Clock::now() + 3s;
-                const auto now = Clock::now();
-                if (decoder)
-                    log_unpaired(pairs.take_due(now));
-                if (now > deadline)
-                    throw std::runtime_error(decoder ? "no complete stereo frame set" : "no paired IMU samples");
-            }
+            work();
         }
         catch (const std::exception& error)
         {
@@ -279,7 +310,6 @@ private:
         {
             report_loss("unknown SDK error");
         }
-        log_unpaired(pairs.take_unpaired());
     }
 
     void log_unpaired(std::uint64_t count) const
