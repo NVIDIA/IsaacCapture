@@ -61,8 +61,8 @@ to set up. `deploy_sender.py` is the launcher's deploy tool; from this directory
 two read the Orin and change nothing:
 
 ```bash
-python3 ../camera_streamer/argus_sender/deploy/deploy_sender.py user@192.0.2.10 check      # SIPL API: present or missing
-python3 ../camera_streamer/argus_sender/deploy/deploy_sender.py user@192.0.2.10 discover   # SIPL platform and tuning files
+python3 ../integrations/camera_streamer/argus_sender/deploy/deploy_sender.py user@192.0.2.10 check      # SIPL API: present or missing
+python3 ../integrations/camera_streamer/argus_sender/deploy/deploy_sender.py user@192.0.2.10 discover   # SIPL platform and tuning files
 ```
 
 `check` prints `present: /usr/src/jetson_sipl_api` or `missing: /usr/src/jetson_sipl_api` under *SIPL and multimedia
@@ -138,8 +138,8 @@ The launcher uploads one sender profile to the Orin. Pick the one that matches t
   `output.height` must be that sensor mode's own size:
 
   ```bash
-  python3 ../camera_streamer/argus_sender/deploy/deploy_sender.py user@192.0.2.10 stop-daemon
-  python3 ../camera_streamer/argus_sender/deploy/deploy_sender.py user@192.0.2.10 deploy --name modes
+  python3 ../integrations/camera_streamer/argus_sender/deploy/deploy_sender.py user@192.0.2.10 stop-daemon
+  python3 ../integrations/camera_streamer/argus_sender/deploy/deploy_sender.py user@192.0.2.10 deploy --name modes
   ssh user@192.0.2.10 '~/camera-streamer/releases/modes/build/argus_sender --list-modes'
   ```
 
