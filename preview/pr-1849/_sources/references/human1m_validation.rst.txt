@@ -47,6 +47,11 @@ Pass ``validation_level`` once, when you open the shard. Every episode and frame
        the stored numeric fields.
      - Delivery verification.
 
+Pass ``validation_policy="warn"`` to run the same checks but turn every validation finding, blocking or not, into a
+warning that continues, keeping the value. Only validation findings change: misuse (``UsageError``), values that cannot
+be stored, and real write failures (encode, store, read back, publish) behave the same in both policies and still
+fail. The default, ``"strict"``, refuses and blocks as listed below.
+
 Levels are cumulative and fixed for the shard's life. An unsupported value raises ``UsageError`` before
 anything is created, so no staging directory is left behind. Each rule has exactly one minimum level; it runs
 once when the shard's level meets or exceeds that minimum and its evidence is available. A rule's severity and
@@ -427,10 +432,14 @@ The default level checks every input and stored result the writer needs to produ
      - error
      - ``input_rejected``
      - A view's intrinsics are well formed but cannot describe a camera: a parameter name appears twice, or a ``pinhole`` view has a zero or negative ``fx`` or ``fy``. Threshold: Each parameter name once; ``fx`` and ``fy`` of a ``pinhole`` view above 0.
+   * - ``episode.unavailable_fields``
+     - warning
+     - ``continues``
+     - An episode declares fields unavailable; they are stored as null. Emitted only under ``validation_policy="warn"``, once per episode, listing the fields.
    * - ``validation.skipped``
      - info
      - ``continues``
-     - An episode declares a field unavailable, or a clock mapping states no uncertainty, so a check that needs it is not evaluated. Reported once per episode, side and check, or per video; checks whose inputs are present still run.
+     - An episode declares a field unavailable, or a clock mapping states no uncertainty, so a check that needs it is not evaluated. Reported once per episode and check (per side for a hand), or per video; checks whose inputs are present still run.
    * - ``episode.duplicate``
      - error
      - ``input_rejected``

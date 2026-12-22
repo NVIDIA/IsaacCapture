@@ -466,9 +466,8 @@
                   
   <section id="orbbec-ego-cameras">
 <h1>Orbbec EGO cameras<a class="headerlink" href="#orbbec-ego-cameras" title="Link to this heading">#</a></h1>
-<p>The Orbbec EGO is a stereo colour camera with an inertial sensor. Start the
-<code class="docutils literal notranslate"><span class="pre">camera_orbbec_ego</span></code> plugin once and open the camera by name in each application.
-Each <code class="docutils literal notranslate"><span class="pre">CameraReader</span></code> receives both eyes together in one frame set.</p>
+<p>Start the Orbbec EGO plugin once and open the camera by name in each application.
+Each <a class="reference internal" href="index.html"><span class="doc">CameraReader</span></a> receives both colour images together in one frame set.</p>
 <div class="pst-scrollable-table-container"><table class="table">
 <colgroup>
 <col style="width: 28.0%" />
@@ -481,16 +480,13 @@ Each <code class="docutils literal notranslate"><span class="pre">CameraReader</
 <tr class="row-even"><td><p>Executable</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">camera_</span><wbr><span class="pre">orbbec_</span><wbr><span class="pre">ego_</span><wbr><span class="pre">plugin</span></code></p></td>
 </tr>
-<tr class="row-odd"><td><p>Images</p></td>
-<td><p>Left and right, NV12 in host memory (default) or CUDA memory</p></td>
+<tr class="row-odd"><td><p>Output</p></td>
+<td><p>Stereo NV12 images and optional accelerometer and gyroscope samples</p></td>
 </tr>
-<tr class="row-even"><td><p>Inertial samples</p></td>
-<td><p>Accelerometer and gyroscope, optional</p></td>
+<tr class="row-even"><td><p>Supported SDK</p></td>
+<td><p>Linux release of <a class="reference external" href="https://github.com/orbbec/OrbbecSDK_v2-EGO/releases/tag/v2.10.6-EGO-20261019" rel="noopener noreferrer" target="_blank">OrbbecSDK v2.10.6 EGO (v2.10.6-EGO-20261019)</a></p></td>
 </tr>
-<tr class="row-odd"><td><p>Needs</p></td>
-<td><p>Linux and the <a class="reference external" href="https://github.com/orbbec/OrbbecSDK_v2-EGO/releases" rel="noopener noreferrer" target="_blank">OrbbecSDK v2 EGO package</a></p></td>
-</tr>
-<tr class="row-even"><td><p>Source</p></td>
+<tr class="row-odd"><td><p>Source</p></td>
 <td><p><a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/tree/main/src/plugins/camera_orbbec_ego" rel="noopener noreferrer" target="_blank">src/plugins/camera_orbbec_ego</a></p></td>
 </tr>
 </tbody>
@@ -498,13 +494,12 @@ Each <code class="docutils literal notranslate"><span class="pre">CameraReader</
 </div>
 <section id="set-up-the-camera">
 <h2>Set up the camera<a class="headerlink" href="#set-up-the-camera" title="Link to this heading">#</a></h2>
-<p>Extract the EGO SDK outside the checkout. Follow <a class="reference internal" href="../../development/build_from_source/index.html"><span class="doc">Build from Source</span></a>,
-adding <code class="docutils literal notranslate"><span class="pre">-DBUILD_PLUGIN_CAMERA_ORBBEC_EGO=ON</span></code> and
-<code class="docutils literal notranslate"><span class="pre">-DORBBEC_SDK_ROOT=/path/to/extracted/OrbbecSDK</span></code> to the CMake configure command.
-Keep the SDK in place after installation.</p>
-<p>For the tested SDK release, USB access rules and a build of just the plugin, see
-“Build and install” in the
-<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/plugins/camera_orbbec_ego/README.md" rel="noopener noreferrer" target="_blank">plugin README</a>.</p>
+<p>Follow “Build and install” in the <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/plugins/camera_orbbec_ego/README.md" rel="noopener noreferrer" target="_blank">plugin README</a>,
+which also covers measurements and tests. If USB access is denied, install the udev
+rules from the extracted SDK (<code class="docutils literal notranslate"><span class="pre">ORBBEC_SDK_ROOT</span></code>) on the host and reconnect the camera.</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>sudo<span class="w"> </span><span class="s2">"</span><span class="nv">$ORBBEC_SDK_ROOT</span><span class="s2">/shared/install_udev_rules.sh"</span>
+</pre></div>
+</div>
 </section>
 <section id="configure-and-run">
 <h2>Configure and run<a class="headerlink" href="#configure-and-run" title="Link to this heading">#</a></h2>
@@ -516,26 +511,136 @@ Keep the SDK in place after installation.</p>
 <span class="w">    </span><span class="nt">imu</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">400</span>
 </pre></div>
 </div>
-<p>From the repository root, start the installed plugin. Leave it running while you
-read the images.</p>
+<p>Start the installed plugin from the repository root and leave it running.</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>./install/plugins/camera_orbbec_ego/camera_orbbec_ego_plugin
 </pre></div>
 </div>
-<p>With several EGOs connected, set <code class="docutils literal notranslate"><span class="pre">device</span></code> under <code class="docutils literal notranslate"><span class="pre">head</span></code> to the serial number you want.
-Both eyes must support the requested <code class="docutils literal notranslate"><span class="pre">width</span></code>, <code class="docutils literal notranslate"><span class="pre">height</span></code> and <code class="docutils literal notranslate"><span class="pre">fps</span></code> together. For the
-defaults, IMU rates and image controls, see “Camera options” in the
-<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/plugins/camera_orbbec_ego/README.md" rel="noopener noreferrer" target="_blank">plugin README</a>.</p>
-<p>To publish both eyes on a GPU, set <code class="docutils literal notranslate"><span class="pre">memory:</span> <span class="pre">gpu</span></code> under <code class="docutils literal notranslate"><span class="pre">head</span></code>. The optional
-<code class="docutils literal notranslate"><span class="pre">gpu</span></code> index defaults to 0 in the plugin process. The SDK decodes each image on
-the host, then the plugin uploads it once for all readers. Build the plugin and
-readers with the CUDA Toolkit available and give them access to the same GPU.</p>
+<p>To use another file, pass <code class="docutils literal notranslate"><span class="pre">--config=/path/to/cameras.yaml</span></code>. To try the example
+without a file, pass <code class="docutils literal notranslate"><span class="pre">--camera=head:imu=400</span></code>. The plugin ignores the default
+file when you use <code class="docutils literal notranslate"><span class="pre">--camera</span></code>, so include all the settings you need.</p>
+<section id="select-a-camera">
+<h3>Select a camera<a class="headerlink" href="#select-a-camera" title="Link to this heading">#</a></h3>
+<p>For stable assignments, set <code class="docutils literal notranslate"><span class="pre">device</span></code> under each camera or pass one <code class="docutils literal notranslate"><span class="pre">--camera</span></code>
+argument per device. Replace <code class="docutils literal notranslate"><span class="pre">SERIAL_A</span></code> and <code class="docutils literal notranslate"><span class="pre">SERIAL_B</span></code> with the serial numbers.</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>./install/plugins/camera_orbbec_ego/camera_orbbec_ego_plugin<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--camera<span class="o">=</span>head:device<span class="o">=</span>SERIAL_A,imu<span class="o">=</span><span class="m">400</span><span class="w"> </span>--camera<span class="o">=</span>wrist:device<span class="o">=</span>SERIAL_B
+</pre></div>
+</div>
+<p>Run with <code class="docutils literal notranslate"><span class="pre">--auto</span></code> alone to serve every EGO as <code class="docutils literal notranslate"><span class="pre">ego-&lt;serial&gt;</span></code>, including devices
+connected later. The plugin uses the USB UID when a serial number is missing.</p>
+</section>
+<section id="use-gpu-memory">
+<h3>Use GPU memory<a class="headerlink" href="#use-gpu-memory" title="Link to this heading">#</a></h3>
+<p>To share both eyes in CUDA memory and keep the IMU at 400 Hz, add <code class="docutils literal notranslate"><span class="pre">memory:</span> <span class="pre">gpu</span></code>
+under <code class="docutils literal notranslate"><span class="pre">head</span></code> in the example above or use <code class="docutils literal notranslate"><span class="pre">--camera=head:memory=gpu,gpu=0,imu=400</span></code>.
+The plugin and readers need CUDA support and access to the same NVIDIA GPU.</p>
+</section>
+</section>
+<section id="camera-options">
+<h2>Camera options<a class="headerlink" href="#camera-options" title="Link to this heading">#</a></h2>
+<p>Use these names as keys under the camera in <code class="docutils literal notranslate"><span class="pre">cameras.yaml</span></code> or as comma-separated
+<code class="docutils literal notranslate"><span class="pre">key=value</span></code> pairs after <code class="docutils literal notranslate"><span class="pre">--camera=head:</span></code>.</p>
+<section id="video-and-imu">
+<h3>Video and IMU<a class="headerlink" href="#video-and-imu" title="Link to this heading">#</a></h3>
+<div class="pst-scrollable-table-container"><table class="table">
+<colgroup>
+<col style="width: 25.0%" />
+<col style="width: 20.0%" />
+<col style="width: 55.0%" />
+</colgroup>
+<thead>
+<tr class="row-odd"><th class="head"><p>Option</p></th>
+<th class="head"><p>Default</p></th>
+<th class="head"><p>Accepted values</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">device</span></code></p></td>
+<td><p>First available EGO</p></td>
+<td><p>Serial number, or USB UID if the device has no serial number</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">width</span></code>, <code class="docutils literal notranslate"><span class="pre">height</span></code></p></td>
+<td><p>1600, 1300</p></td>
+<td><p>Even numbers from 2 to 8192 pixels per eye</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">fps</span></code></p></td>
+<td><p>30</p></td>
+<td><p>1 to 30 frames per second per eye</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">memory</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">host</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">host</span></code> for shared host memory or <code class="docutils literal notranslate"><span class="pre">gpu</span></code> for shared CUDA memory</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">gpu</span></code></p></td>
+<td><p>0</p></td>
+<td><p>CUDA device index from 0 to 255, only with <code class="docutils literal notranslate"><span class="pre">memory=gpu</span></code></p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">imu</span></code></p></td>
+<td><p>0</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">0</span></code> to disable the IMU, <code class="docutils literal notranslate"><span class="pre">400</span></code> or <code class="docutils literal notranslate"><span class="pre">1000</span></code> for the sample rate in Hz</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Both eyes must offer an MJPEG profile with the exact size and frame rate you
+request. The EGO used for measurements offered 1600 × 1300 and 1600 × 1200
+in MJPEG at 30 fps only. Its 60 fps profiles use H.264 or H.265 at 1600 × 1200,
+which the plugin cannot decode.</p>
+</section>
+<section id="image-controls">
+<h3>Image controls<a class="headerlink" href="#image-controls" title="Link to this heading">#</a></h3>
+<p>The plugin writes only the requested controls and any required manual modes.
+Use the range and step of the active video profile for numeric values.</p>
+<div class="pst-scrollable-table-container"><table class="table">
+<colgroup>
+<col style="width: 36.0%" />
+<col style="width: 64.0%" />
+</colgroup>
+<thead>
+<tr class="row-odd"><th class="head"><p>Option</p></th>
+<th class="head"><p>Accepted values</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">auto_exposure</span></code>, <code class="docutils literal notranslate"><span class="pre">auto_white_balance</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">true</span></code> or <code class="docutils literal notranslate"><span class="pre">false</span></code></p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">exposure</span></code>, <code class="docutils literal notranslate"><span class="pre">gain</span></code></p></td>
+<td><p>Non-negative integers in the SDK’s units. Either selects manual exposure.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">white_balance</span></code></p></td>
+<td><p>Colour temperature in kelvin, as an integer. Selects manual white balance.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">brightness</span></code>, <code class="docutils literal notranslate"><span class="pre">contrast</span></code>, <code class="docutils literal notranslate"><span class="pre">saturation</span></code>, <code class="docutils literal notranslate"><span class="pre">sharpness</span></code></p></td>
+<td><p>Non-negative integers</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">power_frequency</span></code></p></td>
+<td><p>Anti-flicker mode. Use <code class="docutils literal notranslate"><span class="pre">0</span></code> for off, <code class="docutils literal notranslate"><span class="pre">1</span></code> for 50 Hz, <code class="docutils literal notranslate"><span class="pre">2</span></code> for 60 Hz or
+<code class="docutils literal notranslate"><span class="pre">3</span></code> for automatic detection.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<ul class="simple">
+<li><p>To lock exposure, gain and white balance, adapt
+<code class="docutils literal notranslate"><span class="pre">--camera=head:imu=400,exposure=1000,gain=1200,white_balance=4500</span></code> to your camera.
+Setting the corresponding automatic mode to <code class="docutils literal notranslate"><span class="pre">true</span></code> at the same time is an error.</p></li>
+<li><p>For 50 Hz lighting, <code class="docutils literal notranslate"><span class="pre">--camera=head:brightness=11,power_frequency=1</span></code> adjusts
+brightness and suppresses flicker without changing either automatic mode.</p></li>
+</ul>
+<p>The plugin verifies each change. On shutdown or setup failure, it tries to
+restore the original values and modes while the camera is connected.</p>
+</section>
 </section>
 <section id="read-stereo-images-and-imu-samples">
 <h2>Read stereo images and IMU samples<a class="headerlink" href="#read-stereo-images-and-imu-samples" title="Link to this heading">#</a></h2>
-<p>When the plugin reports two streams for <code class="docutils literal notranslate"><span class="pre">head</span></code>, open a second terminal with the
-<a class="reference internal" href="../../development/build_from_source/index.html#build-from-source-install-package"><span class="std std-ref">Isaac Capture Python package installed</span></a>.
-The first frame set a reader receives has no IMU samples. The next one carries the
-samples that arrived between the two publications.</p>
+<p>The plugin-only build omits the Python bindings. For this example,
+<a class="reference internal" href="../../development/build_from_source/index.html#build-from-source-install-package"><span class="std std-ref">install the Isaac Capture Python package</span></a>
+from a <a class="reference internal" href="../../development/build_from_source/index.html"><span class="doc">full build</span></a> with
+<code class="docutils literal notranslate"><span class="pre">BUILD_PYTHON_BINDINGS=ON</span></code>.</p>
+<p>When the plugin reports both streams for <code class="docutils literal notranslate"><span class="pre">head</span></code>, run the example in a second
+terminal. The first frame set has no IMU samples. Each subsequent one carries
+the samples collected since the previous frame set for this reader was published.</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">isaaccapture.camera</span><span class="w"> </span><span class="kn">import</span> <span class="n">CameraReader</span>
 
 <span class="k">with</span> <span class="n">CameraReader</span><span class="o">.</span><span class="n">open</span><span class="p">(</span><span class="s2">"head"</span><span class="p">)</span> <span class="k">as</span> <span class="n">reader</span><span class="p">:</span>
@@ -553,26 +658,32 @@ samples that arrived between the two publications.</p>
 has shape <code class="docutils literal notranslate"><span class="pre">(height,</span> <span class="pre">width)</span></code> and the UV plane <code class="docutils literal notranslate"><span class="pre">(height</span> <span class="pre">//</span> <span class="pre">2,</span> <span class="pre">width</span> <span class="pre">//</span> <span class="pre">2,</span> <span class="pre">2)</span></code>.</p></li>
 <li><p><strong>GPU access.</strong> Both planes are read-only. Keep the frame set until the GPU
 finishes reading them. See <a class="reference internal" href="index.html#cameras-frames-on-a-gpu"><span class="std std-ref">Frames on a GPU</span></a>.</p></li>
-<li><p><strong>Timing.</strong> The plugin pairs the images by device time. The eyes have independent
-frame numbers. Use <code class="docutils literal notranslate"><span class="pre">frames.sequence</span></code> to identify the pair.</p></li>
+<li><p><strong>Frame numbers.</strong> Each eye has its own <code class="docutils literal notranslate"><span class="pre">device_frame_id</span></code>. Use <code class="docutils literal notranslate"><span class="pre">frames.sequence</span></code> to
+identify a stereo pair within a session.</p></li>
 <li><p><strong>Motion.</strong> <code class="docutils literal notranslate"><span class="pre">frames.imu[&quot;acceleration&quot;]</span></code> and <code class="docutils literal notranslate"><span class="pre">frames.imu[&quot;angular_velocity&quot;]</span></code>
-give vectors in the IMU’s frame, in m/s² and rad/s respectively.</p></li>
+give vectors in the IMU’s frame, in m/s² and rad/s respectively.
+Each sample pairs readings with the same <code class="docutils literal notranslate"><span class="pre">device_time_ns</span></code> on the camera clock.
+<code class="docutils literal notranslate"><span class="pre">time_ns</span></code> gives the host receipt time.</p></li>
 </ul>
 </section>
 <section id="camera-parameters-and-calibration">
 <h2>Camera parameters and calibration<a class="headerlink" href="#camera-parameters-and-calibration" title="Link to this heading">#</a></h2>
-<p>Each stream in <code class="docutils literal notranslate"><span class="pre">reader.group.streams</span></code> has an <code class="docutils literal notranslate"><span class="pre">intrinsics</span></code> field for the eye’s
-fisheye lens. The right eye and IMU poses use the left optical frame as their
-reference. Translations are in metres.</p>
+<p>Read each eye’s fisheye <code class="docutils literal notranslate"><span class="pre">intrinsics</span></code> from <code class="docutils literal notranslate"><span class="pre">reader.group.streams</span></code>. The right eye
+and IMU poses use the left optical frame as their reference. Translations are in metres.</p>
 <p>The plugin uses each eye’s intrinsics for the selected SDK profile when available.
 It fills missing intrinsics from the camera’s stored calibration. For an EGO
-calibrated at 1600 × 1300, setting <code class="docutils literal notranslate"><span class="pre">height:</span> <span class="pre">1200</span></code> selects a centre crop. The plugin
-accounts for the 50 rows removed from the top, so you can use this mode without a
-separate calibration file.</p>
+calibrated at 1600 × 1300, <code class="docutils literal notranslate"><span class="pre">height:</span> <span class="pre">1200</span></code> selects a
+<a class="reference external" href="https://github.com/orbbec/OrbbecSDK_v2-EGO/blob/d49af1694a05f533502e4697c5c7a7861e408973/3rdparty/cameraparamsadaptive/src/configs/EGO-2/DCD111-311/DCD111-311_convert_config.json#L51-L66" rel="noopener noreferrer" target="_blank">centre crop</a>
+that removes 50 rows from the top and bottom. For stored intrinsics, the plugin
+subtracts 50 pixels from <code class="docutils literal notranslate"><span class="pre">cy</span></code> and keeps the focal lengths, <code class="docutils literal notranslate"><span class="pre">cx</span></code> and distortion
+coefficients unchanged. This crop needs no separate calibration file.</p>
 <p>To supply your own measurements, save the <a class="reference internal" href="calibration.html"><span class="doc">calibration file</span></a> as
 <code class="docutils literal notranslate"><span class="pre">head.yaml</span></code> beside <code class="docutils literal notranslate"><span class="pre">cameras.yaml</span></code> and add <code class="docutils literal notranslate"><span class="pre">calibration:</span> <span class="pre">head.yaml</span></code> under <code class="docutils literal notranslate"><span class="pre">head</span></code>.
-Name the streams <code class="docutils literal notranslate"><span class="pre">left</span></code> and <code class="docutils literal notranslate"><span class="pre">right</span></code>. Keep the left eye as the reference when using
-the IMU so that its device-supplied pose still applies.</p>
+Use the output image size and name the streams <code class="docutils literal notranslate"><span class="pre">left</span></code> and <code class="docutils literal notranslate"><span class="pre">right</span></code>. The file
+overrides only the intrinsics and poses you specify. Keep the left eye as the
+reference for the device-supplied IMU pose.</p>
+<p>Restart the plugin after recalibrating or editing the file. On reconnection,
+even new readers receive the calibration from the first time the camera opened.</p>
 </section>
 <section id="troubleshooting">
 <h2>Troubleshooting<a class="headerlink" href="#troubleshooting" title="Link to this heading">#</a></h2>
@@ -585,30 +696,49 @@ downloaded the EGO edition of the SDK.</p>
 </details><details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3">
 <summary class="sd-summary-title sd-card-header">
 <span class="sd-summary-text">The reader cannot open head</span><span class="sd-summary-state-marker sd-summary-chevron-right"><svg version="1.1" width="1.5em" height="1.5em" class="sd-octicon sd-octicon-chevron-right" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.72 18.78a.75.75 0 0 1 0-1.06L14.44 12 8.72 6.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018l6.25 6.25a.75.75 0 0 1 0 1.06l-6.25 6.25a.75.75 0 0 1-1.06 0Z"></path></svg></span></summary><div class="sd-summary-content sd-card-body docutils">
-<p class="sd-card-text">Check the camera id in the plugin log. If the device is busy, close other
-applications using it. If access is denied, install the SDK’s udev rules on
-the host and reconnect the camera. Open the reader once <code class="docutils literal notranslate"><span class="pre">head</span></code> appears.</p>
+<p class="sd-card-text">Check the camera id in the plugin log and run <code class="docutils literal notranslate"><span class="pre">lsusb</span> <span class="pre">-d</span> <span class="pre">2bc5:1201</span></code> to check
+the USB connection. Close other applications using the EGO and check USB
+permissions. Try <code class="docutils literal notranslate"><span class="pre">--camera=head</span></code> to use the default profile.</p>
+</div>
+</details><details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3">
+<summary class="sd-summary-title sd-card-header">
+<span class="sd-summary-text">The plugin rejects a control value</span><span class="sd-summary-state-marker sd-summary-chevron-right"><svg version="1.1" width="1.5em" height="1.5em" class="sd-octicon sd-octicon-chevron-right" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.72 18.78a.75.75 0 0 1 0-1.06L14.44 12 8.72 6.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018l6.25 6.25a.75.75 0 0 1 0 1.06l-6.25 6.25a.75.75 0 0 1-1.06 0Z"></path></svg></span></summary><div class="sd-summary-content sd-card-body docutils">
+<p class="sd-card-text">Find the camera id, allowed range and step in the log. Correct the value
+for the selected profile and restart the plugin.</p>
+</div>
+</details><details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3">
+<summary class="sd-summary-title sd-card-header">
+<span class="sd-summary-text">GPU output is unavailable or uses the CPU for decoding</span><span class="sd-summary-state-marker sd-summary-chevron-right"><svg version="1.1" width="1.5em" height="1.5em" class="sd-octicon sd-octicon-chevron-right" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.72 18.78a.75.75 0 0 1 0-1.06L14.44 12 8.72 6.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018l6.25 6.25a.75.75 0 0 1 0 1.06l-6.25 6.25a.75.75 0 0 1-1.06 0Z"></path></svg></span></summary><div class="sd-summary-content sd-card-body docutils">
+<p class="sd-card-text">If the plugin rejects <code class="docutils literal notranslate"><span class="pre">memory=gpu</span></code>, check CUDA support, the NVIDIA driver and
+the GPU index. Omit both <code class="docutils literal notranslate"><span class="pre">memory</span></code> and <code class="docutils literal notranslate"><span class="pre">gpu</span></code> for host output. If GPU output
+works, check each eye’s log for nvJPEG or SDK decoding and upload. See
+“Host and GPU decoding” in the plugin README.</p>
 </div>
 </details><details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3">
 <summary class="sd-summary-title sd-card-header">
 <span class="sd-summary-text">The camera stopped delivering frames</span><span class="sd-summary-state-marker sd-summary-chevron-right"><svg version="1.1" width="1.5em" height="1.5em" class="sd-octicon sd-octicon-chevron-right" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.72 18.78a.75.75 0 0 1 0-1.06L14.44 12 8.72 6.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018l6.25 6.25a.75.75 0 0 1 0 1.06l-6.25 6.25a.75.75 0 0 1-1.06 0Z"></path></svg></span></summary><div class="sd-summary-content sd-card-body docutils">
-<p class="sd-card-text">Leave the reader open and reconnect the same device. The reader can time out
-while the camera is away. When frames resume, <code class="docutils literal notranslate"><span class="pre">frames.generation</span></code> increases.</p>
+<p class="sd-card-text">Leave the reader open and reconnect the same device. The reader may time
+out while the camera is away. The plugin reapplies the requested controls
+and <code class="docutils literal notranslate"><span class="pre">frames.generation</span></code> increases when frames resume. If the camera stays
+offline, check its serial number or UID. A USB UID can change after unplugging.
+Update the configured UID if needed and restart the plugin.</p>
+</div>
+</details><details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3">
+<summary class="sd-summary-title sd-card-header">
+<span class="sd-summary-text">Images or IMU samples are missing</span><span class="sd-summary-state-marker sd-summary-chevron-right"><svg version="1.1" width="1.5em" height="1.5em" class="sd-octicon sd-octicon-chevron-right" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.72 18.78a.75.75 0 0 1 0-1.06L14.44 12 8.72 6.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018l6.25 6.25a.75.75 0 0 1 0 1.06l-6.25 6.25a.75.75 0 0 1-1.06 0Z"></path></svg></span></summary><div class="sd-summary-content sd-card-body docutils">
+<p class="sd-card-text">If an eye’s frame number jumps while <code class="docutils literal notranslate"><span class="pre">frames.skipped</span></code> is zero, check the log
+for unpaired images or a full buffer pool. Only published pairs the reader
+missed count towards <code class="docutils literal notranslate"><span class="pre">skipped</span></code>. If <code class="docutils literal notranslate"><span class="pre">frames.imu</span></code> contains fewer samples than
+<code class="docutils literal notranslate"><span class="pre">frames.imu_count</span></code>, read it sooner, before the ring buffer overwrites them.</p>
 </div>
 </details><details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3">
 <summary class="sd-summary-title sd-card-header">
 <span class="sd-summary-text">An eye has no intrinsics</span><span class="sd-summary-state-marker sd-summary-chevron-right"><svg version="1.1" width="1.5em" height="1.5em" class="sd-octicon sd-octicon-chevron-right" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.72 18.78a.75.75 0 0 1 0-1.06L14.44 12 8.72 6.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018l6.25 6.25a.75.75 0 0 1 0 1.06l-6.25 6.25a.75.75 0 0 1-1.06 0Z"></path></svg></span></summary><div class="sd-summary-content sd-card-body docutils">
-<p class="sd-card-text">If <code class="docutils literal notranslate"><span class="pre">stream.intrinsics</span></code> is <code class="docutils literal notranslate"><span class="pre">None</span></code>, the plugin could not obtain valid parameters
-for that eye at the selected image size. Images still arrive. Check the plugin
-log and, if you need intrinsics, supply measurements for the output size.</p>
+<p class="sd-card-text">If <code class="docutils literal notranslate"><span class="pre">stream.intrinsics</span></code> is <code class="docutils literal notranslate"><span class="pre">None</span></code>, images still arrive and the other eye’s
+intrinsics and stereo baseline may still be available. Check the log and
+supply calibration for the output size if needed.</p>
 </div>
 </details></section>
-<section id="reference">
-<h2>Reference<a class="headerlink" href="#reference" title="Link to this heading">#</a></h2>
-<p>See the <a class="reference internal" href="index.html"><span class="doc">camera interface</span></a> for reader options and the
-<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/plugins/camera_orbbec_ego/README.md" rel="noopener noreferrer" target="_blank">plugin README</a> for control
-examples, troubleshooting, measurements and tests.</p>
-</section>
 </section>
 
 
@@ -661,11 +791,19 @@ examples, troubleshooting, measurements and tests.</p>
   <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
     <ul class="pst-show_toc_level nav section-nav flex-column">
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#set-up-the-camera">Set up the camera</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#configure-and-run">Configure and run</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#configure-and-run">Configure and run</a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#select-a-camera">Select a camera</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#use-gpu-memory">Use GPU memory</a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#camera-options">Camera options</a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#video-and-imu">Video and IMU</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#image-controls">Image controls</a></li>
+</ul>
+</li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#read-stereo-images-and-imu-samples">Read stereo images and IMU samples</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#camera-parameters-and-calibration">Camera parameters and calibration</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#troubleshooting">Troubleshooting</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#reference">Reference</a></li>
 </ul>
   </nav></div>
 
@@ -748,7 +886,7 @@ examples, troubleshooting, measurements and tests.</p>
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 18, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 22, 2026.
       <br/>
     
   </p>

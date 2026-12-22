@@ -4,9 +4,8 @@
 Orbbec EGO cameras
 ==================
 
-The Orbbec EGO is a stereo colour camera with an inertial sensor. Start the
-``camera_orbbec_ego`` plugin once and open the camera by name in each application.
-Each ``CameraReader`` receives both eyes together in one frame set.
+Start the Orbbec EGO plugin once and open the camera by name in each application.
+Each :doc:`CameraReader <index>` receives both colour images together in one frame set.
 
 .. list-table::
    :widths: 28 72
@@ -15,26 +14,25 @@ Each ``CameraReader`` receives both eyes together in one frame set.
      - ``orbbec_ego``
    * - Executable
      - ``camera_orbbec_ego_plugin``
-   * - Images
-     - Left and right, NV12 in host memory (default) or CUDA memory
-   * - Inertial samples
-     - Accelerometer and gyroscope, optional
-   * - Needs
-     - Linux and the `OrbbecSDK v2 EGO package <https://github.com/orbbec/OrbbecSDK_v2-EGO/releases>`__
+   * - Output
+     - Stereo NV12 images and optional accelerometer and gyroscope samples
+   * - Supported SDK
+     - Linux release of `OrbbecSDK v2.10.6 EGO (v2.10.6-EGO-20261019) <https://github.com/orbbec/OrbbecSDK_v2-EGO/releases/tag/v2.10.6-EGO-20261019>`__
    * - Source
      - :code-dir:`src/plugins/camera_orbbec_ego`
 
 Set up the camera
 -----------------
 
-Extract the EGO SDK outside the checkout. Follow :doc:`/development/build_from_source/index`,
-adding ``-DBUILD_PLUGIN_CAMERA_ORBBEC_EGO=ON`` and
-``-DORBBEC_SDK_ROOT=/path/to/extracted/OrbbecSDK`` to the CMake configure command.
-Keep the SDK in place after installation.
+.. check-doc-refs treats section fragments in code-file targets as part of the filename.
 
-For the tested SDK release, USB access rules and a build of just the plugin, see
-"Build and install" in the
-:code-file:`plugin README <src/plugins/camera_orbbec_ego/README.md>`.
+Follow “Build and install” in the :code-file:`plugin README <src/plugins/camera_orbbec_ego/README.md>`,
+which also covers measurements and tests. If USB access is denied, install the udev
+rules from the extracted SDK (``ORBBEC_SDK_ROOT``) on the host and reconnect the camera.
+
+.. code-block:: bash
+
+   sudo "$ORBBEC_SDK_ROOT/shared/install_udev_rules.sh"
 
 Configure and run
 -----------------
@@ -49,30 +47,121 @@ Name the camera ``head`` and enable the IMU at 400 Hz. Omit ``imu`` for images a
        backend: orbbec_ego
        imu: 400
 
-From the repository root, start the installed plugin. Leave it running while you
-read the images.
+Start the installed plugin from the repository root and leave it running.
 
 .. code-block:: bash
 
    ./install/plugins/camera_orbbec_ego/camera_orbbec_ego_plugin
 
-With several EGOs connected, set ``device`` under ``head`` to the serial number you want.
-Both eyes must support the requested ``width``, ``height`` and ``fps`` together. For the
-defaults, IMU rates and image controls, see "Camera options" in the
-:code-file:`plugin README <src/plugins/camera_orbbec_ego/README.md>`.
+To use another file, pass ``--config=/path/to/cameras.yaml``. To try the example
+without a file, pass ``--camera=head:imu=400``. The plugin ignores the default
+file when you use ``--camera``, so include all the settings you need.
 
-To publish both eyes on a GPU, set ``memory: gpu`` under ``head``. The optional
-``gpu`` index defaults to 0 in the plugin process. The SDK decodes each image on
-the host, then the plugin uploads it once for all readers. Build the plugin and
-readers with the CUDA Toolkit available and give them access to the same GPU.
+Select a camera
+^^^^^^^^^^^^^^^
+
+For stable assignments, set ``device`` under each camera or pass one ``--camera``
+argument per device. Replace ``SERIAL_A`` and ``SERIAL_B`` with the serial numbers.
+
+.. code-block:: bash
+
+   ./install/plugins/camera_orbbec_ego/camera_orbbec_ego_plugin \
+       --camera=head:device=SERIAL_A,imu=400 --camera=wrist:device=SERIAL_B
+
+Run with ``--auto`` alone to serve every EGO as ``ego-<serial>``, including devices
+connected later. The plugin uses the USB UID when a serial number is missing.
+
+Use GPU memory
+^^^^^^^^^^^^^^
+
+To share both eyes in CUDA memory and keep the IMU at 400 Hz, add ``memory: gpu``
+under ``head`` in the example above or use ``--camera=head:memory=gpu,gpu=0,imu=400``.
+The plugin and readers need CUDA support and access to the same NVIDIA GPU.
+
+Camera options
+--------------
+
+Use these names as keys under the camera in ``cameras.yaml`` or as comma-separated
+``key=value`` pairs after ``--camera=head:``.
+
+Video and IMU
+^^^^^^^^^^^^^
+
+.. list-table::
+   :header-rows: 1
+   :widths: 25 20 55
+
+   * - Option
+     - Default
+     - Accepted values
+   * - ``device``
+     - First available EGO
+     - Serial number, or USB UID if the device has no serial number
+   * - ``width``, ``height``
+     - 1600, 1300
+     - Even numbers from 2 to 8192 pixels per eye
+   * - ``fps``
+     - 30
+     - 1 to 30 frames per second per eye
+   * - ``memory``
+     - ``host``
+     - ``host`` for shared host memory or ``gpu`` for shared CUDA memory
+   * - ``gpu``
+     - 0
+     - CUDA device index from 0 to 255, only with ``memory=gpu``
+   * - ``imu``
+     - 0
+     - ``0`` to disable the IMU, ``400`` or ``1000`` for the sample rate in Hz
+
+Both eyes must offer an MJPEG profile with the exact size and frame rate you
+request. The EGO used for measurements offered 1600 × 1300 and 1600 × 1200
+in MJPEG at 30 fps only. Its 60 fps profiles use H.264 or H.265 at 1600 × 1200,
+which the plugin cannot decode.
+
+Image controls
+^^^^^^^^^^^^^^
+
+The plugin writes only the requested controls and any required manual modes.
+Use the range and step of the active video profile for numeric values.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 36 64
+
+   * - Option
+     - Accepted values
+   * - ``auto_exposure``, ``auto_white_balance``
+     - ``true`` or ``false``
+   * - ``exposure``, ``gain``
+     - Non-negative integers in the SDK's units. Either selects manual exposure.
+   * - ``white_balance``
+     - Colour temperature in kelvin, as an integer. Selects manual white balance.
+   * - ``brightness``, ``contrast``, ``saturation``, ``sharpness``
+     - Non-negative integers
+   * - ``power_frequency``
+     - Anti-flicker mode. Use ``0`` for off, ``1`` for 50 Hz, ``2`` for 60 Hz or
+       ``3`` for automatic detection.
+
+- To lock exposure, gain and white balance, adapt
+  ``--camera=head:imu=400,exposure=1000,gain=1200,white_balance=4500`` to your camera.
+  Setting the corresponding automatic mode to ``true`` at the same time is an error.
+- For 50 Hz lighting, ``--camera=head:brightness=11,power_frequency=1`` adjusts
+  brightness and suppresses flicker without changing either automatic mode.
+
+The plugin verifies each change. On shutdown or setup failure, it tries to
+restore the original values and modes while the camera is connected.
 
 Read stereo images and IMU samples
 ----------------------------------
 
-When the plugin reports two streams for ``head``, open a second terminal with the
-:ref:`Isaac Capture Python package installed <build-from-source-install-package>`.
-The first frame set a reader receives has no IMU samples. The next one carries the
-samples that arrived between the two publications.
+The plugin-only build omits the Python bindings. For this example,
+:ref:`install the Isaac Capture Python package <build-from-source-install-package>`
+from a :doc:`full build </development/build_from_source/index>` with
+``BUILD_PYTHON_BINDINGS=ON``.
+
+When the plugin reports both streams for ``head``, run the example in a second
+terminal. The first frame set has no IMU samples. Each subsequent one carries
+the samples collected since the previous frame set for this reader was published.
 
 .. code-block:: python
 
@@ -91,28 +180,35 @@ samples that arrived between the two publications.
   has shape ``(height, width)`` and the UV plane ``(height // 2, width // 2, 2)``.
 - **GPU access.** Both planes are read-only. Keep the frame set until the GPU
   finishes reading them. See :ref:`cameras-frames-on-a-gpu`.
-- **Timing.** The plugin pairs the images by device time. The eyes have independent
-  frame numbers. Use ``frames.sequence`` to identify the pair.
+- **Frame numbers.** Each eye has its own ``device_frame_id``. Use ``frames.sequence`` to
+  identify a stereo pair within a session.
 - **Motion.** ``frames.imu["acceleration"]`` and ``frames.imu["angular_velocity"]``
   give vectors in the IMU's frame, in m/s² and rad/s respectively.
+  Each sample pairs readings with the same ``device_time_ns`` on the camera clock.
+  ``time_ns`` gives the host receipt time.
 
 Camera parameters and calibration
 ---------------------------------
 
-Each stream in ``reader.group.streams`` has an ``intrinsics`` field for the eye's
-fisheye lens. The right eye and IMU poses use the left optical frame as their
-reference. Translations are in metres.
+Read each eye's fisheye ``intrinsics`` from ``reader.group.streams``. The right eye
+and IMU poses use the left optical frame as their reference. Translations are in metres.
 
 The plugin uses each eye's intrinsics for the selected SDK profile when available.
 It fills missing intrinsics from the camera's stored calibration. For an EGO
-calibrated at 1600 × 1300, setting ``height: 1200`` selects a centre crop. The plugin
-accounts for the 50 rows removed from the top, so you can use this mode without a
-separate calibration file.
+calibrated at 1600 × 1300, ``height: 1200`` selects a
+`centre crop <https://github.com/orbbec/OrbbecSDK_v2-EGO/blob/d49af1694a05f533502e4697c5c7a7861e408973/3rdparty/cameraparamsadaptive/src/configs/EGO-2/DCD111-311/DCD111-311_convert_config.json#L51-L66>`__
+that removes 50 rows from the top and bottom. For stored intrinsics, the plugin
+subtracts 50 pixels from ``cy`` and keeps the focal lengths, ``cx`` and distortion
+coefficients unchanged. This crop needs no separate calibration file.
 
 To supply your own measurements, save the :doc:`calibration file <calibration>` as
 ``head.yaml`` beside ``cameras.yaml`` and add ``calibration: head.yaml`` under ``head``.
-Name the streams ``left`` and ``right``. Keep the left eye as the reference when using
-the IMU so that its device-supplied pose still applies.
+Use the output image size and name the streams ``left`` and ``right``. The file
+overrides only the intrinsics and poses you specify. Keep the left eye as the
+reference for the device-supplied IMU pose.
+
+Restart the plugin after recalibrating or editing the file. On reconnection,
+even new readers receive the calibration from the first time the camera opened.
 
 Troubleshooting
 ---------------
@@ -124,24 +220,39 @@ Troubleshooting
 
 .. dropdown:: The reader cannot open head
 
-   Check the camera id in the plugin log. If the device is busy, close other
-   applications using it. If access is denied, install the SDK's udev rules on
-   the host and reconnect the camera. Open the reader once ``head`` appears.
+   Check the camera id in the plugin log and run ``lsusb -d 2bc5:1201`` to check
+   the USB connection. Close other applications using the EGO and check USB
+   permissions. Try ``--camera=head`` to use the default profile.
+
+.. dropdown:: The plugin rejects a control value
+
+   Find the camera id, allowed range and step in the log. Correct the value
+   for the selected profile and restart the plugin.
+
+.. dropdown:: GPU output is unavailable or uses the CPU for decoding
+
+   If the plugin rejects ``memory=gpu``, check CUDA support, the NVIDIA driver and
+   the GPU index. Omit both ``memory`` and ``gpu`` for host output. If GPU output
+   works, check each eye's log for nvJPEG or SDK decoding and upload. See
+   “Host and GPU decoding” in the plugin README.
 
 .. dropdown:: The camera stopped delivering frames
 
-   Leave the reader open and reconnect the same device. The reader can time out
-   while the camera is away. When frames resume, ``frames.generation`` increases.
+   Leave the reader open and reconnect the same device. The reader may time
+   out while the camera is away. The plugin reapplies the requested controls
+   and ``frames.generation`` increases when frames resume. If the camera stays
+   offline, check its serial number or UID. A USB UID can change after unplugging.
+   Update the configured UID if needed and restart the plugin.
+
+.. dropdown:: Images or IMU samples are missing
+
+   If an eye's frame number jumps while ``frames.skipped`` is zero, check the log
+   for unpaired images or a full buffer pool. Only published pairs the reader
+   missed count towards ``skipped``. If ``frames.imu`` contains fewer samples than
+   ``frames.imu_count``, read it sooner, before the ring buffer overwrites them.
 
 .. dropdown:: An eye has no intrinsics
 
-   If ``stream.intrinsics`` is ``None``, the plugin could not obtain valid parameters
-   for that eye at the selected image size. Images still arrive. Check the plugin
-   log and, if you need intrinsics, supply measurements for the output size.
-
-Reference
----------
-
-See the :doc:`camera interface <index>` for reader options and the
-:code-file:`plugin README <src/plugins/camera_orbbec_ego/README.md>` for control
-examples, troubleshooting, measurements and tests.
+   If ``stream.intrinsics`` is ``None``, images still arrive and the other eye's
+   intrinsics and stereo baseline may still be available. Check the log and
+   supply calibration for the output size if needed.

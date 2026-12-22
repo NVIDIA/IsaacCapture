@@ -530,6 +530,10 @@ the stored numeric fields.</p></td>
 </tbody>
 </table>
 </div>
+<p>Pass <code class="docutils literal notranslate"><span class="pre">validation_policy=&quot;warn&quot;</span></code> to run the same checks but turn every validation finding, blocking or not, into a
+warning that continues, keeping the value. Only validation findings change: misuse (<code class="docutils literal notranslate"><span class="pre">UsageError</span></code>), values that cannot
+be stored, and real write failures (encode, store, read back, publish) behave the same in both policies and still
+fail. The default, <code class="docutils literal notranslate"><span class="pre">&quot;strict&quot;</span></code>, refuses and blocks as listed below.</p>
 <p>Levels are cumulative and fixed for the shard’s life. An unsupported value raises <code class="docutils literal notranslate"><span class="pre">UsageError</span></code> before
 anything is created, so no staging directory is left behind. Each rule has exactly one minimum level; it runs
 once when the shard’s level meets or exceeds that minimum and its evidence is available. A rule’s severity and
@@ -939,67 +943,72 @@ and <code class="docutils literal notranslate"><span class="pre">publication_blo
 <td><p><code class="docutils literal notranslate"><span class="pre">input_rejected</span></code></p></td>
 <td><p>A view’s intrinsics are well formed but cannot describe a camera: a parameter name appears twice, or a <code class="docutils literal notranslate"><span class="pre">pinhole</span></code> view has a zero or negative <code class="docutils literal notranslate"><span class="pre">fx</span></code> or <code class="docutils literal notranslate"><span class="pre">fy</span></code>. Threshold: Each parameter name once; <code class="docutils literal notranslate"><span class="pre">fx</span></code> and <code class="docutils literal notranslate"><span class="pre">fy</span></code> of a <code class="docutils literal notranslate"><span class="pre">pinhole</span></code> view above 0.</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">validation.skipped</span></code></p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">episode.</span><wbr><span class="pre">unavailable_</span><wbr><span class="pre">fields</span></code></p></td>
+<td><p>warning</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
+<td><p>An episode declares fields unavailable; they are stored as null. Emitted only under <code class="docutils literal notranslate"><span class="pre">validation_policy=&quot;warn&quot;</span></code>, once per episode, listing the fields.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">validation.skipped</span></code></p></td>
 <td><p>info</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
-<td><p>An episode declares a field unavailable, or a clock mapping states no uncertainty, so a check that needs it is not evaluated. Reported once per episode, side and check, or per video; checks whose inputs are present still run.</p></td>
+<td><p>An episode declares a field unavailable, or a clock mapping states no uncertainty, so a check that needs it is not evaluated. Reported once per episode and check (per side for a hand), or per video; checks whose inputs are present still run.</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">episode.duplicate</span></code></p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">episode.duplicate</span></code></p></td>
 <td><p>error</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">input_rejected</span></code></p></td>
 <td><p>The episode ID already exists in the shard.</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.rig_id</span></code></p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.rig_id</span></code></p></td>
 <td><p>warning</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">rig_id</span></code> was passed as an explicit null.</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.collector_id</span></code></p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.collector_id</span></code></p></td>
 <td><p>warning</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">collector_id</span></code> was passed as an explicit null.</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.scene_id</span></code></p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.scene_id</span></code></p></td>
 <td><p>warning</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">scene_id</span></code> was passed as an explicit null.</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.task</span></code></p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.task</span></code></p></td>
 <td><p>warning</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">task</span></code> was passed as an explicit null.</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.scene</span></code></p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.scene</span></code></p></td>
 <td><p>warning</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">scene</span></code> was passed as an explicit null.</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.environment</span></code></p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.environment</span></code></p></td>
 <td><p>warning</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">environment</span></code> was passed as an explicit null.</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.country</span></code></p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.country</span></code></p></td>
 <td><p>warning</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">country</span></code> was passed as an explicit null.</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.</span><wbr><span class="pre">capture_</span><wbr><span class="pre">privacy</span></code></p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.</span><wbr><span class="pre">capture_</span><wbr><span class="pre">privacy</span></code></p></td>
 <td><p>warning</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">capture_privacy</span></code> was passed as an explicit null.</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.</span><wbr><span class="pre">task_</span><wbr><span class="pre">diversity_</span><wbr><span class="pre">id</span></code></p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.</span><wbr><span class="pre">task_</span><wbr><span class="pre">diversity_</span><wbr><span class="pre">id</span></code></p></td>
 <td><p>warning</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">task_diversity_id</span></code> was passed as an explicit null.</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.calibration</span></code></p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.calibration</span></code></p></td>
 <td><p>warning</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
 <td><p>A view’s calibration was passed as an explicit null.</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.extrinsics</span></code></p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">backfill.extrinsics</span></code></p></td>
 <td><p>warning</p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">continues</span></code></p></td>
 <td><p>An extrinsic transform was passed as an explicit null.</p></td>
@@ -1781,7 +1790,7 @@ rules: an unknown name, or a non-numeric, non-finite or non-positive value, make
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 18, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 22, 2026.
       <br/>
     
   </p>
