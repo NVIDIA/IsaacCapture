@@ -406,7 +406,7 @@ with CameraReader.open("head") as reader:
 
 ## Publishing cameras
 
-A camera plugin is one vendor's or one SDK's capture code and this library. The capture code
+A camera plugin combines one capture backend with this library. The backend
 opens the cameras and writes the images. The library gives each camera its pools, publishes the
 frame sets, serves them on the plugin's [endpoint](#the-endpoint), and is the plugin's command
 line and configuration.
@@ -472,6 +472,8 @@ A plugin serves the cameras whose `backend:` is its own and leaves the others to
 plugins. A file that names cameras, but none for this plugin's backend, stops the plugin with
 an error that names the file and lists its cameras with their backends. That is how a
 misspelt backend shows.
+
+<a name="a-cameras-calibration-file"></a>
 
 **A camera's calibration file.** A camera whose SDK holds no calibration publishes no
 `intrinsics` and no `pose`. Its lens and its sensors' poses then come from a file, named in
@@ -588,8 +590,8 @@ the refusal of an argument that comes with it, are for the terminal and are not 
 
 ### What a backend implements
 
-A backend is one camera SDK as its plugin sees it, and a plugin has exactly one. It is one
-function that returns a `Backend` (`camera_source.hpp`):
+Each plugin has one backend and links at most one external camera SDK. The backend
+provides a function that returns a `Backend` (`camera_source.hpp`) with these members.
 
 - a `name`: what a camera's configuration says in `backend:`, and the plugin's instance name;
 - a `description`: a short phrase without a full stop, which the plugin's `--help` shows
@@ -711,8 +713,8 @@ vendor or SDK called `<name>`:
    when it is given the directory above the executable's (`build/src/plugins/camera_<name>`),
    as it is given `<install>/plugins` for an install. The plugin is installed to
    `plugins/camera_<name>`.
-5. **Build option.** A plugin that needs an SDK gets its own `BUILD_PLUGIN_<NAME>` option,
-   off by default, next to the other plugin options in the top-level `CMakeLists.txt`, and
+5. **Build option.** A plugin that needs an SDK gets its own `BUILD_PLUGIN_CAMERA_<NAME>`
+   option, off by default, next to the other plugin options in the top-level `CMakeLists.txt`, and
    `src/plugins/CMakeLists.txt` adds its directory only when the option is on. So nobody
    builds or installs an SDK they do not use. `camera_synthetic` needs none and is built
    whenever plugins are.
@@ -1077,7 +1079,7 @@ reader                                  plugin
   |--------------------------------------->|
   |  handshake response (the group) with   |
   |  the descriptors of each stream's      |
-  |  memory, and the inertial sensor's ring|
+  |  memory and optional IMU ring          |
   |<---------------------------------------|
   |  acquire (after which frame set)       |   newest order only: once per frame set
   |--------------------------------------->|
@@ -1113,9 +1115,11 @@ is a recording format. A transport that sends frames to another machine carries 
 identifies a capture there (the group's `session_id` and a frame set's `sequence`, its
 times, its flags) in its own messages, and a recorder maps the times to its own timestamps.
 
-The descriptors attached to a handshake response are one per stream, in stream order: the
-memory file of a host pool, or the descriptor the driver exports for a CUDA pool. A kind of
-memory that needs something else describes its attachments when it is added.
+For a successful subscription, follow `CameraHandshakeResponse` in the schema below.
+Attach pools in stream order. Host and CUDA streams each send one descriptor.
+A dmabuf stream sends one per slot in slot order and requires version 3 or later.
+For a group with an inertial sensor, append the ring descriptor after all streams
+on version 2 or later. A listing carries no descriptors.
 
 #### Schema
 
@@ -1126,8 +1130,8 @@ way: a reader and a plugin can come from different releases. The golden check of
 [`schema`](../schema/README.md) therefore guards them like any other schema, and the same
 rules apply: fields are appended with fresh ids and left optional, nothing is renumbered.
 The numbers of the messages in their union and the bits of the frame flags are written out
-in the schema and pinned by the codec and its tests. The one struct, a plane's offset and
-stride, is complete as it is and is never extended.
+in the schema and pinned by the codec and its tests. Keep all inline structs immutable,
+including `CameraPlaneLayout` and `CameraPose`.
 
 A matching golden says the bytes still line up. It does not say two releases still
 understand each other, so the rules below are tested with messages built the way a newer
