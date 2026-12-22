@@ -468,14 +468,15 @@
 <p>For a camera whose SDK has no plugin yet, create a camera plugin (C++ level). The SDK may be
 a vendor’s, such as the ZED SDK, or a camera framework of the platform, such as Argus or
 SIPL on a Jetson; this page says SDK for both.</p>
-<p>A camera plugin is the SDK’s capture code, its <strong>backend</strong>, and the camera library, which is
-everything else: the command line, the configuration file, the shared buffers, the readers,
+<p>A camera plugin combines its capture code, the <strong>backend</strong>, with the camera library, which handles
+the command line, the configuration file, the shared buffers, the readers,
 and opening a camera again that went away. Readers work with the new plugin as they are, so
 nothing changes in an application. Existing plugins include <code class="docutils literal notranslate"><span class="pre">camera_v4l2</span></code>, <code class="docutils literal notranslate"><span class="pre">camera_zed</span></code>,
 <code class="docutils literal notranslate"><span class="pre">camera_oak</span></code>, <code class="docutils literal notranslate"><span class="pre">camera_argus</span></code> and <code class="docutils literal notranslate"><span class="pre">camera_sipl</span></code>; see <a class="reference internal" href="index.html"><span class="doc">Cameras</span></a>.</p>
-<p>There is one plugin per vendor or SDK: a plugin links exactly one camera SDK. To add a
-camera, follow these five steps. The reference implementation is the <strong>synthetic camera
-plugin</strong>, which needs no hardware:</p>
+<p>Use one plugin per vendor or SDK, with one backend and at most one external camera SDK.
+<code class="docutils literal notranslate"><span class="pre">camera_v4l2</span></code> uses the Linux kernel interface. The <strong>synthetic camera plugin</strong> generates
+its own images. Neither needs an SDK. Follow these five steps using the synthetic plugin
+as a hardware-free reference.</p>
 <div class="pst-scrollable-table-container"><table class="table">
 <colgroup>
 <col style="width: 30.0%" />
@@ -553,7 +554,7 @@ installed.</p></li>
 </section>
 <section id="step-2-implement-the-backend">
 <h2>Step 2: Implement the backend<a class="headerlink" href="#step-2-implement-the-backend" title="Link to this heading">#</a></h2>
-<p>A backend is one camera SDK as its plugin sees it: one function that returns a <code class="docutils literal notranslate"><span class="pre">Backend</span></code>
+<p>Provide one function that returns a <code class="docutils literal notranslate"><span class="pre">Backend</span></code>
 (<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/core/camera/cpp/inc/camera/camera_source.hpp" rel="noopener noreferrer" target="_blank">camera_source.hpp</a>).</p>
 <p>Reference: <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/plugins/camera_synthetic/core/synthetic_backend.cpp" rel="noopener noreferrer" target="_blank">src/plugins/camera_synthetic/core/synthetic_backend.cpp</a></p>
 <div class="code-100col highlight-cpp notranslate"><div class="highlight"><pre><span></span><span class="n">Backend</span><span class="w"> </span><span class="nf">synthetic_backend</span><span class="p">()</span>
