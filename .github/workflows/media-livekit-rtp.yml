@@ -77,6 +77,47 @@ jobs:
           cmake -S "$fixture" -B "$fixture/build"
           cmake --build "$fixture/build" --target media_bridge_livekit_rtp
           "$fixture/build/rtp/media_bridge_livekit_rtp" --help
+      # This standalone build is outside the wheel SBOM's build tree.
+      - name: Collect helper dependency evidence
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/livekit-helper-evidence"
+          helper="$RUNNER_TEMP/livekit-rtp-cmake/build/rtp/media_bridge_livekit_rtp"
+          mkdir -p "$evidence"
+          git rev-parse HEAD > "$evidence/source-commit.txt"
+          printf '%s/actions/runs/%s\n' "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > "$evidence/ci-run.txt"
+          sha256sum "$helper" > "$evidence/helper.sha256"
+          go version -m "$helper" > "$evidence/build-info.txt"
+          go env GOOS GOARCH GOVERSION CGO_ENABLED > "$evidence/toolchain.txt"
+          go list -m -json all > "$evidence/modules.jsonl"
+          go mod graph > "$evidence/module-graph.txt"
+          cp go.mod go.sum "$evidence/"
+          # Keep a source-text superset; filenames alone do not determine licenses.
+          go list -m -f '{{if .Dir}}{{.Dir}}{{end}}' all > "$evidence/module-directories.txt"
+          while IFS= read -r module_dir; do
+            find "$module_dir" -type f \( -iname '*license*' -o -iname '*notice*' -o -iname '*copying*' -o -iname '*copyright*' \) -print0
+          done < "$evidence/module-directories.txt" > "$evidence/module-notice-paths.nul"
+          tar --null -T "$evidence/module-notice-paths.nul" -czf "$evidence/module-notice-files.tar.gz"
+          cp "$(go env GOROOT)/LICENSE" "$evidence/go-LICENSE"
+          cp "$(go env GOROOT)/PATENTS" "$evidence/go-PATENTS"
+          readelf -d "$helper" > "$evidence/elf-dynamic.txt"
+          cat > "$evidence/SCOPE.txt" <<'SCOPE'
+          Build evidence, not a complete SBOM or distribution approval.
+          build-info.txt identifies modules recorded in this exact helper binary.
+          modules.jsonl and module-graph.txt describe the selected module graph,
+          including dependencies that may not contribute code to the binary.
+          Go runtime notices and conventionally named module notice files are
+          preserved. The latter are a source-text superset, not proof of linked
+          code or complete license closure. Native CGO dependency attribution
+          is not established by this evidence bundle.
+          The wheel SBOM is generated separately from the wheel-producing build.
+          SCOPE
+      - name: Upload helper dependency evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: livekit-helper-evidence-${{ matrix.arch }}
+          path: ${{ runner.temp }}/livekit-helper-evidence/
+          if-no-files-found: error
       - name: Native helper lifecycle tests
         run: |
           source_root="$GITHUB_WORKSPACE/src/core/media_transport/cpp"
