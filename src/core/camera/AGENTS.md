@@ -24,8 +24,9 @@ Read [Reading cameras](README.md#reading-cameras), including Python for bindings
   even from another thread or after plugin loss.
 - Before mapping, check handshake version, requested group, `problem_with` and
   one pool per stream. Check events against the group before exposing views.
-- `NEWEST` requests each set in `next`. Never drain the queue. A full window
-  throws `CameraWindowExhausted` immediately.
+- `NEWEST` requests each set in `next`. Never drain the queue.
+- `next` throws `CameraWindowExhausted` immediately only when the
+  caller already holds the window's full capacity of frame sets.
 - Bindings retain the frame set in every image view or array base. Check for
   retained leases at scope exit. Never back arrays with releasable memoryviews.
   Release the interpreter lock for waits and reject concurrent readers for
