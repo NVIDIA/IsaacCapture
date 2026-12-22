@@ -113,12 +113,13 @@ builds that browser with npm. See [installation](README.md#install).
   Report the other branch coverage results separately and retain applicable
   package gates. The commands above specify no other numeric floor. Never
   substitute an aggregate. Use distinct `COVERAGE_FILE` paths for concurrent runs.
-- Report failures and skips explicitly. Real recording and service tests need
-  `EGOCAP_REAL_EPISODE` pointing to a recorded episode. Missing data means
-  **SKIPPED**. Full real-data acceptance additionally requires
-  [replay_episode.py](recording/tools/replay_episode.py). Follow its usage from
-  outside the example with a separate output root, manifest and unchanged
-  input hashes. Mock or partial runs cannot establish that result.
+- Report failures and skips. Real recording and service tests need an episode
+  at `EGOCAP_REAL_EPISODE` or are **SKIPPED**. Full acceptance requires
+  [replay](recording/tools/replay_episode.py). Set `egocap` to the absolute
+  path of `examples/egocap`. From outside that directory, run
+  `"$egocap/.venv/bin/python" "$egocap/recording/tools/replay_episode.py"`
+  with a separate output root and manifest. Verify unchanged input hashes.
+  Mock or partial runs do not qualify.
 
 ## Code quality
 
