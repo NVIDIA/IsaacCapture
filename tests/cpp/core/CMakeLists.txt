@@ -26,6 +26,7 @@ endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_subdirectory(transport/tcp)
+    add_subdirectory(media_codec_wait)
 endif()
 
 if(BUILD_OVXR_CAMERA_QUADS)
@@ -34,4 +35,8 @@ endif()
 
 if(TARGET media_transport::media_transport)
     add_subdirectory(media_transport)
+endif()
+
+if(TARGET media_codec::media_codec AND BUILD_MEDIA_CODEC_DECODER)
+    add_subdirectory(media_codec)
 endif()
