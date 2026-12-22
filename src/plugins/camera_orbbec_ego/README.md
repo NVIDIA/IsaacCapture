@@ -104,6 +104,10 @@ the plugin publishes the pair.
 the NV12 pair. It excludes on-camera MJPEG encoding, USB transfer and the wait
 for the second eye. End-to-end camera latency is therefore higher.
 
+<!-- Recheck capture_ns on SDK upgrades, even without new benchmarks. -->
+The SDK does not yet support global timestamps for the EGO, so `capture_ns`
+remains `TIME_UNKNOWN`.
+
 | Output | Decoder | Pairs/s | p50 | p99 |
 | --- | --- | ---: | ---: | ---: |
 | Host | libyuv | 30.1 | 13.80 ms | 15.71 ms |
