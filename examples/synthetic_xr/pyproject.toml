@@ -15,7 +15,7 @@ license-files = ["LICENSE.md"]
 requires-python = ">=3.10,<3.14"
 
 [project.optional-dependencies]
-franka = ["numpy>=1.23", "scipy>=1.10", "websocket-client>=1.6"]
+franka = ["numpy>=1.23", "scipy>=1.10", "websocket-client>=1.6", "h5py>=3.10"]
 
 [project.scripts]
 synthetic-xr = "isaaccapture_examples.synthetic_xr.launch:main"

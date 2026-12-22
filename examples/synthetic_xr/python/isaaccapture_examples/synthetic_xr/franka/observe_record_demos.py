@@ -10,7 +10,6 @@ Observation, optional task success and lifecycle hooks preserve native motion an
 import argparse
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import importlib.util
 import inspect
 import json
 import os
@@ -20,6 +19,7 @@ import threading
 import time
 from types import SimpleNamespace
 
+from .recorder_adapter import load_recorder, observe_environment_creation
 from .task_hooks import (
     check_driver_lease,
     evaluate_success,
@@ -89,11 +89,7 @@ if (
     != options.worker_run_id
 ):
     raise RuntimeError("Worker does not belong to this supervisor")
-sys.argv = [str(REFERENCE), *remaining]
-spec = importlib.util.spec_from_file_location("synthetic_xr_record_demos", REFERENCE)
-native = importlib.util.module_from_spec(spec)
-sys.modules[spec.name] = native
-spec.loader.exec_module(native)
+native, REFERENCE, run_native = load_recorder(options.lab_root.resolve(), remaining)
 
 state = {
     "schema_version": 1,
@@ -200,12 +196,16 @@ class Feedback(BaseHTTPRequestHandler):
         pass
 
 
-original_create = native.create_environment
 original_config = native.create_environment_config
 
 
 def create_environment_config(*args, **kwargs):
-    cfg, success, use_capture = original_config(*args, **kwargs)
+    cfg, success, *selection = original_config(*args, **kwargs)
+    use_capture = (
+        selection[0]
+        if len(selection) == 1
+        else isinstance(selection[0], native.IsaacTeleopCfg)
+    )
     if not use_capture:
         raise RuntimeError(
             "Synthetic XR requires the native Isaac Teleop task pipeline"
@@ -239,12 +239,11 @@ def create_environment_config(*args, **kwargs):
             )
         ]
         cfg.scene.ee_frame.debug_vis = False
-    return cfg, success, use_capture
+    return (cfg, success, *selection)
 
 
-def create_environment(cfg):
+def observe_environment(env, cfg):
     global environment
-    env = original_create(cfg)
     environment = env.unwrapped
     if os.environ.get("SYNTHETIC_XR_VISIBLE") == "1":
         import omni.ui
@@ -354,7 +353,12 @@ def create_environment(cfg):
     return env
 
 
-original_setup = native.setup_teleop_device
+device_factory = (
+    "setup_teleop_device"
+    if hasattr(native, "setup_teleop_device")
+    else "create_teleop_device"
+)
+original_setup = getattr(native, device_factory)
 
 
 def setup_device(*args, **kwargs):
@@ -396,15 +400,15 @@ def process_success(env, term, count):
     return result
 
 
-native.create_environment = create_environment
+observe_environment_creation(native, observe_environment)
 native.create_environment_config = create_environment_config
-native.setup_teleop_device = setup_device
+setattr(native, device_factory, setup_device)
 native.process_success_condition = process_success
 server = ThreadingHTTPServer(("127.0.0.1", options.feedback_port), Feedback)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 completion_error = None
 try:
-    native.main()
+    run_native()
 except BaseException as error:
     completion_error = repr(error)
     raise

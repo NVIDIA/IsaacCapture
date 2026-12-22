@@ -22,6 +22,7 @@ from isaaccapture_examples.synthetic_xr.franka.observer_process import (
 from isaaccapture_examples.synthetic_xr.franka.browser_command import BrowserClient
 from isaaccapture_examples.synthetic_xr.franka.session import (
     FrankaTaskSession,
+    ObserverUnavailable,
     validate_observation,
 )
 from isaaccapture_examples.synthetic_xr.franka.task_hooks import (
@@ -63,6 +64,120 @@ class TaskTests(unittest.TestCase):
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
+
+    def test_initial_reset_retries_fresh_feedback_only_within_deadline(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cached = observation(root)
+            (root / "sim-state.json").write_text(json.dumps(cached))
+            session = FrankaTaskSession(observation_dir=root, output=root / "driver")
+            session.run_id = "one"
+            session._starting = True
+            session._startup_deadline = 2
+            fresh = dict(cached, steps=14)
+            session.client.state = Mock(side_effect=[URLError("reset"), fresh])
+            with (
+                patch(
+                    "isaaccapture_examples.synthetic_xr.franka.session.time.monotonic",
+                    return_value=1,
+                ),
+                patch("isaaccapture_examples.synthetic_xr.franka.session.time.sleep"),
+            ):
+                self.assertEqual(session.state()["steps"], 14)
+            self.assertTrue((root / "driver-heartbeat.json").exists())
+            session.client.state = Mock(side_effect=URLError("reset"))
+            with (
+                patch(
+                    "isaaccapture_examples.synthetic_xr.franka.session.time.monotonic",
+                    return_value=2,
+                ),
+                self.assertRaises(ObserverUnavailable),
+            ):
+                session.state()
+            session._starting = False
+            session._startup_deadline = 100
+            with self.assertRaises(ObserverUnavailable):
+                session.state()
+
+    def native_readiness(self, sample, timeout=60):
+        session = FrankaTaskSession(
+            observation_dir=self.root, output=self.root / "readiness"
+        )
+        clock = [0.0]
+        session._startup_deadline = timeout
+        session.state = Mock(side_effect=lambda: sample(clock[0]))
+        session.mark = Mock()
+        session.client.command = Mock()
+
+        def sleep(seconds):
+            clock[0] += seconds
+
+        with (
+            patch(
+                "isaaccapture_examples.synthetic_xr.franka.session.time.monotonic",
+                side_effect=lambda: clock[0],
+            ),
+            patch(
+                "isaaccapture_examples.synthetic_xr.franka.session.time.sleep",
+                side_effect=sleep,
+            ),
+        ):
+            session._wait_for_native_progress()
+        session.client.command.assert_not_called()
+        return clock[0]
+
+    def test_native_readiness_waits_through_cold_start_without_moving_target(self):
+        def sample(now):
+            steps = int(now / 6) if now < 30 else 5 + int((now - 30) / 0.05)
+            return dict(observation(self.root), steps=steps, timestamp=now)
+
+        elapsed = self.native_readiness(sample)
+        self.assertGreaterEqual(elapsed, 32)
+        self.assertLess(elapsed, 34)
+
+    def test_native_readiness_accepts_sustained_warm_progress(self):
+        elapsed = self.native_readiness(
+            lambda now: dict(observation(self.root), steps=int(now / 0.05))
+        )
+        self.assertGreaterEqual(elapsed, 2)
+        self.assertLess(elapsed, 3)
+
+    def test_fresh_feedback_and_a_short_step_burst_do_not_admit_motion(self):
+        for moving in (False, True):
+            with (
+                self.subTest(moving=moving),
+                self.assertRaisesRegex(TimeoutError, "last_step=.*stable_steps="),
+            ):
+                self.native_readiness(
+                    lambda now, moving=moving: dict(
+                        observation(self.root),
+                        timestamp=now,
+                        steps=min(40, int(now / 0.01)) if moving else 0,
+                    ),
+                    timeout=5,
+                )
+
+    def test_native_readiness_restarts_stability_window_after_episode_reset(self):
+        def sample(now):
+            reset = now >= 1.5
+            return dict(
+                observation(self.root),
+                episode_id=2 if reset else 1,
+                steps=int((now - 1.5 if reset else now) / 0.05),
+            )
+
+        self.assertGreaterEqual(self.native_readiness(sample), 3.5)
+
+    def test_native_readiness_rejects_termination_and_respects_deadline(self):
+        with self.assertRaisesRegex(RuntimeError, "ended during startup"):
+            self.native_readiness(
+                lambda now: dict(observation(self.root), phase="completed")
+            )
+        with self.assertRaises(TimeoutError):
+            self.native_readiness(
+                lambda now: dict(observation(self.root), steps=int(now / 0.05)),
+                timeout=1,
+            )
 
     def test_observer_help_needs_no_lab_or_output(self):
         result = subprocess.run(
@@ -205,6 +320,49 @@ class TaskTests(unittest.TestCase):
             with self.assertRaises(TimeoutError):
                 session.wait_for_export(timeout=0.001)
 
+    def test_export_waits_for_slow_clean_shutdown_but_remains_bounded(self):
+        for completes in (True, False):
+            with self.subTest(completes=completes), TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                clock = [0.0]
+                session = FrankaTaskSession(observation_dir=root, output=root)
+                session.mark = Mock()
+                session.state = Mock(
+                    side_effect=lambda root=root, completes=completes, clock=clock: (
+                        dict(
+                            observation(root),
+                            exported_successful_episodes=1,
+                            phase="completed"
+                            if completes and clock[0] >= 45
+                            else "running",
+                        )
+                    )
+                )
+
+                def sleep(seconds, clock=clock):
+                    clock[0] += seconds
+
+                with (
+                    patch(
+                        "isaaccapture_examples.synthetic_xr.franka.session.time.monotonic",
+                        side_effect=lambda clock=clock: clock[0],
+                    ),
+                    patch(
+                        "isaaccapture_examples.synthetic_xr.franka.session.time.sleep",
+                        side_effect=sleep,
+                    ),
+                ):
+                    if completes:
+                        self.assertEqual(
+                            session.wait_for_export()["phase"], "completed"
+                        )
+                        self.assertLess(clock[0], 46)
+                    else:
+                        with self.assertRaises(TimeoutError):
+                            session.wait_for_export()
+                        self.assertFalse((root / "result.json").exists())
+                        self.assertLess(clock[0], 61)
+
     def test_terminal_worker_error_is_reported_without_polling(self):
         for offline in (False, True):
             for initialized in (False, True):
@@ -273,6 +431,115 @@ class TaskTests(unittest.TestCase):
             self.assertEqual(
                 json.loads((output / "result.json").read_text())["status"], "PASS"
             )
+
+    def test_live_stale_feedback_waits_for_supervisor_completion(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / "task"
+            output.mkdir()
+            value = observation(root)
+            value.update(timestamp=time.time() - 60, exported_successful_episodes=1)
+            (root / "sim-state.json").write_text(json.dumps(value))
+            session = FrankaTaskSession(observation_dir=root, output=output)
+            session.run_id = "one"
+            session.mark = Mock()
+            session.client._read_json = Mock(return_value=value.copy())
+
+            def finish_worker(_):
+                self.assertFalse((output / "result.json").exists())
+                value["native_environment_closed"] = True
+                (root / "sim-state.json").write_text(json.dumps(value))
+                (root / "sim-state.json").write_text(
+                    json.dumps(completion_snapshot(root, "one", 0))
+                )
+
+            with patch(
+                "isaaccapture_examples.synthetic_xr.franka.session.time.sleep",
+                side_effect=finish_worker,
+            ) as sleep:
+                final = session.wait_for_export()
+            sleep.assert_called_once()
+            self.assertEqual(final["worker_returncode"], 0)
+            session.mark.assert_called_once_with("native_export")
+            self.assertEqual(
+                json.loads((output / "result.json").read_text())["status"], "PASS"
+            )
+
+    def test_stale_export_without_completion_times_out_without_pass(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            value = observation(root)
+            value.update(timestamp=time.time() - 60, exported_successful_episodes=1)
+            (root / "sim-state.json").write_text(json.dumps(value))
+            session = FrankaTaskSession(observation_dir=root, output=root / "task")
+            session.client._read_json = Mock(return_value=value)
+            with self.assertRaises(TimeoutError):
+                session.wait_for_export(timeout=0.001)
+            self.assertFalse((root / "task/result.json").exists())
+
+    def test_stale_motion_never_sends_input_even_with_export_counter(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            value = observation(root)
+            value.update(timestamp=time.time() - 60, exported_successful_episodes=1)
+            (root / "sim-state.json").write_text(json.dumps(value))
+            session = FrankaTaskSession(observation_dir=root, output=root / "task")
+            session.run_id = "one"
+            session.client._read_json = Mock(return_value=value)
+            session.client.command = Mock()
+            with self.assertRaises(RuntimeError):
+                session.command("pose", position=[0.4, 0, 0.2])
+            session.client.command.assert_not_called()
+
+    def test_stale_feedback_cannot_mask_wrong_run_or_worker_failure(self):
+        for identity, code in (("other", 0), ("one", 23)):
+            with (
+                self.subTest(identity=identity, code=code),
+                TemporaryDirectory() as directory,
+            ):
+                root = Path(directory)
+                value = observation(root)
+                value.update(
+                    timestamp=time.time() - 60,
+                    exported_successful_episodes=1,
+                    native_environment_closed=True,
+                )
+                (root / "sim-state.json").write_text(json.dumps(value))
+                terminal = completion_snapshot(root, "one", code)
+                terminal["run_id"] = identity
+                (root / "sim-state.json").write_text(json.dumps(terminal))
+                session = FrankaTaskSession(observation_dir=root, output=root / "task")
+                session.run_id = "one"
+                session.client._read_json = Mock(return_value=value)
+                with (
+                    patch(
+                        "isaaccapture_examples.synthetic_xr.franka.session.time.sleep",
+                        side_effect=AssertionError("Terminal failures must not retry"),
+                    ),
+                    self.assertRaises(RuntimeError),
+                ):
+                    session.wait_for_export()
+                self.assertFalse((root / "task/result.json").exists())
+
+    def test_invalid_future_feedback_is_not_a_shutdown_retry(self):
+        for timestamp in (time.time() + 60, float("nan"), float("inf")):
+            with self.subTest(timestamp=timestamp), TemporaryDirectory() as directory:
+                root = Path(directory)
+                value = observation(root)
+                value["timestamp"] = timestamp
+                session = FrankaTaskSession(observation_dir=root, output=root / "task")
+                session.client._read_json = Mock(return_value=value)
+                with (
+                    patch(
+                        "isaaccapture_examples.synthetic_xr.franka.session.time.sleep",
+                        side_effect=AssertionError(
+                            "Invalid observations must not retry"
+                        ),
+                    ),
+                    self.assertRaises(RuntimeError),
+                ):
+                    session.wait_for_export()
+                self.assertFalse((root / "task/result.json").exists())
 
     def test_invalid_tool_and_gripper_inputs_never_send_motion(self):
         session = FrankaTaskSession(

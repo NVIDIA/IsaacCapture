@@ -22,6 +22,9 @@ different printed channels.
 is what CI runs, so a new warning fails the build. Check a docs change with that target
 rather than a bare `sphinx-build`.
 
+Finish the docs build before running all-files hooks; move generated output out
+of the checkout if the license hook scans it.
+
 During a merge, `check-merge-conflict` can mistake seven-character RST heading
 underlines for conflict markers. Verify that no unmerged paths remain, finish
 the merge commit, then rerun all hooks; preserve valid headings.
@@ -153,3 +156,11 @@ manual controller and recording walkthroughs rather than adding reference pages.
 
 Keep input-reuse explanations under “Bring your own task logic” brief. Put
 adapter contracts in the source example, retaining stacking as the main tutorial.
+
+Keep launcher-backed setup on the tutorial page. Link example source with
+`:code-file:`; avoid downloadable copies of setup or validation notes.
+
+Describe the environment actually exercised; a launcher preflight alone does
+not establish repeated successful native recording on a dependency combination.
+Label tested browser versions as evidence; do not make an exact version a
+prerequisite without a demonstrated compatibility boundary.
