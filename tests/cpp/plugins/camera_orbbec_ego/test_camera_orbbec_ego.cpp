@@ -663,6 +663,29 @@ TEST_CASE("EGO device lenses and stereo pose survive independent calibration err
     }
 }
 
+TEST_CASE("EGO reports the IMU pose in the left optical frame in metres", "[unit][camera_orbbec_ego]")
+{
+    // cam0.T_cam_imu from an EGO's OB_RAW_DATA_IMU_CALIB_YAML.
+    const auto pose = parse_imu_calibration(R"(cam0:
+  T_cam_imu:
+    - [ 9.9998237884521535e-01, -3.2865352848861920e-03,  4.9437521059938492e-03, 48. ]
+    - [ 3.3053305831179901e-03,  9.9998732310930805e-01, -3.7984747487181630e-03, 5. ]
+    - [-4.9312056132983827e-03,  3.8147485502379656e-03,  9.9998056526349444e-01, -21.84 ]
+    - [ 0., 0., 0., 1. ]
+)");
+    REQUIRE(pose);
+    const auto& [x, y, z] = pose->position;
+    REQUIRE(std::abs(x - 0.048) < 1e-12);
+    REQUIRE(std::abs(y - 0.005) < 1e-12);
+    REQUIRE(std::abs(z + 0.02184) < 1e-12);
+
+    constexpr std::array expected{ 0.001903317656936, 0.002468754777126, 0.001647976711841, 0.999993783382929 };
+    const auto& q = pose->orientation;
+    const double sign = std::copysign(1.0, q[3]); // q and -q represent the same rotation.
+    for (std::size_t i = 0; i < q.size(); ++i)
+        REQUIRE(std::abs(sign * q[i] - expected[i]) < 1e-12);
+}
+
 TEST_CASE("EGO keeps serving when the requested serial is absent", "[integration][camera_orbbec_ego]")
 {
     TemporaryDirectory directory;
@@ -720,6 +743,10 @@ TEST_CASE("EGO publishes stereo frames and inertial samples across processes", "
     REQUIRE(group.streams[1].pose->position[0] < 0.25);
     REQUIRE(group.imu);
     REQUIRE(group.imu->pose);
+    const auto& [x, y, z] = group.imu->pose->position;
+    const double imu_distance = std::hypot(x, y, z);
+    REQUIRE(imu_distance > 0.01);
+    REQUIRE(imu_distance < 0.10);
     auto held = reader->next(10s);
     REQUIRE(held);
     require_stereo_pair(*held);

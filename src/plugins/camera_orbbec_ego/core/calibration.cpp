@@ -91,7 +91,8 @@ std::array<double, 4> quaternion(const Rotation& r)
 
 std::optional<Pose> pose(const YAML::Node& rows, const YAML::Node& translation, bool invert)
 {
-    // The IMU file gives T_cam_imu. The stereo file gives T_right_left, in the opposite direction.
+    // EGO stores translations in millimetres in both align_calib.yaml and
+    // imu_calib.yaml. Isaac Capture expects positions in metres.
     Rotation r{};
     std::array<double, 3> offset{};
     for (std::size_t row = 0; row < 3; ++row)
@@ -223,6 +224,8 @@ std::vector<std::string> parse_stereo_calibration(const std::string& yaml, core:
         if (document["calibration_info"]["reference_camera"].as<std::string>() != "cam_0")
             throw std::runtime_error("expected cam_0 as reference_camera");
         const auto transform = eyes[1]["extrinsics"];
+        // The stereo extrinsics map left to right. Invert them to express
+        // the right camera's pose in the left optical frame.
         right.pose = pose(transform["rotation"], transform["translation"], true);
         if (!right.pose)
             warnings.push_back("invalid device pose for " + right.id);
@@ -233,6 +236,13 @@ std::vector<std::string> parse_stereo_calibration(const std::string& yaml, core:
         warnings.push_back(right.id + " pose: " + error.what());
     }
     return warnings;
+}
+
+std::optional<core::camera::Pose> parse_imu_calibration(const std::string& yaml)
+{
+    const auto imu = YAML::Load(yaml);
+    // T_cam_imu already maps IMU coordinates into the left optical frame.
+    return pose(imu["cam0"]["T_cam_imu"], {}, false);
 }
 
 std::vector<std::string> read_calibration(const ob::Device& device, core::camera::GroupDescription& group)
@@ -251,8 +261,7 @@ std::vector<std::string> read_calibration(const ob::Device& device, core::camera
     {
         try
         {
-            const auto imu = YAML::Load(device_calibration(device, OB_RAW_DATA_IMU_CALIB_YAML));
-            group.imu->pose = pose(imu["cam0"]["T_cam_imu"], {}, false);
+            group.imu->pose = parse_imu_calibration(device_calibration(device, OB_RAW_DATA_IMU_CALIB_YAML));
             if (!group.imu->pose)
                 warnings.emplace_back("invalid device IMU pose");
         }

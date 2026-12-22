@@ -85,4 +85,5 @@ inline core::camera::OpenedCamera open_matching_device(const std::string& wanted
 }
 
 std::vector<std::string> parse_stereo_calibration(const std::string& yaml, core::camera::GroupDescription& group);
+std::optional<core::camera::Pose> parse_imu_calibration(const std::string& yaml);
 } // namespace plugins::camera_orbbec_ego
