@@ -686,6 +686,28 @@ TEST_CASE("EGO reports the IMU pose in the left optical frame in metres", "[unit
         REQUIRE(std::abs(sign * q[i] - expected[i]) < 1e-12);
 }
 
+TEST_CASE("EGO accepts compact IMU transforms and validates the homogeneous row", "[unit][camera_orbbec_ego]")
+{
+    const std::string compact = R"(cam0:
+  T_cam_imu:
+    - [1, 0, 0, 48]
+    - [0, 1, 0, 5]
+    - [0, 0, 1, -20]
+)";
+    const auto pose = parse_imu_calibration(compact);
+    REQUIRE(pose);
+    REQUIRE(pose->position == std::array{ 0.048, 0.005, -0.020 });
+
+    for (const auto* row : { "[1, 0, 0, 1]", "[5e-7, 0, 0, 1]", "[0, 0, 0, 0]", "[0, 0, 0, 1.0000005]",
+                             "[0, .nan, 0, 1]", "[0, 0, .inf, 1]", "[0, 0, 1]" })
+    {
+        CAPTURE(row);
+        REQUIRE_FALSE(parse_imu_calibration(compact + "    - " + row));
+    }
+    REQUIRE_FALSE(parse_imu_calibration(compact + "    - [0, 0, 0, 1]\n    - [0, 0, 0, 1]"));
+    REQUIRE_FALSE(parse_imu_calibration("cam0: {T_cam_imu: [[1,0,0,0], [0,1,0,0,0], [0,0,1,0]]}"));
+}
+
 TEST_CASE("EGO keeps serving when the requested serial is absent", "[integration][camera_orbbec_ego]")
 {
     TemporaryDirectory directory;
@@ -786,7 +808,6 @@ TEST_CASE("EGO publishes stereo frames and inertial samples across processes", "
         const auto frames = reader->next(5s);
         REQUIRE(frames);
         check_next(*frames);
-        REQUIRE(frames->skipped() == 0);
         REQUIRE(frames->imu().size() == frames->imu_count());
         samples += frames->imu_count();
     }

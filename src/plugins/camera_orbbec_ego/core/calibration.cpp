@@ -241,8 +241,22 @@ std::vector<std::string> parse_stereo_calibration(const std::string& yaml, core:
 std::optional<core::camera::Pose> parse_imu_calibration(const std::string& yaml)
 {
     const auto imu = YAML::Load(yaml);
+    const auto transform = imu["cam0"]["T_cam_imu"];
+    if (!transform.IsSequence() || (transform.size() != 3 && transform.size() != 4))
+        return {};
+    for (const auto& row : transform)
+        if (!row.IsSequence() || row.size() != 4)
+            return {};
+    if (transform.size() == 4)
+    {
+        constexpr std::array expected{ 0.0, 0.0, 0.0, 1.0 };
+        for (std::size_t col = 0; col < expected.size(); ++col)
+            if (transform[3][col].as<double>() != expected[col])
+                return {};
+    }
+
     // T_cam_imu already maps IMU coordinates into the left optical frame.
-    return pose(imu["cam0"]["T_cam_imu"], {}, false);
+    return pose(transform, {}, false);
 }
 
 std::vector<std::string> read_calibration(const ob::Device& device, core::camera::GroupDescription& group)
