@@ -13,8 +13,8 @@ SIPL on a Jetson; this page says SDK for both.
 A camera plugin is the SDK's capture code, its **backend**, and the camera library, which is
 everything else: the command line, the configuration file, the shared buffers, the readers,
 and opening a camera again that went away. Readers work with the new plugin as they are, so
-nothing changes in an application. Existing plugins include ``camera_zed``, ``camera_oak``,
-``camera_argus`` and ``camera_sipl``; see :doc:`index`.
+nothing changes in an application. Existing plugins include ``camera_v4l2``, ``camera_zed``,
+``camera_oak``, ``camera_argus`` and ``camera_sipl``; see :doc:`index`.
 
 There is one plugin per vendor or SDK: a plugin links exactly one camera SDK. To add a
 camera, follow these five steps. The reference implementation is the **synthetic camera
@@ -149,7 +149,8 @@ A ``CameraSource`` is one camera and publishes one group of streams.
 - **describe()** — The camera's streams: for each, its id (``<camera>/left`` and
   ``<camera>/right`` for a pair), size, pixel format, rate, and where the frames are. Add
   ``intrinsics``, ``pose``, the shutter and the colour only where the SDK or the data sheet
-  says them, and leave the rest empty.
+  says them, and leave the rest empty. A camera without a lens of its own gets one from a
+  calibration file, which the library reads for every plugin (:doc:`calibration`).
 - **start(FrameOutput&)** — Begin capturing on a thread of the source's own. The
   ``FrameOutput`` is where the source gets a slot for an image and publishes a frame set.
 - **stop()** — End that thread.
