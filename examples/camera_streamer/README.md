@@ -113,7 +113,7 @@ geometry. Full-resolution head frames are not undistorted by this receiver.
 # Install basic build/Python support; install the NVIDIA driver and CUDA 12 first.
 sudo apt-get update
 sudo apt-get install -y build-essential cmake python3-dev python3-venv
-cd /path/to/IsaacTeleop/examples/camera_streamer
+cd /path/to/IsaacCapture/examples/camera_streamer
 ./camera_receiver/setup.sh
 export SENDER_IP=camera-board  # Replace with the board's LAN IP or hostname.
 ./camera_receiver/run.sh --host "$SENDER_IP" --port 5000
@@ -129,7 +129,7 @@ address. Use `--host`, `CAMERA_RECEIVER_HOST`, or edit
 In another terminal on the receiving host:
 
 ```bash
-cd /path/to/IsaacTeleop/examples/camera_streamer
+cd /path/to/IsaacCapture/examples/camera_streamer
 ./cuda_ipc_consumer/setup.sh
 ./cuda_ipc_consumer/run.sh --streams head.left,head.right
 
