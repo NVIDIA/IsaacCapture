@@ -1,39 +1,40 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Publish mock tactile frames and their TactileMetadata metadata, as a tactile device would.
-
-Each frame pushes one TactileDataArray sample on the data collection. The encoded TactileMetadata goes
-on "<collection_id>/metadata" when the feeder starts and every ``--metadata-interval`` seconds
-after that. Pair it with ``python -m isaaccapture_examples.tactile.printer``.
-"""
+"""Publish mock tactile forces and the selected hand-skeleton or SOMA layout."""
 
 import argparse
 import logging
 import math
 import sys
 import time
+from collections.abc import Sequence
+from functools import partial
 
 import numpy as np
 
 from isaaccapture.cloudxr import CloudXRLauncher
 from isaaccapture.deviceio_session import DeviceIOSession
-from isaaccapture.deviceio_trackers import TactileTracker, TensorPushTracker
+from isaaccapture.deviceio_trackers import TensorPushTracker
 from isaaccapture.oxr import OpenXRSession
 from isaaccapture.schema import (
     TRACKER_METADATA_MAX_SIZE,
     TRACKER_METADATA_TENSOR_IDENTIFIER,
-    TactileDataArray,
-    TactileMetadata,
+    BarycentricBinding,
     HandJoint,
     HandSkeletonRef,
     LBS,
+    MeshTactileLayout,
+    MeshTaxel,
+    RectangleFootprint,
+    TactileDataArray,
+    TactileLayoutMetadata,
+    TactileMetadata,
     tracker_metadata_collection_id,
 )
+from isaaccapture.tactile import soma_hand_asset_ref
 
-from .common import (
-    DEFAULT_COLLECTION_ID,
-)
+from .common import add_binding_modes, parse_binding_args
 
 logger = logging.getLogger("isaaccapture.examples.tactile.feeder")
 
@@ -41,6 +42,8 @@ MIN_NUM_JOINTS = 2
 MAX_NUM_JOINTS = int(HandJoint.NUM_JOINTS)
 DEFAULT_NUM_JOINTS = MAX_NUM_JOINTS
 DEFAULT_NUM_TAXELS = 200
+# Both MID hands in SOMA-X v0.3.1 have this many faces. The feeder runs without assets.
+SOMA_MID_FACE_COUNT = 5692
 
 WRIST = int(HandJoint.WRIST)
 # First and distal joint of each finger, thumb to little, as XrHandJointEXT ordinals.
@@ -60,7 +63,7 @@ FINGER_DISTAL_JOINTS = (
 )
 
 
-def mock_metadata(joint_ids: list[HandJoint], num_taxels: int) -> TactileMetadata:
+def mock_hand_metadata(joint_ids: list[HandJoint], num_taxels: int) -> TactileMetadata:
     """Build metadata for a flat hand with taxels on its distal segments."""
     num_segments = len(joint_ids)
     # LBS indices address joint_ids rows, not HandJoint ordinals.
@@ -123,54 +126,155 @@ def mock_metadata(joint_ids: list[HandJoint], num_taxels: int) -> TactileMetadat
     )
 
 
+def mock_soma_metadata(
+    side: str,
+    triangles: Sequence[int],
+    barycentric_uv: tuple[float, float],
+    tangent_coefficients: tuple[float, float],
+    footprint_mm: tuple[float, float],
+) -> TactileLayoutMetadata:
+    """Place one rectangular taxel per triangle in force-stream order."""
+    width_mm, height_mm = footprint_mm
+    footprint = RectangleFootprint(width_mm / 1000, height_mm / 1000)
+    taxels = []
+    for index in triangles:
+        if not 0 <= index < SOMA_MID_FACE_COUNT:
+            raise ValueError(f"triangle {index} is outside [0, {SOMA_MID_FACE_COUNT})")
+        binding = BarycentricBinding(index, barycentric_uv, tangent_coefficients)
+        taxels.append(MeshTaxel(binding, footprint))
+    return TactileLayoutMetadata(MeshTactileLayout(soma_hand_asset_ref(side), taxels))
+
+
 def mock_forces(num_taxels: int, t: float) -> np.ndarray:
-    """Generate a positive 0.5 Hz Z-force wave, phase-shifted per finger."""
-    finger = np.arange(num_taxels) % 5
-    phase = 2.0 * math.pi * 0.5 * t - 1.2 * finger
+    """Generate a positive 0.5 Hz Z-force wave, phase-shifted across five taxel groups."""
+    group = np.arange(num_taxels) % 5
+    phase = 2.0 * math.pi * 0.5 * t - 1.2 * group
     forces = np.zeros((num_taxels, 3), np.float32)
     forces[:, 2] = 1.25 + 0.75 * np.sin(phase)
     return forces
 
 
-def main(argv: list[str]) -> int:
+def add_soma_arguments(soma: argparse.ArgumentParser) -> None:
+    soma.add_argument(
+        "--side",
+        choices=("left", "right"),
+        default="right",
+        help="Hand side (default: right)",
+    )
+    placement = soma.add_mutually_exclusive_group()
+    placement.add_argument(
+        "--taxels",
+        type=int,
+        metavar="N",
+        help=f"Use the first N triangles (default: {DEFAULT_NUM_TAXELS})",
+    )
+    placement.add_argument(
+        "--triangles",
+        type=int,
+        nargs="+",
+        metavar="INDEX",
+        help="Zero-based MID triangle rows in force order, one taxel per row",
+    )
+    pair = partial(soma.add_argument, type=float, nargs=2)
+    pair(
+        "--barycentric-uv",
+        metavar=("U", "V"),
+        default=(1 / 3, 1 / 3),
+        help="Weights of the second and third vertices (default: centroid)",
+    )
+    pair(
+        "--tangent-coefficients",
+        metavar=("A", "B"),
+        default=(1.0, 0.0),
+        help="Unit coefficient pair for taxel +X along AB and AC (default: 1 0)",
+    )
+    pair(
+        "--footprint-mm",
+        metavar=("WIDTH", "HEIGHT"),
+        default=(4.0, 2.0),
+        help="Rectangle dimensions along taxel +X and +Y in mm (default: 4 2)",
+    )
+
+
+def parse_args(argv: list[str]) -> tuple[argparse.Namespace, bytes]:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--collection-id", default=DEFAULT_COLLECTION_ID)
-    parser.add_argument("--joints", type=int, default=DEFAULT_NUM_JOINTS)
-    parser.add_argument("--taxels", type=int, default=DEFAULT_NUM_TAXELS)
-    parser.add_argument("--rate", type=float, default=60.0, help="Frames per second")
-    parser.add_argument(
+    shared = argparse.ArgumentParser(add_help=False)
+    shared.add_argument("--rate", type=float, default=60.0, help="Frames per second")
+    shared.add_argument(
         "--metadata-interval",
         type=float,
         default=1.0,
-        help="Seconds between pushes of the TactileMetadata",
+        help="Seconds between pushes of the static metadata",
     )
-    parser.add_argument(
+    shared.add_argument(
         "--duration",
         type=float,
         default=0.0,
         help="Seconds to run; 0 runs until Ctrl+C",
     )
-    CloudXRLauncher.add_launcher_arguments(parser)
-    args = parser.parse_args(argv[1:])
-    if not MIN_NUM_JOINTS <= args.joints <= MAX_NUM_JOINTS:
-        parser.error(f"--joints must be between {MIN_NUM_JOINTS} and {MAX_NUM_JOINTS}")
-    if args.taxels <= 0:
-        parser.error("--taxels must be positive")
+    hand, soma = add_binding_modes(parser, shared)
+    hand.add_argument(
+        "--joints",
+        type=int,
+        default=DEFAULT_NUM_JOINTS,
+        help=f"Number of OpenXR hand joints (default: {DEFAULT_NUM_JOINTS})",
+    )
+    hand.add_argument(
+        "--taxels", type=int, help=f"Number of taxels (default: {DEFAULT_NUM_TAXELS})"
+    )
+    add_soma_arguments(soma)
+    args = parse_binding_args(parser, argv)
     if not math.isfinite(args.rate) or args.rate <= 0:
         parser.error("--rate must be finite and positive")
     if not math.isfinite(args.metadata_interval) or args.metadata_interval <= 0:
         parser.error("--metadata-interval must be finite and positive")
 
-    joint_ids = [HandJoint(i) for i in range(args.joints)]
-    metadata_bytes = mock_metadata(joint_ids, args.taxels).to_bytes()
+    # Apply the default after argparse checks --taxels against --triangles.
+    if args.mode == "soma" and args.triangles is not None:
+        args.taxels = len(args.triangles)
+    elif args.taxels is None:
+        args.taxels = DEFAULT_NUM_TAXELS
+
+    # A force frame can exceed its tracker limit even when the layout fits.
+    header_size = len(TactileDataArray(np.empty((0, 3), np.float32)).to_bytes())
+    capacity = args.tracker_type.DEFAULT_MAX_FLATBUFFER_SIZE - header_size
+    max_taxels = capacity // (3 * np.dtype(np.float32).itemsize)
+    if not 1 <= args.taxels <= max_taxels:
+        parser.error(f"the force frame must contain between 1 and {max_taxels} taxels")
+
+    if args.mode == "hand-skeleton":
+        if not MIN_NUM_JOINTS <= args.joints <= MAX_NUM_JOINTS:
+            parser.error(
+                f"--joints must be between {MIN_NUM_JOINTS} and {MAX_NUM_JOINTS}"
+            )
+        metadata = mock_hand_metadata(
+            [HandJoint(i) for i in range(args.joints)], args.taxels
+        )
+    else:
+        try:
+            metadata = mock_soma_metadata(
+                args.side,
+                args.triangles or range(args.taxels),
+                tuple(args.barycentric_uv),
+                tuple(args.tangent_coefficients),
+                tuple(args.footprint_mm),
+            )
+        except ValueError as error:
+            parser.error(str(error))
+
+    metadata_bytes = metadata.to_bytes()
     if len(metadata_bytes) > TRACKER_METADATA_MAX_SIZE:
         parser.error(
-            f"{args.joints} joints and {args.taxels} taxels make a {len(metadata_bytes)} B TactileMetadata; "
+            f"the metadata is {len(metadata_bytes)} B and "
             f"a tracker accepts at most {TRACKER_METADATA_MAX_SIZE} B"
         )
+    return args, metadata_bytes
+
+
+def main(argv: list[str]) -> int:
+    args, metadata_bytes = parse_args(argv[1:])
     logger.info(
-        "Publishing %d joints and %d taxels on '%s'; TactileMetadata is %d B",
-        args.joints,
+        "Publishing %d taxels on '%s' with %d B of static metadata",
         args.taxels,
         args.collection_id,
         len(metadata_bytes),
@@ -179,7 +283,7 @@ def main(argv: list[str]) -> int:
     frames = 0
     last_metadata_push = -math.inf
     data_tracker = TensorPushTracker(
-        args.collection_id, "tactile", TactileTracker.DEFAULT_MAX_FLATBUFFER_SIZE
+        args.collection_id, "tactile", args.tracker_type.DEFAULT_MAX_FLATBUFFER_SIZE
     )
     metadata_tracker = TensorPushTracker(
         tracker_metadata_collection_id(args.collection_id),
@@ -202,12 +306,12 @@ def main(argv: list[str]) -> int:
                     time.sleep(remaining)
                 session.update()
                 t = time.monotonic() - start
-                data_tracker.push(
-                    session, TactileDataArray(mock_forces(args.taxels, t)).to_bytes()
-                )
                 if t - last_metadata_push >= args.metadata_interval:
                     metadata_tracker.push(session, metadata_bytes)
                     last_metadata_push = t
+                data_tracker.push(
+                    session, TactileDataArray(mock_forces(args.taxels, t)).to_bytes()
+                )
                 frames += 1
                 if frames % max(1, int(args.rate * 5)) == 0:
                     logger.info("Published %d frames", frames)

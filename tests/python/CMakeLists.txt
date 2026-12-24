@@ -40,5 +40,6 @@ if(BUILD_EXAMPLES AND BUILD_PYTHON_BINDINGS AND BUILD_EXAMPLE_REALHAND_HANDS)
 endif()
 
 if(BUILD_EXAMPLES AND BUILD_PYTHON_BINDINGS)
+    add_subdirectory(examples/tactile)
     add_subdirectory(examples/teleop_keyboard)
 endif()

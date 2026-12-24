@@ -7,6 +7,7 @@ add_subdirectory(teleop_session_manager)
 add_subdirectory(ovxr_session_manager)
 
 if(BUILD_PYTHON_BINDINGS)
+    add_subdirectory(tactile)
     add_subdirectory(deviceio_trackers)
     add_subdirectory(cloudxr)
     # Needs `import isaaccapture`, and drives the C++ half through the emitter

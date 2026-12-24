@@ -46,6 +46,10 @@ Shared C++ fixtures (not executables) live under `tests/cpp/support/`
 
 - Each leaf directory has its own `pyproject.toml` so `uv run` resolves deps
   locally (mujoco pins, asyncio, cupy extras, grounding/wuji extras).
+- Keep virtual environments outside untracked test leaves with
+  `UV_PROJECT_ENVIRONMENT`. Before rewriting commits, move any existing
+  `.venv` out of a leaf that will temporarily become untracked. Restore it
+  once the leaf is tracked again. REUSE can rewrite hard-linked dependencies.
 - A leaf's `pyproject.toml` lists every package its tests import, also those
   reached through another example's code. A developer environment that has
   them hides the gap: run the leaf as CTest does, `uv run --extra dev pytest`,
