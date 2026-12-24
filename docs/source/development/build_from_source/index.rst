@@ -274,7 +274,7 @@ The CMake options (defined in root :code-file:`CMakeLists.txt` and :code-file:`c
        See :doc:`/device/cameras/oak`.
    * - **Teleop ROS2 example only**
      - ``BUILD_EXAMPLE_TELEOP_ROS2``
-     - ``OFF``; when ``ON``, only ``examples/teleop_ros2`` (e.g. Docker)
+     - ``OFF``; when ``ON``, only ``examples/integrations/teleop_ros2`` (e.g. Docker)
 
 Examples
 ~~~~~~~~

@@ -2196,7 +2196,7 @@ in the backend's words:
 | *Field-of-view scale* | *A field-of-view scale above 1 widens the corrected view, and one below 1 narrows it.* It acts on the view the balance chose. |
 | *Oversample* | A whole number of at least 1 (see "Oversample"): *With an oversample above 1 the correction is made that many times larger each way, and the camera bridge shrinks it to the output size: fine texture then does not shimmer where the corrected picture is much smaller than the camera's. The output size stays the size that is published and recorded.* The page holds Preview and Save for a value that is not one (*The oversample must be a whole number of at least 1.*); the upper bound is the planner's, whose refusal is shown. |
 | *View* | *Fitted from the balance and the field-of-view scale*, or *Stated camera matrix* (see "The stated view"). The second opens the fields *fx (px)*, *fy (px)*, *cx (px)* and *cy (px)*, empty: *The corrected camera's focal lengths and principal point, in pixels of the output size above. The matrix has no skew and its last row is 0 0 1. Paste four numbers (fx fy cx cy) or a whole 3 × 3 matrix into any of the fields. The balance and the field-of-view scale do not apply to a stated matrix.* The balance and the scale are held meanwhile, and Preview and Save wait for the four numbers (*The stated camera matrix needs fx, fy, cx and cy as numbers, with fx and fy above 0.*). A pasted matrix that is no pinhole camera's fills nothing: *Not pasted: that matrix has a skew, or a last row other than 0 0 1, which a stated view cannot have.* A saved plan that states a matrix opens in these fields. |
-| *Allow borders* | *Off, a plan that would leave part of the corrected picture without a source pixel is refused. On, that part stays empty.* Empty means black, in the published and recorded video too. The bridge's step fills a chroma sample only when one of the two luma entries it is derived from has no source pixel; where both have one, a position past the source's chroma plane is clamped into it, so a view that reaches the source's border keeps its colour there (the **Chroma** rule of [`GPU_PROCESSING.md`](../camera_livekit_bridge/GPU_PROCESSING.md)). |
+| *Allow borders* | *Off, a plan that would leave part of the corrected picture without a source pixel is refused. On, that part stays empty.* Empty means black, in the published and recorded video too. The bridge's step fills a chroma sample only when one of the two luma entries it is derived from has no source pixel; where both have one, a position past the source's chroma plane is clamped into it, so a view that reaches the source's border keeps its colour there (the **Chroma** rule of [`GPU_PROCESSING.md`](../integrations/camera_livekit_bridge/GPU_PROCESSING.md)). |
 
 **Preview.** *Preview* plans the card's values as the launcher will and shows:
 
@@ -2888,8 +2888,8 @@ The tables are removed when the launcher exits; a table for a 1920 x 1440 pictur
 it once the bridge has stopped. The logs and `streams_state.json` stay. With `--mock` camera ids and the camera chain, the mock
 sender's video is planned and corrected the same way when a plan is switched on. The bridge binary given with
 `--bridge` has to be built from this tree's bridge, which has the `rectify` step: see
-[`../camera_livekit_bridge/README.md`](../camera_livekit_bridge/README.md) and, for the step and the table file's
-format, [`../camera_livekit_bridge/GPU_PROCESSING.md`](../camera_livekit_bridge/GPU_PROCESSING.md).
+[`../integrations/camera_livekit_bridge/README.md`](../integrations/camera_livekit_bridge/README.md) and, for the step and the table file's
+format, [`../integrations/camera_livekit_bridge/GPU_PROCESSING.md`](../integrations/camera_livekit_bridge/GPU_PROCESSING.md).
 
 Keep the corrected picture at an ordinary video size, hundreds of pixels a side or more. The planner accepts any
 even size, and whether the video encoder can make a very small one is found only when the bridge creates it, once
@@ -3516,7 +3516,7 @@ start its children with. What that leaves unknown:
   refresh fast enough for a short take.
 - **The camera bridge's GPU step has not been compiled or run.** No CUDA host was available, and no CI job builds
   the camera bridge. The step's rule, the table file and what the bridge tests without a GPU are described in
-  [`../camera_livekit_bridge/GPU_PROCESSING.md`](../camera_livekit_bridge/GPU_PROCESSING.md). The preview and the
+  [`../integrations/camera_livekit_bridge/GPU_PROCESSING.md`](../integrations/camera_livekit_bridge/GPU_PROCESSING.md). The preview and the
   offline copy follow that rule with OpenCV on the CPU; that the bridge's output equals them has not been seen.
 - **Three cameras through the launcher have been run on an Orin once, in one way.** What was and was
   not run, and what a station must still check, is in
@@ -3840,7 +3840,7 @@ start its children with. What that leaves unknown:
 - **Command line:** [`recording/tools/calibrate_station.py`](recording/tools/calibrate_station.py), tested by
   `tests/tools/test_calibrate_station.py`.
 - **Launcher:** [`tools/start_system.py`](tools/start_system.py), tested by `tests/tools/test_start_system.py`.
-- **GPU step:** [`../camera_livekit_bridge/`](../camera_livekit_bridge/), which reads a table and no calibration.
+- **GPU step:** [`../integrations/camera_livekit_bridge/`](../integrations/camera_livekit_bridge/), which reads a table and no calibration.
 
 What holds everywhere:
 
