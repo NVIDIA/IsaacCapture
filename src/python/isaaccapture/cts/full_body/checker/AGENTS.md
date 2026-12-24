@@ -76,7 +76,7 @@ constants on the check class.
 - **viser stays in `panel/app.py`** and `cts_common/panel/skeleton.py`; it is an optional
   extra. `tests/test_panel_boundary.py` asserts nothing else imports it and the checker
   imports without it.
-- **Skeleton topology comes from `profile.FULL_BODY.bones()`**, not `examples/mcap_record_replay`'s
+- **Skeleton topology comes from `profile.FULL_BODY.bones()`**, not `examples/api/mcap_record_replay`'s
   `BODY_BONES`, which imports the `TeleopSession` pipeline.
 - **Write the panel to `FrameSource`, not MCAP**; `panel/track.TeeSource` builds the track
   in the same pass as the checks.
