@@ -15,7 +15,6 @@ Rendering helpers: ``HandJoints``, ``HAND_BONES``, ``BODY_BONES``.
 import argparse
 import time
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Callable
 
 import numpy as np
@@ -63,6 +62,8 @@ from isaaccapture.teleop_session_manager import (
     TeleopSession,
     TeleopSessionConfig,
 )
+
+from .recording import resolve_recording as resolve_recording
 
 
 def add_body_arguments(parser):
@@ -228,19 +229,6 @@ def record_trackers(args, path, tracker_names):
                         time.sleep(1 / 60)
                 except KeyboardInterrupt:
                     pass
-
-
-def resolve_recording(path_arg, prefix):
-    if path_arg:
-        path = Path(path_arg)
-        if not path.is_file():
-            raise FileNotFoundError(f"{path} does not exist")
-        return path
-    recordings = Path.cwd() / "recordings"
-    candidates = list(recordings.glob(f"{prefix}_*.mcap"))
-    if not candidates:
-        raise FileNotFoundError(f"No {prefix}_*.mcap in {recordings}")
-    return max(candidates, key=lambda path: path.stat().st_mtime)
 
 
 def channel_info(path, topic, record_name):
