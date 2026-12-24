@@ -45,13 +45,15 @@ the checklist for a new station, and what has not been verified against a real s
 
 ## Install
 
+Start at the Isaac Capture repository root. Use Python 3.12 and keep
+`src/plugins/manus_calibration/python` in this checkout. The example resolves
+the Manus calibration package by relative path and gets dependencies such as
+Viser from PyPI. No second checkout is required.
+
 ```bash
-cd egocap
+cd examples/egocap
 uv sync --extra dev
 ```
-
-This resolves every Python dependency from PyPI, including the 3D tracking view (Viser); no
-external checkout is needed to install or import the Python side.
 
 **System prerequisites beyond `uv sync`:** a real `ffmpeg` binary on `PATH` (the default video
 encoder shells out to it — recording, and `tests/recording`, need it; capture preview alone does
@@ -792,20 +794,14 @@ resources is separate, not-yet-done work.
 
 ## Tests
 
-```bash
-uv sync --extra dev
-uv run pytest tests/recording -q --cov=recording/egocap --cov-branch --cov-fail-under=100
-uv run pytest tests/capture_server -q --cov=capture_server/capture_server --cov-branch
-uv run pytest tests/recording_service -q --cov=recording/recording_service --cov-branch
-uv run pytest tests/backend -q
-(cd frontend && npm install && npm run lint && npm run test)
-(cd recordings_frontend && npm install && npm run lint)
-```
+Use the [full verification checklist](AGENTS.md#run-the-tests-yourself) for the
+individual Python suites, coverage requirements and both web apps. Start with
+`uv sync --extra dev` from this directory. The recording tests need `ffmpeg`
+on PATH. Backend page tests build the recordings browser with npm.
 
-See [`AGENTS.md`](AGENTS.md) for coverage gates, module boundaries enforced by tests, and when
-to run the real-episode acceptance tool. None of these suites need real hardware; CaptureServer
-is mocked throughout. `tests/recording`'s default video encoder needs a real `ffmpeg` binary on
-`PATH`.
+Mock tests exercise CaptureServer without hardware. Track skipped real-episode
+tests separately and use the [replay tool](recording/tools/replay_episode.py)
+for real-data acceptance.
 
 ## Troubleshooting
 
