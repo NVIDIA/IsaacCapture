@@ -21,6 +21,8 @@ from isaaccapture.soma import (
     SomaHandModel,
 )
 
+from .mesh_binding import valid_triangles
+
 
 class MeshAssetError(ValueError):
     """The mesh reference or binding disagrees with the requested asset."""
@@ -50,15 +52,8 @@ def _validate_bindings(model: SomaHandModel, taxels: list[MeshTaxel]) -> None:
         raise MeshAssetError(
             f"taxel {row}: triangle index {indices[row]} is outside {len(model.faces)} faces"
         )
-    triangles = model.reference_vertices_m[model.faces[indices]].astype(np.float64)
-    edge_x = triangles[:, 1] - triangles[:, 0]
-    edge_y = triangles[:, 2] - triangles[:, 0]
-    length_x = np.linalg.norm(edge_x, axis=1)
-    length_y = np.linalg.norm(edge_y, axis=1)
-    area2 = np.linalg.norm(np.cross(edge_x, edge_y), axis=1)
-    degenerate = np.flatnonzero(
-        (length_x <= 1e-8) | (area2 <= np.maximum(1e-16, 1e-6 * length_x * length_y))
-    )
+    triangles = model.reference_vertices_m[model.faces[indices]]
+    degenerate = np.flatnonzero(~valid_triangles(triangles))
     if len(degenerate):
         row = degenerate[0]
         raise MeshAssetError(

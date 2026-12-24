@@ -8,3 +8,4 @@ requires-python = ">=3.11,<3.14"
 
 [project.optional-dependencies]
 dev = ["numpy", "pytest"]
+soma = ["py-soma-x==0.3.1"]
