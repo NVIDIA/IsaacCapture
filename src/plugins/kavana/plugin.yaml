@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 Wearable Devices Ltd. All rights reserved. Kavana by Wearable Devices Ltd.
+# SPDX-License-Identifier: Apache-2.0
+
+name: kavana_plugin
+description: "Kavana: hand joints from Mudra Ultimate EMG bands, one band per hand"
+command: "./kavana_plugin"
+version: "0.1.0"
+devices:
+  - path: "/hand/left"
+    type: "hand_tracker"
+    description: "Left hand: 26 OpenXR joints from the left band's EMG"
+  - path: "/hand/right"
+    type: "hand_tracker"
+    description: "Right hand: 26 OpenXR joints from the right band's EMG"

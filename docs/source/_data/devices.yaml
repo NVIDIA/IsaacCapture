@@ -358,6 +358,33 @@ devices:
       acquire:
         - email: Shuyi.Wu@BrainCo.cn
 
+  - id: kavana-mudra-ultimate
+    name: Mudra Ultimate (Kavana Hand)
+    url: https://www.kavana.tech/
+    group: peripheral
+    modes: Finger Tracking (EMG)
+    since: main
+    company:
+      name: Kavana by Wearable Devices Ltd.
+      logo: kavana.png
+      logo_dark: kavana-dark.png
+    details:
+      setup:
+        - label: Kavana Hand docs
+          doc: /device/hand_tracking/kavana
+        - label: Kavana Plugin
+          url: https://github.com/NVIDIA/IsaacCapture/tree/main/src/plugins/kavana
+        - label: Kavana SDK
+          url: https://github.com/kavana-tech/Kavana-SDK
+      requirements:
+        - Kavana C SDK 0.1
+        - Linux, x86_64
+        - Bluetooth LE (BlueZ)
+        - Mudra PLUS or PRO licence
+      acquire:
+        - label: kavana.tech
+          url: https://www.kavana.tech/#contact
+
   - id: noitom
     name: Noitom Robotics Motion Capture
     url: https://www.noitomrobotics.com
