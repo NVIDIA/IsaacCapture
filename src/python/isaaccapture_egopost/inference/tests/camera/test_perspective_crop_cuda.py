@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: LicenseRef-OpenMDW-1.1
 
-"""CPU unit tests for fisheye_crop_cuda and PyAV chunked/seekable video streaming."""
+"""CPU and CUDA unit tests for perspective_crop_cuda and PyAV chunked/seekable video streaming."""
 
 from __future__ import annotations
 
@@ -19,10 +19,11 @@ from inference.camera.camera_models import (
     create_perspective_remap,
     load_camera_calibration,
 )
-from inference.camera.fisheye_crop_cuda import (
+from inference.camera.perspective_crop_cuda import (
     compute_perspective_crop_params_batch,
     crop_chunk_gpu,
     fisheye_unproject_torch,
+    rational_unproject_torch,
     supports_gpu_perspective_crop,
 )
 from inference.camera.perspective_crop import perspective_crop
@@ -141,6 +142,50 @@ _RATIONAL_CAMERA = {
         0.0,
         0.0,
     ],
+}
+
+# Full 14-term rational polynomial with non-zero radial, tangential, thin-prism, and sensor tilt.
+_RATIONAL_TILT_PRISM_CAMERA = {
+    "model": "RATIONAL_POLYNOMIAL",
+    "image_width": 1920,
+    "image_height": 1456,
+    "camera_matrix": {
+        "matrix_3x3": [
+            [1140.0, 0.0, 960.0],
+            [0.0, 1138.0, 728.0],
+            [0.0, 0.0, 1.0],
+        ]
+    },
+    "distortion_coefficients": [
+        8.5,
+        10.9,
+        -0.0006,
+        0.0012,
+        -1.5,
+        8.5,
+        13.6,
+        -0.6,
+        0.003,
+        -0.001,
+        -0.002,
+        0.001,
+        0.006,
+        0.012,
+    ],
+}
+
+_RATIONAL_ZERO_DISTORTION = {
+    "model": "RATIONAL_POLYNOMIAL",
+    "image_width": 1920,
+    "image_height": 1456,
+    "camera_matrix": {
+        "matrix_3x3": [
+            [900.0, 0.0, 960.0],
+            [0.0, 900.0, 728.0],
+            [0.0, 0.0, 1.0],
+        ]
+    },
+    "distortion_coefficients": [0.0] * 14,
 }
 
 
@@ -270,8 +315,24 @@ def test_fisheye_unproject_torch_shapes_and_empty():
 @pytest.mark.parametrize("use_warp", [False, True], ids=["pytorch_cpu", "warp_cpu"])
 @pytest.mark.parametrize(
     "calib",
-    [_SYNTHETIC_FISHEYE624, _PRISM_FISHEYE624, _KB4_CAMERA, _PINHOLE_1920X1456],
-    ids=["fisheye624", "prism_fisheye624", "kb4", "pinhole"],
+    [
+        _SYNTHETIC_FISHEYE624,
+        _PRISM_FISHEYE624,
+        _KB4_CAMERA,
+        _PINHOLE_1920X1456,
+        _RATIONAL_CAMERA,
+        _RATIONAL_TILT_PRISM_CAMERA,
+        _RATIONAL_ZERO_DISTORTION,
+    ],
+    ids=[
+        "fisheye624",
+        "prism_fisheye624",
+        "kb4",
+        "pinhole",
+        "rational",
+        "rational_tilt_prism",
+        "rational_zero_dist",
+    ],
 )
 def test_crop_chunk_gpu_bit_exact_vs_cpu_reference(calib, use_warp):
     camera = load_camera_calibration(calib)
@@ -379,6 +440,9 @@ def test_crop_chunk_gpu_bit_exact_vs_cpu_reference(calib, use_warp):
             assert rec[key].shape == rec_ref[key].shape
             if rec[key].dtype == np.float32:
                 np.testing.assert_allclose(rec[key], rec_ref[key], rtol=1e-6, atol=1e-6)
+            elif camera.model_name == "RATIONAL_POLYNOMIAL":
+                # CPU cv2.undistortPointsIter stops at 1e-6 px while GPU Newton reaches 1e-12 px.
+                np.testing.assert_allclose(rec[key], rec_ref[key], rtol=1e-8, atol=1e-6)
             else:
                 np.testing.assert_allclose(
                     rec[key], rec_ref[key], rtol=1e-12, atol=1e-12
@@ -444,7 +508,7 @@ def test_crop_chunk_gpu_reuses_preuploaded_images_and_returns_tensor():
         )
 
 
-def test_crop_chunk_gpu_all_failed_and_empty_and_rational_fallback():
+def test_crop_chunk_gpu_all_failed_and_empty_and_rational_fast_path():
     pinhole = load_camera_calibration(_PINHOLE_1920X1456)
     frame = np.zeros((1456, 1920, 3), dtype=np.uint8)
 
@@ -462,7 +526,7 @@ def test_crop_chunk_gpu_all_failed_and_empty_and_rational_fallback():
     )
     assert records == [] and crops == [] and failed == 2
 
-    # RATIONAL_POLYNOMIAL exercises CPU unproject + OpenCV fallback cleanly.
+    # RATIONAL_POLYNOMIAL exercises GPU/CPU fast path cleanly on both CPU and CUDA.
     rational = load_camera_calibration(_RATIONAL_CAMERA)
     rng = np.random.default_rng(99)
     tex = rng.integers(0, 256, size=(1456, 1920, 3), dtype=np.uint8)
@@ -478,6 +542,68 @@ def test_crop_chunk_gpu_all_failed_and_empty_and_rational_fallback():
     assert failed == 0 and len(records) == 1
     ref_crop, _ = _reference_perspective_crop_uint8(tex, bbox, rational, 128, "right")
     assert np.array_equal(crops[0], ref_crop)
+
+
+@pytest.mark.parametrize("use_warp", [False, True], ids=["pytorch", "warp"])
+@pytest.mark.parametrize(
+    "calib",
+    [_RATIONAL_CAMERA, _RATIONAL_TILT_PRISM_CAMERA, _RATIONAL_ZERO_DISTORTION],
+    ids=["rational", "rational_tilt_prism", "rational_zero_dist"],
+)
+def test_rational_unproject_torch_matches_cpu(calib, use_warp):
+    camera = load_camera_calibration(calib)
+    rng = np.random.default_rng(2026)
+    xs = rng.uniform(-100.0, camera.width + 100.0, size=240)
+    ys = rng.uniform(-100.0, camera.height + 100.0, size=240)
+    special = np.array(
+        [
+            [camera.K[0, 2], camera.K[1, 2]],
+            [0.0, 0.0],
+            [camera.width - 1.0, camera.height - 1.0],
+            [1.0e10, 1.0e10],
+            [float("nan"), 400.0],
+            [400.0, float("inf")],
+        ],
+        dtype=np.float64,
+    )
+    pts = np.vstack([np.stack([xs, ys], axis=-1), special])
+    ref_rays = camera.unproject(pts)
+
+    devices = ["cpu"] + (["cuda"] if torch.cuda.is_available() else [])
+    for dev in devices:
+        got = (
+            rational_unproject_torch(
+                torch.from_numpy(pts).to(device=dev), camera, use_warp=use_warp
+            )
+            .cpu()
+            .numpy()
+        )
+        ref_valid = np.isfinite(ref_rays).all(axis=-1)
+        got_valid = np.isfinite(got).all(axis=-1)
+        assert np.array_equal(got_valid, ref_valid)
+        assert ref_valid.sum() > 150
+        # Verify tight reprojection error and close ray parity with CPU unproject.
+        reproj = camera.project(got[got_valid])
+        np.testing.assert_allclose(reproj, pts[got_valid], rtol=1e-12, atol=1e-10)
+        assert float(np.max(np.abs(got[got_valid] - ref_rays[ref_valid]))) < 1e-7
+
+    # Empty tensor and 3D shape preservation + type/shape error checks.
+    empty = rational_unproject_torch(
+        torch.empty((0, 2), dtype=torch.float64), camera, use_warp=use_warp
+    )
+    assert empty.shape == (0, 3) and empty.dtype == torch.float64
+    batched = rational_unproject_torch(
+        torch.from_numpy(pts[:12].reshape(3, 4, 2)), camera, use_warp=use_warp
+    )
+    assert batched.shape == (3, 4, 3)
+    with pytest.raises(ValueError, match="shape"):
+        rational_unproject_torch(torch.zeros((4, 3)), camera, use_warp=use_warp)
+    with pytest.raises(TypeError, match="_PerspectiveCamera"):
+        rational_unproject_torch(
+            torch.zeros((2, 2)),
+            load_camera_calibration(_KB4_CAMERA),
+            use_warp=use_warp,
+        )
 
 
 def test_compute_perspective_crop_params_batch_behind_camera_fisheye_and_pinhole():
@@ -824,9 +950,12 @@ def test_seekable_pyav_release_profile_sequential_is_linear_and_rewinds(monkeypa
     assert closes == 2
 
 
-def test_crop_chunk_gpu_custom_camera_wrapper_falls_back_to_opencv():
-    """A CameraModel wrapper around KB4 delegates to OpenCV fallback rather than zeroing distortion."""
-    inner = load_camera_calibration(_KB4_CAMERA)
+@pytest.mark.parametrize(
+    "calib", [_KB4_CAMERA, _RATIONAL_TILT_PRISM_CAMERA], ids=["kb4", "rational"]
+)
+def test_crop_chunk_gpu_custom_camera_wrapper_falls_back_to_opencv(calib):
+    """A CameraModel wrapper delegates to OpenCV fallback rather than zeroing distortion."""
+    inner = load_camera_calibration(calib)
 
     class _CameraWrapper:
         K = inner.K
@@ -866,9 +995,10 @@ def test_supports_gpu_perspective_crop_classification():
     assert supports_gpu_perspective_crop(
         load_camera_calibration(_PINHOLE_1920X1456).model_name
     )
-    assert not supports_gpu_perspective_crop(
+    assert supports_gpu_perspective_crop(
         load_camera_calibration(_RATIONAL_CAMERA).model_name
     )
+    assert not supports_gpu_perspective_crop("UNKNOWN_CAMERA_MODEL")
     assert not supports_gpu_perspective_crop("")
     assert not supports_gpu_perspective_crop(None)
 
@@ -994,8 +1124,22 @@ def test_gpu_perspective_crop_batches_respects_byte_budget():
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
 @pytest.mark.parametrize(
     "cam_spec",
-    [_PINHOLE_1920X1456, _KB4_CAMERA, _SYNTHETIC_FISHEYE624],
-    ids=["pinhole", "kb4", "fisheye624"],
+    [
+        _PINHOLE_1920X1456,
+        _KB4_CAMERA,
+        _SYNTHETIC_FISHEYE624,
+        _RATIONAL_CAMERA,
+        _RATIONAL_TILT_PRISM_CAMERA,
+        _RATIONAL_ZERO_DISTORTION,
+    ],
+    ids=[
+        "pinhole",
+        "kb4",
+        "fisheye624",
+        "rational",
+        "rational_tilt_prism",
+        "rational_zero_dist",
+    ],
 )
 def test_crop_chunk_gpu_cuda_matches_cpu_bit_exact(cam_spec):
     """Real CUDA path (Warp + images_bgr_gpu + return_gpu_crops) matches CPU bit-for-bit."""
@@ -1036,11 +1180,16 @@ def test_crop_chunk_gpu_cuda_matches_cpu_bit_exact(cam_spec):
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
-def test_gpu_perspective_crop_batches_cuda_matches_cpu():
+@pytest.mark.parametrize(
+    "cam_spec",
+    [_SYNTHETIC_FISHEYE624, _RATIONAL_TILT_PRISM_CAMERA],
+    ids=["fisheye624", "rational_tilt_prism"],
+)
+def test_gpu_perspective_crop_batches_cuda_matches_cpu(cam_spec):
     """GpuPerspectiveCropBatches on CUDA matches CPU normalized crops exactly."""
     from inference.pipeline.crop_stream import GpuPerspectiveCropBatches
 
-    camera = load_camera_calibration(_SYNTHETIC_FISHEYE624)
+    camera = load_camera_calibration(cam_spec)
     rng = np.random.default_rng(99)
     frames = {
         i: rng.integers(0, 256, (1456, 1920, 3), dtype=np.uint8) for i in range(3)
@@ -1081,3 +1230,284 @@ def test_gpu_perspective_crop_batches_cuda_matches_cpu():
     assert len(cpu_out) == len(cuda_out) == 2
     for c_arr, g_arr in zip(cpu_out, cuda_out):
         np.testing.assert_allclose(g_arr, c_arr, atol=1e-6, rtol=0.0)
+
+
+def test_rational_unproject_extreme_tilt_fold_and_wp_none(monkeypatch):
+    """Cover cos_x*cos_y < 0 tilt, negative tilt + finite max_r2 folds, non-contiguous f32, and wp=None."""
+    from inference.camera import perspective_crop_cuda as fcc
+
+    # 1) Pure sensor tilt with cos_x * cos_y < 0 (|tau| > pi/2).
+    neg_cos_tilt = load_camera_calibration(
+        {
+            "model": "RATIONAL_POLYNOMIAL",
+            "image_width": 1920,
+            "image_height": 1456,
+            "camera_matrix": {
+                "matrix_3x3": [
+                    [400.0, 0.0, 960.0],
+                    [0.0, 400.0, 728.0],
+                    [0.0, 0.0, 1.0],
+                ]
+            },
+            "distortion_coefficients": [0.0] * 12 + [2.0, 0.5],
+        }
+    )
+    rng = np.random.default_rng(7)
+    pts_tilt = np.vstack(
+        [
+            np.array([[84.36865529, 229.46770833]], dtype=np.float64),
+            np.stack(
+                [
+                    rng.uniform(0.0, 1920.0, 120),
+                    rng.uniform(0.0, 1456.0, 120),
+                ],
+                axis=-1,
+            ),
+        ]
+    )
+    ref_tilt = neg_cos_tilt.unproject(pts_tilt)
+    ref_ok = np.isfinite(ref_tilt).all(axis=-1)
+    assert ref_ok[0] and ref_ok.sum() > 20
+    devices = ["cpu"] + (["cuda"] if torch.cuda.is_available() else [])
+    for dev in devices:
+        for use_warp in (False, True):
+            got = (
+                rational_unproject_torch(
+                    torch.from_numpy(pts_tilt).to(device=dev),
+                    neg_cos_tilt,
+                    use_warp=use_warp,
+                )
+                .cpu()
+                .numpy()
+            )
+            assert np.array_equal(np.isfinite(got).all(axis=-1), ref_ok)
+            np.testing.assert_allclose(got[ref_ok], ref_tilt[ref_ok], atol=1e-7)
+
+    # 2) Strongly folded pole-limited rational camera with negative sensor tilt.
+    folded_cam = load_camera_calibration(
+        {
+            "model": "RATIONAL_POLYNOMIAL",
+            "image_width": 1920,
+            "image_height": 1456,
+            "camera_matrix": {
+                "matrix_3x3": [
+                    [900.0, 0.0, 960.0],
+                    [0.0, 900.0, 728.0],
+                    [0.0, 0.0, 1.0],
+                ]
+            },
+            "distortion_coefficients": [
+                -0.6,
+                0.35,
+                0.002,
+                -0.003,
+                -0.1,
+                0.4,
+                -0.8,
+                0.2,
+                0.005,
+                -0.002,
+                -0.004,
+                0.002,
+                -0.08,
+                -0.05,
+            ],
+        }
+    )
+    assert np.isfinite(folded_cam._max_radius_squared)
+    # Mix in-frame points with wide out-of-domain points so both valid and folded/rejected branches run.
+    pts_fold = np.vstack(
+        [
+            np.stack(
+                [rng.uniform(-400.0, 2320.0, 80), rng.uniform(-400.0, 1856.0, 80)],
+                axis=-1,
+            ),
+            np.stack(
+                [rng.uniform(-4000.0, 6000.0, 80), rng.uniform(-4000.0, 5500.0, 80)],
+                axis=-1,
+            ),
+        ]
+    )
+    ref_fold = folded_cam.unproject(pts_fold)
+    ref_fold_ok = np.isfinite(ref_fold).all(axis=-1)
+    assert ref_fold_ok.any() and (~ref_fold_ok).any()
+    for dev in devices:
+        for use_warp in (False, True):
+            got = (
+                rational_unproject_torch(
+                    torch.from_numpy(pts_fold).to(device=dev),
+                    folded_cam,
+                    use_warp=use_warp,
+                )
+                .cpu()
+                .numpy()
+            )
+            assert np.array_equal(np.isfinite(got).all(axis=-1), ref_fold_ok)
+            reproj = folded_cam.project(got[ref_fold_ok])
+            np.testing.assert_allclose(reproj, pts_fold[ref_fold_ok], atol=1e-10)
+
+    # 3) Non-contiguous float32 slice and PINHOLE input to rational_unproject_torch.
+    non_contig_f32 = torch.from_numpy(pts_fold.astype(np.float32))[::2]
+    assert not non_contig_f32.is_contiguous()
+    got_f32 = rational_unproject_torch(non_contig_f32, folded_cam).numpy()
+    ref_f32 = folded_cam.unproject(non_contig_f32.numpy().astype(np.float64))
+    ok_f32 = np.isfinite(ref_f32).all(axis=-1)
+    assert np.array_equal(np.isfinite(got_f32).all(axis=-1), ok_f32)
+    pinhole = load_camera_calibration(_PINHOLE_1920X1456)
+    got_pin = rational_unproject_torch(torch.from_numpy(pts_fold[:10]), pinhole).numpy()
+    np.testing.assert_allclose(got_pin, pinhole.unproject(pts_fold[:10]), atol=1e-14)
+
+    # 4) Monkeypatch wp = None fallback and explicit use_warp=True error.
+    rat_cam = load_camera_calibration(_RATIONAL_TILT_PRISM_CAMERA)
+    frame = rng.integers(0, 256, (1456, 1920, 3), dtype=np.uint8)
+    jobs = [(0, "f0", "right", np.array([920.0, 710.0, 240.0], np.float32))]
+    ref_recs, ref_crops, ref_fail = crop_chunk_gpu(
+        [frame], jobs, rat_cam, 128, device="cpu", use_warp=False
+    )
+    monkeypatch.setattr(fcc, "wp", None)
+    for dev in devices:
+        got_u = (
+            rational_unproject_torch(
+                torch.from_numpy(pts_fold[:20]).to(device=dev),
+                rat_cam,
+                use_warp=None,
+            )
+            .cpu()
+            .numpy()
+        )
+        ref_u = rat_cam.unproject(pts_fold[:20])
+        ok_u = np.isfinite(ref_u).all(axis=-1)
+        assert np.array_equal(np.isfinite(got_u).all(axis=-1), ok_u)
+        np.testing.assert_allclose(got_u[ok_u], ref_u[ok_u], atol=1e-7)
+        recs_no_wp, crops_no_wp, fail_no_wp = crop_chunk_gpu(
+            [frame], jobs, rat_cam, 128, device=dev, use_warp=None
+        )
+        assert fail_no_wp == ref_fail == 0 and len(recs_no_wp) == len(ref_recs)
+        assert np.array_equal(crops_no_wp[0], ref_crops[0])
+    with pytest.raises(RuntimeError, match="warp is not installed"):
+        rational_unproject_torch(torch.zeros((2, 2)), rat_cam, use_warp=True)
+    with pytest.raises(RuntimeError, match="warp is not installed"):
+        crop_chunk_gpu([frame], jobs, rat_cam, 128, device="cpu", use_warp=True)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
+def test_rational_cuda_requires_grad_non_default_stream_and_prepare_stage(tmp_path):
+    """Verify requires_grad=True safety, non-default CUDA stream ordering, and PrepareStage GPU parity."""
+    from inference.pipeline.pipeline_three_stage import (
+        ClipRequest,
+        PrepareStage,
+        StageConfig,
+    )
+
+    camera = load_camera_calibration(_RATIONAL_TILT_PRISM_CAMERA)
+    rng = np.random.default_rng(321)
+    frames = [rng.integers(0, 256, (1456, 1920, 3), dtype=np.uint8) for _ in range(2)]
+
+    # 1) requires_grad=True float64 CUDA inputs must neither crash nor mutate .grad.
+    pts_grad = torch.tensor(
+        [[960.0, 728.0], [400.0, 300.0]],
+        dtype=torch.float64,
+        device="cuda",
+        requires_grad=True,
+    )
+    rays = rational_unproject_torch(pts_grad, camera, use_warp=True)
+    assert pts_grad.grad is None and not rays.requires_grad
+    np.testing.assert_allclose(
+        rays.cpu().numpy(),
+        camera.unproject(pts_grad.detach().cpu().numpy()),
+        atol=1e-7,
+    )
+
+    # 2) Non-default CUDA stream + boundary-straddling and invalid ROIs.
+    jobs = [
+        (0, "000000", "left", np.array([620.0, 760.0, 280.0], np.float32)),
+        (0, "000000_edge", "right", np.array([40.0, 45.0, 200.0], np.float32)),
+        (0, "000000_nan", "left", np.array([float("nan"), 700.0, 200.0], np.float32)),
+        (1, "000001", "right", np.array([1380.0, 680.0, 260.0], np.float32)),
+    ]
+    ref_recs, ref_crops, ref_fail = crop_chunk_gpu(
+        frames, jobs, camera, 256, device="cpu", use_warp=False
+    )
+    stream = torch.cuda.Stream()
+    with torch.cuda.stream(stream):
+        frames_gpu = torch.from_numpy(np.stack(frames, axis=0)).to(
+            device="cuda", non_blocking=True
+        )
+        got_recs, got_crops_t, got_fail = crop_chunk_gpu(
+            None,
+            jobs,
+            camera,
+            256,
+            device="cuda",
+            images_bgr_gpu=frames_gpu,
+            return_gpu_crops=True,
+            use_warp=True,
+        )
+        got_np = got_crops_t.cpu().numpy()
+        # Overwrite source buffer on the same stream right after crop_chunk_gpu.
+        frames_gpu.zero_()
+    stream.synchronize()
+    assert got_fail == ref_fail == 1 and len(got_recs) == len(ref_recs) == 3
+    for i in range(len(ref_recs)):
+        assert np.array_equal(got_np[i], ref_crops[i])
+
+    # 3) PrepareStage(own_stream=True) on CUDA uses GPU perspective crop for RATIONAL_POLYNOMIAL
+    #    and produces bit-exact crops vs gpu_perspective_crop=False.
+    class _FixedBoxDetector:
+        writes_bbox_json = False
+        requires_full_clip = None
+        requires_frame_times = False
+
+        def run(self, image_ids, images_bgr, hands, output_paths_per_hand):
+            return {
+                fid: {
+                    "left": np.array([620.0, 760.0, 280.0], np.float32),
+                    "right": np.array([1320.0, 700.0, 260.0], np.float32),
+                }
+                for fid in image_ids
+            }
+
+    cfg = StageConfig(
+        hands=["left", "right"],
+        use_perspective_cropping=True,
+        camera_mode="sam3db_perspective",
+        batch_size=4,
+        smooth=False,
+    )
+    stage_gpu = PrepareStage(_FixedBoxDetector(), cfg, device="cuda", own_stream=True)
+    assert stage_gpu._use_gpu_perspective_crop(camera)
+    req_gpu = ClipRequest(
+        index=0,
+        name="rat_gpu",
+        video="rat_clip.mp4",
+        intrinsics=None,
+        out_root=str(tmp_path / "gpu"),
+        frames=frames,
+        camera=camera,
+        fps=20.0,
+    )
+    clip_gpu = stage_gpu.run(req_gpu)
+    assert clip_gpu.error is None and len(clip_gpu.crops) == 4
+
+    # Note: ClipRequest(frames=...) takes _run_in_memory(..., use_gpu_crop=False);
+    # test _crop_frames_gpu_chunked directly on stage_gpu.stream as used by _run_full_clip.
+    from inference.pipeline.pipeline_three_stage import _crop_frames_gpu_chunked
+
+    gpu_jobs = [
+        (0, "000000", "left", np.array([620.0, 760.0, 280.0], np.float32)),
+        (0, "000000", "right", np.array([1320.0, 700.0, 260.0], np.float32)),
+        (1, "000001", "left", np.array([620.0, 760.0, 280.0], np.float32)),
+        (1, "000001", "right", np.array([1320.0, 700.0, 260.0], np.float32)),
+    ]
+    recs_s1, crops_s1, fail_s1 = _crop_frames_gpu_chunked(
+        frames,
+        gpu_jobs,
+        camera,
+        camera_mode="sam3db_perspective",
+        device=stage_gpu.device,
+        stream=stage_gpu.stream,
+        chunk_frames=2,
+    )
+    assert fail_s1 == 0 and len(recs_s1) == len(crops_s1) == 4
+    for c_gpu, c_cpu in zip(crops_s1, clip_gpu.crops):
+        assert np.array_equal(c_gpu, c_cpu)

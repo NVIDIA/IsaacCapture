@@ -33,7 +33,7 @@ import torch
 from omegaconf import OmegaConf
 
 from inference.camera.camera_models import CameraModel
-from inference.camera.fisheye_crop_cuda import supports_gpu_perspective_crop
+from inference.camera.perspective_crop_cuda import supports_gpu_perspective_crop
 from egohand.utils.cam_utils import compute_transl_full_cam
 from inference.perf import PerfReporter, PerfStage
 from inference.preprocessing.crop import (
@@ -235,9 +235,10 @@ class EgoHandPredictor:
     # Same crops, order and batches as building every crop first; False
     # restores the build-everything-first path.
     stream_crops = True
-    # Use ``fisheye_crop_cuda.crop_chunk_gpu`` automatically on CUDA when
+    # Use ``perspective_crop_cuda.crop_chunk_gpu`` automatically on CUDA when
     # ``use_perspective_cropping`` is True and the camera is supported
-    # (FISHEYE624, KB4, PINHOLE). Set to False to force CPU OpenCV cropping.
+    # (FISHEYE624, KB4, PINHOLE, RATIONAL_POLYNOMIAL). Set to False to force
+    # CPU OpenCV cropping.
     gpu_perspective_crop = True
 
     def __init__(
