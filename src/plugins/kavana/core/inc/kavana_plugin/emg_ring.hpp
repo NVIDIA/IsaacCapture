@@ -17,8 +17,8 @@ namespace kavana
 {
 
 //! The last samples of one band's EMG, band channel order. One writer (the band's reader thread) pushes SDK frames;
-//! one reader (the hand's model thread) takes snapshots. A stream is one EMG start: reset() begins the next, and a
-//! snapshot says which stream it came from, so the reader can restart what depends on continuity.
+//! one reader (the hand's model thread) takes snapshots. A stream is a run of EMG with no long gap: reset() begins
+//! the next, and a snapshot says which stream it came from, so the reader can restart what depends on continuity.
 class EmgRing
 {
 public:
@@ -28,14 +28,18 @@ public:
     void reset(float scale, int bits);
 
     //! Appends one SDK frame: `channel_major[c * samples_per_channel + i]`, 8 channels. `newest_ns` is the
-    //! CLOCK_MONOTONIC time of the frame's last sample.
-    void push(std::span<const float> channel_major, std::size_t samples_per_channel, std::int64_t newest_ns);
+    //! CLOCK_MONOTONIC time of the frame's last sample. `missing` samples were lost just before the frame: they are
+    //! filled with a straight line per channel, so the samples around them keep their distance in time.
+    void push(std::span<const float> channel_major,
+              std::size_t samples_per_channel,
+              std::int64_t newest_ns,
+              std::size_t missing = 0);
 
     struct Snapshot
     {
         std::vector<float> samples; //!< sample-major, `samples[s * 8 + band_channel]`, oldest first
         std::uint64_t stream = 0; //!< increments with each reset()
-        std::uint64_t written = 0; //!< samples pushed in this stream; a new snapshot has a larger one
+        std::uint64_t written = 0; //!< samples in this stream, filled ones included; a new snapshot has a larger one
         std::int64_t newest_ns = 0; //!< time of the newest sample
         std::int64_t first_ns = 0; //!< time of the stream's first frame's last sample
         float scale = 0;
@@ -47,6 +51,8 @@ public:
     bool snapshot(std::size_t count, Snapshot& out) const;
 
     std::uint64_t written() const;
+    //! The current stream, as Snapshot::stream.
+    std::uint64_t stream() const;
     std::size_t capacity() const
     {
         return capacity_;

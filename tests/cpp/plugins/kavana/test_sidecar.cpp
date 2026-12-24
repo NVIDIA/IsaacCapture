@@ -113,14 +113,28 @@ TEST_CASE("a sidecar with a fault is refused with the field named", "[kavana][si
     require_refused(replaced(good, "kavana-kinematics/1", "kavana-kinematics/2"), "format");
     require_refused(replaced(good, "\"thumb.cmc_abd\"", "\"thumb.abd\""), "classes[1]");
     require_refused(replaced(good, "[2, 0, 3, 1, 7, 5, 4, 6]", "[2, 0, 3, 1, 7, 5, 5, 6]"), "channel_order");
+    require_refused(replaced(good, "[2, 0, 3, 1, 7, 5, 4, 6]", "[1e100, 0, 3, 1, 7, 5, 4, 6]"), "channel_order");
+    require_refused(replaced(good, "[2, 0, 3, 1, 7, 5, 4, 6]", "[-1, 0, 3, 1, 7, 5, 4, 6]"), "channel_order");
     require_refused(replaced(good, "\"norm_std\": [0.01", "\"norm_std\": [0.0"), "norm_std");
     require_refused(replaced(good, "\"norm_mean\": [0.0, ", "\"norm_mean\": ["), "norm_mean needs 8");
     require_refused(replaced(good, "\"k\": null", "\"k\": 3"), "pose_prior.k");
     require_refused(replaced(good, "\"kind\": \"one_euro\"", "\"kind\": \"kalman\""), "smoother.kind");
     require_refused(replaced(good, "\"padtype\": \"odd\"", "\"padtype\": \"even\""), "padtype");
     require_refused(replaced(good, "\"window\": 200", "\"window\": \"200\""), "window");
+    // 2^32 + 200 would narrow to 200.
+    require_refused(replaced(good, "\"window\": 200", "\"window\": 4294967496"), "window is out of range");
+    require_refused(replaced(good, "\"pad\": 50", "\"pad\": 18446744073709551615"), "pad is out of range");
+    require_refused(replaced(good, "\"padlen\": 9", "\"padlen\": 4294967305"), "padlen is out of range");
     require_refused(replaced(good, "\"hand\": \"right\"", "\"hand\": \"both\""), "hand");
     require_refused(replaced(good, ", \"onnx\": {\"input\": \"emg\", \"output\": \"angles_deg\"}", ""), "onnx");
+}
+
+TEST_CASE("the window and pad add up without overflow", "[kavana][sidecar]")
+{
+    Sidecar s = toy_sidecar();
+    s.window = 2147483647;
+    s.pad = 50;
+    CHECK(s.samples_needed() == 2147483697u);
 }
 
 TEST_CASE("a trained model's sidecar is the .json next to it", "[kavana][sidecar]")

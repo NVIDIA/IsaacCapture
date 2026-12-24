@@ -365,6 +365,24 @@ TEST_CASE("fk: zero angles give a flat hand, level on the wrist", "[kavana][fk]"
         CHECK(worst < 0.015);
         CHECK(j[kMiddleProximal].position[2] == Approx(-0.10).margin(kFloatTol));
     }
+    // So is a hand pitched about its radial axis, as a template's markers can be: it is the generic hand again.
+    HandGeometry pitched = generic_hand();
+    const double pitch = 15.0 * 3.14159265358979323846 / 180.0;
+    const auto turn = [pitch](const V& v) {
+        return V{ v[0], std::cos(pitch) * v[1] - std::sin(pitch) * v[2], std::sin(pitch) * v[1] + std::cos(pitch) * v[2] };
+    };
+    for (V& v : pitched.base)
+        v = turn(v);
+    for (V& v : pitched.palm_axes)
+        v = turn(v);
+    for (bool left : { true, false })
+    {
+        const HandJoints flat = forward_kinematics(generic_hand(), zeros(), left);
+        const HandJoints j = forward_kinematics(pitched, zeros(), left);
+        CHECK(angle_deg(fit_plane(finger_plane_points(j)).first, { 0, 1, 0 }) < 1.0);
+        for (std::size_t k = 0; k < kFkJointCount; ++k)
+            CHECK(dist(j[k], flat[k]) < 1e-6);
+    }
 }
 
 TEST_CASE("fk: the right hand is the left hand's mirror image", "[kavana][fk]")

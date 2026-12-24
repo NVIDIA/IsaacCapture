@@ -74,7 +74,7 @@ struct Sidecar
 
     std::size_t samples_needed() const
     {
-        return static_cast<std::size_t>(window + pad);
+        return static_cast<std::size_t>(window) + static_cast<std::size_t>(pad);
     }
 };
 

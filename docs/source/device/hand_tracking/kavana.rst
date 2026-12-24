@@ -146,6 +146,13 @@ Holds
    * - No new EMG
      - The last shape is kept on the live wrist for up to 1 s, then the hand is
        injected with no valid joints until angles come again
+   * - EMG samples lost
+     - A gap of up to 50 ms is filled with a straight line per channel. A longer
+       one starts a new window, so the hand holds as for no new EMG until the
+       window is full again
+   * - Hand held by another producer
+     - OpenXR refuses that hand: it is asked for again every 3 s, its status is
+       degraded, and the other hand goes on
    * - Band lost
      - The SDK does not reconnect: the plugin closes the band and opens it
        again every few seconds

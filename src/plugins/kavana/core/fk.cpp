@@ -212,8 +212,8 @@ V smallest_eigenvector(std::array<std::array<double, 3>, 3> a)
     return unit(V{ v[0][best], v[1][best], v[2][best] });
 }
 
-//! The levelled WRIST frame in hand coordinates: -Z the distal axis (or wrist_forward laid in the
-//! plane), +Y the dorsal normal of the least-squares plane through the four fingers' PROXIMAL..TIP joints at zero
+//! The levelled WRIST frame in hand coordinates: -Z the distal axis (or wrist_forward), laid in the
+//! plane, +Y the dorsal normal of the least-squares plane through the four fingers' PROXIMAL..TIP joints at zero
 //! angles.
 Frame wrist_frame(const HandGeometry& g)
 {
@@ -246,11 +246,8 @@ Frame wrist_frame(const HandGeometry& g)
     {
         normal = mul(normal, -1.0);
     }
-    if (!g.wrist_forward)
-    {
-        return frame_along(kDistal, normal);
-    }
-    const V& forward = *g.wrist_forward;
+    // Laid in the plane first: frame_along() keeps its first axis, so a forward off the plane would tilt +Y.
+    const V forward = g.wrist_forward.value_or(kDistal);
     return frame_along(sub(forward, mul(normal, dot(forward, normal))), normal);
 }
 

@@ -60,6 +60,7 @@ private:
         std::unique_ptr<plugin_utils::HandInjector> injector;
         std::optional<std::int64_t> fk_angles_ns; //!< the angles `joints` was computed from
         std::optional<std::int64_t> shape_waiting_ns; //!< since when newer angles wait for a new wrist pose
+        std::optional<std::int64_t> slot_retry_ns; //!< OpenXR refused this hand: when to ask again
         XrPosef wrist_pose{ { 0.0f, 0.0f, 0.0f, 1.0f }, { 0.0f, 0.0f, 0.0f } }; //!< the last one pushed
         HandJoints joints{};
         HandHold hold = HandHold::Released;

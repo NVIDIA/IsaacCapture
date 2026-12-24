@@ -22,6 +22,8 @@ namespace
 constexpr std::uint32_t kOpenTimeoutMs = 20'000;
 constexpr std::uint32_t kReadTimeoutMs = 200;
 constexpr std::uint32_t kResolutionBits = 24;
+//! A longer gap in the EMG starts a new stream; a shorter one is filled.
+constexpr double kMaxFilledGapUs = 50'000;
 constexpr std::chrono::seconds kReopenDelay{ 3 };
 //! A refused EMG start waits longer: a licence renewal or a sign-in elsewhere may lift it.
 constexpr std::chrono::seconds kRefusedDelay{ 30 };
@@ -203,6 +205,7 @@ void Band::read_until_lost(kavana_device* device)
                 "{} band: EMG frame with {} channels, the models need {}", side_, frame.channels, kModelChannels);
             return;
         }
+        std::size_t missing = 0; // samples to fill in before this frame
         if (first || frame.scale != scale || frame.resolution_bits != bits)
         {
             // A new stream for the models: its own scale, and no samples from before.
@@ -213,22 +216,36 @@ void Band::read_until_lost(kavana_device* device)
         }
         else
         {
-            if (frame.flags & KAVANA_FRAME_GAP_BEFORE)
+            const bool gap = frame.flags & KAVANA_FRAME_GAP_BEFORE;
+            const bool dropped = frame.flags & KAVANA_FRAME_DROPPED_BEFORE;
+            if (gap || dropped)
             {
-                ++counters_.gap_frames;
                 const double period_us = static_cast<double>(frame.sample_period_ns) * 1e-3;
-                if (frame.device_time_us > next_device_us && period_us > 0)
-                    counters_.lost_samples += static_cast<std::uint64_t>(
-                        std::llround(static_cast<double>(frame.device_time_us - next_device_us) / period_us));
+                const double gap_us = frame.device_time_us > next_device_us ?
+                                          static_cast<double>(frame.device_time_us - next_device_us) :
+                                          0;
+                if (period_us > 0)
+                    missing = static_cast<std::size_t>(std::llround(gap_us / period_us));
+                if (gap)
+                {
+                    ++counters_.gap_frames;
+                    counters_.lost_samples += missing;
+                }
+                if (dropped)
+                    ++counters_.drop_frames;
+                // Too long to fill, or of unknown length: no window may join the samples on its two sides.
+                if (missing == 0 || gap_us > kMaxFilledGapUs)
+                {
+                    ring_.reset(scale, static_cast<int>(bits));
+                    missing = 0;
+                }
             }
-            if (frame.flags & KAVANA_FRAME_DROPPED_BEFORE)
-                ++counters_.drop_frames;
         }
         const std::size_t n = frame.samples_per_channel;
         next_device_us = frame.device_time_us +
                          static_cast<std::uint64_t>(std::llround(static_cast<double>(n * frame.sample_period_ns) * 1e-3));
         const std::int64_t newest_ns = frame.host_time_ns + static_cast<std::int64_t>(n - 1) * frame.sample_period_ns;
-        ring_.push(std::span<const float>(buffer.data(), n * kModelChannels), n, newest_ns);
+        ring_.push(std::span<const float>(buffer.data(), n * kModelChannels), n, newest_ns, missing);
         ++counters_.frames;
         counters_.samples += n;
     }

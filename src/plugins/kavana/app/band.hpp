@@ -32,8 +32,9 @@ struct BandCounters
 };
 
 //! One band on its own thread: opens it by name, starts EMG at `odr_hz` and 24 bits, and drains every frame into
-//! `ring` (a new stream per EMG start). When the band is lost or refuses, the thread closes the handle and opens
-//! it again after a pause. The thread is the band's only reader, so nothing reads a handle being closed.
+//! `ring` (a new stream per EMG start and after a long gap; short gaps are filled). When the band is lost or refuses,
+//! the thread closes the handle and opens it again after a pause. The thread is the band's only reader, so nothing
+//! reads a handle being closed.
 class Band
 {
 public:

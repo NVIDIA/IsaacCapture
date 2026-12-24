@@ -9,6 +9,9 @@
 
 #include <XR_NVX1_device_interface.h>
 #include <algorithm>
+#include <cstring>
+#include <string_view>
+#include <system_error>
 
 namespace plugins
 {
@@ -22,6 +25,8 @@ constexpr XrSpaceLocationFlags kValidFlags =
 constexpr XrSpaceLocationFlags kTrackedFlags =
     XR_SPACE_LOCATION_POSITION_TRACKED_BIT | XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
 constexpr XrPosef kIdentity{ { 0.0f, 0.0f, 0.0f, 1.0f }, { 0.0f, 0.0f, 0.0f } };
+//! A hand slot another producer holds is asked for again this often.
+constexpr std::int64_t kSlotRetryNs = 3'000'000'000;
 constexpr const char* kSideNames[] = { "left", "right" };
 
 std::shared_ptr<spdlog::logger> logger()
@@ -51,6 +56,14 @@ bool same_pose(const XrPosef& a, const XrPosef& b)
     return a.position.x == b.position.x && a.position.y == b.position.y && a.position.z == b.position.z &&
            a.orientation.x == b.orientation.x && a.orientation.y == b.orientation.y &&
            a.orientation.z == b.orientation.z && a.orientation.w == b.orientation.w;
+}
+
+//! Another producer holding the hand makes HandInjector's xrCreatePushDeviceNV fail with XR_ERROR_RUNTIME_FAILURE
+//! (see remote_device_bridge). Any other error is the session's.
+bool slot_refused(const std::system_error& e)
+{
+    return std::strcmp(e.code().category().name(), "XrResult") == 0 && e.code().value() == XR_ERROR_RUNTIME_FAILURE &&
+           std::string_view(e.what()).starts_with("xrCreatePushDeviceNV(");
 }
 
 XrPosef to_xr(const JointPose& joint)
@@ -123,14 +136,35 @@ void OpenXrOutput::push(std::size_t index, Side& side, std::int64_t now_ns, XrTi
     if (hold == HandHold::Released)
     {
         side.injector.reset(); // readers see isActive = false
+        side.slot_retry_ns.reset();
         side.wrist_tracked = false;
         return;
     }
     if (!side.injector)
     {
+        if (side.slot_retry_ns && now_ns < *side.slot_retry_ns)
+            return;
         const auto handles = session_->get_handles();
-        side.injector = std::make_unique<plugin_utils::HandInjector>(
-            handles.instance, handles.session, index == 0 ? XR_HAND_LEFT_EXT : XR_HAND_RIGHT_EXT, handles.space);
+        try
+        {
+            side.injector = std::make_unique<plugin_utils::HandInjector>(
+                handles.instance, handles.session, index == 0 ? XR_HAND_LEFT_EXT : XR_HAND_RIGHT_EXT, handles.space);
+        }
+        catch (const std::system_error& e)
+        {
+            if (!slot_refused(e))
+                throw;
+            // Only this hand waits; the other one goes on.
+            if (!side.slot_retry_ns)
+                logger()->warn("{} hand: OpenXR refused it ({}); another producer may hold it. Retrying every {} s",
+                               kSideNames[index], e.what(), kSlotRetryNs / 1'000'000'000);
+            side.slot_retry_ns = now_ns + kSlotRetryNs;
+            side.wrist_tracked = false;
+            return;
+        }
+        if (side.slot_retry_ns)
+            logger()->info("{} hand: OpenXR accepted it", kSideNames[index]);
+        side.slot_retry_ns.reset();
     }
 
     const plugin_utils::WristSample wrist = wrists_->query(index == 0, time);
@@ -188,6 +222,9 @@ plugin_utils::PluginDeviceStatusEntry OpenXrOutput::status_of(std::size_t index,
     if (state != "streaming")
         return { path, seen ? PluginDeviceState_DISCONNECTED : PluginDeviceState_UNKNOWN,
                  PluginDeviceReason_NO_HARDWARE_SIGNAL, "band: " + state };
+    if (side.slot_retry_ns)
+        return { path, PluginDeviceState_DEGRADED, PluginDeviceReason_DEVICE_ERROR,
+                 "OpenXR refused the hand: another producer may hold it" };
     switch (side.hold)
     {
     case HandHold::Live:

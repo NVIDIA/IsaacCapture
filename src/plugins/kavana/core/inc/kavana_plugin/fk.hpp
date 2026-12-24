@@ -32,10 +32,10 @@ namespace kavana
 // Each bone's back-of-hand direction is the palm's dorsal (-p) carried through the same rotations.
 //
 // The wrist. WRIST sits `wrist_to_middle_knuckle` behind MIDDLE_PROXIMAL along its own -Z: the hand's distal axis (+y),
-// or `wrist_forward` when the geometry knows it. Its frame is levelled: +Y is the normal (dorsal side) of the
-// least-squares plane through the four fingers' PROXIMAL..TIP joints at zero angles, so a flat hand on a level wrist
-// reads level. PALM is midway between WRIST and MIDDLE_PROXIMAL; each finger's METACARPAL a quarter of the way from
-// WRIST to that finger's PROXIMAL.
+// or `wrist_forward` when the geometry knows it, laid in the plane below. Its frame is levelled: +Y is the normal
+// (dorsal side) of the least-squares plane through the four fingers' PROXIMAL..TIP joints at zero angles, so a flat
+// hand on a level wrist reads level. PALM is midway between WRIST and MIDDLE_PROXIMAL; each finger's METACARPAL a
+// quarter of the way from WRIST to that finger's PROXIMAL.
 //
 // Joint frames follow OpenXR: -Z along the bone toward the fingertip, +Y toward the back of the hand, X = Y x Z.
 // A joint's bone runs to the next joint of its chain; a tip copies its distal joint's frame; PALM copies WRIST's.

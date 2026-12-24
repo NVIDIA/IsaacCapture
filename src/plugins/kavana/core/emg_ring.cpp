@@ -4,6 +4,7 @@
 #include "inc/kavana_plugin/emg_ring.hpp"
 
 #include <algorithm>
+#include <array>
 #include <stdexcept>
 
 namespace plugins
@@ -28,11 +29,27 @@ void EmgRing::reset(float scale, int bits)
     bits_ = bits;
 }
 
-void EmgRing::push(std::span<const float> channel_major, std::size_t samples_per_channel, std::int64_t newest_ns)
+void EmgRing::push(std::span<const float> channel_major,
+                   std::size_t samples_per_channel,
+                   std::int64_t newest_ns,
+                   std::size_t missing)
 {
     if (channel_major.size() != samples_per_channel * kModelChannels)
         throw std::invalid_argument("EmgRing: a frame needs 8 channels of samples_per_channel values");
     std::lock_guard lock(mutex_);
+    if (missing > 0 && written_ > 0 && samples_per_channel > 0)
+    {
+        std::array<float, kModelChannels> before{};
+        std::copy_n(data_.data() + ((written_ - 1) % capacity_) * kModelChannels, kModelChannels, before.begin());
+        for (std::size_t i = 0; i < missing; ++i)
+        {
+            const float t = static_cast<float>(i + 1) / static_cast<float>(missing + 1);
+            float* row = data_.data() + ((written_ + i) % capacity_) * kModelChannels;
+            for (std::size_t c = 0; c < kModelChannels; ++c)
+                row[c] = before[c] + t * (channel_major[c * samples_per_channel] - before[c]);
+        }
+        written_ += missing;
+    }
     for (std::size_t i = 0; i < samples_per_channel; ++i)
     {
         float* row = data_.data() + ((written_ + i) % capacity_) * kModelChannels;
@@ -75,6 +92,12 @@ std::uint64_t EmgRing::written() const
 {
     std::lock_guard lock(mutex_);
     return written_;
+}
+
+std::uint64_t EmgRing::stream() const
+{
+    std::lock_guard lock(mutex_);
+    return stream_;
 }
 
 } // namespace kavana

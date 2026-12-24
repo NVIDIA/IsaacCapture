@@ -29,8 +29,8 @@ struct HoldTimes
     std::int64_t startup_ns = 5'000'000'000; //!< before the first angles, the hand is held invalid this long
 };
 
-//! `now_ns` and `last_angles_ns` (when the last angles were computed from new EMG, nullopt before the first) on one
-//! clock; `start_ns` is when the hand was configured. Timing from the computation, not from the samples' own times,
+//! `now_ns` and `last_angles_ns` (when the window of new EMG behind the last angles was taken, nullopt before the
+//! first) on one clock; `start_ns` is when the hand was configured. Timing from there, not from the samples' own times,
 //! keeps the radio's delay out of the stall budget. After the first angles a hand is never released: a stalled or
 //! disconnected band leaves it invalid until angles come again.
 HandHold decide_hold(std::int64_t now_ns,

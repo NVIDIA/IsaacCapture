@@ -263,6 +263,7 @@ void Hand::run_model()
             continue; // no new EMG since the last window
         last_stream = snapshot.stream;
         last_written = snapshot.written;
+        const std::int64_t taken_ns = monotonic_now_ns();
         try
         {
             pipeline_.run(snapshot, result);
@@ -273,9 +274,11 @@ void Hand::run_model()
             logger()->debug("{} hand: {}", side_, e.what()); // the runtime's text describes the model
             continue;
         }
+        if (ring_.stream() != snapshot.stream)
+            continue; // the EMG was interrupted meanwhile: these angles are from before
         std::lock_guard lock(mutex_);
         interval_.last = result;
-        interval_.last_angles_ns = monotonic_now_ns();
+        interval_.last_angles_ns = taken_ns; // not when inference ended: a slow one must not renew the hold
         interval_.last_emg_ns = snapshot.newest_ns;
         interval_.fill = 1.0;
         ++interval_.runs;

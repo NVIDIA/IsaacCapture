@@ -58,7 +58,7 @@ public:
     struct Interval
     {
         std::optional<AnglePipeline::Result> last; //!< the latest angles, if any yet
-        std::optional<std::int64_t> last_angles_ns; //!< when they were computed from new EMG (CLOCK_MONOTONIC)
+        std::optional<std::int64_t> last_angles_ns; //!< when their window of new EMG was taken (CLOCK_MONOTONIC)
         std::optional<std::int64_t> last_emg_ns; //!< the time of the newest sample behind them
         std::uint64_t runs = 0;
         double model_ms_sum = 0;
@@ -67,7 +67,7 @@ public:
     };
     Interval take_interval();
 
-    //! The latest angles and when they were computed, without touching take_interval()'s counts.
+    //! The latest angles and when their EMG window was taken, without touching take_interval()'s counts.
     struct Latest
     {
         std::optional<Angles> angles;

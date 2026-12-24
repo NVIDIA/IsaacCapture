@@ -6,6 +6,7 @@
 #include <kavana_plugin/hold.hpp>
 
 #include <atomic>
+#include <cmath>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -75,12 +76,31 @@ TEST_CASE("a reset starts a new stream with no samples", "[kavana][ring]")
     CHECK(s.bits == 16);
 }
 
+TEST_CASE("lost samples are filled with a straight line, across the wrap", "[kavana][ring]")
+{
+    EmgRing ring(50);
+    ring.reset(4194304.0f, 24);
+    ring.push(frame(0, 45), 45, 1);
+    ring.push(frame(54, 20), 20, 2, 9); // samples 45..53 lost: the ramp continues through them
+    EmgRing::Snapshot s;
+    REQUIRE(ring.snapshot(50, s));
+    CHECK(s.written == 74);
+    CHECK(s.stream == ring.stream());
+    for (std::size_t k = 0; k < 50; ++k)
+        for (std::size_t c = 0; c < kModelChannels; ++c)
+            CHECK(std::abs(s.samples[k * kModelChannels + c] - static_cast<float>(c * 10000 + 24 + k)) < 0.05f);
+
+    ring.reset(4194304.0f, 24);
+    ring.push(frame(10, 5), 5, 3, 7); // nothing before the gap to fill from
+    CHECK(ring.written() == 5);
+}
+
 TEST_CASE("one writer and one reader: every snapshot is a run of consecutive samples", "[kavana][ring]")
 {
     EmgRing ring(4000);
     ring.reset(4194304.0f, 24);
     std::atomic<bool> done{ false };
-    std::thread writer(
+    std::jthread writer( // joins when a REQUIRE below ends the test
         [&]
         {
             for (std::size_t s = 0; s < 40000; s += 20)

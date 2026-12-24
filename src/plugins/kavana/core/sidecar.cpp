@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <limits>
 #include <sstream>
 #include <stdexcept>
 
@@ -59,6 +60,10 @@ int integer(const json& owner, const std::string& key, const std::string& path =
     const json& v = field(owner, key.c_str(), path.c_str());
     if (!v.is_number_integer())
         fail(path_of(path, key) + " must be an integer");
+    // get<int>() would narrow silently. The double is exact over the whole range of int.
+    const double d = v.get<double>();
+    if (d < std::numeric_limits<int>::min() || d > std::numeric_limits<int>::max())
+        fail(path_of(path, key) + " is out of range");
     return v.get<int>();
 }
 
@@ -194,6 +199,8 @@ Sidecar parse_sidecar(std::string_view json_text)
     {
         if (order[i] != std::floor(order[i]))
             fail("channel_order must hold integers");
+        if (order[i] < 0 || order[i] >= static_cast<double>(kModelChannels)) // before the cast, which could overflow
+            fail("channel_order must be a permutation of 0..7");
         s.channel_order[i] = static_cast<int>(order[i]);
     }
 
