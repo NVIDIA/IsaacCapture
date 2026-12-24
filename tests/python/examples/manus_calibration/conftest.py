@@ -14,7 +14,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from repo_paths import repo_root  # noqa: E402
 
-sys.path.insert(0, str(repo_root() / "examples" / "manus_calibration" / "python"))
+sys.path.insert(
+    0, str(repo_root() / "examples" / "devices" / "manus_calibration" / "python")
+)
 sys.path.insert(
     0, str(repo_root() / "src" / "plugins" / "manus_calibration" / "python")
 )

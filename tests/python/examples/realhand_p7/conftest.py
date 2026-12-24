@@ -4,4 +4,4 @@
 import sys
 from repo_paths import repo_root
 
-sys.path.insert(0, str(repo_root() / "examples/realhand_p7/python"))
+sys.path.insert(0, str(repo_root() / "examples/devices/realhand_p7/python"))

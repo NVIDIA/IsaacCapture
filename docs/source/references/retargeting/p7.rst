@@ -16,7 +16,7 @@ Install the locally built Isaac Capture package following
 
 .. code-block:: console
 
-   $ uv pip install -e ./examples/realhand_p7
+   $ uv pip install -e ./examples/devices/realhand_p7
 
 In-tree installation and tests are optional. Enable them explicitly with
 ``-DBUILD_EXAMPLE_REALHAND_P7=ON`` when configuring the source build.

@@ -92,7 +92,7 @@ Capture a calibration from the standard DeviceIO stream:
 
 .. code-block:: console
 
-   $ uv pip install -e ./examples/realhand_ffg_glove
+   $ uv pip install -e ./examples/devices/realhand_ffg_glove
    $ python -m isaaccapture_examples.realhand_ffg_glove.realhand_ffg_glove_calibration \
        --side both \
        --plugin-path install/plugins \
