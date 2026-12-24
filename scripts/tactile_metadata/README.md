@@ -6,35 +6,43 @@ SPDX-License-Identifier: Apache-2.0
 # Tactile Metadata Editor
 
 Tactile Metadata Editor is a local Viser application for creating, editing, and
-previewing glove tactile metadata. It loads URDF models and
-[`TactileMetadata`](../../src/core/schema/fbs/tactile_metadata.fbs) JSON files.
+previewing glove tactile metadata. It supports hand-skeleton
+[`TactileMetadata`](../../src/core/schema/fbs/tactile_metadata.fbs) with an optional
+URDF and SOMA [`TactileLayoutMetadata`](../../src/core/schema/fbs/tactile_layout_metadata.fbs).
 All edits remain local; live connections only receive Isaac Capture data.
 
 > [!WARNING]
-> The editor is designed for completing all work in one run. Saved metadata
-> contains only schema fields, so ending the session loses editor-specific
-> configuration such as URDF paths, alignments, and URDF joint values.
-
-**Todo**: add cross-run project saving-loading.
+> Both modes save only the layout. Selections, live connection settings and
+> preview frames are session-only. Hand-skeleton JSON also omits the hand side,
+> URDF path, alignments and joint values. SOMA JSON and TLAY retain the hand
+> side, asset reference, ordered bindings and rectangle sizes. The local asset
+> directory is a launch setting.
 
 ## Set up and launch
 
-Use an existing Isaac Capture environment with Python 3.11 or newer. Install
-the shared UI requirements into that environment:
+Start in the repository root with the Isaac Capture SDK from this checkout.
+Use Python 3.11 on Linux x86-64 for the prebuilt ImGui wheel. Install the
+shared UI dependencies once for both editor modes.
 
 ```bash
 cd scripts/tactile_metadata
 python -m pip install -r ../../src/core/python/requirements-ui.txt
-python -m tactile_metadata_editor.cli
 ```
 
-Open [http://127.0.0.1:8080](http://127.0.0.1:8080). To use another port:
+Choose one launch command.
 
 ```bash
-python -m tactile_metadata_editor.cli --port 8090
+# Hand skeleton
+python -m tactile_metadata_editor.cli
+
+# SOMA mesh
+python -m tactile_metadata_editor.cli --soma --side right
 ```
 
-Metadata, side, and URDF inputs are optional:
+Open the URL printed by Viser (default [http://127.0.0.1:8080](http://127.0.0.1:8080)).
+Add `--port 8090` to either command to request a different port.
+
+In hand-skeleton mode, metadata, side, and URDF inputs are optional.
 
 ```bash
 python -m tactile_metadata_editor.cli \
@@ -46,11 +54,44 @@ python -m tactile_metadata_editor.cli \
 `--side` defaults to `left` and initializes **Hand Side**. Paths beginning with
 `~` are expanded.
 
-Offline editing uses Viser, NumPy, yourdfpy, trimesh, and rtree. Live reception
-also requires the Isaac Capture SDK, a compatible OpenXR runtime, and an
-available HMD system in the same Python environment.
+Live reception in either mode requires a compatible OpenXR runtime and an
+available HMD system.
 
-## Data and coordinates
+## SOMA mesh
+
+On first use, SOMA-X downloads the [v0.3.1 assets](https://huggingface.co/nvidia/SOMA-X/tree/v0.3.1)
+to the Hugging Face cache if needed. The editor verifies the files before
+loading the MID hand mesh.
+
+For an offline installation, pass `--soma-assets /path/to/assets` or set
+`SOMA_ASSETS` before launching with `--soma`. The command-line path takes
+precedence. The directory must contain `SOMAHand.npz`, `SOMA_neutral.npz`,
+`SOMA_template_rig.usda` and `SOMA_procedural_transforms.json` from v0.3.1.
+Missing or invalid files in an explicit directory cause an error.
+
+1. Click the reference hand to add taxels in device force order. Use **Surface
+   click** to move or select a taxel. **Channel** is zero-based. Reordering
+   moves the binding and rectangle together.
+2. Set width and height in millimeters and rotate the local X axis from the
+   triangle's first edge. **Apply size and rotation** stores dimensions in
+   meters and the tangent shared by the rectangle and force frame.
+3. Enter a local path and choose **Save JSON** for a draft or **Export TLAY**
+   for validated plugin metadata. The button determines the filename extension.
+4. Set **Tactile collection** and choose **Connect Live**. Hand fitting starts
+   automatically. Force colors require the same ordered layout and one force
+   per taxel. After half a second without a new force sample, the colors clear
+   even if the hand keeps moving. Tracking loss or a stale fit restores the
+   reference hand. Disconnect to resume editing.
+
+Reopen either format using the saved hand side. An explicit conflicting
+`--side` is rejected. Run one command at a time.
+
+```bash
+python -m tactile_metadata_editor.cli --soma --metadata right.json
+python -m tactile_metadata_editor.cli --metadata right.tlay
+```
+
+## Hand-skeleton data and coordinates
 
 The editor maintains one metadata document and file path. **Hand Side** selects
 the default poses used by **New** and the hand stream used by **Connect Live**.
@@ -178,7 +219,7 @@ plane-translation, and scale handles are disabled.
 Action and validation errors appear in the fixed **Info** area at the bottom of
 the 3D viewport. It cannot be moved.
 
-## Save and load
+## Save and load hand-skeleton layouts
 
 Enter **Metadata Path**, then use **Load** or **Save**. Saving validates the
 current document. If present, the `WRIST` bind pose must be identity in the
@@ -199,10 +240,9 @@ saving and restored when loading. Pose orientations are XYZW quaternions, and
 taxel array order is the tactile force order. URDF paths, alignments, joint
 values, selections, and live settings are not persisted.
 
-The tool does not provide SDK binary export, a separate project format, or
-standalone check/export CLI commands.
+Binary export is available only for SOMA layouts.
 
-## Preview and live data
+## Hand-skeleton preview and live data
 
 Use **Reset Values** to restore Preview segment poses and URDF joint values from
 Editing.
@@ -253,10 +293,13 @@ Tactile force magnitude maps from blue at 0 N to red at 30 N, with values above
 
 ## Verify changes
 
-From `scripts/tactile_metadata`:
+From `scripts/tactile_metadata`, run the checks below. Set `SOMA_ASSETS` to
+a local v0.3.1 directory to include real-model tests. These tests skip
+without the variable to avoid network access during testing.
 
 ```bash
 ruff format --check tactile_metadata_editor
 ruff check tactile_metadata_editor
 python -m compileall -q tactile_metadata_editor
+python -m pytest -q
 ```

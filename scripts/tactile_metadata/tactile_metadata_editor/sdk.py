@@ -2,13 +2,22 @@
 # SPDX-License-Identifier: Apache-2.0
 from __future__ import annotations
 
+from hashlib import sha256
 import json
 import multiprocessing
 import sys
 import threading
 import time
 
+import numpy as np
+from numpy.typing import NDArray
+
 from .document import JOINTS
+
+MAX_AGE_S = 0.5
+
+# Omit the palm and the non-thumb metacarpals from the OpenXR joint order.
+_LANDMARKS = np.delete(np.arange(26), [0, 6, 11, 16, 21])
 
 
 class Receiver:
@@ -102,7 +111,18 @@ def live(connection, config: dict) -> None:
         from isaaccapture.oxr import OpenXRSession
 
         hand = HandTracker()
-        tactile = TactileTracker(config["collection"])
+        mesh = config.get("soma", False)
+        if mesh:
+            from isaaccapture.deviceio_trackers import TactileLayoutTracker
+            from isaaccapture.schema import TRACKER_METADATA_MAX_SIZE
+
+            # Even shared MeshTaxel tables cost one 32-bit offset per row.
+            # Three float32 components per row bound the corresponding force frame.
+            tactile = TactileLayoutTracker(
+                config["collection"], max_flatbuffer_size=3 * TRACKER_METADATA_MAX_SIZE
+            )
+        else:
+            tactile = TactileTracker(config["collection"])
         joint = (
             JointStateTracker(config["joint_state"])
             if config.get("joint_state")
@@ -113,17 +133,38 @@ def live(connection, config: dict) -> None:
             "TactileMetadataEditor", DeviceIOSession.get_required_extensions(trackers)
         ) as oxr:
             with DeviceIOSession.run(trackers, oxr.get_handles()) as session:
+                poll_id = 0
+                snapshot = None
+                previous_forces = None
+                force_time = 0.0
                 while True:
                     session.update()
-                    metadata = tactile.get_metadata(session)
+                    poll_id += 1
+                    # SchemaMetadataTracker fixes the first accepted snapshot for the session.
+                    if (
+                        snapshot is None
+                        and (metadata := tactile.get_metadata(session)) is not None
+                    ):
+                        snapshot = (
+                            layout_key(metadata.mesh) if mesh else _metadata(metadata)
+                        )
                     data = tactile.get_data(session)
+                    now = time.monotonic()
+                    forces = data.taxel_forces if data is not None else None
+                    # SchemaTracker retains its last buffer until a new sample arrives.
+                    if forces is not None and (
+                        previous_forces is None
+                        or not np.shares_memory(forces, previous_forces)
+                    ):
+                        force_time = now
+                    previous_forces = forces
                     hand_value = getattr(hand, f"get_{config['side']}_hand")(session)
                     joint_value = joint.get_data(session) if joint else None
                     frame = {
-                        "metadata": _metadata(metadata),
-                        "forces": data.taxel_forces.copy().tolist()
-                        if data is not None
-                        else None,
+                        "poll_id": poll_id,
+                        "metadata": snapshot,
+                        "forces": forces.tolist() if forces is not None else None,
+                        "force_time": force_time,
                         "hand": _hand(hand_value),
                         "joints": {
                             item.name: [item.position, item.valid]
@@ -131,7 +172,7 @@ def live(connection, config: dict) -> None:
                         }
                         if joint_value is not None
                         else {},
-                        "read_time": time.monotonic(),
+                        "read_time": now,
                     }
                     connection.send_bytes(json.dumps({"frame": frame}).encode())
                     time.sleep(1 / 30)
@@ -141,3 +182,35 @@ def live(connection, config: dict) -> None:
         )
     finally:
         connection.close()
+
+
+def layout_key(mesh) -> str:
+    """Compare canonical SDK encodings, including every binding in channel order."""
+    from isaaccapture.schema import TactileLayoutMetadata
+
+    return sha256(TactileLayoutMetadata(mesh).to_bytes()).hexdigest()
+
+
+def to_landmarks(
+    positions_m: NDArray, orientations_xyzw: NDArray, valid: NDArray
+) -> tuple[NDArray, NDArray, NDArray]:
+    """Map OpenXR to wrist, thumb, then the four proximal-to-tip chains."""
+    from .geometry import matrix
+
+    positions = np.asarray(positions_m, dtype=float)
+    orientations = np.asarray(orientations_xyzw, dtype=float)
+    flags = np.asarray(valid, dtype=bool)
+    if (
+        positions.shape != (26, 3)
+        or orientations.shape != (26, 4)
+        or flags.shape != (26,)
+    ):
+        raise ValueError("Expected 26 OpenXR joint poses and validity flags")
+    if not flags[1]:
+        raise ValueError("Wrist tracking lost")
+    wrist = matrix([*positions[1], *orientations[1]])
+    selected = positions[_LANDMARKS]
+    tracked = flags[_LANDMARKS] & np.isfinite(selected).all(axis=1)
+    points = np.zeros_like(selected)
+    points[tracked] = (selected[tracked] - wrist[:3, 3]) @ wrist[:3, :3]
+    return points, tracked.astype(float), wrist

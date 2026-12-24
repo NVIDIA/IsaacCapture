@@ -46,7 +46,75 @@ SAVED_BINDING_OPACITY = 0.3
 TAXEL_PAGE_SIZE = 25
 
 
-class Editor:
+def force_colors(forces, count: int):
+    array = np.asarray(forces, dtype=float) if forces is not None else None
+    if array is not None and array.shape == (count, 3) and np.isfinite(array).all():
+        fraction = np.clip(np.linalg.norm(array, axis=1) / FORCE_MAX_N, 0.0, 1.0)
+        low, high = np.asarray(FORCE_MIN_COLOR), np.asarray(FORCE_MAX_COLOR)
+        colors = (low + fraction[:, None] * (high - low)).astype(int)
+        return list(map(tuple, colors.tolist()))
+    return [TAXEL_COLOR] * count
+
+
+class EditorWindow:
+    """Serialize Viser callbacks, tracker polls and scene updates on the UI thread."""
+
+    def __init__(self, port: int):
+        self.events: queue.SimpleQueue = queue.SimpleQueue()
+        self.redraw = True
+        self.server = viser.ViserServer(host="0.0.0.0", port=port)
+        self.server.scene.set_up_direction("+y")
+        self.server.initial_camera.position = self.CAMERA_POSITION
+        self.server.initial_camera.look_at = self.CAMERA_LOOK_AT
+        self.server.gui.configure_theme(control_width="medium", show_share_button=False)
+        self.main_panel = self.server.gui.main_panel
+        self.main_panel.dock_right()
+
+    def _watch(self, widget, callback) -> None:
+        async def updated(event):
+            if event.client is not None:
+                value = copy.deepcopy(event.target.value)
+                self.events.put(lambda: self._run_action(callback, value))
+
+        widget.on_update(updated)
+
+    def _button(self, widget, callback) -> None:
+        async def clicked(_):
+            self.events.put(lambda: self._run_action(callback))
+
+        widget.on_click(clicked)
+
+    def _action_button(self, label: str, callback, *, order=None):
+        button = self.server.gui.add_button(label, order=order)
+        self._button(button, callback)
+        return button
+
+    def _reset_camera(self) -> None:
+        for client in self.server.get_clients().values():
+            client.camera.position = self.CAMERA_POSITION
+            client.camera.look_at = self.CAMERA_LOOK_AT
+
+    def run(self) -> None:
+        try:
+            while True:
+                try:
+                    while True:
+                        self.events.get_nowait()()
+                except queue.Empty:
+                    pass
+                self._update_live()
+                if self.redraw:
+                    self._draw()
+                    self.redraw = False
+                time.sleep(1 / 30)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            self._disconnect()
+            self.server.stop()
+
+
+class Editor(EditorWindow):
     CAMERA_POSITION = (0.3, 0.3, -0.4)
     CAMERA_LOOK_AT = (0.0, 0.08, 0.0)
 
@@ -57,10 +125,10 @@ class Editor:
         self.live_document: Document | None = None
         self.live_metadata_key = ""
         self.receiver: sdk.Receiver | None = None
+        self._live_active = False
         self.model: geo.Model | None = None
         self.urdf_alignment = geo.VISUALIZATION_FROM_URDF.copy()
         self.urdf_scale = 1.0
-        self.events: queue.SimpleQueue = queue.SimpleQueue()
         self.scene_handles: dict[str, object] = {}
         self.segment_row_folder = None
         self.taxel_row_folder = None
@@ -94,19 +162,12 @@ class Editor:
         self.selection_scale = 1.0
         self.selection_gizmo_dragging = False
         self.selection_gizmo_last_position: np.ndarray | None = None
-        self.redraw = True
-        self.server = viser.ViserServer(host="0.0.0.0", port=args.port)
-        self.server.scene.set_up_direction("+y")
+        super().__init__(args.port)
         for script in ("editor_interactions.js", "viewport_axes.js"):
             source = Path(__file__).with_name(script).read_text()
             self.server._websock_server.queue_message(
                 _messages.RunJavascriptMessage(source=source)
             )
-        self.server.initial_camera.position = self.CAMERA_POSITION
-        self.server.initial_camera.look_at = self.CAMERA_LOOK_AT
-        self.server.gui.configure_theme(control_width="medium", show_share_button=False)
-        self.main_panel = self.server.gui.main_panel
-        self.main_panel.dock_right()
         self._build_gui(args.side)
         self._register_scene_events()
         self.selection_gizmo = self.server.scene.add_transform_controls(
@@ -359,29 +420,6 @@ class Editor:
         for widget in widgets:
             widget.on_update(updated)
 
-    def _watch(self, widget, callback) -> None:
-        async def updated(event):
-            if event.client is not None:
-                value = copy.deepcopy(event.target.value)
-                self.events.put(lambda: self._run_action(callback, value))
-
-        widget.on_update(updated)
-
-    def _button(self, widget, callback) -> None:
-        async def clicked(_):
-            self.events.put(lambda: self._run_action(callback))
-
-        widget.on_click(clicked)
-
-    def _action_button(self, label: str, callback, *, order=None):
-        button = self.server.gui.add_button(label, order=order)
-
-        async def clicked(_):
-            self.events.put(lambda: self._run_action(callback))
-
-        button.on_click(clicked)
-        return button
-
     def _update_interruption_listener(self) -> None:
         if self.binding_phase is not None:
             allowed = (self.binding_start, self.binding_next, self.binding_complete)
@@ -562,11 +600,6 @@ class Editor:
         self.metadata_path.value = self.state.path
         self.info.value = "Metadata saved."
         self.redraw = True
-
-    def _reset_camera(self) -> None:
-        for client in self.server.get_clients().values():
-            client.camera.position = self.CAMERA_POSITION
-            client.camera.look_at = self.CAMERA_LOOK_AT
 
     def _load_urdf(self) -> None:
         path = self.urdf_path.value.strip()
@@ -1504,7 +1537,11 @@ class Editor:
             return
         self.live_status.content = "Current Status: " + self.receiver.status
         if not self.receiver.active:
+            if self._live_active:
+                self._live_active = False
+                self.redraw = True
             return
+        self._live_active = True
         frame = self.receiver.latest
         try:
             raw_metadata = frame.get("metadata")
@@ -2172,21 +2209,7 @@ class Editor:
             ):
                 color = INACTIVE_COLOR
             segment_colors.append(color)
-        taxel_colors = [TAXEL_COLOR] * len(taxels)
-        array = np.asarray(forces, dtype=float) if forces is not None else None
-        if (
-            array is not None
-            and array.shape == (len(taxels), 3)
-            and np.isfinite(array).all()
-        ):
-            fraction = np.clip(np.linalg.norm(array, axis=1) / FORCE_MAX_N, 0.0, 1.0)
-            taxel_colors = [
-                tuple(
-                    int(low + value * (high - low))
-                    for low, high in zip(FORCE_MIN_COLOR, FORCE_MAX_COLOR)
-                )
-                for value in fraction
-            ]
+        taxel_colors = force_colors(forces, len(taxels))
         for row in range(len(taxels)):
             if row in side_taxel_rows:
                 taxel_colors[row] = SIDE_HIGHLIGHT_COLOR
@@ -2269,13 +2292,13 @@ class Editor:
         else:
             valid_rows, _, source_count = self._rendered_preview_taxels()
             preview_taxels = [taxel for _, taxel in valid_rows]
+            frame = (
+                self.receiver.latest if self.receiver and self.receiver.active else {}
+            )
             raw_forces = (
-                self.receiver.latest.get("forces")
-                if self.receiver
-                and self.receiver.active
-                and time.monotonic()
-                - self.receiver.latest.get("read_time", float("-inf"))
-                < 0.5
+                frame.get("forces")
+                if time.monotonic() - frame.get("force_time", float("-inf"))
+                < sdk.MAX_AGE_S
                 else None
             )
             forces = (
@@ -2314,22 +2337,3 @@ class Editor:
         else:
             self._hide_prefix("/saved")
         self._draw_selection_gizmo()
-
-    def run(self) -> None:
-        try:
-            while True:
-                try:
-                    while True:
-                        self.events.get_nowait()()
-                except queue.Empty:
-                    pass
-                self._update_live()
-                if self.redraw or self.receiver is not None:
-                    self._draw()
-                    self.redraw = False
-                time.sleep(1 / 30)
-        except KeyboardInterrupt:
-            pass
-        finally:
-            self._disconnect()
-            self.server.stop()

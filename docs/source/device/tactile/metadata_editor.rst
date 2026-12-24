@@ -4,32 +4,54 @@
 Tactile Metadata Editor
 =======================
 
-Use the editor to place taxels on a glove model, bind them to OpenXR hand joints,
-and check how they move before publishing a ``TactileMetadata`` layout. You can
-edit a layout offline and use live hand poses and forces to check it with hardware.
+Use the editor to bind ordered taxels to OpenXR hand joints or a SOMA hand
+mesh. Both modes save the layout only. Live connections, selections and
+preview frames last for the current session.
 
 Launch the editor
 -----------------
 
-Activate a Python 3.11 or newer environment. From the Isaac Capture checkout,
-run the following commands.
+Activate an environment with the Isaac Capture SDK from this checkout.
+Use Python 3.11 on Linux x86-64 for the prebuilt ImGui wheel. From the
+repository root, install the shared dependencies once for both modes.
 
 .. code-block:: bash
 
    cd scripts/tactile_metadata
    python -m pip install -r ../../src/core/python/requirements-ui.txt
-   python -m tactile_metadata_editor.cli
+
+Start the default hand-skeleton editor with ``python -m tactile_metadata_editor.cli``.
+For a SOMA layout, add ``--soma``.
 
 Open the HTTP URL that Viser prints in the terminal. The default port is
 ``8080``. Use ``--port`` to request a different port. If the requested port is
 in use, Viser tries the next port.
 
-Use ``--metadata`` to open an existing layout and ``--urdf`` to load a model
-on startup. ``--side left`` or ``--side right`` sets the initial **Hand Side**
-for new layouts and live tracking.
+SOMA mesh layouts
+-----------------
 
-Create and bind a layout
-------------------------
+Run ``python -m tactile_metadata_editor.cli --soma --side right`` to create a
+right-hand layout. SOMA-X fetches v0.3.1 into the Hugging Face cache on
+first use. For a local installation, pass ``--soma-assets /path/to/assets``
+or set ``SOMA_ASSETS``. The command-line directory takes precedence.
+
+Click the reference hand in force order. Set each rectangle's size and
+rotation, then choose **Apply size and rotation**. Use **Connect Live**
+to preview the fitted hand. Force colors require a matching layout.
+**Save JSON** writes a draft. **Export TLAY** writes the validated
+``TactileLayoutMetadata`` binary for the plugin.
+
+Reopen a draft with ``--soma --metadata right.json`` or a binary with
+``--metadata right.tlay``. Both retain the hand side and asset reference.
+See the :code-file:`editor README <scripts/tactile_metadata/README.md>`
+for the required local files and editing controls.
+
+Create and bind a hand-skeleton layout
+--------------------------------------
+
+The remaining steps cover hand-skeleton mode. Use ``--metadata`` to load a
+JSON layout and ``--urdf`` to load a model. Set the hand side with
+``--side left`` or ``--side right``. Hand-skeleton JSON omits the side.
 
 Under **General**, choose **Hand Side** and select **New** to create one
 segment per OpenXR hand joint in a neutral pose. To edit an existing layout,

@@ -5,6 +5,10 @@ from __future__ import annotations
 import copy
 import math
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from isaaccapture.schema import MeshTaxel, SomaMesh
 
 JOINTS = """PALM WRIST THUMB_METACARPAL THUMB_PROXIMAL THUMB_DISTAL THUMB_TIP
 INDEX_METACARPAL INDEX_PROXIMAL INDEX_INTERMEDIATE INDEX_DISTAL INDEX_TIP
@@ -210,15 +214,29 @@ class Document:
         return issues
 
 
+@dataclass
+class MeshDocument:
+    """SDK rows are immutable. Copies need only own their force ordering."""
+
+    asset: SomaMesh
+    taxels: list[MeshTaxel] = field(default_factory=list)
+
+    def clone(self) -> MeshDocument:
+        return MeshDocument(self.asset, self.taxels.copy())
+
+
 class State:
     def __init__(self):
-        self.document = Document()
-        self.saved: Document | None = None
+        self.document: Document | MeshDocument = Document()
+        self.saved: Document | MeshDocument | None = None
         self.path = ""
 
-    def replace(self, document: Document, path: str | None = None) -> None:
+    def replace(
+        self, document: Document | MeshDocument, path: str | None = None
+    ) -> None:
         self.document = document
         self.saved = document.clone()
-        self.saved.q = {}
+        if isinstance(self.saved, Document):
+            self.saved.q = {}
         if path is not None:
             self.path = path

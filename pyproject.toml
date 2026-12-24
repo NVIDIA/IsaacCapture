@@ -52,9 +52,12 @@ ui = [
     # Dockable panels and Trimesh 5 compatibility require Viser >=1.1.1.
     # https://github.com/viser-project/viser/pull/769
     "viser>=1.1.1",
+    "websockets>=14",
     "yourdfpy",
     "trimesh",
     "rtree",
+    "py-soma-x==0.3.1",
+    "scipy>=1.15.0",
 ]
 ovxr = [
     "ovxr==0.2.0.1794933073",

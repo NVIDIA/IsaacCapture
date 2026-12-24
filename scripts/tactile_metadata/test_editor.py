@@ -122,6 +122,26 @@ class EditorTests(unittest.TestCase):
         editor._sync_selection = Mock()
         return editor
 
+    def test_receiver_failure_redraws_once_to_clear_force_colors(self):
+        editor = self.make_live_editor({"forces": [[0, 0, 30]], "force_time": 1.0})
+        editor.model = None
+        editor.show_binding = editor.show_saved = SimpleNamespace(value=False)
+        editor._rendered_preview_taxels = Mock(return_value=([(0, Taxel())], [], 1))
+        editor._draw_dataset = Mock()
+        editor._hide_prefix = editor._draw_selection_gizmo = Mock()
+        with patch("tactile_metadata_editor.ui.time.monotonic", return_value=1.0):
+            editor._update_live()
+            editor._draw()
+            self.assertEqual(editor._draw_dataset.call_args.args[-1], [[0, 0, 30]])
+            editor.redraw = editor.receiver.active = False
+            editor._update_live()
+            self.assertTrue(editor.redraw)
+            editor._draw()
+            self.assertIsNone(editor._draw_dataset.call_args.args[-1])
+            editor.redraw = False
+            editor._update_live()
+            self.assertFalse(editor.redraw)
+
     def test_malformed_live_input_reports_an_error_without_raising(self):
         for frame, mapping, message in (
             ({"metadata": {}}, "{}", "Expected geometry_mapping"),

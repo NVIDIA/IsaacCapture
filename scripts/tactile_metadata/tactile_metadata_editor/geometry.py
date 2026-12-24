@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import OrderedDict
 from collections.abc import Iterable
 from pathlib import Path
+from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
 import trimesh
@@ -19,6 +20,9 @@ from .document import (
     Segment,
     Taxel,
 )
+
+if TYPE_CHECKING:
+    from isaaccapture.soma import SomaHandModel
 
 VISUALIZATION_FROM_HAND = np.array(
     [
@@ -367,3 +371,41 @@ def hand_segments(hand: dict, alignment: np.ndarray) -> list[Segment]:
         for joint, tracked in zip(JOINTS, values)
         if tracked is not None
     ]
+
+
+class MeshAnchor(NamedTuple):
+    triangle_index: int
+    barycentric_uv: tuple[float, float]
+
+
+def pick_mesh(ray: tuple[NDArray, NDArray], model: SomaHandModel) -> MeshAnchor | None:
+    """Nearest forward, two-sided ray hit in reference coordinates."""
+    from isaaccapture.tactile.mesh_binding import valid_triangles
+
+    origin, direction = np.asarray(ray, dtype=float)
+    if origin.shape != (3,) or not np.isfinite(origin).all():
+        raise ValueError("Expected a finite ray origin and direction")
+    direction = unit(direction)
+    triangles = model.reference_vertices_m[model.faces].astype(float)
+    a, b, c = triangles.transpose(1, 0, 2)
+    ab, ac = b - a, c - a
+    p = np.cross(direction, ac)
+    det = np.einsum("ij,ij->i", ab, p)
+    q = np.cross(origin - a, ab)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        u = np.einsum("ij,ij->i", origin - a, p) / det
+        v = (q @ direction) / det
+        distance = np.einsum("ij,ij->i", ac, q) / det
+    hits = (
+        valid_triangles(triangles)
+        & (np.abs(det) > 1e-16)
+        & (distance > 0)
+        & (u >= -1e-9)
+        & (v >= -1e-9)
+        & (u + v <= 1 + 1e-9)
+    )
+    if not hits.any():
+        return None
+    nearest = np.min(distance[hits])
+    row = int(np.flatnonzero(hits & (distance <= nearest + 1e-10))[0])
+    return MeshAnchor(row, (max(0.0, float(u[row])), max(0.0, float(v[row]))))
