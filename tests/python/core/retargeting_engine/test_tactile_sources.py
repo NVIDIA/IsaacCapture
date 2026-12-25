@@ -22,7 +22,15 @@ from isaaccapture.schema import (
     HandJoint,
     HandSkeletonRef,
     LBS,
+    BarycentricBinding,
+    MeshTactileLayout,
+    MeshTaxel,
+    RectangleFootprint,
+    SomaHandSide,
+    SomaLod,
+    SomaMesh,
     TactileDataArray,
+    TactileLayoutMetadata,
     TactileMetadata,
 )
 
@@ -133,6 +141,34 @@ class TestTactileSource:
             array = np.asarray(group[index])
             array[...] = 7
         assert metadata.to_bytes() == encoded
+
+    def test_layout_tracker_snapshot_and_forces(self):
+        src = _source(layout_metadata=True)
+        assert src.get_tracker().get_name() == "TactileLayoutTracker"
+        layout = MeshTactileLayout(
+            SomaMesh("v0.3.1", SomaLod.MID, SomaHandSide.RIGHT, bytes(32)),
+            [
+                MeshTaxel(
+                    BarycentricBinding(i, (0, 0), (1, 0)),
+                    RectangleFootprint(0.003, 0.002),
+                )
+                for i in range(NUM_TAXELS)
+            ],
+        )
+        metadata = TactileLayoutMetadata(layout)
+        forces = np.arange(9, dtype=np.float32).reshape(3, 3)
+        src._tracker = MagicMock()
+        src._tracker.get_data.return_value = TactileDataArray(forces)
+        src._tracker.get_metadata.return_value = metadata
+        inputs = src.poll_tracker(object())
+        assert inputs["deviceio_tactile"][DeviceIOTactileIndex.METADATA] is metadata
+        outputs = src(inputs)
+        assert outputs[TactileSource.LAYOUT].is_none
+        np.testing.assert_array_equal(outputs[TactileSource.FORCES][0], forces)
+
+        wrong_count = _source(layout_metadata=True, num_taxels=NUM_TAXELS + 1)
+        with pytest.raises(ValueError, match="metadata has 3 taxels"):
+            wrong_count(_inputs(wrong_count, None, metadata))
 
     def test_metadata_without_data(self):
         src = _source()

@@ -25,8 +25,9 @@ from isaaccapture.deviceio_session import (
     McapReplayConfig,
     ReplaySession,
 )
-from isaaccapture.deviceio_trackers import TactileTracker
+from isaaccapture.deviceio_trackers import TactileLayoutTracker, TactileTracker
 from isaaccapture.oxr import OpenXRSession
+from isaaccapture.schema import TactileLayoutMetadata
 
 from .common import DEFAULT_COLLECTION_ID
 
@@ -52,7 +53,9 @@ def print_frame(elapsed: float | None, index: int, forces: np.ndarray) -> None:
     )
 
 
-def run(session, tracker: TactileTracker, args: argparse.Namespace) -> int:
+def run(
+    session, tracker: TactileTracker | TactileLayoutTracker, args: argparse.Namespace
+) -> int:
     start = time.monotonic()
     metadata_seen = False
     expected_taxels = None
@@ -66,18 +69,21 @@ def run(session, tracker: TactileTracker, args: argparse.Namespace) -> int:
 
         metadata = tracker.get_metadata(session)
         if not metadata_seen and metadata is not None:
-            geometry_mapping, segment_source = (
-                metadata.geometry_mapping,
-                metadata.segment_source,
-            )
-            if geometry_mapping is None or segment_source is None:
-                raise ValueError(
-                    "TactileMetadata must specify geometry_mapping and segment_source"
-                )
-            expected_taxels = len(geometry_mapping.taxel_bind_poses)
+            if isinstance(metadata, TactileLayoutMetadata):
+                expected_taxels = metadata.taxel_count
+                layout = "mesh binding"
+            else:
+                geometry_mapping = metadata.geometry_mapping
+                segment_source = metadata.segment_source
+                if geometry_mapping is None or segment_source is None:
+                    raise ValueError(
+                        "TactileMetadata must specify geometry_mapping and segment_source"
+                    )
+                expected_taxels = len(geometry_mapping.taxel_bind_poses)
+                layout = f"{len(segment_source.joint_ids)} joints"
             print(
                 f"{GREEN}[{elapsed:6.2f}s] (metadata received) "
-                f"{len(segment_source.joint_ids)} joints, "
+                f"{layout}, "
                 f"{expected_taxels} taxels{RESET}"
             )
             metadata_seen = True
@@ -94,7 +100,7 @@ def run(session, tracker: TactileTracker, args: argparse.Namespace) -> int:
             if expected_taxels is not None and len(force_array) != expected_taxels:
                 raise ValueError(
                     f"frame has {len(force_array)} taxels, "
-                    f"TactileMetadata declares {expected_taxels}"
+                    f"metadata declares {expected_taxels}"
                 )
             if args.replay:
                 last_replay_forces = force_array.copy()
@@ -121,6 +127,9 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--collection-id", default=DEFAULT_COLLECTION_ID)
     parser.add_argument(
+        "--layout-metadata", action="store_true", help="Read TactileLayoutMetadata"
+    )
+    parser.add_argument(
         "--duration",
         type=float,
         default=30.0,
@@ -146,7 +155,8 @@ def main(argv: list[str]) -> int:
         parser.error("--print-interval must be finite and positive")
 
     # Shape sizes belong to producer metadata, not receiver configuration.
-    tracker = TactileTracker(args.collection_id)
+    tracker_type = TactileLayoutTracker if args.layout_metadata else TactileTracker
+    tracker = tracker_type(args.collection_id)
 
     if args.replay:
         config = McapReplayConfig(
