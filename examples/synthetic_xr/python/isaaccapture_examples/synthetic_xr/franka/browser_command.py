@@ -15,6 +15,10 @@ import uuid
 import websocket
 
 
+class StaleObservation(RuntimeError):
+    """The observer is reachable but has stopped publishing fresh scene data."""
+
+
 class BrowserClient:
     """One loopback browser connection and fresh observation stream per driver."""
 
@@ -57,8 +61,12 @@ class BrowserClient:
     def state(self, max_age=5):
         result = self._read_json(self.feedback_url)
         age = time.time() - result.get("timestamp", 0)
+        if math.isfinite(age) and age > max_age:
+            raise StaleObservation("Simulator observation is stale")
         if not 0 <= age <= max_age:
-            raise RuntimeError("Simulator observation is stale or from the future")
+            raise RuntimeError(
+                "Simulator observation timestamp is invalid or from the future"
+            )
         return result
 
     def command(self, action, timeout=20, **parameters):

@@ -35,6 +35,8 @@ def bridge(client=None):
     value.target = np.eye(4)
     value.target[:3, 3] = [0.4, 0, 0.2]
     value.trigger = 0.0
+    # This fixture bypasses construction; keep its configurable motion budget explicit.
+    value.ack_timeout = 30
     value.ack_trace = io.StringIO()
     value.client = client or Mock()
     return value
@@ -261,11 +263,57 @@ class MotionGuards(unittest.TestCase):
         value.client.command.return_value = {"timestamp": 100.0, "id": "command"}
         with (
             patch(BRIDGE + ".time.sleep"),
-            patch(BRIDGE + ".time.monotonic", side_effect=[0, 1, 9]),
+            patch(BRIDGE + ".time.monotonic", side_effect=[0, 1, 31]),
             self.assertRaises(TimeoutError),
         ):
             value.target_base([0.4, 0, 0.2], np.eye(3))
         self.assertEqual(value.ack_trace.getvalue(), "")
+
+    def test_delayed_native_receipt_needs_budget_and_matching_action(self):
+        for timeout, matching, passes in (
+            (8, True, False),
+            (30, True, True),
+            (30, False, False),
+        ):
+            with self.subTest(timeout=timeout, matching=matching):
+                clock = [0]
+                value = bridge()
+                value.ack_timeout = timeout
+                value.client.command.return_value = {
+                    "timestamp": 100.0,
+                    "id": "command",
+                }
+
+                # Bind each case's clock in callbacks so later cases cannot change it.
+                def state(clock=clock, matching=matching):
+                    result = feedback(8 if clock[0] >= 13 else 7)
+                    if not matching:
+                        result["last_action"][0][0] += 0.01
+                    return result
+
+                def sleep(_, clock=clock):
+                    clock[0] += 1
+
+                value.client.state.side_effect = state
+                with (
+                    patch(
+                        BRIDGE + ".time.monotonic",
+                        side_effect=lambda clock=clock: clock[0],
+                    ),
+                    patch(BRIDGE + ".time.sleep", side_effect=sleep),
+                ):
+                    if passes:
+                        value.target_base([0.4, 0, 0.2], np.eye(3))
+                        self.assertEqual(
+                            json.loads(value.ack_trace.getvalue())["native_step"], 8
+                        )
+                    else:
+                        with self.assertRaisesRegex(
+                            TimeoutError, "native_step_before_send=7"
+                        ):
+                            value.target_base([0.4, 0, 0.2], np.eye(3))
+                        self.assertEqual(value.ack_trace.getvalue(), "")
+                self.assertLessEqual(clock[0], timeout)
 
     def test_reset_observer_covers_explicit_and_internal_resets_once(self):
         class Environment:

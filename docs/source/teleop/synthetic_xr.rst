@@ -54,32 +54,60 @@ world and XR coordinates and the controller/gripper offsets. Native retargeting
 maps the resulting controller poses back to robot targets; IK acts inside Lab.
 Trigger values close or open the gripper, just as a physical trigger would.
 
-Try the example
----------------
+.. _try-the-example:
 
-Use the fresh-install recipe linked below, this branch's built WebXR client
-and the example's optional Franka dependencies. A headset and ADB are not needed;
-CloudXR's GPU, network and certificate requirements still apply.
+Record one episode
+------------------
 
-Follow the :download:`Franka setup and run commands <../../../examples/synthetic_xr/README.md>`:
+Use a graphical Linux x86-64 host with a supported NVIDIA GPU/driver, Chrome,
+Git, Git LFS, curl, uv, Node.js 20+, npm and ``libnss3-tools``. Run from a
+desktop terminal in the repository root. Use an up-to-date Google Chrome and an
+unlocked graphical desktop. Keep the browser tab visible
+and prevent desktop auto-lock until recording finishes. Use
+``--browser /path/to/chrome`` to select it and ``--check`` to check prerequisites
+before setup:
 
-#. Start the CloudXR service and Lab recording task with the read-only observer.
-#. Connect the desktop WebXR client with ``syntheticXR=1`` enabled.
-#. Run ``stack_logic``. It drives the synthetic controller through the browser
-   API, including task start, movement and gripping.
+.. code-block:: bash
 
-The Synthetic XR panel lets you see the input being applied. **You do not need
-to select Left/Right or operate its movement buttons for this example.**
+   ./examples/synthetic_xr/run.sh \
+     --lab-root /absolute/path/to/IsaacLab \
+     --task IsaacContrib-Stack-Cube-Franka-IK-Abs \
+     --dataset_file ./recordings/franka.hdf5
 
-The session interface was validated with one successful seed-42 stacking
-episode on a fresh Lab environment with the Isaac Capture 1.7 SDK and
-CloudXR 6.3. The browser uses normal sandboxing
-and a trusted localhost certificate. A separate customer-application acceptance check also verifies a custom
-success callback and native dataset export. The earlier preview recording above
-shows three randomized stacking episodes; it is not a reliability measurement
-of the new interface. See the
-:download:`validation scope <../../../examples/synthetic_xr/VALIDATION.txt>` for
-component identities and evidence limits.
+Supply your existing Isaac Lab checkout with the required ``--lab-root`` path.
+The launcher checks its SDK lock before installing the public SDK and building
+the feature client. It then connects the browser, records one seed-42 stacking
+episode, verifies native export and cleans up. This is the currently supported
+task. The launcher does not select or clone Lab; a supplied path does not
+establish SDK or task compatibility.
+The launcher defaults child-process CPU math threads to one, preserving explicit
+thread settings. It checks browser capabilities and fresh XR feedback before motion.
+Tested Chrome versions: 139.0.7258.127 and 159.0.8154.112 (stable package).
+Accept the NVIDIA license and temporary certificate-trust prompts, or pass
+``--accept-eula --trust-localhost`` for unattended runs.
+
+Pass ``--sdk-version 1.7.135`` to require an exact public SDK version.
+The selected Lab lock must agree; the launcher preserves that SDK and checks
+its installed identity and Lab imports before recording.
+
+Success prints ``PASS`` and saves the native ``franka.hdf5`` dataset plus
+``franka.run/verification.json`` and logs. Use a new filename for every run;
+an exported file alone is not success.
+
+Run with a coding agent
+-----------------------
+
+Run this prompt in a terminal-capable coding agent opened in this repository
+checkout on the simulation host:
+
+.. code-block:: text
+
+   Use skills/record-synthetic-xr/SKILL.md to record one Franka
+   stacking episode. Return the native HDF5 dataset and verification result.
+
+The :code-file:`skill <skills/record-synthetic-xr/SKILL.md>` uses the same
+launcher. License or certificate-trust decisions may still need your input.
+Request a video or specify an output path in the prompt when needed.
 
 Bring your own task logic
 -------------------------
@@ -90,10 +118,10 @@ region instead of another cube as the placement target.
 
 **Reuse task logic across input sources.** Keep approach, grasp, transfer and
 release decisions separate from input generation. The example's
-:download:`shared task logic <../../../examples/synthetic_xr/python/isaaccapture_examples/synthetic_xr/franka/task_plan.py>`
+:code-file:`shared task logic <examples/synthetic_xr/python/isaaccapture_examples/synthetic_xr/franka/task_plan.py>`
 uses input-specific adapters for XR controller poses, keyboard events or gamepad
 values. XR uses the WebXR/CloudXR path; the keyboard/gamepad adapters target
-Lab's native input path. See the example README for integration contracts.
+Lab's native input path.
 
 .. code-block:: text
 
@@ -108,7 +136,7 @@ Lab's native input path. See the example README for integration contracts.
          v
    Shared WebXR -> CloudXR -> retargeting -> IK -> robot simulation
 
-Start with the shipped :download:`stacking implementation <../../../examples/synthetic_xr/python/isaaccapture_examples/synthetic_xr/franka/stack_logic.py>`.
+Start with the shipped :code-file:`stacking implementation <examples/synthetic_xr/python/isaaccapture_examples/synthetic_xr/franka/stack_logic.py>`.
 It uses ``FrankaTaskSession`` to observe the scene, move the tool and operate the
 gripper. Replace its task decisions while keeping the session interface:
 
@@ -141,9 +169,7 @@ consecutive-success requirement and performs the native episode export.
 forces a successful result. Without a callback, the original stacking success
 criterion remains in effect.
 
-The :download:`setup and interface contract <../../../examples/synthetic_xr/README.md>`
-contains the exact launch sequence, observation fields, callback contract and
-shutdown instructions. The session retains command receipts, native-action
+The session retains command receipts, native-action
 acknowledgements and named observations so you can inspect an unexpected result.
 Another robot needs its own supported pose adapter and task configuration.
 This interface supplies controller input; task planning, collision avoidance
