@@ -85,3 +85,7 @@ ctest --test-dir build-media-bridge --output-on-failure -R '^media_transport_liv
 ```
 
 CTest skips this test when the variables are unset.
+
+The `LiveKit RTP helper` workflow builds the helper and checks formatting,
+module integrity, race safety and process lifetime on Linux x64 and ARM64.
+These checks run without a GPU, SFU or credentials.

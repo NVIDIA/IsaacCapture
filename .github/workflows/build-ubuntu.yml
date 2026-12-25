@@ -207,6 +207,87 @@ jobs:
           media_bridge_receiver media_bridge_receiver_test media_bridge_settings_test
         ctest --test-dir build-media-ci --output-on-failure -R "^(media_codec_wait|media_bridge_settings)$"
 
+    - name: Set up Go for the LiveKit receive helper
+      if: ${{ matrix.build_type == 'Release' && matrix.python_version == '3.11' && matrix.arch == 'x64' }}
+      uses: actions/setup-go@v6
+      with:
+        go-version-file: src/core/media_transport/cpp/backends/livekit/rtp/go.mod
+        cache-dependency-path: src/core/media_transport/cpp/backends/livekit/rtp/go.sum
+
+    - name: Compile media codecs, plugins and LiveKit backend
+      if: ${{ matrix.build_type == 'Release' && matrix.python_version == '3.11' && matrix.arch == 'x64' }}
+      run: |
+        set -euo pipefail
+        sdk="$RUNNER_TEMP/livekit-sdk"
+        mkdir -p "$sdk"
+        curl --fail --location --retry 3 \
+          https://github.com/livekit/client-sdk-cpp/releases/download/v1.13.1/livekit-sdk-ubuntu-22.04-x64-1.13.1.tar.gz \
+          --output "$sdk/archive.tar.gz"
+        echo "df818eda28c916873efd2cc280c7fcd7cd81bb1be246617946f19ba6a07bb29d  $sdk/archive.tar.gz" | sha256sum --check
+        tar -xzf "$sdk/archive.tar.gz" -C "$sdk" --strip-components=1
+        mkdir -p build-media-ci/.cmake/api/v1/query
+        touch build-media-ci/.cmake/api/v1/query/codemodel-v2
+        cmake -S . -B build-media-ci \
+          -DCMAKE_BUILD_TYPE=Release -DISAAC_TELEOP_PYTHON_VERSION=3.11 \
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+          -DBUILD_VIZ=OFF -DBUILD_EXAMPLES=OFF -DBUILD_TESTING=ON \
+          -DBUILD_PYTHON_BINDINGS=OFF -DENABLE_CLOUDXR_BUNDLE_CHECK=OFF \
+          -DBUILD_PLUGINS=ON -DBUILD_PLUGIN_MEDIA_BRIDGE_SENDER=ON \
+          -DBUILD_PLUGIN_MEDIA_BRIDGE_RECEIVER=ON \
+          -DMEDIA_CODEC_ENCODER_BACKEND=NVENC -DMEDIA_CODEC_DECODER_BACKEND=NVDEC \
+          -DBUILD_MEDIA_TRANSPORT_LIVEKIT=ON -DLiveKit_DIR="$sdk/lib/cmake/LiveKit"
+        cmake --build build-media-ci --parallel "$(nproc)" \
+          --target media_codec media_codec_tests media_bridge_sender media_bridge_receiver media_bridge_receiver_test \
+          media_bridge_settings_test media_transport_livekit_test media_transport_livekit_process_test media_transport_livekit_integration_test
+        ctest --test-dir build-media-ci --output-on-failure -R "^(media_bridge_settings|media_transport_livekit|media_transport_livekit_process|media_transport_livekit_integration)$"
+
+    # The optional backend build does not contribute to the wheel's SBOM.
+    - name: Collect native LiveKit build evidence
+      if: ${{ matrix.build_type == 'Release' && matrix.python_version == '3.11' && matrix.arch == 'x64' }}
+      run: |
+        set -euo pipefail
+        evidence="$RUNNER_TEMP/livekit-native-evidence"
+        sdk="$RUNNER_TEMP/livekit-sdk"
+        mkdir -p "$evidence"
+        git rev-parse HEAD > "$evidence/source-commit.txt"
+        printf '%s/actions/runs/%s\n' "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > "$evidence/ci-run.txt"
+        sha256sum "$sdk/archive.tar.gz" > "$evidence/sdk-archive.sha256"
+        tar -tzf "$sdk/archive.tar.gz" > "$evidence/sdk-archive-contents.txt"
+        cp build-media-ci/CMakeCache.txt "$evidence/"
+        cp -r build-media-ci/.cmake/api/v1/reply "$evidence/cmake-file-api"
+        find "$sdk/lib" -type f -name '*.so*' -print0 | sort -z |
+          while IFS= read -r -d '' library; do
+            sha256sum "$library"
+            readelf -d "$library"
+          done > "$evidence/sdk-library-evidence.txt"
+        find build-media-ci/src -type f \( -name 'media_bridge_sender' -o -name 'media_bridge_receiver' -o -name 'media_bridge_livekit_rtp' \) -print0 | sort -z |
+          while IFS= read -r -d '' binary; do
+            sha256sum "$binary"
+            readelf -d "$binary"
+          done > "$evidence/consumer-binary-evidence.txt"
+        test -s "$evidence/sdk-library-evidence.txt"
+        test -s "$evidence/consumer-binary-evidence.txt"
+        # Preserve upstream texts without assigning licenses from filenames.
+        find "$sdk" -type f \( -iname '*license*' -o -iname '*notice*' -o -iname '*copying*' -o -iname '*copyright*' \) -printf '%P\0' |
+          tar -C "$sdk" --null -T - -czf "$evidence/sdk-notice-files.tar.gz"
+        cat > "$evidence/SCOPE.txt" <<'SCOPE'
+        Build evidence, not a complete SBOM or distribution approval.
+        This is the separately installed SDK used by the optional LiveKit CI build.
+        The archive digest, archive contents, library hashes, ELF dynamic records
+        and consumer CMake graph identify the inputs visible to this build.
+        sdk-notice-files.tar.gz preserves conventionally named upstream texts.
+        These records do not reconstruct dependencies statically embedded upstream
+        in prebuilt SDK libraries. The wheel SBOM covers a different build tree.
+        SCOPE
+
+    - name: Upload native LiveKit build evidence
+      if: ${{ matrix.build_type == 'Release' && matrix.python_version == '3.11' && matrix.arch == 'x64' }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: livekit-native-evidence-x64
+        path: ${{ runner.temp }}/livekit-native-evidence/
+        if-no-files-found: error
+
     - name: ccache stats
       run: |
         ccache --show-stats
