@@ -216,15 +216,18 @@ export function getDeviceProfile(id: DeviceProfileId): DeviceProfile {
  * "Quest Pro", "Quest" — but Quest 3, Quest 3S and Quest 3S Xbox Edition all report
  * "Quest 3", so 3-vs-3S is not distinguishable (and our quest3/quest3s profiles are
  * identical anyway). The only split that matters is hardware AV1 support: Quest 3/3S have
- * it (→ quest3, AV1); Quest 2 / Quest 1 / Quest Pro do not (→ quest2, H.265). Pico →
- * pico4ultra; non-headset (desktop/emulator) → custom. `ua` is injectable for testing.
+ * it (→ quest3, AV1); Quest 2 / Quest 1 / Quest Pro do not (→ quest2, H.265).
+ * PICO Space Pro identifies itself as "swan OS..." in its default Linux user-agent.
+ * Other PICO browsers use the 4 Ultra fallback. Desktop and emulator browsers use Custom.
  */
 export function detectDeviceProfileId(ua: string = navigator.userAgent): DeviceProfileId {
   switch (detectHeadset(ua)) {
     case 'quest':
       return /\bQuest 3\b/.test(ua) ? 'quest3' : 'quest2';
     case 'pico':
-      return 'pico4ultra';
+      return /[;(]\s*swan\s+OS\d+(?:\.\d+)*\s+like Quest(?=\s*[;)])/i.test(ua)
+        ? 'picospacepro'
+        : 'pico4ultra';
     default:
       return 'custom';
   }

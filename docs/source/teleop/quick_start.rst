@@ -225,7 +225,9 @@ running the CloudXR runtime and wss proxy in containerized environment; or using
    emulates a Meta Quest 3 headset.
 
    For a real headset, open the same URL in your **Meta Quest or PICO browser**.
-   On PICO Space Pro, select **PICO Space Pro** under **Advanced settings → Device Profile**.
+   With the default Space Pro browser settings and no saved profile, the client selects
+   **PICO Space Pro** automatically. If you have a saved profile or switched the browser
+   to a different user agent, select **PICO Space Pro** under **Advanced settings → Device Profile**.
 
    .. note::
 
@@ -255,11 +257,10 @@ running the CloudXR runtime and wss proxy in containerized environment; or using
 
    .. note::
 
-      When a teleop example starts the CloudXR service, it hosts the matching web client at
-      ``https://<your-ip>:48322/client/`` by default and prints that URL. The GitHub Pages URL above
-      remains available; pass ``--no-host-client`` to disable local hosting. Port 48322 is already
-      whitelisted in step :ref:`whitelist-firewall-ports`. See :doc:`/references/cloudxr` for service
-      hosting and existing-service behavior.
+      When a teleop example starts CloudXR with client hosting enabled, open the local client URL
+      printed by the launcher. The proxy port defaults to 48322. Pass ``--no-host-client`` to disable
+      local hosting and use the GitHub Pages URL above. See :ref:`whitelist-firewall-ports` for
+      firewall setup and :doc:`/references/cloudxr` for hosting and existing-service behavior.
 
    .. tab-set::
       .. tab-item:: CloudXR web client
