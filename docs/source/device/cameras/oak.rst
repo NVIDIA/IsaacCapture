@@ -280,6 +280,11 @@ to an MCAP file. No host-side tracker or TeleopSession is required.
      --add-stream=camera=MonoLeft,output=./left.h264 \
      --mcap-filename=./metadata.mcap
 
+Local recordings use topics ``oak_metadata/<Stream>/oak_tracked``; select base name
+``oak_metadata/<Stream>`` for DeviceIO replay. Older standalone recordings used
+``oak_metadata/<Stream>`` directly, so tools filtering by exact topic must select
+the name stored in each file.
+
 **TeleopSession** (multi-device recording). Record camera metadata in the same MCAP file as
 other teleop data (hands, head, controllers, etc.):
 
