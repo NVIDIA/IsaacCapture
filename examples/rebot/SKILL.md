@@ -31,6 +31,20 @@ its `dm-serial` / `dm-device` transports rather than SocketCAN — so the CAN br
 carry over. See the
 [B601-DM quick start](https://wiki.seeedstudio.com/rebot_b601_dm_getting_started).
 
+## Scope and authorization
+
+The shipped setup supports **one B601-RS on `can0` only**.
+[The pinmux script](assets/set_can_pinmux.py) configures CAN0 pins only.
+[The service](assets/can0-rebot.service) uses that script and starts only
+`can0`. A visible `can1` interface does not establish support for a second
+arm. See the [integration guide](../../docs/source/integrations/lerobot/rebot.rst)
+for the limits of the shipped assets.
+
+Keep reviews and packaging questions read-only with respect to the station.
+Do not run setup for package metadata changes. Obtain explicit authorization
+for the specific target and action before privileged changes, bus or gateway
+operations, persistence, motor ID writes or physical calibration.
+
 ## When to use
 
 - Bringing up a new B601-RS arm on an AGX Orin (JetPack 6 / L4T R36.x).
@@ -59,19 +73,18 @@ carry over. See the
 
 `Orin J30 → SN65HVD230` (Waveshare labels are host-side → **straight-through, not crossed**):
 
-| Signal | `can0` pin | `can1` pin | → Waveshare |
-|---|---|---|---|
-| `CANx_DOUT` (TX) | 31 | 33 | `TX` |
-| `CANx_DIN` (RX)  | 29 | 37 | `RX` |
-| **3.3 V** (not 5 V) | 17 | 1 | `3V3` |
-| GND | 30 | 34 | `GND` |
+| Signal | `can0` pin | → Waveshare |
+|---|---|---|
+| `CAN0_DOUT` (TX) | 31 | `TX` |
+| `CAN0_DIN` (RX)  | 29 | `RX` |
+| **3.3 V** (not 5 V) | 17 | `3V3` |
+| GND | 30 | `GND` |
 
 3.3 V is on pins 1 and 17 only; grounds are on 6, 9, 14, 20, 25, 30, 34, 39. Some
 board revisions silkscreen `CTX`/`CRX` rather than `TX`/`RX`.
 
 `SN65HVD230 → arm`: `CANH→CAN_H`, `CANL→CAN_L`. Termination target **~60 Ω**
-across CANH–CANL (bus off). A second arm needs only a second transceiver on the
-`can1` pins; every command below then uses `can1` in place of `can0`.
+across CANH–CANL (bus off).
 
 **Motor power:** the arm needs its own ~24–48 V motor supply. RobStride motors run
 their CAN off this rail — **no motor power ⇒ no CAN replies at all.**
@@ -183,7 +196,7 @@ other *powered* node is ACKing. Check motor power FIRST, before any software/pin
 | Bus worked, dead after a reboot | Pinmux cleared on boot | Re-run `sudo ./assets/set_can_pinmux.py`, or install `can0-rebot.service` (Step 4) |
 | `scan` sits silent for minutes | Not hung — a wide `--end-id` waits 200 ms on every dead ID, times five host-id candidates | Use `--end-id 7` unless discovering unknown IDs |
 | `can0-rebot.service` fails, `status=2`, `can't open file '/opt/rebot/set_can_pinmux.py'` | Unit installed without the pinmux script (common when updating an existing unit) | `sudo install -D -m 755 assets/set_can_pinmux.py /opt/rebot/set_can_pinmux.py && sudo systemctl restart can0-rebot.service` |
-| `RTNETLINK ... Device or resource busy` | Interface already up | `sudo ip link set canX down` first |
+| `RTNETLINK ... Device or resource busy` | Interface already up | `sudo ip link set can0 down` first |
 | Stuck TX after ENOBUFS | TX FIFO wedged | `sudo ip link set can0 down && up` |
 | `busybox: command not found` | Not on JetPack | Use `set_can_pinmux.py` (Python `/dev/mem`) instead of `busybox devmem` |
 | `candump`/`cansend: command not found` | JetPack ships without can-utils | `sudo apt install can-utils`. The tools open `AF_CAN`/`SOCK_RAW`, which is not `CAP_NET_RAW`-gated — do not reach for `sudo` |
