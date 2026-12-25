@@ -1605,10 +1605,12 @@ jobs:
     # plus their immediate dependency's result to continue after intentional skips.
     # Keep folded-scalar continuations equally indented so YAML folds to one line.
     # github.repository identifies the base even for fork PRs; check the head too.
+    # Dependabot-actor runs get only Dependabot secrets, which hold no Artifactory credentials.
     if: >-
       !cancelled()
       && needs.wheel-gate.result == 'success'
       && needs.resolve-ci-config.outputs.wheel-publish == 'true'
+      && github.actor != 'dependabot[bot]'
       && (github.event_name != 'pull_request'
       || github.event.pull_request.head.repo.full_name == github.repository)
 
