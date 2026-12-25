@@ -946,18 +946,17 @@ async def test_watch_coturn_restarts_once_then_gives_up(caplog) -> None:
     dead_proc = MagicMock()
     dead_proc.poll.return_value = 1
     dead_proc.returncode = 1
+    dead_proc.log_tail.return_value = "<log tail>"
     proc_box = [dead_proc]
     new_proc = MagicMock(pid=4242)
     new_proc.poll.return_value = 1  # also dead, triggers give-up
     new_proc.returncode = 1
+    new_proc.log_tail.return_value = "<log tail>"
 
     with (
         patch(
             "cloudxr_py_test_ns.oob_teleop_adb.start_coturn", return_value=new_proc
         ) as mock_start,
-        patch(
-            "cloudxr_py_test_ns.oob_teleop_adb._tail_file", return_value="<log tail>"
-        ),
     ):
         task = asyncio.create_task(
             watch_coturn(
@@ -970,6 +969,8 @@ async def test_watch_coturn_restarts_once_then_gives_up(caplog) -> None:
         )
         await asyncio.wait_for(task, timeout=1.0)
     assert mock_start.call_count == 1
+    dead_proc.log_tail.assert_called_once_with(20)
+    new_proc.log_tail.assert_called_once_with(20)
     assert proc_box[0] is new_proc
     assert any("died again" in record.message for record in caplog.records)
 

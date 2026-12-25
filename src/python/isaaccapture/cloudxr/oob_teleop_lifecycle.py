@@ -614,9 +614,30 @@ class OobLifecycle:
         self._turn_listener_ready = False
         if self.coturn is not None:
             await asyncio.to_thread(adb.stop_coturn, self.coturn)
-        self.coturn = await asyncio.to_thread(
-            adb.start_coturn, self.turn_port, USB_TURN_USER, USB_TURN_CREDENTIAL
+            # Keep the process and its private files owned until exit is confirmed.
+            if self.coturn.poll() is None:
+                raise adb.OobAdbError("coturn could not be stopped for recovery")
+            # The relay may exit just after stop gave up, before this poll.
+            await asyncio.to_thread(self.coturn.cleanup_files)
+        launch = asyncio.create_task(
+            asyncio.to_thread(
+                adb.start_coturn, self.turn_port, USB_TURN_USER, USB_TURN_CREDENTIAL
+            )
         )
+        try:
+            self.coturn = await asyncio.shield(launch)
+        except asyncio.CancelledError:
+            # Own the launch result before cancellation lets final teardown run.
+            while True:
+                try:
+                    self.coturn = await asyncio.shield(launch)
+                    break
+                except asyncio.CancelledError:
+                    if launch.cancelled():
+                        raise
+                except Exception:
+                    break  # Preserve the original cancellation after a failed launch.
+            raise
         if self.coturn is None or not await asyncio.to_thread(
             adb.verify_coturn_listening, self.turn_port
         ):
