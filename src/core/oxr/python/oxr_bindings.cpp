@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include <openxr/openxr.h>
+#include <oxr/hand_injector.hpp>
 #include <oxr/oxr_session.hpp>
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
+#include <schema/hand_generated.h>
 
 #include <memory>
 #include <stdexcept>
@@ -51,8 +53,27 @@ public:
         return impl_->get_provider_snapshot();
     }
 
+    void push_hand(const std::string& side, const HandJoints& joints)
+    {
+        if (side != "left" && side != "right")
+        {
+            throw std::invalid_argument("Hand side must be left or right");
+        }
+        const auto handles = get_handles();
+        auto& injector = side == "left" ? left_ : right_;
+        if (!injector)
+        {
+            injector = std::make_unique<HandInjector>(
+                handles.instance, handles.session, side == "left" ? XR_HAND_LEFT_EXT : XR_HAND_RIGHT_EXT, handles.space);
+        }
+        injector->push(joints);
+    }
+
     void close()
     {
+        // Deactivate the hands before their base space and session disappear.
+        left_.reset();
+        right_.reset();
         impl_.reset();
     }
 
@@ -72,12 +93,14 @@ public:
 
 private:
     std::unique_ptr<OpenXRSession> impl_;
+    std::unique_ptr<HandInjector> left_, right_;
 };
 
 } // namespace core
 
 PYBIND11_MODULE(_oxr, m)
 {
+    py::module_::import("isaaccapture.schema._schema");
     m.doc() = "Isaac Teleop OXR - OpenXR Session Module";
 
     py::enum_<core::OpenXRProviderState>(m, "OpenXRProviderState")
@@ -134,6 +157,10 @@ PYBIND11_MODULE(_oxr, m)
     py::class_<core::PyOpenXRSession, std::unique_ptr<core::PyOpenXRSession>>(m, "OpenXRSession")
         .def(py::init<const std::string&, const std::vector<std::string>&>(), py::arg("app_name"),
              py::arg("extensions") = std::vector<std::string>())
+        .def_static("get_hand_push_extensions", &core::HandInjector::get_required_extensions,
+                    "OpenXR extensions required to publish hands with push_hand.")
+        .def("push_hand", &core::PyOpenXRSession::push_hand, py::arg("side"), py::arg("joints"),
+             "Publish 26 joints in session base space for the left or right hand until the session closes.")
         .def("get_handles", &core::PyOpenXRSession::get_handles, "Get session handles for sharing")
         .def("get_provider_snapshot", &core::PyOpenXRSession::get_provider_snapshot,
              "Poll and return the cached owned-provider health snapshot")

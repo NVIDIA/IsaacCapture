@@ -3,21 +3,25 @@
 
 // Hand tracking data injection via push devices
 
-#include "inc/plugin_utils/hand_injector.hpp"
+#include "inc/oxr/hand_injector.hpp"
 
 #include <oxr_utils/oxr_funcs.hpp>
+#include <oxr_utils/pose_conversions.hpp>
+#include <schema/hand_generated.h>
 
+#include <array>
+#include <cmath>
 #include <cstring>
 #include <stdexcept>
 #include <string>
 #include <system_error>
 
-namespace plugin_utils
+namespace core
 {
 
 namespace
 {
-//! Callers that cannot link plugin_utils recognize it by name() and read code().value().
+//! The remote bridge recognizes this category by name and reads code().value().
 class XrResultCategory final : public std::error_category
 {
 public:
@@ -119,6 +123,34 @@ void HandInjector::push(const XrHandJointLocationEXT* joints, XrTime timestamp)
     CheckXrResult(pfn_push_(device_, &data), "xrPushDevicePushHandTrackingNV");
 }
 
+void HandInjector::push(const HandJoints& joints)
+{
+    static_assert(HandJoint_NUM_JOINTS == XR_HAND_JOINT_COUNT_EXT);
+    std::array<XrHandJointLocationEXT, XR_HAND_JOINT_COUNT_EXT> locations{};
+    for (size_t i = 0; i < locations.size(); ++i)
+    {
+        const auto& joint = *joints.poses()->Get(i);
+        if (!joint.is_valid())
+        {
+            continue;
+        }
+        auto& location = locations[i];
+        location.pose = oxr_utils::to_xr_posef(joint.pose());
+        location.radius = joint.radius();
+        const auto& [x, y, z] = location.pose.position;
+        const auto& q = location.pose.orientation;
+        const float norm_squared = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
+        if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z) || !std::isfinite(norm_squared) ||
+            std::abs(norm_squared - 1.0f) > 1e-4f || !std::isfinite(location.radius) || location.radius < 0)
+        {
+            throw std::invalid_argument("Invalid pose or radius for hand joint " + std::to_string(i));
+        }
+        location.locationFlags = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT |
+                                 XR_SPACE_LOCATION_POSITION_TRACKED_BIT | XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
+    }
+    push(locations.data(), time_converter_.os_monotonic_now());
+}
+
 void HandInjector::cleanup()
 {
     if (pfn_destroy_ && device_ != XR_NULL_HANDLE)
@@ -148,4 +180,4 @@ void HandInjector::cleanup()
     }
 }
 
-} // namespace plugin_utils
+} // namespace core

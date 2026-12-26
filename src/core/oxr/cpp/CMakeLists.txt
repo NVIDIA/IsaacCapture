@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: Copyright (c) 2025 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
 cmake_minimum_required(VERSION 3.20)
@@ -15,6 +15,8 @@ endif()
 
 # Core OXR session library (static; consumed in-tree via oxr::oxr_core)
 add_library(oxr_core STATIC
+    hand_injector.cpp
+    inc/oxr/hand_injector.hpp
     oxr_session.cpp
     inc/oxr/oxr_session.hpp
 )
@@ -29,9 +31,9 @@ target_link_libraries(oxr_core
         OpenXR::OpenXR
         oxr::oxr_utils
         log_bridge::log_bridge_core
-    PRIVATE
-        # oxr_time.hpp includes the NVIDIA action-context extension declarations.
         Teleop::openxr_extensions
+    PRIVATE
+        isaacteleop_schema
 )
 
 # Create alias for consistent naming

@@ -22,6 +22,7 @@ from isaaccapture.deviceio_session import (
 from isaaccapture.deviceio_trackers import TactileLayoutTracker, TactileTracker
 from isaaccapture.oxr import OpenXRSession
 from isaaccapture.schema import TactileLayoutMetadata
+from isaaccapture.tactile import MAX_LAYOUT_FORCE_BYTES
 
 from .common import add_binding_modes, parse_binding_args
 
@@ -40,6 +41,9 @@ def print_frame(elapsed: float | None, index: int, forces: np.ndarray) -> None:
         if elapsed is None
         else f"[{elapsed:6.2f}s] step {index:6d}"
     )
+    if not np.any(forces[:, :2]) and np.all(forces[:, 2] == first[2]):
+        print(f"{prefix}  {len(forces)} taxels, each Fz = {first[2]:.2f} N")
+        return
     print(
         f"{prefix}  forces: "
         f"({first[0]:.2f}, {first[1]:.2f}, {first[2]:.2f}) ... "
@@ -149,7 +153,12 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
 
 def main(argv: list[str]) -> int:
     args = parse_args(argv[1:])
-    tracker = args.tracker_type(args.collection_id)
+    capacity = (
+        MAX_LAYOUT_FORCE_BYTES
+        if args.mode == "soma"
+        else args.tracker_type.DEFAULT_MAX_FLATBUFFER_SIZE
+    )
+    tracker = args.tracker_type(args.collection_id, max_flatbuffer_size=capacity)
 
     if args.replay:
         config = McapReplayConfig(

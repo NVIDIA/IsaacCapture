@@ -62,6 +62,10 @@ New documents default to the left hand. Paths beginning with `~` are expanded.
 Live reception requires a compatible OpenXR runtime and an available HMD.
 Editing and static preview work offline with local assets.
 
+To try Live without a glove, run the [tactile feeder](../../examples/tactile/README.md#preview-in-the-editor)
+with the same binding mode, hand side and collection ID. Choose **Preview → Connect Live**
+and then **Metadata Source → Live**. The feeder defaults to the right hand.
+
 ## Shared editor controls
 
 - **General → Binding Type** and **Hand Side** choose what **New** creates.

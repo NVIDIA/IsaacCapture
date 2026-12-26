@@ -23,3 +23,7 @@ sources = ["python"]
 
 [tool.uv.sources]
 isaaccapture = { path = "../..", editable = true }
+
+# An sdist cannot follow the checkout's relative link back to the hand oracle.
+[tool.hatch.build.targets.sdist.force-include]
+"../../src/python/isaaccapture/cts/hand/oracle/hand_model.py" = "python/isaaccapture_examples/tactile/hand_model.py"
