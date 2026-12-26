@@ -1,9 +1,13 @@
-# Optional UI dependencies for parameter tuning
+# Shared UI dependencies for parameter tuning and both tactile editor modes.
 imgui[glfw]>=2.0.0
 numpy>=1.23.0
 # Dockable panels and Trimesh 5 compatibility require Viser >=1.1.1.
 # https://github.com/viser-project/viser/pull/769
 viser>=1.1.1
+# The root uv configuration excludes Viser's websockets dependency for CloudXR.
+websockets>=14
 yourdfpy
 trimesh
 rtree
+py-soma-x==0.3.1
+scipy>=1.15.0

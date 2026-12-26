@@ -314,6 +314,12 @@ def mirror(joints: list[tuple[Vec, Quat]]) -> list[tuple[Vec, Quat]]:
     return [((-p[0], p[1], p[2]), (q[0], -q[1], -q[2], q[3])) for p, q in joints]
 
 
+def hand_poses(side: str, closure: float) -> list[tuple[Vec, Quat]]:
+    """Solve the open-to-fist angles before mirroring to preserve bone lengths."""
+    joints = solve(blend(OPEN, FIST, closure))
+    return mirror(joints) if side == "left" else joints
+
+
 def radius(index: int) -> float:
     if index == WRIST:
         return RADIUS["wrist"]

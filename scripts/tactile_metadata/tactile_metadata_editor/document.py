@@ -5,6 +5,10 @@ from __future__ import annotations
 import copy
 import math
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from isaaccapture.schema import MeshTaxel, SomaMesh
 
 JOINTS = """PALM WRIST THUMB_METACARPAL THUMB_PROXIMAL THUMB_DISTAL THUMB_TIP
 INDEX_METACARPAL INDEX_PROXIMAL INDEX_INTERMEDIATE INDEX_DISTAL INDEX_TIP
@@ -59,6 +63,13 @@ class Taxel:
     weights: list[float] = field(default_factory=lambda: [0.0] * 4)
     # Loaded references survive zero-weight slots being displayed as None.
     stored_segments: list[str | None] | None = None
+
+    def active_bindings(self):
+        return [
+            (joint, weight)
+            for joint, weight in zip(self.segments, self.weights)
+            if joint is not None and type(weight) in (float, int) and weight > 0
+        ]
 
     def set_segment(self, slot: int, joint: str | None) -> None:
         self.segments[slot] = joint
@@ -210,13 +221,28 @@ class Document:
         return issues
 
 
+@dataclass
+class MeshDocument:
+    """SDK rows are immutable. Copies need only own their force ordering."""
+
+    asset: SomaMesh
+    taxels: list[MeshTaxel] = field(default_factory=list)
+
+    q: dict[str, float] = field(default_factory=dict)
+
+    def clone(self) -> MeshDocument:
+        return MeshDocument(self.asset, self.taxels.copy(), self.q.copy())
+
+
 class State:
     def __init__(self):
-        self.document = Document()
-        self.saved: Document | None = None
+        self.document: Document | MeshDocument = Document()
+        self.saved: Document | MeshDocument | None = None
         self.path = ""
 
-    def replace(self, document: Document, path: str | None = None) -> None:
+    def replace(
+        self, document: Document | MeshDocument, path: str | None = None
+    ) -> None:
         self.document = document
         self.saved = document.clone()
         self.saved.q = {}

@@ -76,7 +76,17 @@
     infoElement.innerHTML = `<strong>Info</strong><div>${infoInput?.value || "&nbsp;"}</div>`;
   };
 
+  // Viser writes depth even for translucent surfaces. Draw the SOMA joint
+  // markers last so all 26 remain visible through the skin from either side.
+  const showJointOverlay = (node) => {
+    if (!node.isMesh || !node.material.depthTest) return;
+    node.renderOrder = 1;
+    node.material.depthTest = false;
+    node.material.depthWrite = false;
+  };
+
   const frame = () => {
+    globalThis.__viserMutable?.nodeRefFromName?.["/openxr_joints"]?.traverse(showJointOverlay);
     for (const [input, draft] of numberDrafts) {
       if (!input.isConnected || document.activeElement !== input) {
         numberDrafts.delete(input);
@@ -311,9 +321,18 @@
         continue;
       }
       input.dataset.tactileNumberDraft = "true";
-      input.addEventListener("input", () => {
+      // Keep the leading zero of a fractional size local until the first
+      // nonzero digit. A zero-sized footprint cannot be committed.
+      const pendingZero = () => {
+        if (!/^0\.?0*$/.test(input.value)) return false;
+        let row = input.parentElement;
+        while (row && !row.querySelector("label")) row = row.parentElement;
+        return row?.querySelector("label")?.textContent === "Width, height (mm)";
+      };
+      input.addEventListener("input", (event) => {
         const value = input.value;
         const parsed = Number(value);
+        if (pendingZero()) event.stopPropagation();
         if (
           value === "" ||
           !Number.isFinite(parsed) ||
@@ -323,6 +342,9 @@
         } else {
           numberDrafts.delete(input);
         }
+      });
+      input.addEventListener("change", () => {
+        if (pendingZero()) input.value = input.defaultValue;
       });
       input.addEventListener("blur", () => numberDrafts.delete(input));
     }

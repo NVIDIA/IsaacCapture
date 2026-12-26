@@ -6,11 +6,16 @@ import json
 import os
 import tempfile
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 
-from .document import Document, JOINTS, Segment, State, Taxel
+from .document import Document, JOINTS, MeshDocument, Segment, State, Taxel
 from .geometry import VISUALIZATION_FROM_HAND, matrix, pose
+
+
+if TYPE_CHECKING:
+    from isaaccapture.tactile import MeshAssetResolver
 
 
 def _pose_row(value: object) -> list[float]:
@@ -26,7 +31,7 @@ def _pose_row(value: object) -> list[float]:
 
 
 def _rows(section: dict, name: str) -> list:
-    value = section.get(name)
+    value = section.get(name) if isinstance(section, dict) else None
     if not isinstance(value, list):
         raise ValueError(f"{name}: expected an array")
     return value
@@ -140,19 +145,37 @@ def metadata(document: Document) -> dict:
     }
 
 
-def load(path: str | Path, alignment: list[float] | None = None) -> Document:
-    with Path(path).expanduser().resolve().open() as stream:
-        return parse(json.load(stream), alignment)
+def load(
+    path: str | Path, alignment: list[float] | None = None
+) -> Document | MeshDocument:
+    """Read a draft or TLAY. Resolve the mesh before installing it in the editor."""
+    path = Path(path).expanduser().resolve()
+    if path.suffix.lower() == ".tlay":
+        from isaaccapture.schema import TactileLayoutMetadata
+
+        layout = TactileLayoutMetadata.from_bytes(path.read_bytes()).mesh
+        return MeshDocument(layout.asset, layout.taxels)
+    value = json.loads(path.read_bytes())
+    if isinstance(value, dict) and "mesh" in value:
+        if "geometry_mapping" in value or "segment_source" in value:
+            raise ValueError(
+                "Ambiguous metadata: found both skeleton and mesh bindings"
+            )
+        return _parse_mesh(value)
+    return parse(value, alignment)
 
 
 def write(path: str | Path, value: object) -> None:
+    _write_bytes(path, (json.dumps(value, indent=2) + "\n").encode())
+
+
+def _write_bytes(path: str | Path, payload: bytes) -> None:
     path = Path(path).expanduser().resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=".tactile-")
     try:
-        with os.fdopen(fd, "w") as stream:
-            json.dump(value, stream, indent=2)
-            stream.write("\n")
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(payload)
         os.replace(temporary, path)
     finally:
         Path(temporary).unlink(missing_ok=True)
@@ -161,3 +184,100 @@ def write(path: str | Path, value: object) -> None:
 def save(state: State, path: str | Path) -> None:
     write(path, metadata(state.document))
     state.replace(state.document, str(Path(path).expanduser().resolve()))
+
+
+def save_mesh(path: str | Path, doc: MeshDocument) -> None:
+    """Write a FlatBuffers JSON layout with the same union tags as the binary."""
+    asset = doc.asset
+    reference = {
+        "version": asset.version,
+        "lod": asset.lod.name,
+        "hand_side": asset.hand_side.name,
+        "geometry_sha256": {"bytes": list(asset.geometry_sha256)},
+    }
+    rows = []
+    for taxel in doc.taxels:
+        b, r = taxel.binding, taxel.footprint
+        binding = dict(
+            triangle_index=b.triangle_index,
+            barycentric_uv=b.barycentric_uv,
+            tangent_coefficients=b.tangent_coefficients,
+        )
+        rectangle = dict(width_m=r.width_m, height_m=r.height_m)
+        rows.append(
+            dict(
+                binding=binding,
+                footprint_type="RectangleFootprint",
+                footprint=rectangle,
+            )
+        )
+    write(path, {"mesh": dict(asset_type="SomaMesh", asset=reference, taxels=rows)})
+
+
+def _parse_mesh(value: dict) -> MeshDocument:
+    from isaaccapture import schema as s
+
+    try:
+        mesh = value["mesh"]
+        if mesh["asset_type"] != "SomaMesh":
+            raise ValueError("Expected a SomaMesh asset")
+        raw = mesh["asset"]
+        digest = raw["geometry_sha256"]["bytes"]
+        if not isinstance(digest, list) or any(type(i) is not int for i in digest):
+            raise ValueError("Expected 32 geometry digest bytes")
+        asset = s.SomaMesh(
+            raw["version"],
+            s.SomaLod.__members__[raw["lod"]],
+            s.SomaHandSide.__members__[raw["hand_side"]],
+            bytes(digest),
+        )
+        doc = MeshDocument(asset)
+        for item in _rows(mesh, "taxels"):
+            if item["footprint_type"] != "RectangleFootprint":
+                raise ValueError("Expected a RectangleFootprint")
+            binding, rectangle = item["binding"], item["footprint"]
+            # Python booleans otherwise convert to numeric values in the SDK.
+            values = (
+                *_rows(binding, "barycentric_uv"),
+                *_rows(binding, "tangent_coefficients"),
+                rectangle["width_m"],
+                rectangle["height_m"],
+            )
+            if type(binding["triangle_index"]) is not int or any(
+                type(value) not in (float, int) for value in values
+            ):
+                raise ValueError(
+                    "Expected an integer triangle index and numeric taxel values"
+                )
+            doc.taxels.append(
+                s.MeshTaxel(
+                    s.BarycentricBinding(**binding),
+                    s.RectangleFootprint(**rectangle),
+                )
+            )
+        return doc
+    except (KeyError, TypeError, OverflowError) as exc:
+        raise ValueError(f"Invalid mesh metadata: {exc}") from exc
+
+
+def resolve_mesh(doc: MeshDocument, resolver: MeshAssetResolver, side: str | None):
+    from isaaccapture.schema import MeshTactileLayout
+
+    if not doc.taxels:
+        return resolver.resolve(doc.asset, expected_side=side)
+    return resolver.resolve_layout(
+        MeshTactileLayout(doc.asset, doc.taxels), expected_side=side
+    )
+
+
+def export_mesh(
+    path: str | Path, doc: MeshDocument, resolver: MeshAssetResolver, side: str
+) -> None:
+    from isaaccapture import schema as s
+
+    layout = s.MeshTactileLayout(doc.asset, doc.taxels)
+    resolver.resolve_layout(layout, expected_side=side)
+    encoded = s.TactileLayoutMetadata(layout).to_bytes()
+    if len(encoded) > s.TRACKER_METADATA_MAX_SIZE:
+        raise ValueError(f"Layout exceeds {s.TRACKER_METADATA_MAX_SIZE} bytes")
+    _write_bytes(path, encoded)

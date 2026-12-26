@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import OrderedDict
 from collections.abc import Iterable
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 import trimesh
@@ -303,11 +304,7 @@ def deform(
             )
             continue
         try:
-            active = [
-                (joint, weight)
-                for joint, weight in zip(taxel.segments, taxel.weights)
-                if joint is not None and weight > 0
-            ]
+            active = taxel.active_bindings()
             if not active:
                 raise ValueError("no active segment")
             transforms = []
@@ -351,12 +348,19 @@ def deform(
     return result, errors
 
 
-def hand_segments(hand: dict, alignment: np.ndarray) -> list[Segment]:
+def hand_segments(
+    hand: dict, alignment: np.ndarray, *, skip_invalid_poses: bool = False
+) -> list[Segment]:
     values = []
     for position, orientation, valid in zip(
         hand["positions"], hand["orientations"], hand["is_valid"]
     ):
-        values.append(matrix([*position, *orientation]) if valid else None)
+        try:
+            values.append(matrix([*position, *orientation]) if valid else None)
+        except ValueError:
+            if not skip_invalid_poses:
+                raise
+            values.append(None)
     if len(values) != len(JOINTS):
         raise ValueError("HandTracker joint array has an invalid length")
     if values[1] is None:
@@ -367,3 +371,40 @@ def hand_segments(hand: dict, alignment: np.ndarray) -> list[Segment]:
         for joint, tracked in zip(JOINTS, values)
         if tracked is not None
     ]
+
+
+class MeshAnchor(NamedTuple):
+    triangle_index: int
+    barycentric_uv: tuple[float, float]
+
+
+def pick_mesh(ray: tuple[NDArray, NDArray], triangles: NDArray) -> MeshAnchor | None:
+    """Nearest two-sided hit on the displayed triangles. Shared edges use the lowest row."""
+    from isaaccapture.tactile.mesh_binding import valid_triangles
+
+    origin, direction = np.asarray(ray, dtype=float)
+    if origin.shape != (3,) or not np.isfinite(origin).all():
+        raise ValueError("Expected a finite ray origin and direction")
+    direction = unit(direction)
+    a, b, c = triangles.transpose(1, 0, 2)
+    ab, ac = b - a, c - a
+    p = np.cross(direction, ac)
+    det = np.einsum("ij,ij->i", ab, p)
+    q = np.cross(origin - a, ab)
+    # Parallel faces have no intersection. Avoid infinite barycentric weights.
+    det[np.abs(det) <= 1e-16] = np.nan
+    u = np.einsum("ij,ij->i", origin - a, p) / det
+    v = (q @ direction) / det
+    distance = np.einsum("ij,ij->i", ac, q) / det
+    hits = (
+        valid_triangles(triangles)
+        & (distance > 0)
+        & (u >= -1e-9)
+        & (v >= -1e-9)
+        & (u + v <= 1 + 1e-9)
+    )
+    if not hits.any():
+        return None
+    nearest = np.min(distance[hits])
+    row = int(np.flatnonzero(hits & (distance <= nearest + 1e-10))[0])
+    return MeshAnchor(row, (max(0.0, float(u[row])), max(0.0, float(v[row]))))
