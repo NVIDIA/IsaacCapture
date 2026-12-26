@@ -11,12 +11,16 @@ import numpy as np
 import torch
 from torch import nn
 from tqdm import tqdm
-from .geometry import align_points, matrix_rotvec
+from soma_hand_fitting.landmarks import (
+    align_points,
+    landmark_loss,
+    matrix_rotvec,
+    rigid_init_weights,
+)
 from .losses import (
     DIMENSION_NAMES,
     constrain_wrist_,
     dimension_targets,
-    landmark_loss,
     metric_size_loss,
     native_palm_floor_loss,
     reprojection_loss,
@@ -77,13 +81,7 @@ def initialize(model, data, side, usable, args):
     translation = np.zeros((T, 3), np.float32)
     valid = usable.copy()
     scales = []
-    init_weights = np.full(21, 0.05)
-    init_weights[[5, 9, 13, 17]] = 1.0
-    init_weights[0] = 1.0 if model.wrist_source == "landmark" else 0.0
-    if model.wrist_source == "palm":
-        # The four MCPs are nearly collinear. The thumb base supplies the
-        # off-axis anchor needed to estimate a stable native palm orientation.
-        init_weights[1] = 1.0
+    init_weights = rigid_init_weights(model.wrist_source)
     for t in np.flatnonzero(valid):
         try:
             R, trans, s = align_points(

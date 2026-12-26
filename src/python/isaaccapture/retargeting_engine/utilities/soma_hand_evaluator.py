@@ -8,8 +8,9 @@ from typing import Any
 
 import numpy as np
 
-from .soma_body_evaluator import _dense_joint_rotations, _numpy, _translation_input
-from .soma_contract import resolve_soma_hand_contract
+from isaaccapture.soma.contract import pose_hand, resolve_soma_hand_contract, to_numpy
+
+from .soma_body_evaluator import _dense_joint_rotations, _translation_input
 
 
 class _SomaHandEvaluator:
@@ -18,7 +19,7 @@ class _SomaHandEvaluator:
     def __init__(self, layer: Any, expected_hand_type: str) -> None:
         reference_pose = resolve_soma_hand_contract(layer, expected_hand_type)
         joint_names = tuple(str(name) for name in layer.rig_data["joint_names"])
-        parent_ids = _numpy(layer.joint_parent_ids).astype(np.int64)
+        parent_ids = to_numpy(layer.joint_parent_ids).astype(np.int64)
 
         self.layer = layer
         self.reference_pose = reference_pose
@@ -54,21 +55,20 @@ class _SomaHandEvaluator:
         )
 
         with torch.no_grad():
-            output = self.layer.pose(
+            output = pose_hand(
+                self.layer,
                 transforms.quaternion_xyzw_to_matrix(
                     torch.from_numpy(rotations).unsqueeze(0)
                 ),
-                global_translation=torch.from_numpy(translation_xyz).unsqueeze(0),
-                pose2rot=False,
+                torch.from_numpy(translation_xyz).unsqueeze(0),
+                self.reference_pose,
                 fk_only=True,
-                apply_correctives=False,
-                reference_pose=self.reference_pose,
             )
             orientations = transforms.matrix_to_quaternion_xyzw(
                 output["transforms"][0, :, :3, :3]
             )
         return (
-            _numpy(output["joints"][0]).astype(np.float32, copy=False),
-            _numpy(orientations).astype(np.float32, copy=False),
+            to_numpy(output["joints"][0]).astype(np.float32, copy=False),
+            to_numpy(orientations).astype(np.float32, copy=False),
             self._joint_validity(control_valid, translation_valid),
         )

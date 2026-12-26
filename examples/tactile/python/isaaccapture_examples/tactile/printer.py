@@ -1,13 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Print tactile frames from a TactileTracker and record them to MCAP.
-
-The tracker discovers the TactileMetadata published by
-``python -m isaaccapture_examples.tactile.feeder`` and derives the joint and taxel counts from
-it. The session records the "tactile" channels to ``--output``. ``--replay FILE`` prints a
-recording instead, with no OpenXR runtime.
-"""
+"""Print and record tactile forces with the selected layout, or replay an MCAP."""
 
 import argparse
 import math
@@ -25,10 +19,11 @@ from isaaccapture.deviceio_session import (
     McapReplayConfig,
     ReplaySession,
 )
-from isaaccapture.deviceio_trackers import TactileTracker
+from isaaccapture.deviceio_trackers import TactileLayoutTracker, TactileTracker
 from isaaccapture.oxr import OpenXRSession
+from isaaccapture.schema import TactileLayoutMetadata
 
-from .common import DEFAULT_COLLECTION_ID
+from .common import add_binding_modes, parse_binding_args
 
 GREEN = "\033[32m"
 RESET = "\033[0m"
@@ -52,9 +47,10 @@ def print_frame(elapsed: float | None, index: int, forces: np.ndarray) -> None:
     )
 
 
-def run(session, tracker: TactileTracker, args: argparse.Namespace) -> int:
+def run(
+    session, tracker: TactileTracker | TactileLayoutTracker, args: argparse.Namespace
+) -> int:
     start = time.monotonic()
-    metadata_seen = False
     expected_taxels = None
     steps = empty = 0
     last_print = -1.0
@@ -64,23 +60,27 @@ def run(session, tracker: TactileTracker, args: argparse.Namespace) -> int:
         session.update()
         elapsed = time.monotonic() - start
 
-        metadata = tracker.get_metadata(session)
-        if not metadata_seen and metadata is not None:
-            geometry_mapping, segment_source = (
-                metadata.geometry_mapping,
-                metadata.segment_source,
-            )
-            if geometry_mapping is None or segment_source is None:
-                raise ValueError(
-                    "TactileMetadata must specify geometry_mapping and segment_source"
-                )
-            expected_taxels = len(geometry_mapping.taxel_bind_poses)
+        if (
+            expected_taxels is None
+            and (metadata := tracker.get_metadata(session)) is not None
+        ):
+            if isinstance(metadata, TactileLayoutMetadata):
+                expected_taxels = metadata.taxel_count
+                asset = metadata.mesh.asset
+                layout = f"SOMA {asset.version}, {asset.hand_side.name.lower()} hand, {asset.lod.name} LOD"
+            else:
+                geometry_mapping = metadata.geometry_mapping
+                segment_source = metadata.segment_source
+                if geometry_mapping is None or segment_source is None:
+                    raise ValueError(
+                        "TactileMetadata must specify geometry_mapping and segment_source"
+                    )
+                expected_taxels = len(geometry_mapping.taxel_bind_poses)
+                layout = f"hand skeleton, {len(segment_source.joint_ids)} joints"
             print(
                 f"{GREEN}[{elapsed:6.2f}s] (metadata received) "
-                f"{len(segment_source.joint_ids)} joints, "
-                f"{expected_taxels} taxels{RESET}"
+                f"{layout}, {expected_taxels} taxels{RESET}"
             )
-            metadata_seen = True
 
         data = tracker.get_data(session)
         if data is None:
@@ -94,7 +94,7 @@ def run(session, tracker: TactileTracker, args: argparse.Namespace) -> int:
             if expected_taxels is not None and len(force_array) != expected_taxels:
                 raise ValueError(
                     f"frame has {len(force_array)} taxels, "
-                    f"TactileMetadata declares {expected_taxels}"
+                    f"metadata declares {expected_taxels}"
                 )
             if args.replay:
                 last_replay_forces = force_array.copy()
@@ -117,36 +117,39 @@ def run(session, tracker: TactileTracker, args: argparse.Namespace) -> int:
     return 0
 
 
-def main(argv: list[str]) -> int:
+def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--collection-id", default=DEFAULT_COLLECTION_ID)
-    parser.add_argument(
+    shared = argparse.ArgumentParser(add_help=False)
+    shared.add_argument(
         "--duration",
         type=float,
         default=30.0,
         help="Seconds to run; 0 runs until Ctrl+C",
     )
-    parser.add_argument(
+    shared.add_argument(
         "--print-interval",
         type=float,
         default=0.5,
         help=f"Seconds between live prints; replay prints every {REPLAY_PRINT_EVERY_RECORDS} records",
     )
-    parser.add_argument(
+    shared.add_argument(
         "--output",
         type=Path,
         help="MCAP to record to (default: ./recordings/tactile_<timestamp>.mcap)",
     )
-    parser.add_argument(
+    shared.add_argument(
         "--replay", type=Path, help="Print this recording instead of live data"
     )
-    CloudXRLauncher.add_launcher_arguments(parser)
-    args = parser.parse_args(argv[1:])
+    add_binding_modes(parser, shared)
+    args = parse_binding_args(parser, argv)
     if not math.isfinite(args.print_interval) or args.print_interval <= 0:
         parser.error("--print-interval must be finite and positive")
+    return args
 
-    # Shape sizes belong to producer metadata, not receiver configuration.
-    tracker = TactileTracker(args.collection_id)
+
+def main(argv: list[str]) -> int:
+    args = parse_args(argv[1:])
+    tracker = args.tracker_type(args.collection_id)
 
     if args.replay:
         config = McapReplayConfig(

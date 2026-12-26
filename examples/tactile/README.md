@@ -5,53 +5,74 @@ SPDX-License-Identifier: Apache-2.0
 
 # Tactile
 
-A mock tactile device and a consumer for exercising the tactile tracker without tactile hardware.
+Use the same binding mode and `--collection-id` in both terminals. The feeder
+publishes mock forces. The printer reads the layout from the stream, prints the
+first and last force vectors, and records the session to MCAP.
 
-- `feeder` publishes a 26-joint hand with 200 taxels by default. Each frame carries one
-  `TactileDataArray`; it publishes `TactileMetadata` when it starts and every second after that.
-  It publishes through `TensorPushTracker` on a `DeviceIOSession`, as a tactile plugin would
-  through `SchemaPusher`.
-- `printer` reads one `TactileTracker` directly. It discovers the joint and taxel counts from
-  `TactileMetadata`, prints the first and last taxel forces, and records the session to MCAP.
-
-```text
-feeder -> "tactile"          (TactileDataArray, every frame)
-       -> "tactile/metadata" (TactileMetadata, at start and every --metadata-interval s)
-            -> TactileTracker -> printer, and tactile/* MCAP channels
-```
+| Mode | Static metadata | Printer tracker |
+| --- | --- | --- |
+| `hand-skeleton` (default) | `TactileMetadata` with `HandSkeletonRef` and `LBS` | `TactileTracker` |
+| `soma` | `TactileLayoutMetadata` with a SOMA hand mesh | `TactileLayoutTracker` |
 
 Install the example into a venv set up as in
-[Running an example](../README.md#running-an-example):
+[Running an example](../README.md#running-an-example).
 
 ```bash
 uv pip install -e ./examples/tactile --no-sources
 ```
 
-Start the printer first; it starts the CloudXR runtime. Live initialization requires an
-OpenXR HMD system; if none is available, it waits for a headset client to connect:
+Start the printer first to launch CloudXR. Live initialization waits for an
+OpenXR HMD system. Start the feeder in a second terminal on the same runtime.
+
+## SOMA mesh
 
 ```bash
-python -m isaaccapture_examples.tactile.printer --accept-eula --duration 0
+# Terminal 1
+python -m isaaccapture_examples.tactile.printer soma --accept-eula --duration 0 --output recordings/glove.mcap
+
+# Terminal 2
+python -m isaaccapture_examples.tactile.feeder soma --side left --triangles 42 7 19 \
+  --barycentric-uv 0.25 0.5 --tangent-coefficients 0.6 0.8 --footprint-mm 4 2
 ```
 
-Then, in another terminal, start the feeder. It attaches to the same runtime:
+Neither command needs a metadata file, local model assets or a SOMA-X installation.
+The feeder uses `soma_hand_asset_ref` to identify the pinned MID hand. The command
+above places three taxels on triangle rows 42, 7 and 19 in that force order.
+Each uses vertex weights `(1-u-v, u, v)`. The unit coefficient pair defines
+taxel +X along `a(B-A) + b(C-A)`. The rectangle follows the taxel axes, with
+dimensions converted from millimeters to meters.
+
+`feeder soma` defaults to the right hand, the first 200 triangle centroids,
+the first edge as +X and 4 × 2 mm rectangles. Use `--taxels N` for the first
+N triangles or `--triangles INDEX ...` for specific rows. This synthetic layout
+exercises transport and does not represent a calibrated glove.
+
+## Hand skeleton
 
 ```bash
-python -m isaaccapture_examples.tactile.feeder
+# Terminal 1
+python -m isaaccapture_examples.tactile.printer hand-skeleton --accept-eula --duration 0 --output recordings/hand.mcap
+
+# Terminal 2
+python -m isaaccapture_examples.tactile.feeder hand-skeleton --joints 26 --taxels 200
 ```
 
-Stop the printer with `Ctrl+C`; it writes `./recordings/tactile_<timestamp>.mcap`. Print a
-recording with no runtime at all:
+Omitting the mode selects `hand-skeleton`. LBS segment indices address the
+ordered joint list. Python pose arrays store position XYZ in meters followed
+by a unit quaternion XYZW.
+
+## Recording and replay
+
+The feeder publishes static metadata on `<collection-id>/metadata` before the
+first frame and every `--metadata-interval` seconds. Each `TactileDataArray`
+on `<collection-id>` carries one force vector per taxel in layout order,
+in newtons along the taxel-local axes. The default collection ID is `tactile`.
+
+Stop the printer with `Ctrl+C`. It writes `./recordings/tactile_<timestamp>.mcap`
+unless given `--output`. To replay without OpenXR, use the recording's mode and
+the path printed by the printer.
 
 ```bash
-python -m isaaccapture_examples.tactile.printer --replay recordings/tactile_<timestamp>.mcap
+python -m isaaccapture_examples.tactile.printer soma --replay recordings/glove.mcap
+python -m isaaccapture_examples.tactile.printer hand-skeleton --replay recordings/hand.mcap
 ```
-
-Use feeder options `--joints` and `--taxels` to change the shape; the printer discovers both
-counts from metadata. The `TactileMetadata` must fit `TRACKER_METADATA_MAX_SIZE`.
-The two processes need only agree on `--collection-id`.
-
-Metadata contains an ordered `HandSkeletonRef` and an `LBS` binding. Segment indices address
-that joint list, not OpenXR ordinals. Python pose arrays have seven columns: position XYZ in
-meters followed by unit quaternion XYZW; per-frame force components are in taxel-local axes
-and measured in newtons.

@@ -39,7 +39,8 @@ soma-sequence-fit = "soma_sequence_fit.__main__:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
-include = ["soma_sequence_fit*"]
+include = ["soma_sequence_fit*", "soma_hand_fitting*"]
 
 [tool.setuptools.package-data]
 soma_sequence_fit = ["assets.json"]
+soma_hand_fitting = ["LICENSE"]

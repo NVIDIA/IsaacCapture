@@ -14,6 +14,7 @@ from isaaccapture.retargeting_engine.deviceio_source_nodes import (
 from isaaccapture.retargeting_engine.interface import OutputCombiner
 from isaaccapture.retargeting_engine.tensor_types import SomaHandInputIndex
 from isaaccapture.schema import SomaHandSide, SomaHandJoint
+from isaaccapture.soma import create_hand_layer
 
 from .common import LEFT_COLOR, RIGHT_COLOR, JointInputViz, channel_info
 
@@ -95,24 +96,8 @@ def create_trackers(collection_ids, representation):
 
 
 def create_layer(hand_side):
-    import soma
-    import torch
-
-    hand_type = "left" if hand_side == SomaHandSide.LEFT else "right"
-    layer = soma.SOMAHandLayer(
-        data_root=str(soma.get_assets_dir()),
-        hand_type=hand_type,
-        device="cpu",
-        identity_model_type="soma",
-        lod="low",
-        output_unit=soma.Unit.METERS,
-        correctives_model_path=None,
-    )
-    with torch.no_grad():
-        layer.prepare_identity(
-            torch.zeros((1, layer.identity_model.num_identity_coeffs))
-        )
-    return layer
+    side = "left" if hand_side == SomaHandSide.LEFT else "right"
+    return create_hand_layer(side, lod="low")
 
 
 def build_pipeline(collection_ids, representation):

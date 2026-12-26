@@ -3,8 +3,16 @@
 
 """Pytest configuration and fixtures for isaaccapture.retargeting_engine tests."""
 
-import pytest
+import sys
+from pathlib import Path
+
 import numpy as np
+import pytest
+
+# Make repo_paths available even when pytest selects another test leaf's config.
+_tests_python = str(Path(__file__).resolve().parents[2])
+if _tests_python not in sys.path:
+    sys.path.insert(0, _tests_python)
 
 
 @pytest.fixture

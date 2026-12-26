@@ -105,7 +105,11 @@ def test_capture_license_ships_in_distribution_metadata() -> None:
         assert "LICENSE.md" in metadata.get_all("License-File", [])
         license_path = metadata_path.removesuffix("METADATA") + "licenses/LICENSE.md"
         assert archive.read(license_path) == (repo_root() / "LICENSE.md").read_bytes()
-        assert not any("isaaccapture_egopost/" in name for name in archive.namelist())
+        assert not any(
+            component in name
+            for name in archive.namelist()
+            for component in ("isaaccapture_egopost/", "soma_hand_fitting/")
+        )
 
 
 def test_wheel_ships_exactly_the_root_license_files() -> None:

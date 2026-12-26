@@ -7,6 +7,9 @@ import numpy as np
 import cv2
 import torch
 import torch.nn.functional as F
+from soma_hand_fitting import landmarks as _landmarks
+
+landmark_loss = _landmarks.landmark_loss
 
 
 def target_distance(mask, weights):
@@ -87,18 +90,6 @@ def silhouette_loss(
         + coverage_weight * missing
         + wrist_weight * wrist_loss
     )
-
-
-def landmark_loss(pred, target, confidence, tolerance=0.008, scale=0.02):
-    finite = torch.isfinite(target).all(-1)
-    safe = torch.nan_to_num(target)
-    residual = torch.linalg.vector_norm(pred - safe, dim=-1)
-    outside = F.relu(residual - tolerance) / scale
-    robust = F.smooth_l1_loss(
-        outside, torch.zeros_like(outside), reduction="none", beta=1.0
-    )
-    weights = confidence * finite
-    return (robust * weights).sum(-1) / weights.sum(-1).clamp_min(1e-6)
 
 
 def reprojection_loss(pred, target, confidence, K, tolerance=2.0, scale=10.0):
