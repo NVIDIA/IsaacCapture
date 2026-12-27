@@ -20,8 +20,8 @@ repository root, install the shared dependencies once for both modes.
    cd scripts/tactile_metadata
    python -m pip install -r ../../src/core/python/requirements-ui.txt
 
-Start the default hand-skeleton editor with ``python -m tactile_metadata_editor.cli``.
-For a SOMA layout, add ``--soma``.
+Run ``python -m tactile_metadata_editor.cli`` to start with a SOMA mesh by default.
+Add ``--hand-skeleton`` to start in hand-skeleton mode.
 
 Open the HTTP URL that Viser prints in the terminal. The default port is
 ``8080``. Use ``--port`` to request a different port. If the requested port is
@@ -44,7 +44,7 @@ compare with the last load or save.
 SOMA mesh layouts
 -----------------
 
-Run ``python -m tactile_metadata_editor.cli --soma --side right`` to create a
+Run ``python -m tactile_metadata_editor.cli --side right`` to create a
 right-hand layout. SOMA-X fetches v0.3.1 into the Hugging Face cache on
 first use. For a local installation, pass ``--soma-assets /path/to/assets``
 or set ``SOMA_ASSETS``. The command-line directory takes precedence.
@@ -106,10 +106,11 @@ In **Preview**, set **Tactile Collection ID** and choose **Connect Live**
 with a compatible OpenXR runtime and HMD. The shared optimizer uses ten
 iterations per pose for static and live hands. Live tracking disables both
 sliders and updates the joint markers and mesh from the same frame.
-Preview holds the last valid mesh, joint markers and taxel positions between
-frames and after disconnection. A new valid fit resumes motion. When tracking
-expires or disconnects, the sliders are available again. Move **Hand closure (%)**
-to set a new pose, or choose **Reset Values** or **Edit** to restore the manual pose.
+**Edit** and **Preview** share the last valid hand pose between frames and
+after disconnection. Switching views or changing LOD preserves the joint poses.
+When tracking expires or disconnects, move **Hand closure (%)** in either view
+to set a new pose, or choose **Reset Values** in Preview to restore the previous
+slider pose. A new valid fit resumes motion.
 
 **Metadata Source** starts on **Editor**. Select **Live** once
 the received layout passes validation and matches the open hand side and
@@ -127,8 +128,8 @@ remain local to the session.
 Create and bind a hand-skeleton layout
 --------------------------------------
 
-The remaining steps cover hand-skeleton mode. Use ``--metadata`` to load a
-JSON layout and ``--urdf`` to load a model. Set the hand side with
+To open a hand-skeleton layout at startup, use ``--hand-skeleton --metadata glove.json``.
+Use ``--urdf`` to load a model. Set the hand side with
 ``--side left`` or ``--side right``. Hand-skeleton JSON omits the side.
 
 Under **General**, choose **Hand Side** and select **New** to create one

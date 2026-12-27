@@ -473,8 +473,8 @@ repository root, install the shared dependencies once for both modes.</p>
 python<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-r<span class="w"> </span>../../src/core/python/requirements-ui.txt
 </pre></div>
 </div>
-<p>Start the default hand-skeleton editor with <code class="docutils literal notranslate"><span class="pre">python</span> <span class="pre">-m</span> <span class="pre">tactile_metadata_editor.cli</span></code>.
-For a SOMA layout, add <code class="docutils literal notranslate"><span class="pre">--soma</span></code>.</p>
+<p>Run <code class="docutils literal notranslate"><span class="pre">python</span> <span class="pre">-m</span> <span class="pre">tactile_metadata_editor.cli</span></code> to start with a SOMA mesh by default.
+Add <code class="docutils literal notranslate"><span class="pre">--hand-skeleton</span></code> to start in hand-skeleton mode.</p>
 <p>Open the HTTP URL that Viser prints in the terminal. The default port is
 <code class="docutils literal notranslate"><span class="pre">8080</span></code>. Use <code class="docutils literal notranslate"><span class="pre">--port</span></code> to request a different port. If the requested port is
 in use, Viser tries the next port.</p>
@@ -493,7 +493,7 @@ compare with the last load or save.</p>
 </section>
 <section id="soma-mesh-layouts">
 <h2>SOMA mesh layouts<a class="headerlink" href="#soma-mesh-layouts" title="Link to this heading">#</a></h2>
-<p>Run <code class="docutils literal notranslate"><span class="pre">python</span> <span class="pre">-m</span> <span class="pre">tactile_metadata_editor.cli</span> <span class="pre">--soma</span> <span class="pre">--side</span> <span class="pre">right</span></code> to create a
+<p>Run <code class="docutils literal notranslate"><span class="pre">python</span> <span class="pre">-m</span> <span class="pre">tactile_metadata_editor.cli</span> <span class="pre">--side</span> <span class="pre">right</span></code> to create a
 right-hand layout. SOMA-X fetches v0.3.1 into the Hugging Face cache on
 first use. For a local installation, pass <code class="docutils literal notranslate"><span class="pre">--soma-assets</span> <span class="pre">/path/to/assets</span></code>
 or set <code class="docutils literal notranslate"><span class="pre">SOMA_ASSETS</span></code>. The command-line directory takes precedence.</p>
@@ -550,10 +550,11 @@ the tracked hand. <strong>Hand Side</strong> selects the side for the next <stro
 with a compatible OpenXR runtime and HMD. The shared optimizer uses ten
 iterations per pose for static and live hands. Live tracking disables both
 sliders and updates the joint markers and mesh from the same frame.
-Preview holds the last valid mesh, joint markers and taxel positions between
-frames and after disconnection. A new valid fit resumes motion. When tracking
-expires or disconnects, the sliders are available again. Move <strong>Hand closure (%)</strong>
-to set a new pose, or choose <strong>Reset Values</strong> or <strong>Edit</strong> to restore the manual pose.</p>
+<strong>Edit</strong> and <strong>Preview</strong> share the last valid hand pose between frames and
+after disconnection. Switching views or changing LOD preserves the joint poses.
+When tracking expires or disconnects, move <strong>Hand closure (%)</strong> in either view
+to set a new pose, or choose <strong>Reset Values</strong> in Preview to restore the previous
+slider pose. A new valid fit resumes motion.</p>
 <p><strong>Metadata Source</strong> starts on <strong>Editor</strong>. Select <strong>Live</strong> once
 the received layout passes validation and matches the open hand side and
 LOD. You can start with an empty layout and select the matching LOD
@@ -569,8 +570,8 @@ remain local to the session.</p>
 </section>
 <section id="create-and-bind-a-hand-skeleton-layout">
 <h2>Create and bind a hand-skeleton layout<a class="headerlink" href="#create-and-bind-a-hand-skeleton-layout" title="Link to this heading">#</a></h2>
-<p>The remaining steps cover hand-skeleton mode. Use <code class="docutils literal notranslate"><span class="pre">--metadata</span></code> to load a
-JSON layout and <code class="docutils literal notranslate"><span class="pre">--urdf</span></code> to load a model. Set the hand side with
+<p>To open a hand-skeleton layout at startup, use <code class="docutils literal notranslate"><span class="pre">--hand-skeleton</span> <span class="pre">--metadata</span> <span class="pre">glove.json</span></code>.
+Use <code class="docutils literal notranslate"><span class="pre">--urdf</span></code> to load a model. Set the hand side with
 <code class="docutils literal notranslate"><span class="pre">--side</span> <span class="pre">left</span></code> or <code class="docutils literal notranslate"><span class="pre">--side</span> <span class="pre">right</span></code>. Hand-skeleton JSON omits the side.</p>
 <p>Under <strong>General</strong>, choose <strong>Hand Side</strong> and select <strong>New</strong> to create one
 segment per OpenXR hand joint in a neutral pose. To edit an existing layout,
