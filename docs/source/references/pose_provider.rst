@@ -15,8 +15,8 @@ rig, when you need to know where that camera was for each frame.
 
 This page shows how to set it up and try it with an OAK-D or a ZED Mini. The plugin lives at
 :code-dir:`src/plugins/pose_provider/ <src/plugins/pose_provider>`; its
-:code-file:`README <src/plugins/pose_provider/README.md>` has every option, the run log's fields,
-the engine interface and how to add another engine.
+:code-file:`README <src/plugins/pose_provider/README.md>` covers run options, camera input,
+pose output, run log fields, the engine interface and how to add another engine.
 
 How it fits together
 --------------------
@@ -72,8 +72,8 @@ Run every command from the repository root.
    cuVSLAM is licensed under the
    `NVIDIA Community License <https://github.com/nvidia-isaac/cuVSLAM/blob/v17.0.1/LICENSE>`__,
    which ``--accept-license`` accepts; the Apache-2.0 license of Isaac Capture does not apply to
-   it. Read "External materials" in the
-   :code-file:`README <src/plugins/pose_provider/README.md>` before running the script.
+   it. Before running the script, read the notice and disclaimer under **External materials**
+   in the :code-file:`Pose Provider README <src/plugins/pose_provider/README.md>`.
 
 3. **The plugins.** Build Pose Provider with the cuVSLAM adapter, the OAK-D camera plugin and the
    pose printer:
@@ -106,7 +106,7 @@ Use three terminals, each with ``.venv`` active.
 
 **Terminal 1 — the OpenXR runtime and the camera.** Start the CloudXR service, which keeps running
 in the background (``--accept-eula`` is needed on the first start only), load its environment, and
-start the camera plugin with a camera called ``head``:
+start the camera plugin with a camera called ``head`` at 1280x800 and 30 frames a second:
 
 .. code-block:: bash
 
@@ -120,7 +120,8 @@ headset connected, which is all Pose Provider needs. The camera plugin warns whe
 on USB 3, where it drops frames.
 
 **Terminal 2 — Pose Provider.** Load the CloudXR environment and track the camera group ``head``,
-here with a run log:
+here from the ``oak`` camera plugin instance. Publish poses to ``pose_run1`` and write a run
+log in ``$HOME/pose_runs/run1``:
 
 .. code-block:: bash
 
@@ -141,7 +142,7 @@ Aim the camera at a textured scene and hold it still for about a second while th
    undistorted by factor ..., field of view ...
    Running
 
-**Terminal 3 — the poses.** Read the collection:
+**Terminal 3 — the poses.** Read the collection with the pose printer:
 
 .. code-block:: bash
 
@@ -218,107 +219,63 @@ unknown capture moment:
 Options
 -------
 
-.. list-table::
-   :header-rows: 1
-   :widths: 32 68
+Use ``--camera-source`` to select the camera group and ``--output-collection`` to name
+the collection that receives the poses. Both are required. Use ``instance=`` to select
+one camera plugin, or Pose Provider asks every camera plugin of this user.
 
-   * - Option
-     - Effect
-   * - ``--camera-source=GROUP[:OPTION,...]``
-     - Required. The camera group to track, which the camera plugin names after the camera.
-       ``instance=NAME`` reads only from the camera plugin of that instance name, by default
-       ``oak`` for an OAK-D and ``zed`` for a ZED; without it, Pose Provider asks every camera
-       plugin of this user.
-       ``left=STREAM`` and ``right=STREAM`` name the streams, by default ``GROUP/left`` and
-       ``GROUP/right``.
-   * - ``--output-collection=ID``
-     - Required. The collection that receives the poses. Use a new one for each run.
-   * - ``--episode-dir=DIR``
-     - Write the run log into ``DIR``, an existing directory given as an absolute path. Use a new
-       one for each run.
+For a run log, give ``--episode-dir`` the absolute path of an existing directory.
+Use a new collection and a new log directory for each run.
 
-``--help`` lists the rest, such as ``--downscale``, which gives the engine smaller images. Either
-plugin may start first: Pose Provider waits for the camera within ``--startup-timeout``, 30 s by
-default, and logs what it is waiting for. Stop Pose Provider before the camera plugin; a camera
-plugin that stops or restarts fails the run.
+Either plugin may start first. Pose Provider waits for the camera for up to 30 s by default
+and logs what it is waiting for. Stop Pose Provider first, because stopping or restarting
+the camera plugin fails the run.
 
-Pose Provider takes ``gray8``, ``rgba8`` and ``bgra8`` streams, and copies a stream on a GPU to
-host memory for each frame. It does not take ``nv12``, IMU samples, or more than one camera.
+Run the plugin with ``--help`` to list its options. **Run** and **Camera input** in the
+:code-file:`Pose Provider README <src/plugins/pose_provider/README.md>` cover the options,
+camera and stream selection, supported formats and image preparation.
 
 Reading the poses
 -----------------
 
-Pose Provider publishes one ``se3_tracker`` sample for each pose the engine returns on the
-``--output-collection`` collection; a frame that the run skips or drops gets no sample. Read it
-live with an ``Se3Tracker`` on the same collection ID, in C++ as
-:code-file:`se3_printer <examples/schemaio/se3_printer.cpp>` does, or in Python:
+Poses are relative to the run's map, not the OpenXR session space. The run starts at the
+origin, and a camera tilted at the first tracked pose tilts the map with it.
 
-.. code-block:: python
+A skipped or dropped frame gets no sample. Live readers see only the newest pose without
+its time, so they can repeat or skip poses. To match poses to frames, use a
+:doc:`recording of the collection </references/mcap_record_replay>`, which keeps every sample
+with its time.
 
-   import time
-
-   from isaaccapture.deviceio_session import DeviceIOSession
-   from isaaccapture.deviceio_trackers import Se3Tracker
-   from isaaccapture.oxr import OpenXRSession
-
-   tracker = Se3Tracker("pose_run1")
-   extensions = DeviceIOSession.get_required_extensions([tracker])
-   with OpenXRSession("PoseReader", extensions) as oxr_session:
-       with DeviceIOSession.run([tracker], oxr_session.get_handles()) as session:
-           while True:
-               session.update()
-               sample = tracker.get_data(session)
-               if sample is not None and sample.is_valid:
-                   position = sample.pose.position
-                   print(position.x, position.y, position.z)
-               time.sleep(1 / 30)
-
-Each ``update()`` keeps only the newest sample, without its time, and ``get_data()`` returns it
-until a newer one arrives. A live reader therefore sees the latest pose, some repeated and some
-skipped, and cannot match a pose to its frame. A recording of the collection keeps every sample
-with its time, so match poses to frames there; see :doc:`/references/mcap_record_replay`.
-
-What a sample means:
-
-- **The pose** is the camera's left optical frame (+X right, +Y down, +Z forward) in the run's
-  map frame, in meters. It is not the OpenXR session space.
-- **The map frame** is the left optical frame at the first tracked pose, so a run starts at the
-  origin. It is not leveled with gravity: a camera that is tilted at that moment tilts the map.
-- **Validity:** ``is_valid`` is true only while the engine reports that it tracks. Other samples
-  carry an identity pose. A valid pose can still be wrong; see `Tracking`_.
-- **Time:** a recorded sample's time is its left image's capture time as the camera gives it. For
-  the OAK-D that is the end of exposure, and the ``Ready:`` line says capture moment
-  ``EXPOSURE_END``. For the ZED Mini it is the SDK's time for the image, which the ZED camera
-  plugin does not tie to a moment of the exposure, so the ``Ready:`` line says capture moment
-  ``UNKNOWN``.
+**Reading the poses** in the :code-file:`Pose Provider README <src/plugins/pose_provider/README.md>`
+links to the C++ reader, shows the Python reader and explains the coordinate frames,
+validity and capture times.
 
 Tracking
 --------
 
 How well a run tracks depends on the engine and on what the camera sees.
 
-- **Start-up.** Samples are not valid until the engine reports that it tracks. Hold the camera
-  still and aim it at a textured, well-lit scene while it starts.
-- **Lost tracking can end the run.** The run fails on an engine error, and on whatever else the
-  adapter treats as one; the cuVSLAM adapter fails it when tracking is lost, when a pose jumps
-  faster than a camera moves, and when a frame is captured more than 125 ms after the previous
-  one, since its odometry can miss a turn made in a longer gap. A camera at 8 frames per second
-  or slower therefore cannot be tracked with it. A single frame in which the engine finds nothing
-  to track, as can happen with covered lenses, a blank surface or an over-exposed image, also ends
-  the run. Nothing restarts a run; start a new one, which starts a new map.
-- **A valid pose can still be wrong.** An engine can keep reporting that it tracks when its poses
-  are off, for example after a gap in the frames during a fast turn, even one too short to end the
-  run, or on a dark, noisy image, and they can stay off for the rest of the run. An application
-  that must catch this needs its own check on the poses.
-- **Drift.** Unless the engine closes loops, the pose drifts with the distance traveled. Move
-  steadily: a blurred image tracks poorly. The cuVSLAM adapter closes loops with
-  ``--engine-settings='mode=slam'``; each loop closure then moves the pose in one step, which,
-  however large, does not end the run.
+- **Start-up.** Until the engine reports that it tracks, samples are invalid and carry an
+  identity pose. Hold the camera still and aim it at a textured, well-lit scene while it starts.
+- **Lost tracking.** An engine error or anything the adapter treats as one ends the run.
+  With cuVSLAM this includes losing tracking, a pose jump faster than a camera can move or
+  even one frame with nothing to track, as with covered lenses, a blank surface or overexposure.
+- **Missing frames.** cuVSLAM can miss a turn across a gap, so a capture more than 125 ms
+  after the previous one ends the run. A camera at 8 frames per second or slower cannot
+  be tracked with it.
+- **Recovery.** Nothing restarts a failed run. Start a new run, which starts a new map.
+- **A valid pose can still be wrong.** Even a shorter gap during a fast turn or a dark, noisy
+  image can throw poses off for the rest of the run. Applications that must catch this need
+  their own check.
+- **Drift.** Move steadily because blurred images track poorly, and expect drift with
+  distance unless the engine closes loops. With ``--engine-settings='mode=slam'``, cuVSLAM
+  closes loops and moves the pose in one step at each closure, however large, without
+  ending the run.
 
-With ``--episode-dir``, the run also writes ``pose_metadata.mcap``, a record of what the camera
-stated, what the engine received and what happened to each frame, ending with a summary of the
-run. It holds no images and no poses, but it does hold the camera's calibration. The
-:code-file:`README <src/plugins/pose_provider/README.md>` describes its fields.
+With ``--episode-dir``, the run log ``pose_metadata.mcap`` includes the camera's calibration
+but no images or poses. **Run log** in the
+:code-file:`Pose Provider README <src/plugins/pose_provider/README.md>` describes the camera
+and engine setup, per-frame records and final summary. **cuVSLAM adapter** covers start-up,
+lost tracking and loop closure.
 
 Troubleshooting
 ---------------
@@ -327,7 +284,7 @@ A failed run logs ``Run failed (COMPONENT): REASON``; the reason says what to fi
 
 - **"Waiting for camera group 'head': ..."**, then **"Run failed (CameraInput): no camera source
   description within the startup timeout"** — start the camera plugin, and check that the group
-  and ``instance=`` in ``--camera-source`` match it.
+  and the plugin instance named by ``instance=`` in ``--camera-source`` match it.
 - **"Environment variable NV_CXR_RUNTIME_DIR is not set"**, from Pose Provider or the printer —
   load ``~/.cloudxr/run/cloudxr.env`` in that terminal.
 - **"Run failed (Output): ... XR_ERROR_FORM_FACTOR_UNAVAILABLE"** — the runtime has no OpenXR

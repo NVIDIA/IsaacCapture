@@ -9,8 +9,8 @@ Pose Provider turns stereo camera images, and optionally IMU samples, into a 6-D
 stream through an interchangeable pose estimation engine.
 
 To build, run and troubleshoot it with a camera, follow the user guide,
-[Pose Provider](../../../docs/source/references/pose_provider.rst); this README is its developer
-reference.
+[Pose Provider](https://nvidia.github.io/IsaacCapture/main/references/pose_provider.html).
+This README is its developer reference.
 
 - **Engine:** the pose estimation software, for example a SLAM or VIO system.
 - **Engine library:** the library built and linked for an engine. Its license governs
@@ -91,14 +91,14 @@ as soon as the engine is ready; an application cannot start it separately.
 | `--episode-dir=<dir>` | An existing directory, as an absolute path, in which the run creates its run log; use a new one for each run. See [Run log](#run-log) |
 | `--downscale=<factor>` | 1 (default), 2, 3 or 4: each stream reaches the engine with every factor x factor pixel block averaged into one, and its lens scaled to match. See [Camera input](#camera-input), which also gives its cost |
 | `--engine-settings=<text>` | Passed to the engine adapter unchanged; empty by default. See the adapter's settings, such as the [cuVSLAM adapter's](#cuvslam-adapter) |
-| `--startup-timeout=<seconds>` | Time allowed from launch for the camera input to become ready and the run to start; engine initialization is not interrupted, but a camera source description or initialization that completes after it fails the run |
+| `--startup-timeout=<seconds>` | Time allowed from launch (30 s by default) for the camera input to become ready and the run to start; engine initialization is not interrupted, but a camera source description or initialization that completes after it fails the run |
 | `--drain-timeout=<seconds>` | Time allowed from a finish request until the camera input has ended and the engine has processed its accepted input |
 | `--plugin-root-id=<id>` | Set by the plugin launcher; the plugin's device status is published under it |
 
-`--help` prints the defaults. SIGINT or SIGTERM finishes the run: a running engine drains,
-and a run that has not started ends at once. The exit status is 0 when the run finished, 1
-when it failed (the log gives the reason) and 2 for a usage error. Nothing restarts a run
-that fails: the plugin exits, and the application that launched it starts a new run.
+`--help` lists the options and prints the defaults. SIGINT or SIGTERM finishes the run:
+a running engine drains, and a run that has not started ends at once. The exit status is 0
+when the run finished, 1 when it failed (the log gives the reason) and 2 for a usage error.
+Nothing restarts a run that fails: the plugin exits, and the application that launched it starts a new run.
 
 After its SIGINT, `PluginManager` waits `shutdown_timeout_seconds` from
 [`plugin.yaml`](plugin.yaml) and then sends SIGKILL. Keep that value above the longest
@@ -121,11 +121,13 @@ camera itself. `--camera-source` selects the pair:
 --camera-source=GROUP[:OPTION,...]
 ```
 
-`GROUP` is the camera group. `left=STREAM` and `right=STREAM` name its streams that are the
-left and right eyes, by default `GROUP/left` and `GROUP/right`. `instance=NAME` names the
-camera plugin by its instance name and `endpoint=PATH` by its socket path; without either,
-the plugin asks every camera plugin of this user. The options come in any order. No value
-contains `,`, and the group contains no `:`.
+`GROUP` is the camera group, which the camera plugin names after the camera.
+`left=STREAM` and `right=STREAM` name its left and right streams, by default `GROUP/left`
+and `GROUP/right`. `instance=NAME` reads only from the camera plugin of that instance name,
+by default `oak` for an OAK-D and `zed` for a ZED.
+`endpoint=PATH` names the plugin by its socket path. Without either, Pose Provider asks every
+camera plugin of this user. The options come in any order. No value contains `,`, and
+the group contains no `:`.
 
 - **Start order:** either plugin may start first, and a camera plugin may open its camera
   later. Pose Provider keeps trying to subscribe within `--startup-timeout` and logs what it
@@ -226,18 +228,8 @@ with `detach()`, so the input's last event is normally the requested `InputEnded
 
 The plugin opens an OpenXR session at launch, so the runtime must already have an OpenXR
 system (see below). Once the engine is initialized, it publishes each estimate as an
-`se3_tracker` sample on the `--output-collection` collection; read it with an `Se3Tracker`
-on the same collection ID. A sample is valid only while the engine is tracking; any other
-sample carries an identity pose. The pose is the camera's `Body` frame, its left optical
-frame (+X right, +Y down, +Z forward), in the run's map frame, whose origin and axes the
-engine adapter documents; it is not the OpenXR session space. A sample's time is the left
-image's capture time as the camera gives it. The left stream's capture moment, in the
-`Ready:` log line and the run log, says which moment of the exposure that is; a camera may
-leave it unknown.
-
-An engine that corrects its map, such as the cuVSLAM adapter with `mode=slam`, can move the
-pose within the map frame in one step that the camera did not make. A sample does not mark
-such a step; the run log's `estimate` record gives its size.
+`se3_tracker` sample on the `--output-collection` collection. A frame that the run skips or
+drops gets no sample.
 
 With `--plugin-root-id`, the plugin also reports its device, `/se3_tracker/pose_provider` in
 [`plugin.yaml`](plugin.yaml), in the plugin device status: `UNKNOWN` (`NO_CURRENT_DATA`)
@@ -254,6 +246,63 @@ does. If the session or a collection cannot open, which includes a missing runti
 without a system, or if a pose cannot be published, the run fails with `Output`. A device
 status that cannot be published is logged once and no longer sent, without failing the run.
 
+### Reading the poses
+
+Read the poses live with an `Se3Tracker` on the same collection ID, in C++ as
+[`se3_printer`](../../../examples/schemaio/se3_printer.cpp) does, or in Python:
+
+```python
+import time
+
+from isaaccapture.deviceio_session import DeviceIOSession
+from isaaccapture.deviceio_trackers import Se3Tracker
+from isaaccapture.oxr import OpenXRSession
+
+tracker = Se3Tracker("pose_run1")
+extensions = DeviceIOSession.get_required_extensions([tracker])
+with OpenXRSession("PoseReader", extensions) as oxr_session:
+    with DeviceIOSession.run([tracker], oxr_session.get_handles()) as session:
+        while True:
+            session.update()
+            sample = tracker.get_data(session)
+            if sample is not None and sample.is_valid:
+                position = sample.pose.position
+                print(position.x, position.y, position.z)
+            time.sleep(1 / 30)
+```
+
+Each `update()` keeps only the newest sample, without its time, and `get_data()` returns it
+until a newer one arrives. A live reader therefore sees the latest pose, some repeated and some
+skipped, and cannot match a pose to its frame. A recording of the collection keeps every sample
+with its time, so match poses to frames there. See
+[MCAP recording and replay](https://nvidia.github.io/IsaacCapture/main/references/mcap_record_replay.html).
+
+What a sample means:
+
+- **The pose** is the camera's `Body` frame, its left optical frame (+X right, +Y down, +Z forward),
+  in the run's map frame, in meters. It is not the OpenXR session space.
+- **The map frame** has the origin and axes documented by the engine adapter. With the
+  [cuVSLAM adapter](#cuvslam-adapter), it is the left optical frame at the first tracked pose,
+  so a run starts at the origin. It is not leveled with gravity: a camera that is tilted at
+  that moment tilts the map.
+- **Validity:** `is_valid` is true only while the engine reports that it tracks. Other samples
+  carry an identity pose. A valid pose can still be wrong, for example after a gap in the
+  frames during a fast turn, even one too short to end the run, or on a dark, noisy image.
+  The poses can stay off for the rest of the run. An application that must catch this needs
+  its own check on the poses.
+- **Time:** a recorded sample's time is its left image's capture time as the camera gives it.
+  The left stream's capture moment, in the `Ready:` log line and the run log, says which
+  moment of the exposure that is. A camera may leave it unknown. For the OAK-D that is
+  the end of exposure, and the `Ready:` line says capture moment
+  `EXPOSURE_END`. For the ZED Mini it is the SDK's time for the image, which the ZED camera
+  plugin does not tie to a moment of the exposure, so the `Ready:` line says capture moment
+  `UNKNOWN`.
+
+Unless the engine closes loops, the pose drifts with the distance traveled. An engine that
+corrects its map, such as the cuVSLAM adapter with `mode=slam`, can move the pose within the
+map frame in one step that the camera did not make. A sample does not mark such a step;
+the run log's `estimate` record gives its size.
+
 ## Run log
 
 With `--episode-dir=<dir>`, the plugin creates the run log `pose_metadata.mcap` in that
@@ -262,8 +311,8 @@ must not hold a run log already. The path must be absolute, because the plugin l
 starts the plugin in its own directory. Without the option, no file is written.
 
 The run log is an MCAP file of JSON messages, one topic per kind of record. It holds
-metadata only, no images or poses: a recorded pose matches its `estimate` record by the
-output collection and its device-clock time.
+metadata only, including the camera's calibration, with no images or poses. A recorded
+pose matches its `estimate` record by the output collection and its device-clock time.
 
 | Topic | Written | Contents |
 | --- | --- | --- |
@@ -382,9 +431,9 @@ selects the GPU cases.
 
 - **Input:** Stereo mode without IMU, packed `Gray8` (stride equal to width), distortion
   `none`; the plugin undistorts a stream with any other lens to `none`.
-- **Frames:** Body is cuVSLAM's rig frame, and SlamWorld, the run's map frame, is Body at the
-  first `Tracking` pose. SlamWorld is not gravity-aligned (the left camera's optical frame,
-  +Y down, at that pose). With `mode=slam`, SLAM's map corrections move later poses within it.
+- **Frames:** Body is cuVSLAM's rig frame, and SlamWorld is the run's
+  [map frame](#reading-the-poses). With `mode=slam`, SLAM's map corrections move later poses
+  within it.
 - **Start-up:** cuVSLAM can return a pose for a view it cannot track, such as covered lenses,
   so the adapter reports `Initializing` until 15 consecutive image groups have at least one
   landmark and a finite pose whose covariance diagonal is finite and non-negative and whose x, y

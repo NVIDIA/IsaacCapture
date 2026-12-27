@@ -6,19 +6,37 @@ SPDX-License-Identifier: Apache-2.0
 # remote_device_bridge
 
 Building, starting and running the bridge are on the docs page [Remote Device
-Bridge](../../../docs/source/references/remote_device_bridge.rst). This README holds the bridge's options, behavior and
-status fields, and the detail a plugin author or a tool writer needs. The manual test tools,
-`remote_hand_sender_synthetic` included, are in [tools/README.md](tools/README.md).
+Bridge](https://nvidia.github.io/IsaacCapture/main/references/remote_device_bridge.html).
+This README holds the bridge's options, behavior and status fields, and the detail a plugin author
+or a tool writer needs. The manual test tools, `remote_hand_sender_synthetic` included, are in
+[tools/README.md](tools/README.md).
 
 Contents:
 
+- [Architecture](#architecture)
 - [Options](#options)
 - [Behavior and limits](#behavior-and-limits), with [Wrist poses](#wrist-poses)
 - [Status output](#status-output)
 - [Wire protocol](#wire-protocol)
 - [Stats CSV](#stats-csv)
 - [Plugin status line](#plugin-status-line)
+- [Add `--remote` to a plugin](#add---remote-to-a-plugin)
 - [Build limits of `--remote`](#build-limits-of---remote)
+
+## Architecture
+
+| Role | Software | What it does |
+| --- | --- | --- |
+| **Device plugin** (device machine) | A plugin started with `--remote`, such as [MANUS](https://nvidia.github.io/IsaacCapture/main/device/hand_tracking/manus.html) (`manus_hand_plugin`) | Reads the device, sends its samples to the bridge, and receives wrist poses back. MANUS sends hand joints and sensor (schema) samples. |
+| **Bridge** (workstation) | `remote_device_bridge` | Listens for plugins and starts one bridge child process per plugin. Each child pushes that plugin's data into the Isaac Capture session. |
+| **Isaac Capture session** (workstation) | An OpenXR application, for example one built on [TeleopSession](https://nvidia.github.io/IsaacCapture/main/teleop/teleop_session.html), and the runtime it uses | Receives the pushed samples, provides the wrist poses, and reads the data as if the plugin were local. |
+
+Schema samples are the FlatBuffer samples a plugin pushes through its session's schema channel.
+Device data other than hand joints travels this way.
+
+The bridge is a standalone executable, not a device plugin. Start it by hand or from your own service
+before the plugins. The transport sits behind an interface in the code, so it can be replaced on both
+the bridge and the plugin side with one that meets a deployment's performance and security needs.
 
 ## Options
 
@@ -61,9 +79,9 @@ flags with their defaults and ranges.
 - Remote mode carries no haptic feedback: with `--remote` the MANUS plugin serves only the `human` and `sensors` data
   sets and rejects `haptic`.
 - The bridge needs no change to the runtime or to the application.
-- The link is plain TCP, with no authentication and no encryption. Anything that reaches the bridge's port can push
-  hand data into the runtime, and anything on the path can read the samples. Use the bridge on a trusted network
-  only.
+- The link is plain TCP, meant for a local network and for testing, with no authentication and no encryption.
+  Anything that reaches the bridge's port can push hand data into the runtime, and anything on the path can read
+  the samples. Use the bridge on a trusted network only.
 
 ### Wrist poses
 
@@ -75,7 +93,12 @@ within 250 ms is reported as not tracked.
 ## Status output
 
 At startup the bridge logs its settings in a `listening on` line. Then, every 5 s, it logs one status line per plugin;
-counts cover the last 5 s.
+counts cover the last 5 s. With `remote_hand_sender_synthetic` (two hands at 90 Hz, no headset) a line
+reads as follows, without the usual prefix of time, level, logger and process ID:
+
+```text
+[bridge c1] 5s: rx hand=900 schema=0 | applied=900 coalesced=0 stale=0 queue_max=2 | tx wrist=900 | age_ms p50=0.1 p99=0.4 max=3.3 | rtt_ms min=0.0 last=0.0 | offset_ms=0.001 clock=two-way
+```
 
 | Field | Meaning |
 |---|---|
@@ -173,9 +196,31 @@ The plugin side logs a line every 5 s:
 8 MiB, such as a schema sample above 8388564 bytes; such a sample is never sent, and the first one on each channel is
 also logged. `offset_ns` is its own clock minus the bridge's, in nanoseconds.
 
+## Add `--remote` to a plugin
+
+These steps follow the MANUS plugin. See also [Build limits of `--remote`](#build-limits-of---remote).
+
+1. Create the plugin's session through a `core::PluginSessionFactory`
+   instead of constructing `core::OpenXRSession` directly, as
+   [`src/plugins/manus/core/manus_hand_tracking_plugin.cpp`](../manus/core/manus_hand_tracking_plugin.cpp) does.
+2. In the executable's `main.cpp` ([`src/plugins/manus/app/main.cpp`](../manus/app/main.cpp)),
+   accept `--remote=<host>[:<port>]`, parse it with
+   `remote_plugin_session::parse_remote` before the plugin starts, and pass
+   `remote_plugin_session::make_remote_plugin_session_factory` instead of the
+   local factory.
+3. In the executable's `CMakeLists.txt`
+   ([`src/plugins/manus/app/CMakeLists.txt`](../manus/app/CMakeLists.txt)), link
+   `Teleop::remote_plugin_session` and define a compile flag only when that
+   target exists. Put the code of step 2 under that flag, and stop with an
+   error when `--remote` is given without it.
+
+The remote session carries hand-tracking pushes, schema pushes and wrist
+poses. Its pull channel exposes no trackers, so a plugin that reads trackers of
+the workstation cannot use them over the bridge.
+
 ## Build limits of `--remote`
 
-The docs page lists the steps to add `--remote` to a plugin. The library behind it has these limits:
+The library behind `--remote` has these limits:
 
 - `Teleop::remote_plugin_session` exists only for plugins added after `remote_device_bridge` in
   [`src/plugins/CMakeLists.txt`](../CMakeLists.txt); a plugin added before it builds without `--remote` and without
