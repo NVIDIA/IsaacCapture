@@ -99,7 +99,10 @@ In **Preview**, set **Tactile Collection ID** and choose **Connect Live**
 with a compatible OpenXR runtime and HMD. The shared optimizer uses ten
 iterations per pose for static and live hands. Live tracking disables both
 sliders and updates the joint markers and mesh from the same frame.
-The static pose returns when tracking expires.
+Preview holds the last valid mesh, joint markers and taxel positions between
+frames and after disconnection. A new valid fit resumes motion. When tracking
+expires or disconnects, the sliders are available again. Move **Hand closure (%)**
+to set a new pose, or choose **Reset Values** or **Edit** to restore the manual pose.
 
 **Binding Metadata Source** starts on **Editor**. Select **Live** once
 the received layout passes validation and matches the open hand side and
@@ -107,7 +110,7 @@ LOD. You can start with an empty layout and select the matching LOD
 under **Edit** → **SOMA**. **Show Binding Poses** overlays the selected
 source's taxels on the static hand pose. Force colors require
 matching ordered bindings and one force per taxel. Colors clear after
-0.5 seconds without new force data.
+0.5 seconds without new force data or immediately on disconnection.
 
 **Apply Taxels** copies reference bindings into **Edit**. **Apply URDF**
 copies preview joint values. **Apply ALL** does both. Disconnecting
