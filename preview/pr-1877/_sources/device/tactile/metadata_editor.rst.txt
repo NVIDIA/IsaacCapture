@@ -37,7 +37,9 @@ In **General**, choose **Binding Type** and **Hand Side**, then **New**.
 Save current work first. **Load** detects the binding from the JSON fields
 or a ``.tlay`` file. Both bindings share **Edit**, **Preview**, **Selected
 Object**, the **URDF** reference and the paginated **Taxels** list.
-Use **Show Saved Binding Poses** to compare with the last load or save.
+In **All Taxels**, **Select** replaces the current selection and **Add to
+Selection** extends it across pages. Use **Show Saved Binding Poses** to
+compare with the last load or save.
 
 SOMA mesh layouts
 -----------------
@@ -67,24 +69,29 @@ Use **Hand closure (%)** to move from fully open (0) to a fist (100).
 Author a grid or a single taxel
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-#. In **Edit** → **Taxels**, set the footprint width and height in millimeters.
-   Click **Add on SOMA Surface** and then the hand for a single taxel.
+#. In **Edit** → **Taxels**, choose **Add one taxel to SOMA Surface** and
+   click the hand. **Width, height (mm)** under **Batch Add Taxels** sets
+   the footprint size for single taxels and grids.
 #. For a grid, select **Capture SOMA Surface Pose** and click the hand.
    Set the row and column counts and the grid dimensions in meters. Select
    **Add Taxels** to project all centers onto the connected surface in
    row-major order. A boundary, fold or projection over 10 mm rejects the
    operation as a whole. Reduce the area or capture another center.
 #. Click a rectangle, then Shift-click or Shift-drag to extend the selection.
-   **All Taxels** shows 25 channels per page. **Add to Selection** can
-   include channels from other pages. Positions in the list are read-only.
+   **All Taxels** shows 25 channels per page. Positions in the list are read-only.
    Click empty space to clear.
 #. Use **Selected Object** to move a group, rotate around its center or scale
-   the spacing. **Apply Size** changes the rectangles. **Apply Tangent**
-   sets the width axis relative to the triangle's first edge for one taxel
-   or rotates all selected axes by a common angle. The force frame follows
-   the same axis. Use **Move on SOMA Surface** to rebind a single rectangle.
-#. Clone, reorder or delete entire rows. Keep the final order identical to
-   the force stream. Enter **Metadata Path** and choose **Save** for JSON
+   the spacing. Dragging a single taxel follows the surface to its edge.
+   A group stops together when one taxel reaches a projection limit. Release
+   to keep the displayed poses. **Move on SOMA Surface** rebinds a single
+   rectangle.
+#. In **Surface Taxel**, width, height and tangent edits take effect immediately.
+   For one taxel, the angle sets the width axis relative to the triangle's
+   first edge. For a group, only the edited dimension changes and the angle
+   rotates each tangent relative to its initial direction. The force frame
+   follows the same axis.
+#. Keep the taxel order identical to the force stream. Enter **Metadata Path**
+   and choose **Save** for JSON
    or **Export TLAY** for validated plugin metadata. Each placement or move
    supplies the triangle and barycentric coordinates used at export.
 
@@ -104,11 +111,10 @@ frames and after disconnection. A new valid fit resumes motion. When tracking
 expires or disconnects, the sliders are available again. Move **Hand closure (%)**
 to set a new pose, or choose **Reset Values** or **Edit** to restore the manual pose.
 
-**Binding Metadata Source** starts on **Editor**. Select **Live** once
+**Metadata Source** starts on **Editor**. Select **Live** once
 the received layout passes validation and matches the open hand side and
 LOD. You can start with an empty layout and select the matching LOD
-under **Edit** → **SOMA**. **Show Binding Poses** overlays the selected
-source's taxels on the static hand pose. Force colors require
+under **Edit** → **SOMA**. Force colors require
 matching ordered bindings and one force per taxel. Colors clear after
 0.5 seconds without new force data or immediately on disconnection.
 
@@ -176,9 +182,14 @@ move the cube to the joint pivot and set its calibrated orientation.
 Place and bind taxels
 ~~~~~~~~~~~~~~~~~~~~~
 
-In **Taxels** → **Add Taxels**, set the grid dimensions. Enter **Center
-Position** and **Rotation** directly or capture a starting pose. Capturing
-a pose leaves the binding fields unchanged.
+To place one taxel, load a URDF, choose **Add one taxel to URDF Surface**
+and click the mesh. The editor aligns +Z with the surface normal and copies
+the **Binding** settings from **Batch Add Taxels**. If the fields are empty,
+use **Start Binding to Segments** to bind the selected taxel.
+
+For a grid, set the dimensions in **Taxels** → **Batch Add Taxels**.
+Enter **Center Position** and **Rotation** directly or capture a starting
+pose. Capturing a pose leaves the binding fields unchanged.
 
 * **Capture Segment Pose** copies the position and orientation of the cube
   you click. A finger joint's local +Z typically runs along the bone. Move
@@ -236,12 +247,13 @@ For an offline check, switch to **Preview** and select **Reset Values** under
 **Static** to copy the current editing segment poses and URDF joint values to
 the preview. Use the **Static** segment controls to move or rotate individual
 segments and check that the taxels follow the intended joints.
+**Show Binding Poses** overlays the reference poses from the selected source.
 
 To preview live data, use an environment with the Isaac Capture SDK, a
 compatible OpenXR runtime and an available HMD system. Start the hand and
 tactile streams, choose the matching **Hand Side**, enter the producer's
-**Tactile Collection ID**, and select **Connect Live**. Under **Binding Metadata
-Source**, choose **Editor** to test the layout you are editing, or **Live** to
+**Tactile Collection ID**, and select **Connect Live**. Under **Metadata Source**,
+choose **Editor** to test the layout you are editing, or **Live** to
 inspect the producer's layout once its metadata arrives. Both options use the
 same tracked hand poses. To compare an edited layout with live forces, match
 the stream's taxel count and order.
@@ -249,7 +261,7 @@ the stream's taxel count and order.
 Select **Disconnect Live** before returning to manual preview controls.
 If **Live** was selected, the preview continues to use the last metadata
 received from the producer. To preview your own bindings again, select
-**Editor** under **Binding Metadata Source**.
+**Editor** under **Metadata Source**.
 
 .. figure:: /_static/tactile-metadata-editor.jpg
    :alt: An operator touches a finger on a physical tactile hand beside the editor's
