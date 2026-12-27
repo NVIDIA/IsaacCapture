@@ -4,10 +4,9 @@
 RealHand L6 / O6 / L20 Hands
 ============================
 
-L6, O6, and L20 use the official ``DexHandRetargeter`` with packaged left/right
-URDF kinematics and vector-retargeting YAML. No particular arm or glove is
-required. Standard OpenXR hand input can come from optical tracking or any
-compatible device plugin.
+Use this example to produce left and right finger joint targets for RealHand
+L6, O6 or L20 hands from OpenXR hand tracking or controller triggers.
+No particular arm or glove is required.
 
 Install
 -------
@@ -20,8 +19,7 @@ Capture package, then install the example:
    $ uv pip install -e ./examples/realhand_hands
 
 In-tree installation and tests are opt-in with
-``-DBUILD_EXAMPLE_REALHAND_HANDS=ON``. Robot model files are installed in this
-example's wheel, not the core Isaac Capture package.
+``-DBUILD_EXAMPLE_REALHAND_HANDS=ON``.
 
 Run
 ---
@@ -32,31 +30,23 @@ Run
    $ python -m isaaccapture_examples.realhand_hands.hand_example --hand-model o6
    $ python -m isaaccapture_examples.realhand_hands.hand_example --hand-model l20
 
-The default ``--input-mode handtracking`` reads ``HandsSource``. Start and
-calibrate a glove plugin using its own device instructions; this example does
-not open glove ports or fit glove calibration. ``--input-mode controller``
-linearly scales each controller's trigger to that side's closed posture.
+The default ``--input-mode handtracking`` reads optical tracking or a
+compatible device plugin. Start and calibrate a glove plugin using its own
+device instructions. The example does not open glove ports or fit calibration.
+With ``--input-mode controller``, each trigger scales that hand's posture
+linearly toward closed.
 
-The CLI launches CloudXR and prints targets, not a simulator or hardware
-controller. Use ``--dry-run`` to validate the graph without OpenXR.
+The CLI launches CloudXR and prints targets without starting a simulator or
+commanding hardware. Use ``--dry-run`` to validate the graph without OpenXR.
 
-Robot Data and Outputs
-----------------------
+.. _robot-data-and-outputs:
 
-``hand_config.get_hand_config(model, side)`` returns a public
-``DexHandRetargeterConfig``. The solver uses relative bone and fingertip
-vectors, with no gesture classification or runtime contact snapping.
+In controller mode, check ``group.is_none`` before reading each hand's output.
+It is absent until the first valid trigger sample after startup or reset.
+Later missing or non-finite samples hold that hand's last emitted posture.
 
-``hand_example.build_pipeline(mode, model)`` returns named ``left_hand`` and
-``right_hand`` joint outputs through official ``JointRateLimiter`` nodes.
-In controller mode each output is absent until the first valid trigger sample
-after startup or reset. Missing or non-finite trigger samples then hold the
-last emitted posture for that hand. Check ``group.is_none`` before reading.
-Joint order and limits come from the packaged YAML and URDF. Bind these joint
-names to the host robot; neither an arm nor a particular glove is assumed.
+The host handles self-collision, physics and actuator control.
 
-The mesh-free URDFs are retargeting kinematics, not visual/collision assets.
-Self-collision, physics, and actuator control belong to the consuming environment.
-The optional complete simulation application and robot assets are available in
-`RealHand Teleop on Hugging Face <https://huggingface.co/realhandinc/realhand-teleop>`_.
-They are not required to run the packaged retargeting models.
+The :code-file:`RealHand hands README <examples/realhand_hands/README.md>`
+covers installation, input modes, packaged robot models, joint order and
+limits, rate limiting and optional simulation assets.
