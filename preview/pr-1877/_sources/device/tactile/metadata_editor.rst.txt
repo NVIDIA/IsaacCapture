@@ -13,15 +13,15 @@ Launch the editor
 
 Activate an environment with the Isaac Capture SDK from this checkout.
 Use Python 3.11 on Linux x86-64 for the prebuilt ImGui wheel. From the
-repository root, install the shared dependencies once for both modes.
+repository root, install the dependencies once for both modes.
 
 .. code-block:: bash
 
    cd scripts/tactile_metadata
-   python -m pip install -r ../../src/core/python/requirements-ui.txt
+   python -m pip install -r requirements.txt
 
-Run ``python -m tactile_metadata_editor.cli`` to start with a SOMA mesh by default.
-Add ``--hand-skeleton`` to start in hand-skeleton mode.
+Run ``python -m tactile_metadata_editor.cli`` to start with a hand skeleton.
+Add ``--soma`` to start with a SOMA mesh.
 
 Open the HTTP URL that Viser prints in the terminal. The default port is
 ``8080``. Use ``--port`` to request a different port. If the requested port is
@@ -44,7 +44,7 @@ compare with the last load or save.
 SOMA mesh layouts
 -----------------
 
-Run ``python -m tactile_metadata_editor.cli --side right`` to create a
+Run ``python -m tactile_metadata_editor.cli --soma --side right`` to create a
 right-hand layout. SOMA-X fetches v0.3.1 into the Hugging Face cache on
 first use. For a local installation, pass ``--soma-assets /path/to/assets``
 or set ``SOMA_ASSETS``. The command-line directory takes precedence.
@@ -64,7 +64,7 @@ Switching back without editing restores the original bindings. The read-only
 The 26 gray OpenXR joint markers start in the default hand-skeleton pose.
 They remain visible through the triangle faces and cannot be selected.
 Use **Hand closure (%)** to move from fully open (0) to a fist (100).
-**Edit** and **Preview** share the pose.
+**Edit** and **Preview** share the slider value.
 
 Author a grid or a single taxel
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -104,13 +104,13 @@ Preview SOMA motion and import bindings
 
 In **Preview**, set **Tactile Collection ID** and choose **Connect Live**
 with a compatible OpenXR runtime and HMD. The shared optimizer uses ten
-iterations per pose for static and live hands. Live tracking disables both
-sliders and updates the joint markers and mesh from the same frame.
-**Edit** and **Preview** share the last valid hand pose between frames and
-after disconnection. Switching views or changing LOD preserves the joint poses.
-When tracking expires or disconnects, move **Hand closure (%)** in either view
-to set a new pose, or choose **Reset Values** in Preview to restore the previous
-slider pose. A new valid fit resumes motion.
+iterations per pose for static and live hands. Live tracking disables the
+slider and updates the joint markers and mesh from the same frame.
+**Preview** holds the last valid hand pose between frames and after
+disconnection. When tracking expires or disconnects, move **Hand closure (%)**
+to set a new pose, or choose **Reset Values** to restore the previous slider
+pose. A new valid fit resumes motion. **Edit** always shows the slider pose,
+so switching to it releases a held pose.
 
 **Metadata Source** starts on **Editor**. Select **Live** once
 the received layout passes validation and matches the open hand side and
@@ -128,7 +128,7 @@ remain local to the session.
 Create and bind a hand-skeleton layout
 --------------------------------------
 
-To open a hand-skeleton layout at startup, use ``--hand-skeleton --metadata glove.json``.
+To open a hand-skeleton layout at startup, use ``--metadata glove.json``.
 Use ``--urdf`` to load a model. Set the hand side with
 ``--side left`` or ``--side right``. Hand-skeleton JSON omits the side.
 
