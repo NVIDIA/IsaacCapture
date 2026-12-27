@@ -22,6 +22,8 @@ GUIDE = EXAMPLE_DIR.parents[1] / "docs/source/references/televiz.rst"
 GUIDE_PAGES = (GUIDE, *sorted((GUIDE.parent / "televiz").glob("*.rst")))
 #: The page with the install steps.
 GUIDE_SETUP = GUIDE.parent / "televiz" / "setup.rst"
+#: The reference beside the example that lists every configuration key.
+CONFIG_REFERENCE = EXAMPLE_DIR / "stabilized_view.md"
 
 
 def guide_text() -> str:
