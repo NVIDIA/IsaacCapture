@@ -78,13 +78,13 @@ Author a grid or a single taxel
    row-major order. A boundary, fold or projection over 10 mm rejects the
    operation as a whole. Reduce the area or capture another center.
 #. Click a rectangle, then Shift-click or Shift-drag to extend the selection.
-   **All Taxels** shows 25 channels per page. Positions in the list are read-only.
+   **All Taxels** shows 25 channels per page.
    Click empty space to clear.
-#. Use **Selected Object** to move a group, rotate around its center or scale
-   the spacing. Dragging a single taxel follows the surface to its edge.
-   A group stops together when one taxel reaches a projection limit. Release
-   to keep the displayed poses. **Move on SOMA Surface** rebinds a single
-   rectangle.
+#. Drag the arrows in the 3D view to move the selection along the surface.
+   A single taxel stops at the mesh edge. A group stops together when one
+   taxel reaches a projection limit. Release to keep the displayed poses.
+   Use **Move on SOMA Surface** to place one taxel on another patch.
+   In **Selected Object**, rotate a group about its center or scale its spacing.
 #. In **Surface Taxel**, width, height and tangent edits take effect immediately.
    For one taxel, the angle sets the width axis relative to the triangle's
    first edge. For a group, only the edited dimension changes and the angle
