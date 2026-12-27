@@ -468,13 +468,13 @@ preview frames last for the current session.</p>
 <h2>Launch the editor<a class="headerlink" href="#launch-the-editor" title="Link to this heading">#</a></h2>
 <p>Activate an environment with the Isaac Capture SDK from this checkout.
 Use Python 3.11 on Linux x86-64 for the prebuilt ImGui wheel. From the
-repository root, install the dependencies once for both modes.</p>
+repository root, install the shared dependencies once for both modes.</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="nb">cd</span><span class="w"> </span>scripts/tactile_metadata
-python<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-r<span class="w"> </span>requirements.txt
+python<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-r<span class="w"> </span>../../src/core/python/requirements-ui.txt
 </pre></div>
 </div>
-<p>Run <code class="docutils literal notranslate"><span class="pre">python</span> <span class="pre">-m</span> <span class="pre">tactile_metadata_editor.cli</span></code> to start with a hand skeleton.
-Add <code class="docutils literal notranslate"><span class="pre">--soma</span></code> to start with a SOMA mesh.</p>
+<p>Run <code class="docutils literal notranslate"><span class="pre">python</span> <span class="pre">-m</span> <span class="pre">tactile_metadata_editor.cli</span></code> to start with a SOMA mesh by default.
+Add <code class="docutils literal notranslate"><span class="pre">--hand-skeleton</span></code> to start in hand-skeleton mode.</p>
 <p>Open the HTTP URL that Viser prints in the terminal. The default port is
 <code class="docutils literal notranslate"><span class="pre">8080</span></code>. Use <code class="docutils literal notranslate"><span class="pre">--port</span></code> to request a different port. If the requested port is
 in use, Viser tries the next port.</p>
@@ -493,7 +493,7 @@ compare with the last load or save.</p>
 </section>
 <section id="soma-mesh-layouts">
 <h2>SOMA mesh layouts<a class="headerlink" href="#soma-mesh-layouts" title="Link to this heading">#</a></h2>
-<p>Run <code class="docutils literal notranslate"><span class="pre">python</span> <span class="pre">-m</span> <span class="pre">tactile_metadata_editor.cli</span> <span class="pre">--soma</span> <span class="pre">--side</span> <span class="pre">right</span></code> to create a
+<p>Run <code class="docutils literal notranslate"><span class="pre">python</span> <span class="pre">-m</span> <span class="pre">tactile_metadata_editor.cli</span> <span class="pre">--side</span> <span class="pre">right</span></code> to create a
 right-hand layout. SOMA-X fetches v0.3.1 into the Hugging Face cache on
 first use. For a local installation, pass <code class="docutils literal notranslate"><span class="pre">--soma-assets</span> <span class="pre">/path/to/assets</span></code>
 or set <code class="docutils literal notranslate"><span class="pre">SOMA_ASSETS</span></code>. The command-line directory takes precedence.</p>
@@ -510,7 +510,7 @@ Switching back without editing restores the original bindings. The read-only
 <p>The 26 gray OpenXR joint markers start in the default hand-skeleton pose.
 They remain visible through the triangle faces and cannot be selected.
 Use <strong>Hand closure (%)</strong> to move from fully open (0) to a fist (100).
-<strong>Edit</strong> and <strong>Preview</strong> share the slider value.</p>
+<strong>Edit</strong> and <strong>Preview</strong> share the pose.</p>
 <section id="author-a-grid-or-a-single-taxel">
 <h3>Author a grid or a single taxel<a class="headerlink" href="#author-a-grid-or-a-single-taxel" title="Link to this heading">#</a></h3>
 <ol class="arabic simple">
@@ -548,13 +548,13 @@ the tracked hand. <strong>Hand Side</strong> selects the side for the next <stro
 <h3>Preview SOMA motion and import bindings<a class="headerlink" href="#preview-soma-motion-and-import-bindings" title="Link to this heading">#</a></h3>
 <p>In <strong>Preview</strong>, set <strong>Tactile Collection ID</strong> and choose <strong>Connect Live</strong>
 with a compatible OpenXR runtime and HMD. The shared optimizer uses ten
-iterations per pose for static and live hands. Live tracking disables the
-slider and updates the joint markers and mesh from the same frame.
-<strong>Preview</strong> holds the last valid hand pose between frames and after
-disconnection. When tracking expires or disconnects, move <strong>Hand closure (%)</strong>
-to set a new pose, or choose <strong>Reset Values</strong> to restore the previous slider
-pose. A new valid fit resumes motion. <strong>Edit</strong> always shows the slider pose,
-so switching to it releases a held pose.</p>
+iterations per pose for static and live hands. Live tracking disables both
+sliders and updates the joint markers and mesh from the same frame.
+<strong>Edit</strong> and <strong>Preview</strong> share the last valid hand pose between frames and
+after disconnection. Switching views or changing LOD preserves the joint poses.
+When tracking expires or disconnects, move <strong>Hand closure (%)</strong> in either view
+to set a new pose, or choose <strong>Reset Values</strong> in Preview to restore the previous
+slider pose. A new valid fit resumes motion.</p>
 <p><strong>Metadata Source</strong> starts on <strong>Editor</strong>. Select <strong>Live</strong> once
 the received layout passes validation and matches the open hand side and
 LOD. You can start with an empty layout and select the matching LOD
@@ -570,7 +570,7 @@ remain local to the session.</p>
 </section>
 <section id="create-and-bind-a-hand-skeleton-layout">
 <h2>Create and bind a hand-skeleton layout<a class="headerlink" href="#create-and-bind-a-hand-skeleton-layout" title="Link to this heading">#</a></h2>
-<p>To open a hand-skeleton layout at startup, use <code class="docutils literal notranslate"><span class="pre">--metadata</span> <span class="pre">glove.json</span></code>.
+<p>To open a hand-skeleton layout at startup, use <code class="docutils literal notranslate"><span class="pre">--hand-skeleton</span> <span class="pre">--metadata</span> <span class="pre">glove.json</span></code>.
 Use <code class="docutils literal notranslate"><span class="pre">--urdf</span></code> to load a model. Set the hand side with
 <code class="docutils literal notranslate"><span class="pre">--side</span> <span class="pre">left</span></code> or <code class="docutils literal notranslate"><span class="pre">--side</span> <span class="pre">right</span></code>. Hand-skeleton JSON omits the side.</p>
 <p>Under <strong>General</strong>, choose <strong>Hand Side</strong> and select <strong>New</strong> to create one
