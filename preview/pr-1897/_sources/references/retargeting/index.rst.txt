@@ -46,7 +46,13 @@ Available Retargeters
        ``gripper_open_meters`` and ``controller_threshold``.
    * - :code-file:`WujiHandRetargeter <src/python/isaaccapture/retargeters/WujiHandRetargeter.md>`
      - Drive a Wuji Hand or Wuji Hand 2 from OpenXR hand tracking.
-     - Joint commands through ``wuji_sdk`` and a setup link.
+     - Joint mapping, output validity, tracking loss, Python setup and validation.
+   * - :code-file:`SharpaHandRetargeter <src/python/isaaccapture/retargeters/SharpaHandRetargeter.md>`
+     - Map OpenXR hand poses to Sharpa finger angles.
+     - Joint mapping, inverse kinematics, Python setup, validation, CI and V2D updates.
+   * - :code-file:`SharpaBiManualRetargeter <src/python/isaaccapture/retargeters/SharpaBiManualRetargeter.md>`
+     - Combine left and right Sharpa finger angles into one vector.
+     - Wrapping two hand retargeters to produce the target joint order.
    * - :code-file:`SO101ClutchRetargeter <src/python/isaaccapture/retargeters/SO101/SO101ClutchRetargeter.md>`
      - Move the SO-101 arm without a jump on engagement.
      - Why a clutch, frames, engaging, the home, latch permission and reset. Covers
@@ -56,13 +62,13 @@ Available Retargeters
      - Gripper closedness ``c`` and joint mapping with ``offset`` and ``scale``.
    * - :code-file:`DVRKPSMClutchRetargeter <src/python/isaaccapture/retargeters/DVRK/DVRKPSMClutchRetargeter.md>`
      - Steer a simulated dVRK tool with the controller grip.
-     - Tool target and squeeze control.
+     - Tool motion, tracking loss, reference frames and rotation offsets.
    * - :code-file:`DVRKPSMGripperRetargeter <src/python/isaaccapture/retargeters/DVRK/DVRKPSMGripperRetargeter.md>`
      - Control the simulated dVRK jaws with the trigger.
-     - Mirrored jaw targets.
+     - Mirrored jaw targets, trigger travel, opening delay, endpoints and reset.
    * - :code-file:`JointStateRetargeter <src/python/isaaccapture/retargeters/joint_space/JointStateRetargeter.md>`
      - Map a leader arm or exoskeleton to a robot action.
-     - Joint and end-effector modes (``"joint"`` and ``"ee_pose"``) and a setup link.
+     - Joint mapping, forward kinematics, clutch engagement, the SO-101 pipeline and validation.
    * - :code-file:`DexHandRetargeter <src/python/isaaccapture/retargeters/DexHandRetargeter.md>`
      - Map tracked hand joints to robot finger angles.
      - Features, requirements, Python and YAML configuration, and coordinate frame. Covers
@@ -101,7 +107,7 @@ retargeting examples (``--left-urdf``, ``--right-urdf``, ``--left-config`` and `
 
 See :doc:`so101` for how the clutch and gripper work together. The
 :code-file:`dVRK README <src/python/isaaccapture/retargeters/DVRK/README.md>`
-identifies who solves per-arm IK and links to the controller, frame and safety contracts.
+covers controller mapping, per-arm inverse kinematics, the Python pipeline and validation.
 
 
 .. _isaac-teleop-pipeline-builder:
