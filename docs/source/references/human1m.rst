@@ -8,7 +8,7 @@ Human-1M is a shard format for egocentric human recordings: Human-1M v1.7.1 on L
 observations in Parquet tables and one MP4 per camera. ``data_quality_toolkit.human1m`` writes and reads
 shards, and ``egocap-to-human1m`` converts native EgoCap recordings into them.
 
-The format itself is described on the `public Human-1M page
+The format itself is described on the `Human-1M page
 <https://nvidia-physicalai-human-1m-explorer.static.hf.space/index.html>`__.
 
 .. list-table::
