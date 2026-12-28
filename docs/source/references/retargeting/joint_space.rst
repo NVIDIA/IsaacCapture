@@ -20,9 +20,9 @@ and follower share the same kinematics. This needs no extra dependencies.
 
 .. _ee-pose-mode:
 
-Use ``--mode ee`` to control a different robot by end-effector pose and
-gripper command. This mode computes the pose from joint positions and a
-URDF, ignoring any pose supplied by the device.
+Use ``--mode ee`` for a robot with different kinematics. The example generates
+and prints end-effector targets and gripper commands. This mode computes the
+pose from joint positions and a URDF, ignoring any pose supplied by the device.
 
 The optional clutch captures an origin on the first running frame to avoid
 a jump on engagement. If you provide the robot's live end-effector transform,
