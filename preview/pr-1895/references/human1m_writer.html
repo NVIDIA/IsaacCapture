@@ -526,7 +526,7 @@ camera’s size and codec come from its first usable file) and optional <code cl
 <code class="docutils literal notranslate"><span class="pre">subtask_columns</span></code> and <code class="docutils literal notranslate"><span class="pre">calibration_features</span></code>. A mapping uses the same keys.</p></li>
 <li><p><strong>validation_level</strong> (<em>{&quot;integrity&quot;</em><em>, </em><em>&quot;capture&quot;</em><em>, </em><em>&quot;audit&quot;}</em><em>, </em><em>optional</em>) – Fixed for the shard’s life and cumulative. <code class="docutils literal notranslate"><span class="pre">integrity</span></code> (default) keeps the input, media and
 publication checks; <code class="docutils literal notranslate"><span class="pre">capture</span></code> adds recording-health rules; <code class="docutils literal notranslate"><span class="pre">audit</span></code> adds readback of the stored
-tables. See <code class="docutils literal notranslate"><span class="pre">validator/README.md</span></code>.</p></li>
+tables. See the Human-1M validation page of the documentation.</p></li>
 <li><p><strong>validation_policy</strong> (<em>{&quot;strict&quot;</em><em>, </em><em>&quot;warn&quot;}</em><em>, </em><em>optional</em>) – <code class="docutils literal notranslate"><span class="pre">strict</span></code> (default) refuses or blocks on every error finding. <code class="docutils literal notranslate"><span class="pre">warn</span></code> runs the same checks but reports
 publication blocks and semantic value and timing problems as warnings and keeps the value. A value that
 cannot be stored (unknown field, wrong type or shape), misuse, failures to encode, store, read back or
