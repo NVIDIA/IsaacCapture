@@ -1107,10 +1107,12 @@ Not Included
 ------------
 
 Robot state is what the robot reports. These stay in the application: an
-agent's commands and their answers, who controls the robot, stop, the handover
-between an agent and a person, and camera frames between machines. On one
-machine, ``isaaccapture.camera`` reads the camera frames of the library's
-camera plugins (:code-file:`src/core/camera/README.md`).
+agent's commands and their answers, who controls the robot, stop, and the
+handover between an agent and a person. Robot state carries no camera frames:
+``isaaccapture.camera`` reads the camera frames of the library's camera
+plugins on one machine (:code-file:`src/core/camera/README.md`), and the media
+bridge plugins bring the cameras of another machine to it
+(:code-file:`src/plugins/media_bridge/README.md`).
 
 Not available yet: starting a ``LIVE`` session while no headset has reached
 the OpenXR runtime; a reader on the robot machine in a remote session; robot

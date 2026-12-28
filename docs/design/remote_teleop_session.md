@@ -33,9 +33,11 @@ One robot's state is served per machine: a robot that would be the second one at
 state is refused when it starts (section 5, "One robot per reader socket path").
 
 Non-goals: video or audio from the robot; changing how the robot is commanded; serving several robot apps at once.
-Robot state adds none of these to the library: an agent's commands and their answers, who controls the robot, stop, the
-handover between an agent and a person, and camera frames between machines stay in the application. On one machine,
-the library's `isaaccapture.camera` reads the camera frames of its camera plugins (`src/core/camera/README.md`).
+Robot state adds none of these to the library: an agent's commands and their answers, who controls the robot, stop and
+the handover between an agent and a person stay in the application. Camera frames are not robot state either: the
+library's `isaaccapture.camera` reads the camera frames of its camera plugins on one machine
+(`src/core/camera/README.md`), and its media bridge plugins bring the cameras of another machine to it
+(`src/plugins/media_bridge/README.md`).
 
 ## 2. Terms
 
