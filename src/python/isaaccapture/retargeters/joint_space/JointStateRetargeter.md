@@ -12,12 +12,14 @@ SPDX-License-Identifier: Apache-2.0
 to an Isaac Lab action for a leader arm, exoskeleton or other joint-encoder device.
 The SO-101 leader arm is the reference instance. The device guide covers
 the schema, `JointStateTracker`, the SO-101 plugin and MCAP record/replay.
-There are two modes via `JointStateRetargeterConfig`.
+There are two modes, chosen with the constructor's `mode` argument.
 
 > [!NOTE]
 > `device_joints` lists the device DOF names in the order the `joints` input
 > is read. The upstream source's `joint_names` must list the same names in the
-> same order. A name mismatch is rejected by the graph's type check at `connect` time.
+> same order. `connect()` checks the joint count and tensor types. It does not check
+> joint names or their order. Match the source order to `device_joints` because values
+> are read by position.
 
 ### `joint` mode
 
@@ -34,17 +36,21 @@ joint, filled from a device joint by name. Defaults are an identity mirror.
 For task-space or cross-embodiment teleoperation, forward kinematics through a
 URDF produces a 7-D end-effector pose `ee_pose` (`[x,y,z,qx,qy,qz,qw]`) and
 a gripper command `gripper_command`. Configure `urdf_path`, `ee_link` and
-`gripper_joint`, with optional `gripper_open` and `gripper_close` to emit
-normalized closedness in `[0, 1]` instead of the raw value.
+`gripper_joint`. When the optional `gripper_open` and `gripper_close` are both
+set and differ, the command is normalized closedness in `[0, 1]`. Otherwise it
+is the raw value.
 
 * FK uses `pinocchio` (imported lazily). Install via
   `pip install 'isaaccapture[retargeters]'`.
 * Assumes a fixed-base model of single-DOF joints (the common leader-arm / exoskeleton case).
 * The schema's device `ee_pose` field is **not** consumed yet -- FK is always computed from the
   joint positions.
-* `clutch=True` rebases the EE around an origin captured on the first `RUNNING` frame so
-  engaging teleop does not jump the robot; when the optional `robot_ee_pos` input (the live
-  `world_T_ee`) is connected, the latched home is the robot's current end-effector.
+* `clutch=True` rebases the EE position around an origin captured on the first `RUNNING` frame
+  with a joint sample. If the optional `robot_ee_pos` input (the live `world_T_ee`) also has a
+  sample on that frame, the latched home is the robot's current end-effector position, so the
+  position does not jump. Otherwise the home is the FK position, so the output stays at the
+  absolute FK position and can jump. Orientation is not rebased. It always comes from FK and
+  can jump on engagement in either case.
 
 ## Use it from Python
 

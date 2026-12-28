@@ -16,13 +16,13 @@ by frame, via optimization-based inverse kinematics.
 | Input | 26-joint OpenXR `HandInput` for the configured side (xyzw quats). |
 | Repack | Drop OpenXR palm + non-thumb metacarpals to land on the canonical MANO 21-joint layout, and convert quaternions to wxyz. |
 | IK | `robotic_grounding.retarget.hand_kinematics.SharpaHandKinematics` runs Pink IK on a Pinocchio model loaded from the Sharpa MJCF, with a FreeFlyer root that re-anchors the wrist each frame. |
-| Warm-start | Previous-frame qpos is kept and reused (with the wrist re-pinned to the new tracker reading) to keep the IK locally smooth. A frame with any invalid input joint zeros the output and resets the warm-start. |
+| Warm-start | Previous-frame qpos is kept and reused (with the wrist re-pinned to the new tracker reading) to keep the IK locally smooth. A frame with an invalid joint among the 21 mapped joints zeros the output and resets the warm-start. |
 | Output | Sharpa finger DOFs (everything Pinocchio reports past the FreeFlyer). |
 
-The retargeter intentionally contains no IK math itself: joint orderings,
-frame mappings, rotation corrections, and Pink/Pinocchio configuration all
-live in `robotic_grounding` (V2D). This module is the OpenXR-shaped
-adapter on top of it.
+The retargeter intentionally contains no IK math itself: the IK loop and
+Pinocchio/Pink implementation live in `robotic_grounding` (V2D). This module
+is the OpenXR-shaped adapter on top of it. It owns the OpenXR-to-MANO
+normalization and the task constraints needed when only finger DOFs are emitted.
 
 ## Public V2D source and the `[grounding]` extra
 
