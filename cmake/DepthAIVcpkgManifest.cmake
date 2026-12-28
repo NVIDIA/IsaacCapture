@@ -56,14 +56,41 @@ function(isaac_teleop_setup_depthai_vcpkg_manifest)
     if(_need_download)
         file(MAKE_DIRECTORY "${_manifest_dir}")
         message(STATUS "Downloading DepthAI vcpkg manifest (v${DEPTHAI_VERSION} @ ${DEPTHAI_COMMIT}): ${_url}")
-        file(DOWNLOAD "${_url}" "${_manifest_file}"
-            EXPECTED_HASH "SHA256=${DEPTHAI_VCPKG_MANIFEST_SHA256}"
-            STATUS _dl_status
-            TLS_VERIFY ON)
-        list(GET _dl_status 0 _dl_code)
-        if(NOT _dl_code EQUAL 0)
-            list(GET _dl_status 1 _dl_msg)
+        # No EXPECTED_HASH here: with it, CMake aborts on the first failed download
+        # and the retry never runs. The SHA256 is checked after the loop instead.
+        # Each value is the wait in seconds after that failed attempt; 0 ends the loop.
+        foreach(_retry_delay IN ITEMS 2 4 8 16 0)
+            file(DOWNLOAD "${_url}" "${_manifest_file}"
+                STATUS _dl_status
+                LOG _dl_log
+                TLS_VERIFY ON)
+            list(GET _dl_status 0 _dl_code)
+            if(_dl_code EQUAL 0)
+                break()
+            endif()
             file(REMOVE "${_manifest_file}")
+            list(GET _dl_status 1 _dl_msg)
+            # STATUS omits the HTTP code; only curl's log has it.
+            if(_dl_log MATCHES "The requested URL returned error: ([0-9]+)")
+                string(APPEND _dl_msg " (HTTP ${CMAKE_MATCH_1})")
+            endif()
+            if(_retry_delay GREATER 0)
+                message(STATUS
+                    "DepthAI vcpkg manifest download failed: ${_dl_msg}; retrying in ${_retry_delay}s")
+                execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep ${_retry_delay})
+            endif()
+        endforeach()
+
+        if(_dl_code EQUAL 0)
+            file(SHA256 "${_manifest_file}" _dl_sha256)
+            if(NOT _dl_sha256 STREQUAL DEPTHAI_VCPKG_MANIFEST_SHA256)
+                file(REMOVE "${_manifest_file}")
+                set(_dl_code 1)
+                set(_dl_msg
+                    "SHA256 mismatch (expected ${DEPTHAI_VCPKG_MANIFEST_SHA256}, got ${_dl_sha256})")
+            endif()
+        endif()
+        if(NOT _dl_code EQUAL 0)
             message(FATAL_ERROR
                 "Failed to download/verify DepthAI vcpkg manifest from ${_url}: ${_dl_msg}\n"
                 "A hash mismatch means the upstream vcpkg.json changed or the download was "
