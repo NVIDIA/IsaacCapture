@@ -1,16 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Reading robot state from the Teleop Session Server, or a robot app in a local session.
-
-robot = RobotState.connect()
-what = robot.description()            # None until a robot app sent one
-what.series["arm"].joint_names
-arm = robot.joints("arm")             # None without a fresh reading
-arm["joint2"].position, arm.age_s
-robot.gripper("gripper").opening
-robot.status()["fault"]
-"""
+"""Read named measurements from a robot state store or a local reader socket."""
 
 from __future__ import annotations
 
@@ -181,12 +172,11 @@ def _names(names) -> str:
 
 
 class RobotState:
-    """What the robot is and its newest readings, read on the machine of the program that
-    serves them: the Teleop Session Server, or a robot app in a local session.
+    """Read the robot description and the latest measurement of each series.
 
-    Make one with `connect()` (a program of its own) or `from_store()` (the server's program).
-    A read is None when the series has no fresh record or no robot app is connected;
-    `allow_stale=True` gives the newest record whatever its age. Thread-safe.
+    Use `connect()` for a local socket or `from_store()` for a store in this process.
+    A missing or stale reading returns None. Set `allow_stale=True` to inspect the
+    last record after it expires or the publisher disconnects. Thread-safe.
     """
 
     def __init__(
@@ -221,13 +211,12 @@ class RobotState:
         timeout_s: float = 1.0,
         auto_refresh: bool = True,
     ) -> RobotState:
-        """Read from the Teleop Session Server, or a robot app in a local session, on this machine.
+        """Read from a local robot state service.
 
-        Never raises for a server that is not running: `server_reachable` is then False and
-        every refresh tries again. `robot` is the robot this reader expects, by
-        `RobotDescription.robot`: while another robot is served, nothing is read. `timeout_s` is
-        how long one refresh waits for the server. With `auto_refresh=False` the readings change
-        only when `refresh()` is called.
+        If the service is unavailable, `server_reachable` is False. Each refresh
+        tries again for up to `timeout_s` seconds. Set `robot` to accept only a
+        matching `RobotDescription.robot`. With `auto_refresh=False`, call
+        `refresh()` to update the initial snapshot.
         """
         state = cls(
             RobotStateStore(),
@@ -240,13 +229,13 @@ class RobotState:
 
     @classmethod
     def from_store(cls, store: RobotStateStore) -> RobotState:
-        """Read a store in this program, e.g. the one the Teleop Session Server hosts."""
+        """Read directly from a store in this process."""
         return cls(store)
 
     def refresh(self) -> bool:
-        """Fetch the server's newest robot state; False when the server did not answer.
+        """Refresh the local snapshot. Return False if the service did not answer.
 
-        Always True for `from_store()`, whose store is read as it is.
+        A reader created with `from_store()` always reads its store directly.
         """
         with self._lock:
             if self._client is None:
@@ -257,22 +246,16 @@ class RobotState:
 
     @property
     def server_reachable(self) -> bool:
-        """True when the Teleop Session Server, or a robot app in a local session, answered
-        the last refresh.
-
-        With a server, False until a robot app agreed robot state with it: the server opens the
-        connection for readers only then.
-        """
+        """True for an in-process store or if the local service answered the last refresh."""
         with self._lock:
             self._update()
             return bool(self._reachable)
 
     @property
     def connected(self) -> bool:
-        """True while a robot app that sends robot state is connected to the server or, in a
-        local session, is in its session.
+        """True while the store has an active publisher.
 
-        A reader that expects a robot (`connect(robot=...)`) also needs that robot's description.
+        A reader configured with `connect(robot=...)` also requires a matching description.
         """
         with self._lock:
             self._update()
@@ -281,9 +264,9 @@ class RobotState:
             return self._robot is None or self._describe() is not None
 
     def description(self) -> RobotDescription | None:
-        """What the robot is; None until a robot app sent its description.
+        """Return the robot description, or None if it is unavailable.
 
-        It stays readable after the robot app left, until the next one connects.
+        A description stays available after the publisher leaves until the next session.
         """
         with self._lock:
             self._update()

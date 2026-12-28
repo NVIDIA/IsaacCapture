@@ -100,13 +100,12 @@ PYBIND11_MODULE(_robot_state, m)
 
     py::class_<core::RobotStateStore, std::shared_ptr<core::RobotStateStore>>(
         m, "RobotStateStore",
-        "Each data series a robot declared and its newest record. Thread-safe.\n\n"
-        "The Teleop Session Server fills one from the robot-state link messages; a reader in another program fills "
-        "its own from snapshots.")
+        "Thread-safe store of declared robot state series and their latest records. "
+        "A reader in another process updates its own store from snapshots.")
         .def(py::init<>())
         .def("begin_session", &core::RobotStateStore::begin_session,
-             "A robot app that sends robot state connected: drops every series and record.")
-        .def("end_session", &core::RobotStateStore::end_session, "It left; series and records stay.")
+             "Start a new publisher session and discard the previous series and records.")
+        .def("end_session", &core::RobotStateStore::end_session, "End the session and retain the last records.")
         .def(
             "add_setup", [](core::RobotStateStore& self, const py::bytes& payload) { self.add_setup(as_span(payload)); },
             py::arg("payload"),
@@ -156,8 +155,7 @@ PYBIND11_MODULE(_robot_state, m)
             "Put one record without a link message. publish_time_ns None is sample_time_ns, receive_time_ns None is "
             "the time of the call, robot_minus_server_ns None is no clock estimate. ValueError for an undeclared "
             "series.")
-        .def_property_readonly("connected", &core::RobotStateStore::connected,
-                               "True while a robot app that sends robot state is connected.")
+        .def_property_readonly("connected", &core::RobotStateStore::connected, "True while a publisher session is active.")
         .def_property_readonly("session_count", &core::RobotStateStore::session_count, "begin_session() calls.")
         .def_property_readonly("generation", &core::RobotStateStore::generation, "Rises with every change.")
         .def_property_readonly("setup_generation", &core::RobotStateStore::setup_generation,

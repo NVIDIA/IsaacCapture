@@ -210,6 +210,20 @@ def put_arm(store, description, lift):
 # ---------------------------------------------------------------------------------------------
 
 
+def test_reader_rejects_a_service_owned_by_another_user(socket_path, monkeypatch):
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+        listener.bind(socket_path)
+        listener.listen()
+        monkeypatch.setattr(_local, "_peer_uid", lambda connection: os.getuid() + 1)
+        client = _local.LocalClient(socket_path)
+        try:
+            with pytest.raises(PermissionError, match="another user"):
+                client.open()
+            assert not client.is_open
+        finally:
+            client.close()
+
+
 def test_a_reader_that_starts_before_the_server_sees_it_once_it_serves(
     socket_path, store, serve, connect, logs
 ):

@@ -718,6 +718,37 @@ TEST_CASE("RobotStateStore: the series limit is reached exactly", "[robot_state_
     CHECK(store.series().size() == 256);
 }
 
+TEST_CASE("RobotStateStore: repeated channels use the schema in effect at each declaration", "[robot_state_store][unit]")
+{
+    core::RobotStateStore store;
+    store.begin_session();
+    store.add_setup(schema_record(1, "s", "flatbuffer", "first"));
+    const auto before = store.setup_generation();
+    const Bytes channel = channel_record(1, 1, "arm", "flatbuffer", {});
+    store.add_setup(concat({
+        channel,
+        channel_record(2, 1, "wrist", "flatbuffer", {}),
+        schema_record(1, "s", "flatbuffer", "second"),
+        channel,
+        channel,
+    }));
+    REQUIRE(names(store) == std::vector<std::string>{ "arm", "wrist" });
+    CHECK(text(store.series_info("arm")->schema_data) == "second");
+    CHECK(text(store.series_info("wrist")->schema_data) == "first");
+    CHECK(store.setup_generation() == before + 3);
+
+    // A later declaration cannot satisfy a forward reference, and a failed setup leaves the old schema intact.
+    const Bytes invalid = concat({
+        schema_record(1, "s", "flatbuffer", "third"),
+        channel_record(3, 4, "hand", "flatbuffer", {}),
+        schema_record(4, "s", "flatbuffer", "fourth"),
+    });
+    CHECK_THROWS_AS(store.add_setup(invalid), std::runtime_error);
+    store.add_setup(channel);
+    CHECK(store.setup_generation() == before + 3);
+    CHECK(text(store.series_info("arm")->schema_data) == "second");
+}
+
 TEST_CASE("RobotStateStore: a schema and an encoding this build does not know are carried untouched",
           "[robot_state_store][unit]")
 {

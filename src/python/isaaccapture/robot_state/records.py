@@ -84,7 +84,7 @@ _JSON_TYPES = {
 
 @dataclass(frozen=True)
 class SeriesDeclaration:
-    """What the two ends of a remote teleop session declare for one data series."""
+    """Declaration of one robot state series."""
 
     name: str
     shape: str

@@ -590,6 +590,11 @@ class LocalClient:
         try:
             connection.settimeout(self._timeout_s)
             connection.connect(self._path)
+            uid = _peer_uid(connection)
+            if uid is not None and uid != os.getuid():
+                raise PermissionError(
+                    f"Robot state service belongs to another user (uid {uid})"
+                )
         except OSError:
             connection.close()
             raise

@@ -295,12 +295,13 @@ std::vector<SetupItem> parse_setup(std::span<const uint8_t> payload)
     return items;
 }
 
-bool same_declaration(const RobotSeriesInfo& a, const RobotSeriesInfo& b)
+bool same_declaration(const RobotSeriesInfo& held, const RobotSeriesInfo& info, const SchemaDeclaration* schema)
 {
-    return a.name == b.name && a.shape == b.shape && a.schema_name == b.schema_name &&
-           a.schema_encoding == b.schema_encoding && a.schema_data == b.schema_data &&
-           a.message_encoding == b.message_encoding && a.stale_after_ns == b.stale_after_ns &&
-           a.in_order == b.in_order && a.rate_hz == b.rate_hz;
+    return held.name == info.name && held.shape == info.shape && held.message_encoding == info.message_encoding &&
+           held.stale_after_ns == info.stale_after_ns && held.in_order == info.in_order &&
+           held.rate_hz == info.rate_hz && held.schema_name == (schema ? schema->name : info.schema_name) &&
+           held.schema_encoding == (schema ? schema->encoding : info.schema_encoding) &&
+           held.schema_data == (schema ? schema->data : info.schema_data);
 }
 
 //! a - b, held at the ends of the range instead of overflowing.
@@ -344,36 +345,33 @@ struct RobotStateStore::Impl
         std::optional<uint64_t> payload_seq; //!< publish_seq of the samples payload the record came in
     };
 
-    struct Schema
-    {
-        std::string name;
-        std::string encoding;
-        std::vector<uint8_t> data;
-    };
-
     //! Declares `info` or replaces the series of its name; a changed declaration drops the record.
-    size_t declare(RobotSeriesInfo info)
+    size_t declare(RobotSeriesInfo info, const SchemaDeclaration* schema = nullptr)
     {
         const auto found = index.find(info.name);
+        if (found != index.end() && same_declaration(series[found->second].info, info, schema))
+        {
+            return found->second;
+        }
+        if (schema)
+        {
+            info.schema_name = schema->name;
+            info.schema_encoding = schema->encoding;
+            info.schema_data = schema->data;
+        }
+        const size_t position = found == index.end() ? series.size() : found->second;
         if (found == index.end())
         {
-            const size_t position = series.size();
             index.emplace(info.name, position);
-            series.emplace_back().info = std::move(info);
-            ++setup_generation;
-            ++generation;
-            return position;
+            series.emplace_back();
         }
-        Series& held = series[found->second];
-        if (!same_declaration(held.info, info))
-        {
-            held.info = std::move(info);
-            held.data.reset();
-            held.payload_seq.reset();
-            ++setup_generation;
-            ++generation;
-        }
-        return found->second;
+        Series& held = series[position];
+        held.info = std::move(info);
+        held.data.reset();
+        held.payload_seq.reset();
+        ++setup_generation;
+        ++generation;
+        return position;
     }
 
     void put(Series& held,
@@ -401,7 +399,7 @@ struct RobotStateStore::Impl
     bool drop_logged = false; //!< one warning per robot session
     std::vector<Series> series; //!< declaration order
     std::map<std::string, size_t, std::less<>> index; //!< series name -> position in `series`
-    std::unordered_map<uint16_t, Schema> schemas; //!< as the setup payloads of this robot session declared them
+    std::unordered_map<uint16_t, SchemaDeclaration> schemas; //!< current schema by id in this session
     std::unordered_map<uint16_t, size_t> channel_series; //!< channel id -> position in `series`
 };
 
@@ -456,48 +454,33 @@ void RobotStateStore::add_setup(std::span<const uint8_t> payload)
     std::lock_guard<std::mutex> lock(m_impl->mutex);
     Impl& impl = *m_impl;
 
-    // Checked in full before anything changes.
-    std::unordered_map<uint16_t, const SchemaDeclaration*> new_schemas;
+    // Validate references in order. Copying a schema into each pending channel would let repeated
+    // declarations of one topic multiply the memory needed for a setup payload.
+    std::set<uint16_t> new_schemas;
     std::set<std::string_view> new_names;
-    size_t schema_count = impl.schemas.size();
-    for (SetupItem& item : items)
+    for (const SetupItem& item : items)
     {
         if (item.is_schema)
         {
-            if (!impl.schemas.contains(item.schema.id) && !new_schemas.contains(item.schema.id))
+            if (!impl.schemas.contains(item.schema.id))
             {
-                ++schema_count;
+                new_schemas.insert(item.schema.id);
             }
-            new_schemas[item.schema.id] = &item.schema;
             continue;
         }
-        ChannelDeclaration& channel = item.channel;
-        if (channel.schema_id != 0)
+        const ChannelDeclaration& channel = item.channel;
+        if (channel.schema_id != 0 && !new_schemas.contains(channel.schema_id) &&
+            !impl.schemas.contains(channel.schema_id))
         {
-            if (const auto fresh = new_schemas.find(channel.schema_id); fresh != new_schemas.end())
-            {
-                channel.info.schema_name = fresh->second->name;
-                channel.info.schema_encoding = fresh->second->encoding;
-                channel.info.schema_data = fresh->second->data;
-            }
-            else if (const auto held = impl.schemas.find(channel.schema_id); held != impl.schemas.end())
-            {
-                channel.info.schema_name = held->second.name;
-                channel.info.schema_encoding = held->second.encoding;
-                channel.info.schema_data = held->second.data;
-            }
-            else
-            {
-                throw std::runtime_error("RobotStateStore: the Channel of series '" + channel.info.name +
-                                         "' names the undeclared Schema " + std::to_string(channel.schema_id));
-            }
+            throw std::runtime_error("RobotStateStore: the Channel of series '" + channel.info.name +
+                                     "' names the undeclared Schema " + std::to_string(channel.schema_id));
         }
         if (!impl.index.contains(channel.info.name))
         {
             new_names.insert(channel.info.name);
         }
     }
-    if (impl.series.size() + new_names.size() > kMaxSeries || schema_count > kMaxSeries)
+    if (impl.series.size() + new_names.size() > kMaxSeries || impl.schemas.size() + new_schemas.size() > kMaxSeries)
     {
         throw std::runtime_error("RobotStateStore: the setup payload would make more than " +
                                  std::to_string(kMaxSeries) + " series or schemas");
@@ -507,12 +490,13 @@ void RobotStateStore::add_setup(std::span<const uint8_t> payload)
     {
         if (item.is_schema)
         {
-            impl.schemas[item.schema.id] = Impl::Schema{ std::move(item.schema.name), std::move(item.schema.encoding),
-                                                         std::move(item.schema.data) };
+            impl.schemas[item.schema.id] = std::move(item.schema);
         }
         else
         {
-            impl.channel_series[item.channel.id] = impl.declare(std::move(item.channel.info));
+            ChannelDeclaration& channel = item.channel;
+            const auto* schema = channel.schema_id == 0 ? nullptr : &impl.schemas.at(channel.schema_id);
+            impl.channel_series[channel.id] = impl.declare(std::move(channel.info), schema);
         }
     }
 }

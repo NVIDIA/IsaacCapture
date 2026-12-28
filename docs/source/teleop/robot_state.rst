@@ -407,6 +407,10 @@ To use another path, pass ``socket_path=path`` to both
 Security
 --------
 
+On Linux, the service and the reader check the user ID of the process
+at the other end of the socket. On systems without ``SO_PEERCRED``, use
+a private socket directory that you own.
+
 Any program running as the same user can read the socket or serve the path
 first. The ``robot`` argument filters by name only. Give simulated and
 physical robots different names. Keep authorization and motion control in

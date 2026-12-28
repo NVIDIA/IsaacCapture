@@ -1,11 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Robot state kept and served by the robot app itself, in a session without a Teleop Session
-Server.
-
-Private to this package: `TeleopSession` makes one host per entry in LIVE and REPLAY mode.
-"""
+"""Serve a robot application’s measurements to other processes on the same machine."""
 
 from __future__ import annotations
 
