@@ -248,6 +248,19 @@ class Se3AbsRetargeter(BaseRetargeter):
                         joint_orientations[HandJointIndex.INDEX_TIP],
                     ]
                 )
+
+            # An active hand can carry an invalid wrist. The placeholder above
+            # is the origin, so hold the last pose, as in the is_none path,
+            # whenever the wrist would supply the position or the rotation.
+            wrist_used = (
+                self._config.use_wrist_position
+                or self._config.use_wrist_rotation
+                or thumb_tip is None
+                or index_tip is None
+            )
+            if wrist_used and not joint_valid[HandJointIndex.WRIST]:
+                ee_pose[0] = self._last_pose
+                return
         else:
             # A connected controller can report an invalid grip pose (e.g. at
             # rest with pose tracking lost) whose zero-norm orientation
