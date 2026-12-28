@@ -9,7 +9,7 @@
 namespace viz
 {
 
-// Pixel formats supported by Televiz layers.
+// Pixel formats supported by the layers.
 //
 // kRGBA8 is the only color format used by built-in layers. kD32F is
 // reserved for depth (used by ProjectionLayer once that layer ships).

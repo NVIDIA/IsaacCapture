@@ -390,12 +390,13 @@ Command-line reference
    * - ``--batch_size``
      - ``32``
      - Reconstruction batch size. RT-DETR uses ``rtdetr_config.batch_size``.
-   * - ``--dino_compile``
-     - off
-     - ``torch.compile`` each DINOv3 block for full-size inference batches.
-       Speeds up long videos; warm-up can outweigh the gain on short ones.
-       Output can differ from eager by up to ~1e-2, so validate once against
-       an eager run.
+   * - ``--backbone_compile``
+     - ``off``
+     - Use ``block`` to compile each DINOv3 transformer block or ``whole``
+       to compile the backbone as one graph. Only full inference batches
+       use compiled code. Warm-up can outweigh the gain on short runs.
+       Outputs can differ from eager execution; check against an eager run.
+       The release profile only supports ``off``.
    * - ``--device``
      - ``cuda``
      - Torch device.
@@ -418,6 +419,16 @@ Command-line reference
      - Hosted assets
      - Local SOMA-X hand asset folder (see `Model weights`_ for the required
        files; the default checkpoint uses the MHR identity model).
+   * - ``--mhr_presorted_sparse`` / ``--no-mhr_presorted_sparse``
+     - on
+     - Temporary workaround: coalesce the MHR pose-corrective sparse matrix
+       once at model load instead of sorting it on every SOMA call, avoiding a
+       CCCL 3.0.1 ``cub::DeviceMergeSort`` race (``NVIDIA/cccl#5297``) on
+       ``sm_90+`` GPUs under PyTorch CUDA 13.0 builds. Intended to be removed
+       once fixed upstream in a later ``py-soma-x`` release (coalesced MHR
+       sparse weights) or a PyTorch build with CCCL ``>= 3.0.3`` / CUDA
+       ``13.1+``. Pass ``--no-mhr_presorted_sparse`` to retain the original
+       TorchScript forward.
    * - ``--no_save_videos``
      - off
      - Skip the ``.mp4`` overlays.
@@ -454,11 +465,43 @@ Command-line reference
      - Only process the first N seconds of each video.
    * - ``--frame_batch_size``
      - Whole clip
-     - Decode this many frames at a time to cap memory on long videos.
+     - Decode this many frames at a time to bound decoded-image memory.
        Disables overlay rendering; predictions and smoothing still cover the
        whole clip. Rejected with live RT-DETR box smoothing; with
        ``bbox_smoothing: false``, live tracking runs within each batch. For
        whole-clip tracking, use saved boxes from ``run_hand_detector.py``.
+
+Three-stage video queues
+^^^^^^^^^^^^^^^^^^^^^^^^
+
+For throughput across independent videos on CUDA, the
+:code-file:`three-stage driver <src/python/isaaccapture_egopost/inference/scripts/run_egohand_three_stage.py>`
+keeps the v1 mono model loaded. While the model processes one video's hand
+crops, the first stage can prepare the next video. See the
+:code-file:`queue format and options <src/python/isaaccapture_egopost/inference/scripts/README.md>`.
+
+Use ``--mode thr`` (default) to share one model across threads. Benchmark
+``proc`` if you need separate stage processes: it adds startup and data
+transfers. Put ``--backbone_compile`` before the queue driver's ``--``.
+
+When several workers share the same ordered queue, give them one fresh
+``--claim_dir`` per run. A claim marks a queue index as taken even if the
+video fails. Use a new directory for retries and reruns.
+
+.. warning::
+
+   Long recordings can exhaust memory. Chunked decoding and the 4 GiB source
+   frame cache budget do not cap the hand crops, 3D results, or memory used
+   by other videos in flight. At 30 fps with both hands in every frame,
+   ten minutes of crops alone take about 6.6 GiB, even with saved boxes.
+
+Splitting a continuous recording into independent queue items can change
+the result. Tracking cannot interpolate a missing box from a detection in
+the next item, and 3D smoothing loses motion context across the cut. To
+preserve that context, `run detection separately`_ and use the original
+``run_egohand_inference_pipeline.py`` with ``saved_bboxes.yaml`` and
+``--frame_batch_size``. This limits image memory, not the size of the final
+results. The queue driver does not support ``--frame_batch_size``.
 
 Postprocessing
 ^^^^^^^^^^^^^^

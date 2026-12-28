@@ -4,9 +4,9 @@
 :orphan:
 
 .. meta::
-   :http-equiv=refresh: 0; url=../development/televiz.html
+   :http-equiv=refresh: 0; url=../development/visualization.html
 
-Televiz
-=======
+Visualization Module
+====================
 
-This page has moved to :doc:`/development/televiz`.
+This page has moved to :doc:`/development/visualization`.

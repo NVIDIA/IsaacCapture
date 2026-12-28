@@ -89,13 +89,20 @@ class StageOrdinalLedger(Protocol):
 
 @dataclass(frozen=True)
 class OvxrSessionBinding:
-    """Exact application-owned objects borrowed by one OVXR context."""
+    """Exact application-owned objects borrowed by one OVXR context.
+
+    The optional submission callback runs on the OVXR owner thread after
+    a successful rendered frame submission. It must return promptly.
+    Ordinary exceptions it raises are logged and do not stop rendering or
+    skip frame consumer notifications.
+    """
 
     renderer: object
     stage: object
     ordinal_ledger: StageOrdinalLedger
     frame_consumers: tuple[OvxrFrameConsumer, ...] = ()
     prepare_frame_scene: Callable[[], None] | None = None
+    on_frame_submitted: Callable[[], None] | None = None
 
     def __post_init__(self) -> None:
         if self.renderer is None or self.stage is None or self.ordinal_ledger is None:

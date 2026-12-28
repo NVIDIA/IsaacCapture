@@ -31,7 +31,7 @@ class XrBackend final : public DisplayBackend
 public:
     struct Config
     {
-        std::string app_name = "Televiz";
+        std::string app_name = "IsaacCaptureViz";
         // Extra OpenXR instance extensions on top of XR_KHR_VULKAN_ENABLE2.
         std::vector<std::string> extra_xr_extensions;
         // Seconds to keep polling xrGetSystem when the runtime returns

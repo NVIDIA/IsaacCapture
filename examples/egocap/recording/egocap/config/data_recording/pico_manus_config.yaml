@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # Pico + Manus Glove Data Recording Configuration
-# Records video from OAK camera(s), controller poses from Pico VR, and the Manus
-# hand skeleton for human data collection.
+# Records controller poses from Pico VR and the Manus hand skeleton for human data
+# collection. Cameras arrive as LiveKit streams and are recorded per take.
 #
 # NOTE (2026-07-29): recorded numeric sources use the ``pico``/``manus`` frame
 # contracts originally produced by the in-process native Pico robotics service
@@ -37,37 +37,9 @@ recording:
 meta:
   task_description: ''
 
-# Video sources -- declares the recorded dataset's source names/rates, read by
-# the downstream data loader and the conversion pipeline. CaptureServer owns actually
-# opening these cameras; no oak_device_name/native SDK handle is recorded here.
-video_sources:
-  - type: oak_camera
-    name: head_human_camera
-    frame_type: RGBCameraFrame
-    latency: 0.0875
-    params:
-      camera_resolution: [640, 480]
-      fps: 60
-      enable_color: true
-      enable_mono_cameras: false
-  - type: oak_camera
-    name: wrist_human_camera_left
-    frame_type: RGBCameraFrame
-    latency: 0.0875
-    params:
-      camera_resolution: [640, 480]
-      fps: 60
-      enable_color: true
-      enable_mono_cameras: false
-  - type: oak_camera
-    name: wrist_human_camera_right
-    frame_type: RGBCameraFrame
-    latency: 0.0875
-    params:
-      camera_resolution: [640, 480]
-      fps: 60
-      enable_color: true
-      enable_mono_cameras: false
+# Video sources -- none are declared here: a station's cameras arrive as LiveKit streams, and each take
+# records the ones its session offers.
+video_sources: []
 
 # Numeric sources -- declares the recorded dataset's tracking source names/
 # rates, read by the downstream data loader and the conversion pipeline. CaptureServer

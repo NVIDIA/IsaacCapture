@@ -18,6 +18,8 @@ namespace
 {
 
 const char kRmapMagic[4] = { 'R', 'M', 'A', 'P' };
+// A Git LFS pointer file starts with this text; one stands in for a remap that was copied without its data.
+const char kLfsPointerPrefix[] = "version https://git-lfs.github.com/spec/v1";
 const uint32_t kWeightOne = 64;
 
 bool fail(std::string* error, const std::string& message)
@@ -25,6 +27,13 @@ bool fail(std::string* error, const std::string& message)
     if (error)
         *error = message;
     return false;
+}
+
+bool isLfsPointer(std::FILE* file)
+{
+    char head[sizeof(kLfsPointerPrefix) - 1];
+    return std::fseek(file, 0, SEEK_SET) == 0 && std::fread(head, 1, sizeof(head), file) == sizeof(head) &&
+           std::memcmp(head, kLfsPointerPrefix, sizeof(head)) == 0;
 }
 
 // One fixed-point bilinear tap from a float source coordinate; returns false
@@ -111,7 +120,14 @@ bool loadNvRemapTable(const std::string& path,
               std::fread(&destHeight, 4, 1, file) == 1 && std::fread(&balance, 4, 1, file) == 1;
     if (!ok || std::memcmp(magic, kRmapMagic, 4) != 0)
     {
+        const bool lfsPointer = isLfsPointer(file);
         std::fclose(file);
+        if (lfsPointer)
+        {
+            return fail(error, "'" + path +
+                                   "' is not an RMAP file: it is a Git LFS pointer; run 'git lfs install && git lfs "
+                                   "pull' on the machine that deployed it, then deploy again");
+        }
         return fail(error, "'" + path + "' is not an RMAP file");
     }
     if (destWidth == 0 || destHeight == 0 || destWidth % outWidth != 0 || destHeight % outHeight != 0 ||

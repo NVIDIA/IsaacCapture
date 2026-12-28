@@ -17,7 +17,8 @@ publication/sequence/counter responsibilities.
 
 This file is an ordinary adapter, not a mock helper: everything mock-
 specific (synthetic motion, native-style inventory, injected failures)
-lives in :mod:`capture_server.mock.mock_isaac_capture`; everything here is
+lives in :mod:`capture_server.mock.synthetic_tracking`, which this adapter
+fills in for the devices a session names; everything here is
 SDK-shape-agnostic composition/mapping that the real adapter sharing
 this same class would also need.
 """
@@ -46,6 +47,17 @@ __all__ = ["MANUS_PLUGIN_NAME", "IsaacCaptureAdapter"]
 #: src/plugins/manus/plugin.yaml says ``manus_hand_plugin``, so any other spelling is never discovered --
 #: silently, when the plugin is optional. The mock mirrors this constant and a test keeps the two equal.
 MANUS_PLUGIN_NAME = "manus_hand_plugin"
+
+#: The leaf key of a graph output wired only so the SDK accepts the graph; its value is dropped from every sample.
+_UNPUBLISHED = "unpublished"
+#: The tensor collection the Manus plugin pushes each glove's raw fingertip sensors on, by the prefix of the
+#: wire fields it fills (src/plugins/manus/core/inc/manus/manus_glove_collection.hpp).
+_MANUS_SENSOR_COLLECTIONS = {"manus_left": "manus_sensors_left", "manus_right": "manus_sensors_right"}
+#: The plugin's raw-sensor order, thumb to little finger, as the ``JointName.HAND_RAW_*_TIP`` suffixes.
+_SENSOR_TIPS = ("THUMB", "INDEX", "MIDDLE", "RING", "LITTLE")
+#: A sensor frame unchanged for this long is no longer reported. The tracker keeps returning its last frame
+#: once the plugin stops pushing (schema_tracker.hpp), and the frame carries no time of its own.
+_SENSOR_STALE_AFTER_S = 0.5
 
 
 def _zero_controller_fields(prefix: str) -> dict[str, Any]:
@@ -132,6 +144,32 @@ def _hand_fields(prefix: str, group: Any, index: type) -> dict[str, Any]:
     }
 
 
+def _zero_sensor_fields(prefix: str) -> dict[str, Any]:
+    """The placeholder values for a glove whose raw sensors are not reported."""
+    import numpy as np
+
+    return {
+        f"{prefix}.sensor_present": np.uint8(0),
+        f"{prefix}.sensor_positions": np.zeros((5, 3), dtype=np.float32),
+        f"{prefix}.sensor_orientations": np.tile(np.array([0, 0, 0, 1], dtype=np.float32), (5, 1)),
+    }
+
+
+def _sensor_fields(prefix: str, data: Any, joint_name: type) -> dict[str, Any]:
+    """*data* is the Manus plugin's ``JointSe3PoseOutput``, which always carries all five
+    fingertip sensors, keyed by the SDK's ``JointName``."""
+    import numpy as np
+
+    poses = [data.lookup(getattr(joint_name, f"HAND_RAW_{tip}_TIP")).pose for tip in _SENSOR_TIPS]
+    return {
+        f"{prefix}.sensor_present": np.uint8(1),
+        f"{prefix}.sensor_positions": [(pose.position.x, pose.position.y, pose.position.z) for pose in poses],
+        f"{prefix}.sensor_orientations": [
+            (pose.orientation.x, pose.orientation.y, pose.orientation.z, pose.orientation.w) for pose in poses
+        ],
+    }
+
+
 @dataclass(frozen=True)
 class TrackingSelection:
     """Which ic_tracking_v1 groups this session requested -- independent
@@ -153,6 +191,9 @@ class TrackingSelection:
     # silently. Meaningless when manus_enabled is False (no plugin is
     # constructed at all in that case).
     manus_required: bool = False
+    # Whether the request's datasets include the gloves' raw fingertip sensors. Off, the plugin runs with its
+    # default datasets and no sensor is read, sent or recorded.
+    manus_sensors: bool = False
     # Resolved host paths of MCAL files for the Manus plugin (the server turns the client's basenames into these
     # before any hardware starts). Passed to the plugin as its own calibration arguments, so whether the glove
     # accepted a file is still reported by the plugin's per-hand status, not assumed here.
@@ -168,30 +209,38 @@ class IsaacCaptureAdapter:
     ``HandsSource``/``TeleopSessionConfig`` -- the same public API a real
     adapter configures its graph with); ``session_factory`` is a
     ``Callable[[TeleopSessionConfig], TeleopSession]`` that, given that
-    config, returns a ready-to-enter session. Launch composition supplies
-    ``session_factory`` -- for mock mode a closure/partial over
-    ``mock_isaac_capture.TeleopSession`` with scenario/seed/fault options
-    already bound; for real mode, ``isaaccapture``'s ``TeleopSession``
-    itself, unmodified. This class never sees or branches on
-    scenario/seed/faults -- those are mock-only concepts that belong
-    entirely inside ``mock_isaac_capture.py``."""
+    config, returns a ready-to-enter session: ``isaaccapture``'s ``TeleopSession`` itself, unmodified, or
+    a test double. ``selection`` is what the real session serves, ``None`` when every requested device is
+    synthetic (no SDK session, CloudXR or hardware is then touched); ``synthetic``
+    (``mock.synthetic_tracking.SyntheticTracking``) serves its own selection and its status at the same
+    tick."""
 
     def __init__(
         self,
         *,
         sdk: ModuleType,
         session_factory: Callable[[Any], Any],
-        selection: TrackingSelection,
+        selection: TrackingSelection | None,
         rate_hz: float,
         clock: Clock | None = None,
+        synthetic: Any = None,
+        mock_sources: frozenset[p.SourceType] = frozenset(),
     ) -> None:
+        # ``selection`` is what the one real session serves, or None when every requested device is synthetic;
+        # ``synthetic`` serves the rest. launch.py partitions the request once.
         self._sdk = sdk
         self._session_factory = session_factory
         self._selection = selection
+        self._synthetic = synthetic
+        self._mock_sources = mock_sources
         self._interval = 1.0 / rate_hz
         self._clock = clock or MonotonicClock()
         self._runner = ThreadRunner()
         self._session: Any = None
+        # One tracker per Manus raw-sensor collection, by wire prefix; empty unless the sensors are requested.
+        self._sensor_trackers: dict[str, Any] = {}
+        # Each glove's last sensor frame and when it last changed, to stop reporting a frame that went stale.
+        self._sensor_changed: dict[str, tuple[Any, float]] = {}
         self._launcher: Any = None
         # Tracks whether each object's own __enter__() actually returned,
         # separately from whether the field itself is set -- close() must
@@ -200,6 +249,11 @@ class IsaacCaptureAdapter:
         self._session_entered = False
         self._launcher_entered = False
         self._deadline: float | None = None
+
+    @property
+    def mock_sources(self) -> frozenset[p.SourceType]:
+        """The output groups this session generates: the synthetic selection, or every group of a replay."""
+        return self._mock_sources
 
     def _build_config(self) -> Any:
         """Matches the real construction pattern -- examples/
@@ -224,6 +278,10 @@ class IsaacCaptureAdapter:
                 outputs["hand_left"] = hands.output(self._sdk.HandsSource.LEFT)
             if self._selection.hand_right:
                 outputs["hand_right"] = hands.output(self._sdk.HandsSource.RIGHT)
+        if not outputs and self._selection.manus_enabled:
+            # The SDK refuses a graph with no output. A plugin requested with no real group (the other device
+            # is synthetic, or only the plugin was asked for) still needs one: wire a hand it never publishes.
+            outputs[_UNPUBLISHED] = self._sdk.HandsSource(name="hands").output(self._sdk.HandsSource.LEFT)
         pipeline = self._sdk.OutputCombiner(outputs)
         # An unrequested/disabled plugin is never constructed at all --
         # the wire protocol reports a missing plugin as having no
@@ -241,11 +299,20 @@ class IsaacCaptureAdapter:
             if self._selection.manus_enabled
             else []
         )
-        return self._sdk.TeleopSessionConfig(app_name="capture_server", pipeline=pipeline, plugins=plugins)
+        return self._sdk.TeleopSessionConfig(
+            app_name="capture_server",
+            pipeline=pipeline,
+            plugins=plugins,
+            # Registered with the session like any tracker, so step() refreshes them with the sources.
+            trackers=list(self._sensor_trackers.values()),
+        )
 
     def _manus_args(self) -> list[str]:
-        """The Manus plugin's calibration arguments for the files this session selected."""
+        """The Manus plugin's arguments: the calibration files this session selected and, when the raw
+        sensors are requested, the datasets to run. Without that request the plugin keeps its own default."""
         args = []
+        if self._selection.manus_sensors:
+            args.append("--datasets=human,sensors")
         if self._selection.manus_left_calibration is not None:
             args.append(f"--left-calibration={self._selection.manus_left_calibration}")
         if self._selection.manus_right_calibration is not None:
@@ -260,6 +327,10 @@ class IsaacCaptureAdapter:
         # The mock ignores its argument; the real SDK binding supplies attach-only CloudXR ownership
         # (see isaac_sdk.AttachOnlyCloudXR), so the namespace carries no launch options.
         # real launch options this call needs.
+        if self._selection is None:
+            # Every requested device is synthetic: no SDK session, CloudXR or hardware is touched.
+            self._synthetic.start(self._clock.monotonic())
+            return None
         launcher = self._sdk.CloudXRLauncher.launch_context(argparse.Namespace())
         # Record ownership BEFORE any further native work, on this same
         # worker thread -- if the asyncio await wrapping this call is
@@ -271,10 +342,17 @@ class IsaacCaptureAdapter:
         try:
             launcher.__enter__()
             self._launcher_entered = True
+            if self._selection.manus_sensors:
+                self._sensor_trackers = {
+                    prefix: self._sdk.JointSe3PoseTracker(collection)
+                    for prefix, collection in _MANUS_SENSOR_COLLECTIONS.items()
+                }
             session = self._session_factory(self._build_config())
             self._session = session
             session.__enter__()
             self._session_entered = True
+            if self._synthetic is not None:
+                self._synthetic.start(self._clock.monotonic())
         except Exception as exc:  # noqa: BLE001 -- native entry failure, mapped uniformly
             raise SourceError(str(exc) or type(exc).__name__) from exc
         return session
@@ -308,9 +386,12 @@ class IsaacCaptureAdapter:
         onto the asyncio loop."""
         sample_time_ns = int(self._clock.monotonic() * 1_000_000_000)
         try:
-            native = self._session.step()
+            native = self._session.step() if self._selection is not None else {}
+            native.pop(_UNPUBLISHED, None)
         except Exception as exc:  # noqa: BLE001 -- any step() failure is fatal, StopReason decided by the caller from real status evidence, never from this message's wording
             raise SourceError(str(exc) or type(exc).__name__) from exc
+        if self._synthetic is not None:
+            native = {**native, **self._synthetic.sample(sample_time_ns)}
         return sample_time_ns, self._map_tracking(native)
 
     async def next_tracking_sample(self) -> tuple[int, dict[str, Any]]:
@@ -348,6 +429,8 @@ class IsaacCaptureAdapter:
         """Real-signal check for whether the acquisition worker process
         itself has exited, via the SAME status surface a client observes
         -- never inferred from a step() exception's wording."""
+        if self._selection is None:
+            return False
         try:
             status = await self._runner.run(self._session.get_status)
         except Exception:  # noqa: BLE001 -- status itself failing is not exit evidence
@@ -394,11 +477,54 @@ class IsaacCaptureAdapter:
                 fields.update(_hand_fields(prefix, group, HandInputIndex))
             else:
                 fields.update(_zero_hand_fields(prefix))
+        for prefix in _MANUS_SENSOR_COLLECTIONS:
+            tracker = self._sensor_trackers.get(prefix)
+            # No tracker unless the sensors are requested, and no data until the plugin pushes its first frame.
+            if self._synthetic is not None and self._synthetic.selection.manus_sensors:
+                fields.update(self._synthetic.sensor_fields(prefix))
+                continue
+            data = tracker.get_data(self._session.deviceio_session) if tracker is not None else None
+            fields.update(self._live_sensor_fields(prefix, data))
+        return fields
+
+    def _live_sensor_fields(self, prefix: str, data: Any) -> dict[str, Any]:
+        """One glove's sensor fields for *data*, reported as absent when there is no frame or the frame has
+        not changed for ``_SENSOR_STALE_AFTER_S``: a glove that stopped reporting must not record its last
+        pose as live."""
+        if data is None:
+            return _zero_sensor_fields(prefix)
+        fields = _sensor_fields(prefix, data, self._sdk.JointName)
+        frame = (fields[f"{prefix}.sensor_positions"], fields[f"{prefix}.sensor_orientations"])
+        now = self._clock.monotonic()
+        last = self._sensor_changed.get(prefix)
+        # A new frame restarts the age; a polled tick between two pushes legitimately repeats one.
+        if last is None or last[0] != frame:
+            self._sensor_changed[prefix] = (frame, now)
+        elif now - last[1] >= _SENSOR_STALE_AFTER_S:
+            return _zero_sensor_fields(prefix)
         return fields
 
     async def status(self, updated_at_ns: int) -> p.StatusSnapshot:
-        native = await self._runner.run(self._session.get_status)
-        return self._map_status(native, updated_at_ns)
+        snapshot = (
+            self._map_status(await self._runner.run(self._session.get_status), updated_at_ns)
+            if self._selection is not None
+            else p.StatusSnapshot(updated_at_ns=updated_at_ns)
+        )
+        if self._synthetic is None:
+            return snapshot
+        providers, devices = self._synthetic.status()
+        real_providers, real_devices = snapshot.providers, snapshot.devices
+        if "pico" in self._synthetic.devices:
+            # The real session still runs an OpenXR runtime for the real gloves; the synthetic pico owns the
+            # headset and controllers, so the real runtime's rows would duplicate them.
+            openxr_ids = {pr.id for pr in real_providers if pr.type == p.ProviderType.OPENXR_RUNTIME}
+            real_providers = tuple(pr for pr in real_providers if pr.id not in openxr_ids)
+            real_devices = tuple(d for d in real_devices if d.provider_id not in openxr_ids)
+        return p.StatusSnapshot(
+            updated_at_ns=updated_at_ns,
+            providers=real_providers + providers,
+            devices=real_devices + devices,
+        )
 
     @staticmethod
     def _map_status(native: Any, updated_at_ns: int) -> p.StatusSnapshot:

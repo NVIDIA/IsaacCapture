@@ -30,36 +30,9 @@ recording:
   # Options: NumericFrame
   numeric_frame_type: NumericFrame
 
-# Video sources - declares the recorded dataset's source names/rates/latency.
-# CaptureServer owns actually opening cameras; this section records what was
-# captured, not how to open it, so no device index/handle/launcher path
-# belongs in it.
-# Each source can specify its own settings (optional, uses defaults if not set):
-#   - record_fps, stream_fps: fps settings
-#   - frame_type: RGBCameraFrame or RGBDCameraFrame
-#   - latency: capture-to-receive latency in seconds (for time synchronization)
-video_sources:
-  - type: oak_camera
-    name: main_camera
-    # record_fps: 30    # Optional: override default
-    # stream_fps: 60    # Optional: override default
-    # frame_type: RGBCameraFrame  # Optional: override default
-    # video_encoder_options: {crf: 18}  # Optional: key-wise override of the global block
-    latency: 0.0875  # example capture-to-receive latency (seconds), not a certified value
-    params:
-      camera_resolution: [1280, 800]
-      fps: 30
-
-  # Example: Add more cameras by uncommenting
-  # - type: oak_camera
-  #   name: side_camera
-  #   record_fps: 15
-  #   stream_fps: 30
-  #   frame_type: RGBCameraFrame
-  #   latency: 0.0875
-  #   params:
-  #     camera_resolution: [1280, 800]
-  #     fps: 30
+# Video sources - none are declared here: a station's cameras arrive as LiveKit streams, and each take records
+# the ones its session offers.
+video_sources: []
 
 # Numeric sources - sensors that provide numeric data
 # Supported types: Custom sources implementing device_name, get_frame(), start_streaming(), stop_streaming()

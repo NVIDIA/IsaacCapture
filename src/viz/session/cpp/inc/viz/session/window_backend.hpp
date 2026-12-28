@@ -24,7 +24,7 @@ public:
     {
         uint32_t width = 1024;
         uint32_t height = 1024;
-        std::string title = "televiz";
+        std::string title = "isaaccapture.viz";
     };
 
     explicit WindowBackend(Config config);

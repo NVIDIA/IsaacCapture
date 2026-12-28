@@ -19,6 +19,7 @@ from .models import (
     EpisodeInfo,
     EpisodeResult,
     FieldSpec,
+    FrozenSessionError,
     NumericSample,
     NumericSourceSpec,
     Outcome,
@@ -33,6 +34,7 @@ from .models import (
     RoutingConfig,
     ServiceConfig,
     SessionInfo,
+    SessionNotFoundError,
     SourceCounts,
     StateError,
     SubmissionResult,
@@ -41,7 +43,8 @@ from .models import (
     VideoSample,
     VideoSourceSpec,
 )
-from .recording_service import RecordingService
+from .output_scan import OutputScan, SessionOpen, takes_left_behind
+from .recording_service import RecordingService, storage_problem
 
 __all__ = [
     "CalibrationAsset",
@@ -53,9 +56,11 @@ __all__ = [
     "EpisodeInfo",
     "EpisodeResult",
     "FieldSpec",
+    "FrozenSessionError",
     "NumericSample",
     "NumericSourceSpec",
     "Outcome",
+    "OutputScan",
     "PendingEpisode",
     "PixelFormat",
     "QcConfig",
@@ -68,6 +73,8 @@ __all__ = [
     "RoutingConfig",
     "ServiceConfig",
     "SessionInfo",
+    "SessionNotFoundError",
+    "SessionOpen",
     "SourceCounts",
     "StateError",
     "SubmissionResult",
@@ -75,4 +82,6 @@ __all__ = [
     "ValidationError",
     "VideoSample",
     "VideoSourceSpec",
+    "storage_problem",
+    "takes_left_behind",
 ]

@@ -64,6 +64,9 @@ _pip_version_pin = _pip_pin(_smv_ref_name(), version)
 # -- General configuration -----------------------------------------------------
 
 extensions = [
+    "myst_parser",
+    "sphinx.ext.autodoc",
+    "sphinx.ext.napoleon",
     "sphinx.ext.githubpages",
     "sphinx_copybutton",
     "sphinx_multiversion",
@@ -73,6 +76,9 @@ extensions = [
     "markdown_nodes",
     "sphinx_llm.txt",
 ]
+
+autodoc_mock_imports = ["numpy", "pyarrow", "cv2"]
+autodoc_member_order = "bysource"
 
 exclude_patterns = ["build", "_templates", "_data", "_ext", "Thumbs.db", ".DS_Store"]
 
@@ -346,8 +352,14 @@ def _exclude_redirect_stubs(app, config):
     ]
 
 
+def _add_source_root(app, config):
+    """Import the code of the ref being built; under sphinx-multiversion that is ``app.srcdir``'s checkout."""
+    sys.path.insert(0, os.path.abspath(os.path.join(app.srcdir, "..", "..")))
+
+
 def setup(app):
     app.connect("config-inited", _exclude_redirect_stubs)
+    app.connect("config-inited", _add_source_root)
     app.connect("html-page-context", _versioning_context)
     app.add_role("code-file", _code_file_role)
     app.add_role("code-dir", _code_dir_role)

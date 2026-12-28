@@ -19,8 +19,9 @@ import contextlib
 import dataclasses
 from collections.abc import Callable
 
-from capture_server.launch import SourceFactory, build_mock_source_factory
+from capture_server.launch import SourceFactory
 from capture_server.server import CaptureServer, ServerConfig
+from tests.support.fake_isaac_capture import build_mock_source_factory
 
 # close()'s own documented worst case: up to _SOURCE_RELEASE_TIMEOUT_S(5) +
 # _SEND_DEADLINE_S(2) + 1.0 margin waiting out an active session, THEN up to
@@ -45,27 +46,27 @@ async def start_capture_server(
     *,
     source_factory: SourceFactory | None = None,
     ic_faults: set[str] | frozenset[str] | None = None,
-    camera_faults: set[str] | frozenset[str] | None = None,
     config: ServerConfig | None = None,
 ) -> RunningServer:
     """Starts the actual CaptureServer -- with mock acquisition by default,
     or an explicit ``source_factory`` for a test that needs to inject one
     native failure -- waits for its listener to be ready, and returns it
     paired with its owned run() task. ``config`` carries any non-default
-    ``ServerConfig`` fields a test needs (e.g. ``connect_delay``,
-    ``known_cameras``); its ``port`` is always overridden with this call's
-    own ``port``, so callers never need to keep the two in sync themselves.
+    ``ServerConfig`` fields a test needs (e.g. ``connect_delay``); its ``port`` is always
+    overridden with this call's own ``port``, so callers never need to keep the two in sync themselves.
     Cleans up the run task and any already-open listener, through the
     production ``close()`` path, on every exit path -- a startup failure, a
     readiness timeout, or this coroutine itself being cancelled by a
     caller's own timeout -- not only the timeout-reached path."""
-    effective_config = dataclasses.replace(config, port=port) if config is not None else ServerConfig(port=port)
+    # These tests drive the mock source; mock stays off by default, so the helper opts in (a config that is
+    # already mock, e.g. a replay, is left as it is).
+    base = config or ServerConfig()
+    mock_tracking = base.mock_tracking if base.mock else frozenset({"pico", "manus"})
+    effective_config = dataclasses.replace(base, port=port, mock_tracking=mock_tracking)
     server = CaptureServer(
         effective_config,
         source_factory=source_factory
-        or build_mock_source_factory(
-            scenario="demo", seed=1, ic_faults=ic_faults or set(), camera_faults=camera_faults or set()
-        ),
+        or build_mock_source_factory(scenario="demo", seed=1, ic_faults=ic_faults or set()),
     )
     run_task = asyncio.ensure_future(server.run())
     started = False

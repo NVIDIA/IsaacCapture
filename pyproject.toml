@@ -3,7 +3,7 @@
 #
 # scikit-build-core backend for `pip install .` / `pip install -e .` / sdist from
 # source. Drives the same top-level CMakeLists.txt as the classic `cmake -B build`
-# flow (both coexist). See docs: getting_started/build_from_source.
+# flow (both coexist). See docs: development/build_from_source.
 [build-system]
 requires = ["scikit-build-core>=1.0", "numpy>=2.0"]
 build-backend = "scikit_build_core.build"
@@ -31,7 +31,6 @@ authors = [
 # Mirror of src/core/python/requirements*.txt (keep in sync); see those files for
 # the rationale behind the retargeters/grounding version pins.
 dependencies = [
-    "isaacteleop>=1!1.6.dev0,<1!1.9",
     "numpy>=1.23.0",
     "pyyaml>=6.0.3",
 ]
@@ -58,7 +57,7 @@ ui = [
     "rtree",
 ]
 ovxr = [
-    "ovxr==0.1.0.5842",
+    "ovxr==0.2.0.1794933073",
     "cuda-bindings>=13,<14",
 ]
 desktop-mirror = [
@@ -83,7 +82,8 @@ retargeters-lite = [
 ]
 grounding = [
     "scipy>=1.15.0",
-    "torch>=2.7.0",
+    # Keep the Torch bound aligned with src/core/python/requirements-grounding.txt.
+    "torch>=2.7.0,<2.16",
     "trimesh",
     "viser",
     "pin>=4.1",
@@ -100,7 +100,7 @@ wuji = [
     "cmeel-tinyxml2>=11,<12",
 ]
 cloudxr = [
-    "cryptography>=3.0",
+    "cryptography>=46.0.6",
     "websockets>=17.3",
     "Pillow>=10.0; sys_platform == 'linux'",
     "cupy-cuda12x>=13.0; sys_platform == 'linux'",
@@ -130,8 +130,9 @@ package = false
 # Ignore Viser's websockets requirement while preserving CloudXR's requirement.
 exclude-dependencies = [{ package = { name = "viser" }, dependencies = ["websockets"] }]
 
-[tool.uv.sources]
-isaacteleop = { path = "src/compat" }
+[tool.uv.extra-build-dependencies]
+# cholespy 2.2.0 uses a nanobind internal API removed in version 3.
+cholespy = ["nanobind>=2,<3"]
 
 [tool.scikit-build]
 # EgoPost is hosted here but is not part of the Isaac Capture distribution.
@@ -148,13 +149,14 @@ cmake.build-type = "Release"
 # collides with a classic `cmake -B build` tree. Both are gitignored.
 build-dir = "build-wheel/{cache_tag}"
 
-# No cmake.define overrides: BUILD_EXAMPLES, BUILD_TESTING, BUILD_PLUGINS and the
-# Linux clang-format gate all stay at their CMake defaults. So a `pip install`
-# builds the full default (ALL) target -- every extension, the staged
+# Formatting is a developer check, not a prerequisite for installing a wheel.
+cmake.define.ENABLE_CLANG_FORMAT_CHECK = "OFF"
+
+# BUILD_EXAMPLES, BUILD_TESTING and BUILD_PLUGINS stay at their CMake defaults,
+# so `pip install` builds the full default (ALL) target -- extensions, the staged
 # python_package, examples, tests, and plugins (plugins without their SDK skip
-# gracefully). It also ENFORCES clang-format: the build fails if clang-format-14
-# is missing or any C++ file is unformatted. The classic python_wheel ALL target
-# is gated to non-SKBUILD (src/core/python/CMakeLists.txt) so ALL doesn't trigger a
+# gracefully). The classic python_wheel ALL target is gated to non-SKBUILD
+# (src/core/python/CMakeLists.txt) so ALL doesn't trigger a
 # nested `uv build`; python_stubs isn't part of ALL, so the pip wheel omits .pyi.
 
 # Install the staged Python tree (isaacteleop_wheel component) plus every built
@@ -170,11 +172,8 @@ install.components = ["isaacteleop_wheel", "isaacteleop_binaries"]
 # empty -- the editable finder consults `known_wheel_files` BEFORE
 # `known_source_files`, so a stray .py in the component silently shadows this
 # mapping. Hence the *.py exclusion on install(DIRECTORY) in src/core/python.
-# Both import names ship in this wheel, matching the classic flow: `pip install .`
-# and `pip install -e .` must agree about whether `import isaacteleop` resolves.
-# TODO(1.9): drop the isaacteleop entry.
 [tool.scikit-build.wheel]
-packages = { isaaccapture = "src/python/isaaccapture", "isaacteleop.py" = "src/compat/isaacteleop.py" }
+packages = { isaaccapture = "src/python/isaaccapture" }
 exclude = ["isaaccapture/cts/**"]
 
 # `rebuild = false`: no recompile on import, so build products (.so, .pyi, py.typed,

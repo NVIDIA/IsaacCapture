@@ -41,7 +41,7 @@ from avs_wire import (
     sensor_sof_lag_ns,
     sensor_sof_ns,
 )
-from cuda_ipc import CudaIpcFramePublisher
+from cuda_ipc import COLOR_MATRICES, CudaIpcFramePublisher
 from nv_video_decode import NvVideoDecoder
 
 logger = logging.getLogger("isaaccapture.camera_streamer.receiver")
@@ -381,6 +381,7 @@ class StreamConfig:
     ring_depth: int
     ipc_names: tuple[str, ...]
     full_range: bool = False
+    color_matrix: str = "bt601"
 
 
 class _StreamRuntime:
@@ -533,6 +534,8 @@ class Avs1TcpReceiver:
                     gpu_id=self._gpu_device_id,
                     buffers=runtime.output_buffers[camera_index],
                     layout=layout,
+                    full_range=cfg.full_range,
+                    color_matrix=cfg.color_matrix,
                 )
 
     @property
@@ -1047,6 +1050,12 @@ class Avs1TcpReceiver:
             # Same value under the key the CUDA IPC consumer tools and other viewers
             # already read for their "sof_to_consumer_ms" column.
             "sof_wall_clock_ns": sample_sof_ns,
+            # Sensor start-of-frame on the sender's CLOCK_REALTIME (timing extension), with the sender's stated
+            # uncertainty and the age of its sensor anchor; None when the sender sent none or marked it invalid.
+            "sensor_capture_realtime_ns": sample.sensor_capture_realtime_ns,
+            "sensor_capture_uncertainty_ns": sample.capture_uncertainty_ns,
+            "sensor_anchor_age_ns": sample.capture_anchor_age_ns,
+            "sensor_capture_valid": sample.capture_valid,
             "sensor_sof_lag_ms": (
                 sof_lag_ns / 1.0e6 if sof_lag_ns is not None else None
             ),
@@ -1210,6 +1219,15 @@ def _parse_stream_config(raw: dict[str, Any]) -> StreamConfig:
     else:
         mono = str(ipc_cfg.get("mono", name))
         ipc_names = (mono,)
+    full_range = raw.get("full_range", False)
+    if not isinstance(full_range, bool):
+        raise ValueError(f"stream {name!r}: full_range must be true or false")
+    color_matrix = raw.get("color_matrix", "bt601")
+    if color_matrix not in COLOR_MATRICES:
+        raise ValueError(
+            f"stream {name!r}: color_matrix must be one of "
+            f"{', '.join(COLOR_MATRICES)}, got {color_matrix!r}"
+        )
     return StreamConfig(
         index=index,
         name=name,
@@ -1219,7 +1237,8 @@ def _parse_stream_config(raw: dict[str, Any]) -> StreamConfig:
         output_format=output_format,
         ring_depth=ring_depth,
         ipc_names=ipc_names,
-        full_range=bool(raw.get("full_range", False)),
+        full_range=full_range,
+        color_matrix=color_matrix,
     )
 
 

@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 import real  # noqa: E402
 
+import recording_service.native_recorder as native
 import recording_service.recording_service as impl  # noqa: E402
 from recording_service import CalibrationAsset, RecordingService  # noqa: E402
 
@@ -27,7 +28,7 @@ from recording_service import CalibrationAsset, RecordingService  # noqa: E402
 async def main(root: str, mode: str, session_id: str | None) -> None:
     """Run one episode to the requested point of failure."""
     if mode == "after_checked":
-        impl.finalize_episode_dir = lambda *_a, **_k: os._exit(9)
+        native.finalize_episode_dir = lambda *_a, **_k: os._exit(9)
     if mode == "after_rename":
         real_write = impl.write_manifest
 

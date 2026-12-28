@@ -18,11 +18,11 @@ describe("CameraSetupCard", () => {
     const type = () => screen.getByLabelText("Camera type") as HTMLSelectElement;
     fireEvent.change(ego(), { target: { value: "Ego" } });
     // Another browser saves a camera type while this draft is changed: the draft is kept as typed.
-    rerender(<CameraSetupCard operator={{ ...OPERATOR_SETTINGS_FIXTURE, camera_type: "oak_d" }} {...props} />);
+    rerender(<CameraSetupCard operator={{ ...OPERATOR_SETTINGS_FIXTURE, camera_type: "sensing_gmsl" }} {...props} />);
     expect([ego().value, type().value]).toEqual(["Ego", ""]);
     // Putting the field back leaves nothing of the operator's own, so the saved setup is shown.
     fireEvent.change(ego(), { target: { value: "" } });
-    expect([ego().value, type().value]).toEqual(["", "oak_d"]);
+    expect([ego().value, type().value]).toEqual(["", "sensing_gmsl"]);
     expect((screen.getByRole("button", { name: "Save camera setup" }) as HTMLButtonElement).disabled).toBe(true);
   });
 });

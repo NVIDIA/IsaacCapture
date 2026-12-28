@@ -324,6 +324,7 @@ def test_adapter_passes_selected_files_to_the_manus_plugin():
         return adapter._manus_args()
 
     assert args(manus_enabled=True) == []
+    assert args(manus_enabled=True, manus_sensors=True) == ["--datasets=human,sensors"]
     assert args(manus_enabled=True, manus_left_calibration="/d/l.mcal", manus_right_calibration="/d/r.mcal") == [
         "--left-calibration=/d/l.mcal",
         "--right-calibration=/d/r.mcal",
@@ -335,8 +336,11 @@ def test_adapter_passes_selected_files_to_the_manus_plugin():
 
 def test_cli_flag_defaults_to_no_folder_and_round_trips():
     parser = _build_arg_parser()
-    assert parser.parse_args(["--mock"]).manus_calibration_dir is None
-    assert parser.parse_args(["--mock", "--manus-calibration-dir", "/mcal"]).manus_calibration_dir == "/mcal"
+    assert parser.parse_args(["--mock", "pico", "manus"]).manus_calibration_dir is None
+    assert (
+        parser.parse_args(["--mock", "pico", "manus", "--manus-calibration-dir", "/mcal"]).manus_calibration_dir
+        == "/mcal"
+    )
 
 
 # -- the /query route and Begin selection, against a running server ------------------------------------------
@@ -606,6 +610,25 @@ def test_manus_plugin_config_validates_names():
     with pytest.raises(ValueError, match="different files"):
         ManusPluginConfig(left_calibration="x.mcal", right_calibration="x.mcal")
     assert ManusPluginConfig().plugin is p.PluginType.MANUS
+    assert ManusPluginConfig().datasets == (p.ManusDataset.HUMAN,)
+
+
+async def test_begin_carries_the_requested_manus_datasets(station):
+    url, _, _ = station
+    client = CaptureClient(url)
+    started = asyncio.Event()
+    seen = []
+    datasets = (p.ManusDataset.HUMAN, p.ManusDataset.SENSORS)
+    await client.start(
+        sources=(p.SourceType.HEAD,),
+        plugins=(ManusPluginConfig(datasets=datasets),),
+        on_started=lambda s: (seen.append(s), started.set()),
+    )
+    try:
+        await asyncio.wait_for(started.wait(), 5)
+        assert seen[0].effective_config.plugins[0].datasets == datasets
+    finally:
+        await client.stop()
 
 
 async def _fake_server(handler, port):

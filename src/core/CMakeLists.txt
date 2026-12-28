@@ -9,9 +9,19 @@ add_subdirectory(schema)
 # Grades one binary schema against another; used by the conform test and by replay.
 add_subdirectory(schema_compat)
 
+if(NOT WIN32)
+    add_subdirectory(posix_utils)
+endif()
+
 # isaaccapture::Logger. Added early -- before any module that might want to
 # log during its own construction.
 add_subdirectory(log_bridge)
+
+# Chrony evidence parsing and capture-time qualification (no dependency on the rest of the product).
+# POSIX clocks only, so the Windows source build skips it.
+if(NOT WIN32)
+    add_subdirectory(timesync)
+endif()
 
 # Build OXR Utils first - header-only utilities (no dependencies)
 add_subdirectory(oxr_utils)
@@ -19,11 +29,23 @@ add_subdirectory(oxr_utils)
 # Build Plugin Manager
 add_subdirectory(plugin_manager)
 
+# Camera interface: Linux only, for its shared memory and the socket between processes
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_subdirectory(camera)
+    add_subdirectory(media_codec)
+endif()
+
 # Build OXR library (depends on oxr_utils for types)
 add_subdirectory(oxr)
 
 # Build PusherIO library (depends on oxr for session management)
 add_subdirectory(pusherio)
+
+# TCP byte-stream sockets (Linux sockets API)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_subdirectory(transport/tcp)
+    add_subdirectory(media_transport)
+endif()
 
 #   4. deviceio_session        — DeviceIOSession (wires trackers to live factory)
 include(${CMAKE_SOURCE_DIR}/cmake/GenerateTrackers.cmake)
