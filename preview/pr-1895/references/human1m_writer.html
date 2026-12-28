@@ -528,9 +528,10 @@ camera’s size and codec come from its first usable file) and optional <code cl
 publication checks; <code class="docutils literal notranslate"><span class="pre">capture</span></code> adds recording-health rules; <code class="docutils literal notranslate"><span class="pre">audit</span></code> adds readback of the stored
 tables. See <code class="docutils literal notranslate"><span class="pre">validator/README.md</span></code>.</p></li>
 <li><p><strong>validation_policy</strong> (<em>{&quot;strict&quot;</em><em>, </em><em>&quot;warn&quot;}</em><em>, </em><em>optional</em>) – <code class="docutils literal notranslate"><span class="pre">strict</span></code> (default) refuses or blocks on every error finding. <code class="docutils literal notranslate"><span class="pre">warn</span></code> runs the same checks but reports
-each failed one as a warning and keeps the value, so the shard still publishes. A value that cannot be
-stored (unknown field, wrong type or shape), misuse, and failures to encode, store, read back or publish
-stay errors.</p></li>
+publication blocks and semantic value and timing problems as warnings and keeps the value. A value that
+cannot be stored (unknown field, wrong type or shape), misuse, failures to encode, store, read back or
+publish, other refusals, and the blocks that keep the shard readable (video and frame media checks, shard
+close and audit blocks, a view never submitted) behave as under <code class="docutils literal notranslate"><span class="pre">strict</span></code>.</p></li>
 <li><p><strong>on_validation</strong> (<em>callable</em><em>, </em><em>optional</em>) – Called with one immutable <a class="reference internal" href="#data_quality_toolkit.human1m.types.ValidationFinding" title="data_quality_toolkit.human1m.types.ValidationFinding"><code class="xref py py-class docutils literal notranslate"><span class="pre">ValidationFinding</span></code></a> per finding,
 on a delivery thread of the writer, in raise order, until <a class="reference internal" href="#data_quality_toolkit.human1m.writer.ShardWriter.end_shard" title="data_quality_toolkit.human1m.writer.ShardWriter.end_shard"><code class="xref py py-meth docutils literal notranslate"><span class="pre">ShardWriter.end_shard()</span></code></a> or
 <a class="reference internal" href="#data_quality_toolkit.human1m.writer.ShardWriter.discard" title="data_quality_toolkit.human1m.writer.ShardWriter.discard"><code class="xref py py-meth docutils literal notranslate"><span class="pre">ShardWriter.discard()</span></code></a> returns. Keep it brief; do not call <code class="docutils literal notranslate"><span class="pre">end_shard</span></code> or <code class="docutils literal notranslate"><span class="pre">discard</span></code> from it.
