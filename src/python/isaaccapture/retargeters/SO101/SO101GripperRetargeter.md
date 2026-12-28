@@ -9,7 +9,8 @@ SPDX-License-Identifier: Apache-2.0
 
 `SO101GripperRetargeter` maps the analog trigger to a jaw **closedness** `c` in `[0, 1]`
 (`0` = open, `1` = closed) with a small released-end deadzone, so a half-pressed trigger
-leaves the jaw half-closed. Downstream, an order-locked `JointPositionActionCfg` applies the
+commands a roughly half-closed jaw (`c` ≈ 0.47). Downstream, an order-locked
+`JointPositionActionCfg` applies the
 affine `joint = offset + scale * c` mapping `c` onto the open/close joint angles. This is
 deliberately independent of the shared [`GripperRetargeter`](../GripperRetargeter.md)'s
 binary `+1 = open` / `-1 = closed` sign.

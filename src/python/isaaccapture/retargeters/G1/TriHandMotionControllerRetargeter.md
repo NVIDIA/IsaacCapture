@@ -6,7 +6,7 @@ SPDX-License-Identifier: Apache-2.0
 # TriHandMotionControllerRetargeter
 
 Simple VR controller-based hand control. Maps trigger and squeeze inputs to G1 TriHand finger
-joint angles (7 DOF per hand). No external dependencies.
+joint angles (7 DOF per hand). The base `isaaccapture` package is sufficient.
 
 ## Mapping
 

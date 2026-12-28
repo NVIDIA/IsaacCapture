@@ -77,15 +77,17 @@ normalize to a unit quaternion and command a quietly wrong orientation, so it is
 construction.
 
 Home latching on each engage is deliberately **asymmetric**: the home *position* comes from the
-arm's measured pose when `MEASURED_BASE_T_EE_INPUT` is connected (so an arm that sagged while disengaged is not snapped back to a stale command), while the home
-*orientation* is always the last commanded rotation. The 5-DOF wrist tracks orientation only
+arm's measured pose when `MEASURED_BASE_T_EE_INPUT` is connected and carries a pose on the engage frame (so an arm that sagged while disengaged is not snapped back to a stale command), while the home
+*orientation* is always the last commanded rotation. With no measured pose on that frame the
+home position is the last commanded position. The 5-DOF wrist tracks orientation only
 softly, so latching the measured orientation would inject that tracking offset into the command on
 every re-clutch.
 
 > [!WARNING]
-> The consequence is that `MEASURED_BASE_T_EE_INPUT` **cannot deliver rotation**. An owner
+> The consequence is that `MEASURED_BASE_T_EE_INPUT` **cannot deliver rotation**. With a measured
+> pose on the engage frame, an owner
 > whose arm has rotated away from the configured home engages at the measured position and the
-> *stale* orientation -- see [the attribute's own documentation](clutch_retargeter.py#L253-L278) for the measured figure. When the
+> *stale* orientation -- see [the attribute's own documentation](clutch_retargeter.py#L253-L278). When the
 > arm's achieved rotation is what must be engaged against,
 > `set_home_base_T_ee` is not the preferred
 > route, it is the only one: it reads both blocks.
@@ -140,11 +142,13 @@ whose reset does *not* move the arm should keep the configured home up to date w
 "Never live arm state" scopes to the **re-seed**, not the whole frame. A frame carrying `reset`
 can also latch the clutch, and the re-seed does not change how that latch behaves: the normal
 engage rule applies, so on such a frame the home position comes from `measured_base_T_ee` when it
-is connected, not from the re-seed. That does **not** escape the ordering problem above -- the grip
+is connected and carries a pose on that frame, not from the re-seed. That does **not** escape the
+ordering problem above -- the grip
 validity flag and the squeeze qualify the *controller* pose, and say nothing about whether the arm
 has been teleported yet, so on a reset-before-teleport ordering that measurement is the previous
 episode's arm state. No consumer wires both today; one that does should either not fire `reset`
-on a frame it also engages, or leave the measured input unwired. The re-seed's own job is
+on a frame it also engages, or leave the measured input unwired. Without a measurement on that
+frame, the latch uses the position just re-seeded from the configured home. The re-seed's own job is
 unaffected: it defines what the retargeter holds, and re-latches *from*, when nothing engages.
 
 > [!NOTE]

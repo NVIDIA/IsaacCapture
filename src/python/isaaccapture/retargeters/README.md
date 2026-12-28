@@ -12,9 +12,10 @@ map hand or controller tracking to end-effector pose. Both use `Se3RetargeterCon
 
 * `input_device`: `"hand_left"`, `"hand_right"`, `"controller_left"`, or
   `"controller_right"` (default `"hand_right"`).
-* Rotation offsets: `target_offset_roll`, `target_offset_pitch`, `target_offset_yaw`
-  (degrees, intrinsic XYZ Euler).
-* Position offsets: `target_offset_x`, `target_offset_y`, `target_offset_z` (meters).
+* Rotation offsets (`Se3AbsRetargeter` only): `target_offset_roll`, `target_offset_pitch`,
+  `target_offset_yaw` (degrees, intrinsic XYZ Euler).
+* Position offsets (`Se3AbsRetargeter` only): `target_offset_x`, `target_offset_y`,
+  `target_offset_z` (meters).
 * Options: `zero_out_xy_rotation`, `use_wrist_rotation`, `use_wrist_position`.
 
 ## Hand retargeting examples

@@ -83,7 +83,7 @@ retargeting:
 The `handtracking_to_baselink_frame_transform` parameter is a 3x3
 rotation matrix flattened to 9 elements. Applied as
 `target_pos = joint_pos @ wrist_rotation @ transform_matrix`. Config default is **Identity**
-`(1, 0, 0, 0, 1, 0, 0, 0, 1)`. Common value for **G1/Inspire**: `(0, 0, 1, 1, 0, 0, 0, 1, 0)`
-(OpenXR Z→X, X→Y, Y→Z).
+`(1, 0, 0, 0, 1, 0, 0, 0, 1)`. Common value for **G1/Inspire**: `(0, 0, 1, 1, 0, 0, 0, 1, 0)`.
+For this matrix, a wrist-local row vector `[x, y, z]` maps to `[y, z, x]`.
 
 See also [`DexBiManualRetargeter`](DexBiManualRetargeter.md) and [Hand retargeting examples](README.md#hand-retargeting-examples).
