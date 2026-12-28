@@ -30,7 +30,7 @@ egocap-to-human1m convert /archive/session --metadata delivery.yaml --output /ex
 ```
 
 Add `--camera-timing` to `convert` to write each shard's optional camera timing summary (off by default); the
-format and the qualification rule are in [`extensions.md`](../../data_quality_toolkit/human1m/extensions.md).
+format and the qualification rule are in [`extensions.md`](https://github.com/NVIDIA/IsaacCapture/blob/main/data_quality_toolkit/human1m/extensions.md).
 
 The same operations exist in Python and return the same report:
 
