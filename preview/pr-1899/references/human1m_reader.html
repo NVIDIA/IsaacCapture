@@ -1,0 +1,1078 @@
+
+
+<!DOCTYPE html>
+
+
+<html lang="en" data-content_root="../" >
+
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <title>Human-1M reader &#8212; Isaac Capture Documentation</title>
+  
+  
+  
+  <script data-cfasync="false">
+    document.documentElement.dataset.mode = localStorage.getItem("mode") || "";
+    document.documentElement.dataset.theme = localStorage.getItem("theme") || "";
+  </script>
+  <!--
+    this give us a css class that will be invisible only if js is disabled
+  -->
+  <noscript>
+    <style>
+      .pst-js-only { display: none !important; }
+
+    </style>
+  </noscript>
+  
+  <!-- Loaded before other Sphinx assets -->
+  <link href="../_static/styles/theme.css?digest=a95f357e85573c9b56d5" rel="stylesheet" />
+<link href="../_static/styles/pydata-sphinx-theme.css?digest=a95f357e85573c9b56d5" rel="stylesheet" />
+
+    <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=8f2a1f02" />
+    <link rel="stylesheet" type="text/css" href="../_static/styles/nvidia-sphinx-theme.css?v=933278ad" />
+    <link rel="stylesheet" type="text/css" href="../_static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../_static/sphinx-design.min.css?v=95c83b7e" />
+    <link rel="stylesheet" type="text/css" href="../_static/css/custom.css?v=36007acf" />
+    <link rel="stylesheet" type="text/css" href="../_static/css/ecosystem.css?v=9c450ab6" />
+  
+  <!-- So that users can add custom icons -->
+  <script defer src="../_static/scripts/fontawesome.js?digest=a95f357e85573c9b56d5"></script>
+  <!-- Pre-loaded scripts that we'll load fully later -->
+  <link rel="preload" as="script" href="../_static/scripts/bootstrap.js?digest=a95f357e85573c9b56d5" />
+<link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=a95f357e85573c9b56d5" />
+
+
+
+    <script src="../_static/documentation_options.js?v=20b08e1d"></script>
+    <script src="../_static/doctools.js?v=9bcbadda"></script>
+    <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/clipboard.min.js?v=a7894cd8"></script>
+    <script src="../_static/copybutton.js?v=2c21a7a3"></script>
+    <script src="../_static/design-tabs.js?v=f930bc37"></script>
+    <script>DOCUMENTATION_OPTIONS.pagename = 'references/human1m_reader';</script>
+    <script>DOCUMENTATION_OPTIONS.search_as_you_type = false;</script>
+
+    <link rel="icon" href="../_static/favicon.ico"/>
+
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="Human-1M shard writer" href="human1m_writer.html" />
+    <link rel="prev" title="Human-1M" href="human1m.html" />
+
+
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <meta name="docsearch:language" content="en"/>
+  <meta name="docsearch:version" content="1.9.x" />
+  
+    
+    <script src="../_static/searchtools.js"></script>
+    <script src="../_static/language_data.js"></script>
+    <script src="../searchindex.js"></script>
+  
+
+
+  </head>
+
+  <body data-default-mode="">
+
+
+  
+  
+  <div id="pst-skip-link" class="skip-link d-print-none"><a href="#main-content">Skip to main content</a></div>
+
+  
+  <div id="pst-scroll-pixel-helper"></div>
+  
+  <button type="button" class="btn rounded-pill" id="pst-back-to-top">
+    <i class="fa-solid fa-arrow-up"></i>Back to top</button>
+  
+  
+  
+  
+  <dialog id="pst-search-dialog">
+    
+<form class="bd-search d-flex align-items-center"
+      action="../search.html"
+      method="get">
+  <i class="fa-solid fa-magnifying-glass"></i>
+  <input type="search"
+         class="form-control"
+         name="q"
+         placeholder="Search..."
+         aria-label="Search..."
+         autocomplete="off"
+         autocorrect="off"
+         autocapitalize="off"
+         spellcheck="false"/>
+  <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd>K</kbd></span>
+</form>
+  </dialog>
+
+  <div class="pst-async-banner-revealer d-none">
+  <aside id="bd-header-version-warning" class="d-none d-print-none" aria-label="Version warning"></aside>
+</div>
+
+  
+    <header id="pst-header" class="bd-header navbar navbar-expand-lg bd-navbar d-print-none">
+<div class="bd-header__inner bd-page-width">
+  <button class="pst-navbar-icon sidebar-toggle primary-toggle" aria-label="Site navigation">
+    <span class="fa-solid fa-bars"></span>
+  </button>
+  
+  
+  <div class="col-lg-3 navbar-header-items__start">
+    
+      <div class="navbar-item">
+
+  
+    
+  
+
+<a class="navbar-brand logo" href="../index.html">
+  
+  
+  
+  
+  
+    
+    
+      
+    
+    
+    <img src="../_static/nvidia-logo-horiz-rgb-blk-for-screen.svg" class="logo__image only-light" alt="Isaac Capture Documentation - Home"/>
+    <img src="../_static/nvidia-logo-horiz-rgb-wht-for-screen.svg" class="logo__image only-dark pst-js-only" alt="Isaac Capture Documentation - Home"/>
+  
+  
+    <p class="title logo__title">Isaac Capture Documentation</p>
+  
+</a></div>
+    
+  </div>
+  
+  <div class="col-lg-9 navbar-header-items">
+    
+    
+    <div class="navbar-header-items__end">
+      
+        <div class="navbar-item navbar-persistent--container">
+          
+
+<button class="btn btn-sm pst-navbar-icon search-button search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="fa-solid fa-magnifying-glass fa-lg"></i>
+</button>
+        </div>
+      
+      
+        <div class="navbar-item"><!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+</div>
+      
+        <div class="navbar-item">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button></div>
+      
+        <div class="navbar-item">
+
+<div class="theme-switch-container dropdown pst-js-only" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Color mode">
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button dropdown-toggle" aria-label="Color mode" data-bs-toggle="dropdown">
+    <i class="theme-switch fa-solid fa-sun fa-lg fa-fw" data-mode="light" title="Light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg fa-fw" data-mode="dark" title="Dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg fa-fw" data-mode="auto" title="System Settings"></i>
+  </button>
+  <ul class="dropdown-menu dropdown-menu-end">
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="auto"><i class="fa-solid fa-circle-half-stroke fa-lg fa-fw me-1"></i>System Settings</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="light"><i class="fa-solid fa-sun fa-lg fa-fw me-1"></i>Light</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="dark"><i class="fa-solid fa-moon fa-lg fa-fw me-1"></i>Dark</button></li>
+  </ul>
+</div></div>
+      
+    </div>
+    
+  </div>
+  
+  
+    <div class="navbar-persistent--mobile">
+
+<button class="btn btn-sm pst-navbar-icon search-button search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="fa-solid fa-magnifying-glass fa-lg"></i>
+</button>
+    </div>
+  
+
+  
+    <button class="pst-navbar-icon sidebar-toggle secondary-toggle" aria-label="On this page">
+      <span class="fa-solid fa-outdent"></span>
+    </button>
+  
+</div>
+
+    </header>
+  
+
+  <div class="bd-container">
+    <div class="bd-container__inner bd-page-width">
+      
+      
+      
+      <dialog id="pst-primary-sidebar-modal"></dialog>
+      <div id="pst-primary-sidebar" class="bd-sidebar-primary bd-sidebar">
+        
+
+
+
+  
+    
+  
+
+<a class="navbar-brand logo" href="../index.html">
+  
+  
+  
+  
+  
+    
+    
+      
+    
+    
+    <img src="../_static/nvidia-logo-horiz-rgb-blk-for-screen.svg" class="logo__image only-light" alt="Isaac Capture Documentation - Home"/>
+    <img src="../_static/nvidia-logo-horiz-rgb-wht-for-screen.svg" class="logo__image only-dark pst-js-only" alt="Isaac Capture Documentation - Home"/>
+  
+  
+    <p class="title logo__title">Isaac Capture Documentation</p>
+  
+</a>
+
+
+  
+  <div class="sidebar-header-items sidebar-primary__section">
+    
+    
+    
+    
+      <div class="sidebar-header-items__end">
+        
+          <div class="navbar-item"><!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+</div>
+        
+          <div class="navbar-item">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button></div>
+        
+          <div class="navbar-item">
+
+<div class="theme-switch-container dropdown pst-js-only" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Color mode">
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button dropdown-toggle" aria-label="Color mode" data-bs-toggle="dropdown">
+    <i class="theme-switch fa-solid fa-sun fa-lg fa-fw" data-mode="light" title="Light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg fa-fw" data-mode="dark" title="Dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg fa-fw" data-mode="auto" title="System Settings"></i>
+  </button>
+  <ul class="dropdown-menu dropdown-menu-end">
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="auto"><i class="fa-solid fa-circle-half-stroke fa-lg fa-fw me-1"></i>System Settings</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="light"><i class="fa-solid fa-sun fa-lg fa-fw me-1"></i>Light</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="dark"><i class="fa-solid fa-moon fa-lg fa-fw me-1"></i>Dark</button></li>
+  </ul>
+</div></div>
+        
+      </div>
+    
+  </div>
+  
+    <div class="sidebar-primary-items__start sidebar-primary__section">
+        <div class="sidebar-primary-item"><ul class="navbar-icon-links"
+    aria-label="Icon Links">
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://github.com/NVIDIA/IsaacCapture" title="GitHub" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><i class="fa-brands fa-square-github fa-lg" aria-hidden="true"></i><span class="visually-hidden">GitHub</span></a>
+        </li>
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://docs.nvidia.com/cloudxr-sdk" title="CloudXR" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><img src="https://img.shields.io/badge/CloudXR-6-green.svg" class="icon-link-image" alt="CloudXR"/></a>
+        </li>
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://isaac-sim.github.io/IsaacLab" title="Isaac Lab" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><img src="https://img.shields.io/badge/IsaacLab-3.0-silver.svg" class="icon-link-image" alt="Isaac Lab"/></a>
+        </li>
+</ul></div>
+        <div class="sidebar-primary-item">
+
+
+
+<nav class="bd-docs-nav bd-links"
+     aria-label="Table of Contents">
+  <p class="bd-links__title" role="heading" aria-level="1">Table of Contents</p>
+  <div class="bd-toc-item navbar-nav"><p aria-level="2" class="caption" role="heading"><span class="caption-text">Overview</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../overview/architecture.html">Architecture</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../overview/isaac_teleop.html">Isaac Teleop</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../overview/ecosystem.html">Ecosystem</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Isaac Teleop</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../teleop/quick_start.html">Quick Start</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../teleop/synthetic_xr.html">Synthetic XR Teleoperation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../getting_started/ovxr.html">OVXR installation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../teleop/teleop_session.html">Teleop Session</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../teleop/control_state_machine.html">Teleop Control State Machine</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Ego Post Processing</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../ego_post_processing/egohand.html">EgoHand</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Development</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../development/build_from_source/index.html">Build from Source</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../development/visualization.html">Visualization Module</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../development/migration.html">Migrating to <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code></a></li>
+<li class="toctree-l1"><a class="reference internal" href="../development/contributing.html">Contributing</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../development/license.html">License</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Integrations</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../integrations/isaac_lab_sim.html">Isaac Lab &amp; Sim</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../integrations/isaac_ros.html">Isaac ROS</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../integrations/lerobot/index.html">LeRobot and SO-101</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Devices</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../device/xr/index.html">XR headsets</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/hand_tracking/index.html">Hand tracking</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/body_tracking/index.html">Body tracking</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/cameras/index.html">Cameras</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/joint_space/index.html">Joint-space devices</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/tactile/index.html">Tactile devices</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/spatial_controllers/index.html">Spatial controllers</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/gamepads/index.html">Gamepads</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/trackers/index.html">Spatial trackers</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/add_device.html">Add a New Device</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../conformance/overview.html">Device Conformance</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">References</span></p>
+<ul class="current nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="requirements.html">System Requirements</a></li>
+<li class="toctree-l1"><a class="reference internal" href="build.html">Build System</a></li>
+<li class="toctree-l1"><a class="reference internal" href="sbom.html">Wheel contents SBOM and license evidence</a></li>
+<li class="toctree-l1"><a class="reference internal" href="generated_trackers.html">Generated Tracker Code</a></li>
+<li class="toctree-l1"><a class="reference internal" href="retargeting/index.html">Retargeting Interface</a></li>
+<li class="toctree-l1"><a class="reference internal" href="device_provider_monitoring.html">Device provider monitoring</a></li>
+<li class="toctree-l1"><a class="reference internal" href="televiz.html">Televiz</a></li>
+<li class="toctree-l1"><a class="reference internal" href="camera_streaming.html">Camera Streaming</a></li>
+<li class="toctree-l1 current active has-children"><a class="reference internal" href="human1m.html">Human-1M</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul class="current">
+<li class="toctree-l2 current active"><a class="current reference internal" href="#">Reader</a></li>
+<li class="toctree-l2"><a class="reference internal" href="human1m_writer.html">Writer</a></li>
+<li class="toctree-l2"><a class="reference internal" href="human1m_converter.html">Converter</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1"><a class="reference internal" href="pose_provider.html">Pose Provider</a></li>
+<li class="toctree-l1"><a class="reference internal" href="mcap_record_replay.html">MCAP Recording &amp; Replay</a></li>
+<li class="toctree-l1"><a class="reference internal" href="cloudxr.html">CloudXR Service</a></li>
+<li class="toctree-l1"><a class="reference internal" href="oob_teleop_control.html">Out-of-Band Teleop Control</a></li>
+<li class="toctree-l1"><a class="reference internal" href="haptic_feedback.html">Haptic Feedback</a></li>
+<li class="toctree-l1"><a class="reference internal" href="remote_device_bridge.html">Remote Device Bridge</a></li>
+</ul>
+</div>
+</nav></div>
+    </div>
+  
+  
+  <div class="sidebar-primary-items__end sidebar-primary__section">
+  </div>
+
+
+
+      </div>
+      
+      <main id="main-content" class="bd-main" role="main">
+        
+        
+          <div class="bd-content">
+            <div class="bd-article-container">
+              
+              <div class="bd-header-article d-print-none">
+<div class="header-article-items header-article__inner">
+  
+    <div class="header-article-items__start">
+      
+        <div class="header-article-item">
+
+<nav aria-label="Breadcrumb" class="d-print-none">
+  <ul class="bd-breadcrumbs">
+    
+    <li class="breadcrumb-item breadcrumb-home">
+      <a href="../index.html" class="nav-link" aria-label="Home">
+        <i class="fa-solid fa-home"></i>
+      </a>
+    </li>
+    
+    <li class="breadcrumb-item"><a href="human1m.html" class="nav-link">Human-1M</a></li>
+    
+    <li class="breadcrumb-item active" aria-current="page"><span class="ellipsis">Human-1M reader</span></li>
+  </ul>
+</nav>
+</div>
+      
+    </div>
+  
+  
+</div>
+</div>
+              
+              
+              
+                
+<div id="searchbox"></div>
+                <article class="bd-article">
+                  
+  <section id="human-1m-reader">
+<h1>Human-1M reader<a class="headerlink" href="#human-1m-reader" title="Link to this heading">#</a></h1>
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: Apache-2.0
+-->
+<section id="human1m-reader-read-human-1m-shards">
+<h2>human1m.reader — read Human-1M shards<a class="headerlink" href="#human1m-reader-read-human-1m-shards" title="Link to this heading">#</a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">data_</span><wbr><span class="pre">quality_</span><wbr><span class="pre">toolkit.</span><wbr><span class="pre">human1m.</span><wbr><span class="pre">reader</span></code> reads Human-1M v1.7.1 (LeRobot v3.0) shards, of either delivery layout, with
+NumPy and <code class="docutils literal notranslate"><span class="pre">pyarrow</span></code> only: no decoder, capture runtime or scoring code is imported. Listing shards, episodes, fields
+and video references reads metadata only and never opens an MP4.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">data_quality_toolkit.human1m</span><span class="w"> </span><span class="kn">import</span> <span class="n">reader</span>
+
+<span class="k">with</span> <span class="n">reader</span><span class="o">.</span><span class="n">open_shard</span><span class="p">(</span><span class="n">shard_path</span><span class="p">)</span> <span class="k">as</span> <span class="n">shard</span><span class="p">:</span>  <span class="c1"># or: for path in reader.discover_shards(delivery, version="v2")</span>
+    <span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">field</span> <span class="ow">in</span> <span class="n">shard</span><span class="o">.</span><span class="n">observations</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
+        <span class="nb">print</span><span class="p">(</span><span class="n">name</span><span class="p">,</span> <span class="n">field</span><span class="o">.</span><span class="n">dtype</span><span class="p">,</span> <span class="n">field</span><span class="o">.</span><span class="n">shape</span><span class="p">,</span> <span class="n">field</span><span class="o">.</span><span class="n">nullable</span><span class="p">)</span>
+
+    <span class="k">for</span> <span class="n">ref</span> <span class="ow">in</span> <span class="n">shard</span><span class="o">.</span><span class="n">episodes</span><span class="p">():</span>
+        <span class="k">if</span> <span class="n">ref</span><span class="o">.</span><span class="n">frame_count</span> <span class="o">&lt;</span> <span class="mi">300</span><span class="p">:</span>
+            <span class="k">continue</span>
+        <span class="k">with</span> <span class="n">shard</span><span class="o">.</span><span class="n">open_episode</span><span class="p">(</span><span class="n">ref</span><span class="p">)</span> <span class="k">as</span> <span class="n">episode</span><span class="p">:</span>
+            <span class="n">rows</span> <span class="o">=</span> <span class="n">episode</span><span class="o">.</span><span class="n">read</span><span class="p">(</span>
+                <span class="n">observations</span><span class="o">=</span><span class="p">[</span><span class="s2">"timestamp"</span><span class="p">,</span> <span class="s2">"observation.state.hand_left_cam"</span><span class="p">,</span> <span class="s2">"left_hand_confidence"</span><span class="p">],</span>
+                <span class="n">num_frames</span><span class="o">=</span><span class="mi">300</span><span class="p">,</span>
+            <span class="p">)</span>
+            <span class="n">joints</span> <span class="o">=</span> <span class="n">rows</span><span class="p">[</span><span class="s2">"observation.state.hand_left_cam"</span><span class="p">]</span>  <span class="c1"># (300, 21, 3)</span>
+            <span class="n">video</span> <span class="o">=</span> <span class="n">episode</span><span class="o">.</span><span class="n">videos</span><span class="p">[</span><span class="n">episode</span><span class="o">.</span><span class="n">reference_view</span><span class="p">]</span>
+            <span class="nb">print</span><span class="p">(</span><span class="n">video</span><span class="o">.</span><span class="n">filename</span><span class="p">,</span> <span class="n">video</span><span class="o">.</span><span class="n">start_s</span><span class="p">,</span> <span class="n">video</span><span class="o">.</span><span class="n">end_s</span><span class="p">,</span> <span class="n">video</span><span class="o">.</span><span class="n">frame_count</span><span class="p">)</span>
+</pre></div>
+</div>
+<ul class="simple">
+<li><p><strong>Episode references.</strong> <code class="docutils literal notranslate"><span class="pre">shard.episodes()</span></code> yields frozen <code class="docutils literal notranslate"><span class="pre">EpisodeRef</span></code> values that serialize with <code class="docutils literal notranslate"><span class="pre">to_dict()</span></code> and
+<code class="docutils literal notranslate"><span class="pre">EpisodeRef.from_dict()</span></code>. A reference pins the shard’s metadata and file revision; <code class="docutils literal notranslate"><span class="pre">open_episode</span></code> raises
+<code class="docutils literal notranslate"><span class="pre">StaleReferenceError</span></code> if the shard changed or the reference came from another shard.</p></li>
+<li><p><strong>Reading.</strong> <code class="docutils literal notranslate"><span class="pre">episode.read(first_frame=0,</span> <span class="pre">num_frames=None,</span> <span class="pre">*,</span> <span class="pre">observations=None)</span></code> returns a dictionary of arrays in
+stored frame order: scalars <code class="docutils literal notranslate"><span class="pre">(N,)</span></code>, camera position <code class="docutils literal notranslate"><span class="pre">(N,</span> <span class="pre">3)</span></code> and rotation <code class="docutils literal notranslate"><span class="pre">(N,</span> <span class="pre">4)</span></code> (XYZW), hands <code class="docutils literal notranslate"><span class="pre">(N,</span> <span class="pre">21,</span> <span class="pre">3)</span></code> and
+<code class="docutils literal notranslate"><span class="pre">(N,</span> <span class="pre">21,</span> <span class="pre">4)</span></code>, declared per-frame transforms <code class="docutils literal notranslate"><span class="pre">(N,</span> <span class="pre">4,</span> <span class="pre">4)</span></code>, strings as object arrays. Ranges are zero-based and
+episode-local; a negative or out-of-range request raises <code class="docutils literal notranslate"><span class="pre">ValueError</span></code>, and a read at the end returns typed empty
+arrays. <code class="docutils literal notranslate"><span class="pre">episode.scan(...,</span> <span class="pre">batch_size=1024)</span></code> yields the same dictionary in bounded, independent batches.</p></li>
+<li><p><strong>Availability.</strong> A field an episode declares unavailable (<code class="docutils literal notranslate"><span class="pre">isaac_</span><wbr><span class="pre">capture_</span><wbr><span class="pre">extensions</span></code>, <code class="docutils literal notranslate"><span class="pre">unavailable_fields</span></code>) is read
+as a masked array whose mask is true everywhere, and <code class="docutils literal notranslate"><span class="pre">field.nullable</span></code> is true. A stored zero, such as a
+zero-confidence hand sentinel, is data and is not masked. A null in a field that is not declared nullable raises
+<code class="docutils literal notranslate"><span class="pre">ShardFormatError</span></code>.</p></li>
+<li><p><strong>Masked values and writability.</strong> Masked entries hold 0 underneath, so dropping a mask (<code class="docutils literal notranslate"><span class="pre">.data</span></code>, <code class="docutils literal notranslate"><span class="pre">.filled(0)</span></code>)
+reads 0, e.g. a hand confidence of 0.0; keep the mask when it matters. Arrays may be read-only views of Arrow
+buffers; copy before writing in place.</p></li>
+<li><p><strong>Reference portability.</strong> A reference holds the shard’s resolved absolute path and a revision derived from file
+modification times, so it is valid only for the same location and unmodified files; copying or moving the shard
+makes it raise <code class="docutils literal notranslate"><span class="pre">StaleReferenceError</span></code>.</p></li>
+<li><p><strong>Revision scope.</strong> A reference’s <code class="docutils literal notranslate"><span class="pre">revision</span></code> covers the bytes of <code class="docutils literal notranslate"><span class="pre">info.json</span></code> (hashed) and the size and modification time of the metadata tables, dictionaries, data files and video files (stat only for those; their content is not opened), so it detects a changed or replaced shard, including a same-length edit of <code class="docutils literal notranslate"><span class="pre">info.json</span></code>, but not a same-size edit of another file with an unchanged time. The revision is captured when a <code class="docutils literal notranslate"><span class="pre">Shard</span></code> opens, so the shard’s files must not change while it is in use: a file replaced after opening is not detected, and a fresh <code class="docutils literal notranslate"><span class="pre">Shard</span></code> rejects the old reference.</p></li>
+<li><p><strong>Videos.</strong> <code class="docutils literal notranslate"><span class="pre">episode.videos</span></code> maps each full feature key to an immutable <code class="docutils literal notranslate"><span class="pre">VideoRef</span></code> (<code class="docutils literal notranslate"><span class="pre">name</span></code>, <code class="docutils literal notranslate"><span class="pre">filename</span></code>, <code class="docutils literal notranslate"><span class="pre">start_s</span></code>,
+<code class="docutils literal notranslate"><span class="pre">end_s</span></code>, <code class="docutils literal notranslate"><span class="pre">frame_count</span></code>, <code class="docutils literal notranslate"><span class="pre">width</span></code>, <code class="docutils literal notranslate"><span class="pre">height</span></code>, <code class="docutils literal notranslate"><span class="pre">fps</span></code>, <code class="docutils literal notranslate"><span class="pre">codec</span></code>). Frame k of every view is the k-th presented image of
+that view’s own <code class="docutils literal notranslate"><span class="pre">[start_s,</span> <span class="pre">end_s)</span></code> segment; nothing is inferred from frame rate and no frame is decoded.</p></li>
+<li><p><strong>Camera timing.</strong> A shard may carry <code class="docutils literal notranslate"><span class="pre">extensions/acquisition/v1/camera_timing.parquet</span></code>: per original camera and
+episode, the number of samples recorded and the capture time of the first and last, with the basis of those times.
+<code class="docutils literal notranslate"><span class="pre">episode.camera_timing</span></code> maps source name to an immutable <code class="docutils literal notranslate"><span class="pre">CameraTiming</span></code>, is <code class="docutils literal notranslate"><span class="pre">None</span></code> without the file and is empty
+for an episode the file has no rows for. The file is part of the revision; it is read once per open shard, only on
+first access. Damage (including something other than a regular file at that path) raises <code class="docutils literal notranslate"><span class="pre">AcquisitionError</span></code> there
+and nowhere else; see <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/data_quality_toolkit/human1m/extensions.md#camera-timing" rel="noopener noreferrer" target="_blank">Camera timing</a> for the format. It holds no per-frame data, so it cannot
+show gaps or jitter, only an average rate over each camera’s own span.</p></li>
+<li><p><strong>Metadata.</strong> <code class="docutils literal notranslate"><span class="pre">shard.info</span></code>, <code class="docutils literal notranslate"><span class="pre">shard.features</span></code> and <code class="docutils literal notranslate"><span class="pre">shard.tables</span></code> (Arrow tables) expose what is stored;
+<code class="docutils literal notranslate"><span class="pre">episode.metadata</span></code>, <code class="docutils literal notranslate"><span class="pre">calibration</span></code>, <code class="docutils literal notranslate"><span class="pre">annotations</span></code> and <code class="docutils literal notranslate"><span class="pre">capabilities</span></code> expose per-episode values. Null calibration
+stays <code class="docutils literal notranslate"><span class="pre">None</span></code>.</p></li>
+<li><p><strong>Data sources.</strong> <code class="docutils literal notranslate"><span class="pre">shard.data_sources</span></code> is the <code class="docutils literal notranslate"><span class="pre">data_sources</span></code> declaration (for example <code class="docutils literal notranslate"><span class="pre">{&quot;hands&quot;:</span> <span class="pre">...,</span> <span class="pre">&quot;cameras&quot;:</span> <span class="pre">...}</span></code>, without the storage version) shared by every episode of the shard (for example how its hand poses were produced), or <code class="docutils literal notranslate"><span class="pre">None</span></code> when the shard declares none; the value is a copy and categories this reader does not know are kept as stored. An unsupported version raises <code class="docutils literal notranslate"><span class="pre">UnsupportedVersionError</span></code> and a malformed value <code class="docutils literal notranslate"><span class="pre">ShardFormatError</span></code> when the property is read, not when the shard opens.</p></li>
+</ul>
+<p>Pictures and presentation times need the optional PyAV module (<code class="docutils literal notranslate"><span class="pre">pip</span> <span class="pre">install</span> <span class="pre">av</span></code>, the <code class="docutils literal notranslate"><span class="pre">human1m-video</span></code> extra); it is imported only when <code class="docutils literal notranslate"><span class="pre">video.read_frame(frame)</span></code>, <code class="docutils literal notranslate"><span class="pre">video.read(first_frame,</span> <span class="pre">num_frames)</span></code>, <code class="docutils literal notranslate"><span class="pre">video.scan(first_frame,</span> <span class="pre">num_frames,</span> <span class="pre">batch_size=32)</span></code> or <code class="docutils literal notranslate"><span class="pre">video.timestamps()</span></code> is called. Frame k is the k-th picture, in presentation order, of that view’s own <code class="docutils literal notranslate"><span class="pre">[start_s,</span> <span class="pre">end_s)</span></code> segment; timestamps are the container’s presentation times in seconds on the MP4’s own timeline (<code class="docutils literal notranslate"><span class="pre">float64</span></code>), read from packet timing without decoding. Reads outside the segment raise <code class="docutils literal notranslate"><span class="pre">ValueError</span></code>, and a missing or damaged file, an ambiguous presentation time or a picture count that differs from the episode’s frame count raises <code class="docutils literal notranslate"><span class="pre">MediaError</span></code>.</p>
+<p><code class="docutils literal notranslate"><span class="pre">reader.discover_episodes(delivery)</span></code> returns every episode reference of a delivery and raises <code class="docutils literal notranslate"><span class="pre">AmbiguousIdentityError</span></code> when two shards hold the same episode ID.</p>
+<p>Errors name the shard, episode and range: <code class="docutils literal notranslate"><span class="pre">UnsupportedVersionError</span></code> (unknown codebase, format or extension
+version), <code class="docutils literal notranslate"><span class="pre">ShardFormatError</span></code> (missing, unreadable or inconsistent files, including rows that do not belong to the episode), <code class="docutils literal notranslate"><span class="pre">MediaError</span></code> (video file or decoder problems), <code class="docutils literal notranslate"><span class="pre">AcquisitionError</span></code> (damaged camera timing), <code class="docutils literal notranslate"><span class="pre">AmbiguousIdentityError</span></code> (duplicate
+episode index or ID) and <code class="docutils literal notranslate"><span class="pre">StaleReferenceError</span></code>, all subclasses of <code class="docutils literal notranslate"><span class="pre">ReaderError</span></code>.</p>
+</section>
+<section id="reference">
+<h2>Reference<a class="headerlink" href="#reference" title="Link to this heading">#</a></h2>
+<dl class="py function">
+<dt class="sig sig-object py" id="data_quality_toolkit.human1m.reader.open_shard">
+<span class="sig-prename descclassname"><span class="pre">data_quality_toolkit.human1m.reader.</span></span><span class="sig-name descname"><span class="pre">open_shard</span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><span class="n"><span class="pre">path</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">Path</span></span></em>,</dd>
+</dl>
+
+<span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><a class="reference internal" href="#data_quality_toolkit.human1m.reader.Shard" title="data_quality_toolkit.human1m.reader.shard.Shard"><span class="pre">Shard</span></a></span></span><a class="headerlink" href="#data_quality_toolkit.human1m.reader.open_shard" title="Link to this definition">#</a></dt>
+<dd><p>Open the shard directory <code class="docutils literal notranslate"><span class="pre">path</span></code> (use it as a context manager to release cached file handles).</p>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="data_quality_toolkit.human1m.reader.discover_shards">
+<span class="sig-prename descclassname"><span class="pre">data_quality_toolkit.human1m.reader.</span></span><span class="sig-name descname"><span class="pre">discover_shards</span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><span class="n"><span class="pre">delivery_path</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">Path</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">version</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">on_error</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Callable</span><span class="p"><span class="pre">[</span></span><span class="p"><span class="pre">[</span></span><span class="pre">Path</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">OSError</span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">None</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
+</dl>
+
+<span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">Iterator</span><span class="p"><span class="pre">[</span></span><span class="pre">Path</span><span class="p"><span class="pre">]</span></span></span></span><a class="headerlink" href="#data_quality_toolkit.human1m.reader.discover_shards" title="Link to this definition">#</a></dt>
+<dd><p>The shard directories of a delivery, in sorted order.</p>
+<p><code class="docutils literal notranslate"><span class="pre">delivery_path</span></code> may itself be a shard. <code class="docutils literal notranslate"><span class="pre">version</span></code> selects the delivery’s version directory
+(<code class="docutils literal notranslate"><span class="pre">&quot;latest_complete&quot;</span></code> picks the last version directory, in natural order, that is not a <code class="docutils literal notranslate"><span class="pre">.partial</span></code> staging
+directory and holds at least one shard; it is resolved once, here). <code class="docutils literal notranslate"><span class="pre">.partial</span></code> staging directories are
+skipped. A problem with the path or version raises <code class="docutils literal notranslate"><span class="pre">ReaderError</span></code> at the call, not on first iteration.
+A directory that cannot be listed raises <code class="docutils literal notranslate"><span class="pre">OSError</span></code> during iteration, unless <code class="docutils literal notranslate"><span class="pre">on_error</span></code> is given: it is then
+called with the directory and the error, that subtree is skipped and the other shards are still found. With
+<code class="docutils literal notranslate"><span class="pre">&quot;latest_complete&quot;</span></code> candidate versions are probed silently: <code class="docutils literal notranslate"><span class="pre">on_error</span></code> hears only of the selected one.</p>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="data_quality_toolkit.human1m.reader.discover_episodes">
+<span class="sig-prename descclassname"><span class="pre">data_quality_toolkit.human1m.reader.</span></span><span class="sig-name descname"><span class="pre">discover_episodes</span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><span class="n"><span class="pre">delivery_path</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">Path</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">version</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
+</dl>
+
+<span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">list</span></span></span><a class="headerlink" href="#data_quality_toolkit.human1m.reader.discover_episodes" title="Link to this definition">#</a></dt>
+<dd><p>Every episode reference of a delivery, from metadata only.</p>
+<p>Raises <code class="docutils literal notranslate"><span class="pre">AmbiguousIdentityError</span></code> when two shards of the delivery hold the same <code class="docutils literal notranslate"><span class="pre">episode_id</span></code>.</p>
+</dd></dl>
+
+<dl class="py class">
+<dt class="sig sig-object py" id="data_quality_toolkit.human1m.reader.Shard">
+<em class="property"><span class="pre">class</span><span class="w"> </span></em><span class="sig-prename descclassname"><span class="pre">data_quality_toolkit.human1m.reader.</span></span><span class="sig-name descname"><span class="pre">Shard</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">path</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">Path</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#data_quality_toolkit.human1m.reader.Shard" title="Link to this definition">#</a></dt>
+<dd><p>The metadata of one shard; episodes are opened from references this object enumerates.</p>
+<dl class="py method">
+<dt class="sig sig-object py" id="data_quality_toolkit.human1m.reader.Shard.close">
+<span class="sig-name descname"><span class="pre">close</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="headerlink" href="#data_quality_toolkit.human1m.reader.Shard.close" title="Link to this definition">#</a></dt>
+<dd><p>Drop cached Parquet handles and tables; the shard can still be used and reopens what it needs.</p>
+</dd></dl>
+
+<dl class="py property">
+<dt class="sig sig-object py" id="data_quality_toolkit.human1m.reader.Shard.data_sources">
+<em class="property"><span class="pre">property</span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">data_sources</span></span><em class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">dict</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">Any</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></em><a class="headerlink" href="#data_quality_toolkit.human1m.reader.Shard.data_sources" title="Link to this definition">#</a></dt>
+<dd><p>A copy of the shard’s declared <code class="docutils literal notranslate"><span class="pre">data_sources</span></code> (shared by every episode) without its storage version,
+or <code class="docutils literal notranslate"><span class="pre">None</span></code> when it declares none. Categories this reader does not know are kept as stored.</p>
+<p>Raises <code class="docutils literal notranslate"><span class="pre">UnsupportedVersionError</span></code> for an unsupported version and <code class="docutils literal notranslate"><span class="pre">ShardFormatError</span></code> for a malformed
+value; opening the shard and reading its episodes do not.</p>
+</dd></dl>
+
+<dl class="py property">
+<dt class="sig sig-object py" id="data_quality_toolkit.human1m.reader.Shard.frame_count">
+<em class="property"><span class="pre">property</span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">frame_count</span></span><em class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">int</span></em><a class="headerlink" href="#data_quality_toolkit.human1m.reader.Shard.frame_count" title="Link to this definition">#</a></dt>
+<dd><p>Observation rows across every episode, from the episode table.</p>
+</dd></dl>
+
+<dl class="py property">
+<dt class="sig sig-object py" id="data_quality_toolkit.human1m.reader.Shard.recorded_with_mock_data">
+<em class="property"><span class="pre">property</span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">recorded_with_mock_data</span></span><em class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">bool</span></em><a class="headerlink" href="#data_quality_toolkit.human1m.reader.Shard.recorded_with_mock_data" title="Link to this definition">#</a></dt>
+<dd><p>Whether the shard says it holds mock data; a shard without the entry holds none.</p>
+</dd></dl>
+
+<dl class="py property">
+<dt class="sig sig-object py" id="data_quality_toolkit.human1m.reader.Shard.tables">
+<em class="property"><span class="pre">property</span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">tables</span></span><em class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">Mapping</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">Any</span><span class="p"><span class="pre">]</span></span></em><a class="headerlink" href="#data_quality_toolkit.human1m.reader.Shard.tables" title="Link to this definition">#</a></dt>
+<dd><p><code class="docutils literal notranslate"><span class="pre">episodes</span></code>, <code class="docutils literal notranslate"><span class="pre">tasks</span></code>, <code class="docutils literal notranslate"><span class="pre">environments</span></code>,
+<code class="docutils literal notranslate"><span class="pre">scenes</span></code> and <code class="docutils literal notranslate"><span class="pre">subtasks</span></code>.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Type<span class="colon">:</span></dt>
+<dd class="field-odd"><p>The metadata tables as Arrow tables (loaded on first use)</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="data_quality_toolkit.human1m.reader.Shard.episodes">
+<span class="sig-name descname"><span class="pre">episodes</span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><span class="n"><span class="pre">filter</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Callable</span><span class="p"><span class="pre">[</span></span><span class="p"><span class="pre">[</span></span><a class="reference internal" href="#data_quality_toolkit.human1m.reader.EpisodeRef" title="data_quality_toolkit.human1m.reader.shard.EpisodeRef"><span class="pre">EpisodeRef</span></a><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">bool</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
+</dl>
+
+<span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">Iterator</span><span class="p"><span class="pre">[</span></span><a class="reference internal" href="#data_quality_toolkit.human1m.reader.EpisodeRef" title="data_quality_toolkit.human1m.reader.shard.EpisodeRef"><span class="pre">EpisodeRef</span></a><span class="p"><span class="pre">]</span></span></span></span><a class="headerlink" href="#data_quality_toolkit.human1m.reader.Shard.episodes" title="Link to this definition">#</a></dt>
+<dd><p>Frozen references to the shard’s episodes, in stored order, from metadata only.</p>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="data_quality_toolkit.human1m.reader.Shard.open_episode">
+<span class="sig-name descname"><span class="pre">open_episode</span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><span class="n"><span class="pre">ref</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="#data_quality_toolkit.human1m.reader.EpisodeRef" title="data_quality_toolkit.human1m.reader.shard.EpisodeRef"><span class="pre">EpisodeRef</span></a></span></em>,</dd>
+</dl>
+
+<span class="sig-paren">)</span><a class="headerlink" href="#data_quality_toolkit.human1m.reader.Shard.open_episode" title="Link to this definition">#</a></dt>
+<dd><p>The <code class="docutils literal notranslate"><span class="pre">Episode</span></code> <code class="docutils literal notranslate"><span class="pre">ref</span></code> names; <code class="docutils literal notranslate"><span class="pre">StaleReferenceError</span></code> when it no longer matches this shard.</p>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="data_quality_toolkit.human1m.reader.Shard.labels">
+<span class="sig-name descname"><span class="pre">labels</span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><span class="n"><span class="pre">table</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">column</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em>,</dd>
+</dl>
+
+<span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">dict</span><span class="p"><span class="pre">[</span></span><span class="pre">Any</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">Any</span><span class="p"><span class="pre">]</span></span></span></span><a class="headerlink" href="#data_quality_toolkit.human1m.reader.Shard.labels" title="Link to this definition">#</a></dt>
+<dd><p><code class="docutils literal notranslate"><span class="pre">{index:</span> <span class="pre">label}</span></code> of a dictionary table (<code class="docutils literal notranslate"><span class="pre">tasks</span></code>, <code class="docutils literal notranslate"><span class="pre">environments</span></code> or <code class="docutils literal notranslate"><span class="pre">scenes</span></code>), built once.</p>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="data_quality_toolkit.human1m.reader.Shard.subtasks_of">
+<span class="sig-name descname"><span class="pre">subtasks_of</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">episode_index</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">list</span><span class="p"><span class="pre">[</span></span><span class="pre">dict</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">Any</span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">]</span></span></span></span><a class="headerlink" href="#data_quality_toolkit.human1m.reader.Shard.subtasks_of" title="Link to this definition">#</a></dt>
+<dd><p>The stored subtask occurrences of one episode, in stored order, with every column.</p>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="data_quality_toolkit.human1m.reader.Shard.camera_timing_of">
+<span class="sig-name descname"><span class="pre">camera_timing_of</span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><span class="n"><span class="pre">episode_id</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span></em>,</dd>
+</dl>
+
+<span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">dict</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">CameraTiming</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span></span><a class="headerlink" href="#data_quality_toolkit.human1m.reader.Shard.camera_timing_of" title="Link to this definition">#</a></dt>
+<dd><p><code class="docutils literal notranslate"><span class="pre">{source_name:</span> <span class="pre">CameraTiming}</span></code> of one episode, or None when the shard has no acquisition summary.</p>
+<p>The small table is read and checked once per open shard, on first use.</p>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="data_quality_toolkit.human1m.reader.Shard.read_rows">
+<span class="sig-name descname"><span class="pre">read_rows</span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><span class="n"><span class="pre">path</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Path</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">first_index</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">count</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">columns</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">list</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">]</span></span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">where</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">dict</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">Any</span><span class="p"><span class="pre">]</span></span></span></em>,</dd>
+</dl>
+
+<span class="sig-paren">)</span><a class="headerlink" href="#data_quality_toolkit.human1m.reader.Shard.read_rows" title="Link to this definition">#</a></dt>
+<dd><p>The rows with global indices <code class="docutils literal notranslate"><span class="pre">[first_index,</span> <span class="pre">first_index</span> <span class="pre">+</span> <span class="pre">count)</span></code> of one data file, as an Arrow table.</p>
+<p>Only <code class="docutils literal notranslate"><span class="pre">columns</span></code> are read, and only the row groups that hold the range.</p>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="data_quality_toolkit.human1m.reader.Shard.iter_rows">
+<span class="sig-name descname"><span class="pre">iter_rows</span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><span class="n"><span class="pre">path</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Path</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">first_index</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">count</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">columns</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">list</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">]</span></span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">where</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">dict</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">Any</span><span class="p"><span class="pre">]</span></span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">batch_size</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span></em>,</dd>
+</dl>
+
+<span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">Iterator</span><span class="p"><span class="pre">[</span></span><span class="pre">Any</span><span class="p"><span class="pre">]</span></span></span></span><a class="headerlink" href="#data_quality_toolkit.human1m.reader.Shard.iter_rows" title="Link to this definition">#</a></dt>
+<dd><p>The same rows as <code class="docutils literal notranslate"><span class="pre">read_rows</span></code>, as Arrow tables of <code class="docutils literal notranslate"><span class="pre">batch_size</span></code> rows (the last may be shorter).</p>
+<p>The overlapping row groups are streamed once, so a group is decoded once however many batches it holds.</p>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="data_quality_toolkit.human1m.reader.Shard.file_columns">
+<span class="sig-name descname"><span class="pre">file_columns</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">path</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Path</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">list</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">]</span></span></span></span><a class="headerlink" href="#data_quality_toolkit.human1m.reader.Shard.file_columns" title="Link to this definition">#</a></dt>
+<dd><p>The column names of one data file.</p>
+</dd></dl>
+
+</dd></dl>
+
+<dl class="py class">
+<dt class="sig sig-object py" id="data_quality_toolkit.human1m.reader.Episode">
+<em class="property"><span class="pre">class</span><span class="w"> </span></em><span class="sig-prename descclassname"><span class="pre">data_quality_toolkit.human1m.reader.</span></span><span class="sig-name descname"><span class="pre">Episode</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">shard</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="#data_quality_toolkit.human1m.reader.Shard" title="data_quality_toolkit.human1m.reader.Shard"><span class="pre">Shard</span></a></span></em>, <em class="sig-param"><span class="n"><span class="pre">row</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">ref</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="#data_quality_toolkit.human1m.reader.EpisodeRef" title="data_quality_toolkit.human1m.reader.EpisodeRef"><span class="pre">EpisodeRef</span></a></span></em><span class="sig-paren">)</span><a class="headerlink" href="#data_quality_toolkit.human1m.reader.Episode" title="Link to this definition">#</a></dt>
+<dd><p>Read access to one episode. Obtain it from <code class="docutils literal notranslate"><span class="pre">Shard.open_episode</span></code>.</p>
+<dl class="py property">
+<dt class="sig sig-object py" id="data_quality_toolkit.human1m.reader.Episode.camera_timing">
+<em class="property"><span class="pre">property</span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">camera_timing</span></span><em class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">Mapping</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">CameraTiming</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></em><a class="headerlink" href="#data_quality_toolkit.human1m.reader.Episode.camera_timing" title="Link to this definition">#</a></dt>
+<dd><p>Each original camera’s timing summary keyed by source name, or None for a shard without the optional
+acquisition file. A shard whose file has no row for this episode gives an empty mapping.</p>
+<p>Opens no video. A damaged file raises <code class="docutils literal notranslate"><span class="pre">AcquisitionError</span></code> here and nowhere else.</p>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="data_quality_toolkit.human1m.reader.Episode.read">
+<span class="sig-name descname"><span class="pre">read</span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><span class="n"><span class="pre">first_frame</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">0</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">num_frames</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="o"><span class="pre">*</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">observations</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Sequence</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
+</dl>
+
+<span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">dict</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">numpy.ndarray</span><span class="p"><span class="pre">]</span></span></span></span><a class="headerlink" href="#data_quality_toolkit.human1m.reader.Episode.read" title="Link to this definition">#</a></dt>
+<dd><p>Arrays of <code class="docutils literal notranslate"><span class="pre">num_frames</span></code> frames from the zero-based episode-local <code class="docutils literal notranslate"><span class="pre">first_frame</span></code>.</p>
+<p><code class="docutils literal notranslate"><span class="pre">observations</span></code> selects fields (default every non-video field). Arrays share the frame order and leading
+dimension; a field the episode declares nullable (unavailable) is a masked array, whose entries are masked
+where it is unavailable or null; a null in any other field raises.
+A range outside the episode raises <code class="docutils literal notranslate"><span class="pre">ValueError</span></code>.</p>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="data_quality_toolkit.human1m.reader.Episode.scan">
+<span class="sig-name descname"><span class="pre">scan</span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><span class="n"><span class="pre">first_frame</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">0</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">num_frames</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="o"><span class="pre">*</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">observations</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Sequence</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">batch_size</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">1024</span></span></em>,</dd>
+</dl>
+
+<span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">Iterator</span><span class="p"><span class="pre">[</span></span><span class="pre">dict</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">numpy.ndarray</span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">]</span></span></span></span><a class="headerlink" href="#data_quality_toolkit.human1m.reader.Episode.scan" title="Link to this definition">#</a></dt>
+<dd><p>The same dictionary as <code class="docutils literal notranslate"><span class="pre">read</span></code>, in consecutive batches of at most <code class="docutils literal notranslate"><span class="pre">batch_size</span></code> frames.</p>
+<p>Arguments are checked at the call. Batches are independent arrays that stay valid after the iterator
+advances.</p>
+</dd></dl>
+
+<dl class="py property">
+<dt class="sig sig-object py" id="data_quality_toolkit.human1m.reader.Episode.videos">
+<em class="property"><span class="pre">property</span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">videos</span></span><em class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">Mapping</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><a class="reference internal" href="#data_quality_toolkit.human1m.reader.VideoRef" title="data_quality_toolkit.human1m.reader.episode.VideoRef"><span class="pre">VideoRef</span></a><span class="p"><span class="pre">]</span></span></em><a class="headerlink" href="#data_quality_toolkit.human1m.reader.Episode.videos" title="Link to this definition">#</a></dt>
+<dd><p>One immutable <code class="docutils literal notranslate"><span class="pre">VideoRef</span></code> per view, keyed by the full feature name. Reads metadata only.</p>
+</dd></dl>
+
+<dl class="py property">
+<dt class="sig sig-object py" id="data_quality_toolkit.human1m.reader.Episode.reference_view">
+<em class="property"><span class="pre">property</span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">reference_view</span></span><em class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">str</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></em><a class="headerlink" href="#data_quality_toolkit.human1m.reader.Episode.reference_view" title="Link to this definition">#</a></dt>
+<dd><p>The full key of <code class="docutils literal notranslate"><span class="pre">main</span></code> (mono) or <code class="docutils literal notranslate"><span class="pre">main_left</span></code> (stereo), or None when the shard has neither.</p>
+</dd></dl>
+
+<dl class="py property">
+<dt class="sig sig-object py" id="data_quality_toolkit.human1m.reader.Episode.raw">
+<em class="property"><span class="pre">property</span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">raw</span></span><em class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">dict</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">Any</span><span class="p"><span class="pre">]</span></span></em><a class="headerlink" href="#data_quality_toolkit.human1m.reader.Episode.raw" title="Link to this definition">#</a></dt>
+<dd><p>This episode’s row of the episode table, exactly as stored.</p>
+</dd></dl>
+
+<dl class="py property">
+<dt class="sig sig-object py" id="data_quality_toolkit.human1m.reader.Episode.metadata">
+<em class="property"><span class="pre">property</span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">metadata</span></span><em class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">dict</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">Any</span><span class="p"><span class="pre">]</span></span></em><a class="headerlink" href="#data_quality_toolkit.human1m.reader.Episode.metadata" title="Link to this definition">#</a></dt>
+<dd><p>Descriptive fields of the episode table, plus the task, environment, scene and physical IDs of its first
+stored row (read from the data file, one row, only when this is accessed).</p>
+</dd></dl>
+
+<dl class="py property">
+<dt class="sig sig-object py" id="data_quality_toolkit.human1m.reader.Episode.calibration">
+<em class="property"><span class="pre">property</span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">calibration</span></span><em class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">dict</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">Any</span><span class="p"><span class="pre">]</span></span></em><a class="headerlink" href="#data_quality_toolkit.human1m.reader.Episode.calibration" title="Link to this definition">#</a></dt>
+<dd><p>Camera models, ordered intrinsic parameters and fixed transforms. A null calibration stays <code class="docutils literal notranslate"><span class="pre">None</span></code>.</p>
+</dd></dl>
+
+<dl class="py property">
+<dt class="sig sig-object py" id="data_quality_toolkit.human1m.reader.Episode.annotations">
+<em class="property"><span class="pre">property</span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">annotations</span></span><em class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">dict</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">Any</span><span class="p"><span class="pre">]</span></span></em><a class="headerlink" href="#data_quality_toolkit.human1m.reader.Episode.annotations" title="Link to this definition">#</a></dt>
+<dd><p>The annotation tier, the episode’s task labels and every stored subtask occurrence with its columns.</p>
+</dd></dl>
+
+<dl class="py property">
+<dt class="sig sig-object py" id="data_quality_toolkit.human1m.reader.Episode.capabilities">
+<em class="property"><span class="pre">property</span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">capabilities</span></span><em class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="pre">dict</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">Any</span><span class="p"><span class="pre">]</span></span></em><a class="headerlink" href="#data_quality_toolkit.human1m.reader.Episode.capabilities" title="Link to this definition">#</a></dt>
+<dd><p>layout, views, annotation tier and fields it declares unavailable.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Type<span class="colon">:</span></dt>
+<dd class="field-odd"><p>What this episode provides</p>
+</dd>
+</dl>
+</dd></dl>
+
+</dd></dl>
+
+<dl class="py class">
+<dt class="sig sig-object py" id="data_quality_toolkit.human1m.reader.EpisodeRef">
+<em class="property"><span class="pre">class</span><span class="w"> </span></em><span class="sig-prename descclassname"><span class="pre">data_quality_toolkit.human1m.reader.</span></span><span class="sig-name descname"><span class="pre">EpisodeRef</span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><span class="n"><span class="pre">shard</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">revision</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">episode_index</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">episode_id</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">frame_count</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">data_chunk</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">data_file</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">dataset_from</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">dataset_to</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span></em>,</dd>
+</dl>
+
+<span class="sig-paren">)</span><a class="headerlink" href="#data_quality_toolkit.human1m.reader.EpisodeRef" title="Link to this definition">#</a></dt>
+<dd><p>A frozen, serializable reference to one episode of one shard.</p>
+<p><code class="docutils literal notranslate"><span class="pre">revision</span></code> pins the shard’s metadata and files as they were when the reference was taken; the other fields
+locate the episode’s rows without reading them.</p>
+</dd></dl>
+
+<dl class="py class">
+<dt class="sig sig-object py" id="data_quality_toolkit.human1m.reader.Field">
+<em class="property"><span class="pre">class</span><span class="w"> </span></em><span class="sig-prename descclassname"><span class="pre">data_quality_toolkit.human1m.reader.</span></span><span class="sig-name descname"><span class="pre">Field</span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><span class="n"><span class="pre">name</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">dtype</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">numpy.dtype</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">shape</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">tuple</span><span class="p"><span class="pre">[</span></span><span class="pre">int</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="p"><span class="pre">...</span></span><span class="p"><span class="pre">]</span></span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">nullable</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bool</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">False</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">declaration</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Any</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
+</dl>
+
+<span class="sig-paren">)</span><a class="headerlink" href="#data_quality_toolkit.human1m.reader.Field" title="Link to this definition">#</a></dt>
+<dd><p>One readable observation: its per-frame NumPy <code class="docutils literal notranslate"><span class="pre">dtype</span></code> and <code class="docutils literal notranslate"><span class="pre">shape</span></code> and whether it may be missing.</p>
+</dd></dl>
+
+<dl class="py class">
+<dt class="sig sig-object py" id="data_quality_toolkit.human1m.reader.VideoRef">
+<em class="property"><span class="pre">class</span><span class="w"> </span></em><span class="sig-prename descclassname"><span class="pre">data_quality_toolkit.human1m.reader.</span></span><span class="sig-name descname"><span class="pre">VideoRef</span></span><span class="sig-paren">(</span>
+
+<dl>
+<dd><em class="sig-param"><span class="n"><span class="pre">name</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">filename</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Path</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">start_s</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">end_s</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">frame_count</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">width</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">height</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">fps</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">float</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">codec</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">_shard</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Any</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">_where</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Any</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
+</dl>
+
+<span class="sig-paren">)</span><a class="headerlink" href="#data_quality_toolkit.human1m.reader.VideoRef" title="Link to this definition">#</a></dt>
+<dd><p>Where one view’s video of an episode lives. Nothing here is probed or decoded.</p>
+<p><code class="docutils literal notranslate"><span class="pre">start_s</span></code> is inclusive and <code class="docutils literal notranslate"><span class="pre">end_s</span></code> exclusive on the MP4’s own presentation timeline; <code class="docutils literal notranslate"><span class="pre">frame_count</span></code> is the
+number of images the episode segment should present; the other declarations are <code class="docutils literal notranslate"><span class="pre">None</span></code> when absent.</p>
+</dd></dl>
+
+<dl class="py exception">
+<dt class="sig sig-object py" id="data_quality_toolkit.human1m.reader.ReaderError">
+<em class="property"><span class="pre">exception</span><span class="w"> </span></em><span class="sig-prename descclassname"><span class="pre">data_quality_toolkit.human1m.reader.</span></span><span class="sig-name descname"><span class="pre">ReaderError</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">message</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em>, <em class="sig-param"><span class="o"><span class="pre">**</span></span><span class="n"><span class="pre">location</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">object</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#data_quality_toolkit.human1m.reader.ReaderError" title="Link to this definition">#</a></dt>
+<dd><p>Base of the reader’s errors; <code class="docutils literal notranslate"><span class="pre">location</span></code> names where the problem is.</p>
+</dd></dl>
+
+</section>
+</section>
+
+
+                </article>
+              
+              
+              
+              
+              
+                <footer class="prev-next-footer d-print-none">
+                  
+<div class="prev-next-area">
+    <a class="left-prev"
+       href="human1m.html"
+       title="previous page">
+      <i class="fa-solid fa-angle-left"></i>
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">previous</p>
+        <p class="prev-next-title">Human-1M</p>
+      </div>
+    </a>
+    <a class="right-next"
+       href="human1m_writer.html"
+       title="next page">
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">next</p>
+        <p class="prev-next-title">Human-1M shard writer</p>
+      </div>
+      <i class="fa-solid fa-angle-right"></i>
+    </a>
+</div>
+                </footer>
+              
+            </div>
+            
+            
+
+
+              
+                <dialog id="pst-secondary-sidebar-modal"></dialog>
+                <div id="pst-secondary-sidebar" class="bd-sidebar-secondary bd-toc"><div class="sidebar-secondary-items sidebar-secondary__inner">
+
+
+  <div class="sidebar-secondary-item">
+<div
+    id="pst-page-navigation-heading-2"
+    class="page-toc tocsection onthispage">
+    <i class="fa-solid fa-list"></i> On this page
+  </div>
+  <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
+    <ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#human1m-reader-read-human-1m-shards">human1m.reader — read Human-1M shards</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#reference">Reference</a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#data_quality_toolkit.human1m.reader.open_shard"><code class="docutils literal notranslate"><span class="pre">open_shard()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#data_quality_toolkit.human1m.reader.discover_shards"><code class="docutils literal notranslate"><span class="pre">discover_shards()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#data_quality_toolkit.human1m.reader.discover_episodes"><code class="docutils literal notranslate"><span class="pre">discover_episodes()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#data_quality_toolkit.human1m.reader.Shard"><code class="docutils literal notranslate"><span class="pre">Shard</span></code></a><ul class="nav section-nav flex-column">
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#data_quality_toolkit.human1m.reader.Shard.close"><code class="docutils literal notranslate"><span class="pre">close()</span></code></a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#data_quality_toolkit.human1m.reader.Shard.data_sources"><code class="docutils literal notranslate"><span class="pre">data_sources</span></code></a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#data_quality_toolkit.human1m.reader.Shard.frame_count"><code class="docutils literal notranslate"><span class="pre">frame_count</span></code></a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#data_quality_toolkit.human1m.reader.Shard.recorded_with_mock_data"><code class="docutils literal notranslate"><span class="pre">recorded_with_mock_data</span></code></a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#data_quality_toolkit.human1m.reader.Shard.tables"><code class="docutils literal notranslate"><span class="pre">tables</span></code></a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#data_quality_toolkit.human1m.reader.Shard.episodes"><code class="docutils literal notranslate"><span class="pre">episodes()</span></code></a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#data_quality_toolkit.human1m.reader.Shard.open_episode"><code class="docutils literal notranslate"><span class="pre">open_episode()</span></code></a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#data_quality_toolkit.human1m.reader.Shard.labels"><code class="docutils literal notranslate"><span class="pre">labels()</span></code></a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#data_quality_toolkit.human1m.reader.Shard.subtasks_of"><code class="docutils literal notranslate"><span class="pre">subtasks_of()</span></code></a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#data_quality_toolkit.human1m.reader.Shard.camera_timing_of"><code class="docutils literal notranslate"><span class="pre">camera_timing_of()</span></code></a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#data_quality_toolkit.human1m.reader.Shard.read_rows"><code class="docutils literal notranslate"><span class="pre">read_rows()</span></code></a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#data_quality_toolkit.human1m.reader.Shard.iter_rows"><code class="docutils literal notranslate"><span class="pre">iter_rows()</span></code></a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#data_quality_toolkit.human1m.reader.Shard.file_columns"><code class="docutils literal notranslate"><span class="pre">file_columns()</span></code></a></li>
+</ul>
+</li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#data_quality_toolkit.human1m.reader.Episode"><code class="docutils literal notranslate"><span class="pre">Episode</span></code></a><ul class="nav section-nav flex-column">
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#data_quality_toolkit.human1m.reader.Episode.camera_timing"><code class="docutils literal notranslate"><span class="pre">camera_timing</span></code></a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#data_quality_toolkit.human1m.reader.Episode.read"><code class="docutils literal notranslate"><span class="pre">read()</span></code></a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#data_quality_toolkit.human1m.reader.Episode.scan"><code class="docutils literal notranslate"><span class="pre">scan()</span></code></a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#data_quality_toolkit.human1m.reader.Episode.videos"><code class="docutils literal notranslate"><span class="pre">videos</span></code></a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#data_quality_toolkit.human1m.reader.Episode.reference_view"><code class="docutils literal notranslate"><span class="pre">reference_view</span></code></a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#data_quality_toolkit.human1m.reader.Episode.raw"><code class="docutils literal notranslate"><span class="pre">raw</span></code></a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#data_quality_toolkit.human1m.reader.Episode.metadata"><code class="docutils literal notranslate"><span class="pre">metadata</span></code></a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#data_quality_toolkit.human1m.reader.Episode.calibration"><code class="docutils literal notranslate"><span class="pre">calibration</span></code></a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#data_quality_toolkit.human1m.reader.Episode.annotations"><code class="docutils literal notranslate"><span class="pre">annotations</span></code></a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#data_quality_toolkit.human1m.reader.Episode.capabilities"><code class="docutils literal notranslate"><span class="pre">capabilities</span></code></a></li>
+</ul>
+</li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#data_quality_toolkit.human1m.reader.EpisodeRef"><code class="docutils literal notranslate"><span class="pre">EpisodeRef</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#data_quality_toolkit.human1m.reader.Field"><code class="docutils literal notranslate"><span class="pre">Field</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#data_quality_toolkit.human1m.reader.VideoRef"><code class="docutils literal notranslate"><span class="pre">VideoRef</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#data_quality_toolkit.human1m.reader.ReaderError"><code class="docutils literal notranslate"><span class="pre">ReaderError</span></code></a></li>
+</ul>
+</li>
+</ul>
+  </nav></div>
+
+</div></div>
+              
+            
+
+          </div>
+          <footer class="bd-footer-content">
+            
+          </footer>
+        
+      </main>
+    </div>
+  </div>
+  
+
+  <!-- Scripts loaded after <body> so the DOM is not blocked -->
+  <script defer src="../_static/scripts/bootstrap.js?digest=a95f357e85573c9b56d5"></script>
+<script defer src="../_static/scripts/pydata-sphinx-theme.js?digest=a95f357e85573c9b56d5"></script>
+
+
+  <footer class="bd-footer">
+<div class="bd-footer__inner bd-page-width">
+  
+    <div class="footer-items__start">
+      
+        <div class="footer-item">
+<a class="footer-brand logo" href="https://www.nvidia.com">
+  <img src="../_static/nvidia-logo-horiz-rgb-1c-blk-for-screen.svg" class="logo__image only-light" alt="NVIDIA"/>
+  <img src="../_static/nvidia-logo-horiz-rgb-1c-wht-for-screen.svg" class="logo__image only-dark" alt="NVIDIA"/>
+</a></div>
+      
+        <div class="footer-item">
+
+<div class="footer-links">
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/privacy-policy/">Privacy Policy</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/privacy-center/">Your Privacy Choices</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/terms-of-service/">Terms of Service</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/accessibility/">Accessibility</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/company-policies/">Corporate Policies</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/product-security/">Product Security</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/contact/">Contact</a>
+  
+  
+  
+</div>
+</div>
+      
+        <div class="footer-item">
+
+
+
+
+  <p class="copyright">
+    
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 28, 2026.
+      <br/>
+    
+  </p>
+</div>
+      
+    </div>
+  
+  
+  
+</div>
+
+  </footer>
+  </body>
+</html>
