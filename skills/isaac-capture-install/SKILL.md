@@ -102,15 +102,17 @@ environment's `site-packages`. Anything else is a failed install:
   directory, then check again.
 - `0+unknown`: the same, with a tree that has no installed distribution at all.
 - An `ImportError` saying the legacy `isaacteleop` distribution is still installed:
-  rerun the install with `--upgrade`, keeping the same version and extras, to
-  replace it.
+  from 1.9, remove it with `uv pip uninstall isaacteleop`, since `isaaccapture` no
+  longer replaces it. On 1.6 through 1.8, rerun the install with `--upgrade`,
+  keeping the same version and extras, to replace it.
 - `ModuleNotFoundError: No module named 'isaaccapture'`: the virtual environment
   is not active, or the package went into a different environment.
 
-`isaaccapture` installs an `isaacteleop` distribution with an epoch-1 version such as
-`1!1.6.152` beside itself. That is a transition package with no code that replaces
-the legacy one, so leave it installed; old `isaacteleop` imports are served from the
-`isaaccapture` package.
+Releases 1.6 through 1.8 install an `isaacteleop` distribution with an epoch-1 version
+such as `1!1.6.152` beside `isaaccapture`. That is a transition package with no code
+that replaces the legacy one, so leave it installed; on those releases old
+`isaacteleop` imports are served from the `isaaccapture` package. From 1.9 there is no
+transition package, and `import isaacteleop` fails with `ModuleNotFoundError`.
 
 Newer releases ship `llms.txt` and these skills inside the package. The
 `llms.txt` beside the `__init__.py` printed above indexes the rest.
