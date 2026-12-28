@@ -477,6 +477,28 @@ def test_a_robot_app_leaving_while_no_headset_leaves_the_server_waiting(world):
     assert all(b - a == pytest.approx(1.0, abs=1e-3) for a, b in zip(times, times[1:]))
 
 
+def test_trackers_see_openxr_stop_and_resume_on_the_same_tick(world):
+    running = True
+    reads = []
+
+    def session_running(now):
+        return not 0.55 <= now < 0.65
+
+    def poll_headset(now):
+        # Polling OpenXR updates the running flag shared with the trackers.
+        nonlocal running
+        running = session_running(now)
+        return CONNECTED if running else DISCONNECTED
+
+    world.openxr.headset = poll_headset
+    robot = world.connect(0.5, on_tick=lambda _: reads.append(running))
+    world.stop_at = 0.7
+
+    assert world.run() == 0
+    assert False in reads and reads[-1]
+    assert reads == [session_running(t) for t in robot.tick_times]
+
+
 def test_running_status_is_periodic_and_follows_headset_changes(world):
     world.openxr.headset = lambda now: DISCONNECTED if 5.0 <= now < 5.5 else CONNECTED
     robot = world.connect(0.5)

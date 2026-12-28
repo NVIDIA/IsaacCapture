@@ -50,9 +50,11 @@ workstation and the robot application runs on a separate machine.
   the retargeting pipeline and the code that commands the robot. It needs
   neither CloudXR nor a local OpenXR runtime.
 
-Install the same version of Isaac Capture on both machines. Remote sessions
-are available on Linux only. The robot application logs the server's version
-when it connects and warns if the versions differ.
+Remote sessions are available on Linux. :ref:`Install Isaac Capture
+<install-isaaccapture-pip-package>` on both machines using the same
+version. Include the ``cloudxr`` extra on the workstation to launch
+CloudXR. The robot application logs the server version when it connects
+and warns if the versions differ.
 
 .. warning::
 

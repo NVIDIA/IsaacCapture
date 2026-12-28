@@ -84,12 +84,15 @@ samples available without waiting for the network.
 > inputs and a deliberate operator action before commanding the robot.
 > The pipeline can still produce output when input is missing. For example,
 > `GripperRetargeter` outputs `1.0` (open) when both the controller and
-> hand inputs are missing. `SO101GripperRetargeter` keeps its last command.
+> hand inputs are missing. `SO101GripperRetargeter` keeps its last command
+> until a reset restores the open position.
 >
 > Without a `teleop_control_pipeline` or explicit `execution_events`,
 > the execution state defaults to `RUNNING`. A `DefaultTeleopStateManager`
 > in the control pipeline switches to `STOPPED` when its kill or run-toggle
-> input disappears. See [Teleop control state machine](DefaultTeleopStateManager.md).
+> input disappears. A link failure can raise an exception before the
+> pipeline runs. Handle the exception in the robot application. See
+> [Teleop control state machine](DefaultTeleopStateManager.md).
 
 ## Supported inputs and outputs
 

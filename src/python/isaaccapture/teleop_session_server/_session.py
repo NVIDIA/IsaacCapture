@@ -467,6 +467,8 @@ class RobotConnection:
 
     def _tick(self, headset: Callable[[], tuple[dict, bool]]) -> None:
         """One tick at the robot app's tick rate; READY once the headset is steady."""
+        # Apply OpenXR STOPPING/READY events before trackers read the shared handles.
+        entry, connected = headset()
         try:
             self.host.tick()
         except Exception as error:
@@ -474,7 +476,6 @@ class RobotConnection:
                 f"The Teleop Session Server could not update the trackers: {error}"
             )
             return
-        entry, connected = headset()
         now = time.monotonic()
         if not connected:
             self._connected_since = None
