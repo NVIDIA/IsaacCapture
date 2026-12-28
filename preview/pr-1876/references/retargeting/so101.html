@@ -469,7 +469,8 @@
 <p>Use these retargeters to operate the SO-101 with an XR controller, as in Isaac Lab’s
 <code class="docutils literal notranslate"><span class="pre">Isaac-Stack-Cube-SO101-IK-Abs-v0</span></code> cube-stacking task. The SO-101 is a low-cost 5-DOF
 arm with a single-jaw gripper. Use the controller like a leader arm. The gripper follows
-its position exactly and its orientation as closely as the arm allows.</p>
+the controller’s movement from the point where you engage, with translation scaled by
+<code class="docutils literal notranslate"><span class="pre">position_scale</span></code>. It matches orientation as closely as the arm allows.</p>
 <section id="at-a-glance">
 <h2>At a glance<a class="headerlink" href="#at-a-glance" title="Link to this heading">#</a></h2>
 <p><code class="docutils literal notranslate"><span class="pre">SO101ClutchRetargeter</span></code> controls the gripper’s position and orientation.
@@ -641,7 +642,7 @@ includes the outputs at a glance, the Python pipeline with <code class="docutils
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 27, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 28, 2026.
       <br/>
     
   </p>
