@@ -21,38 +21,31 @@ First run: a drawn room, no camera
 
 :code-file:`configs/stabilized/synthetic.yaml <examples/televiz/configs/stabilized/synthetic.yaml>` names no hardware:
 the camera package draws a pair of eyes that turns slowly in a furnished room, and the tracker
-follows it. Start without a display, which needs no headset and opens no window:
+follows it. Start without a display (``--mode none``), which needs no headset and opens no window.
+The command stops after 10 seconds (``--max-runtime 10``) and prints stage rates and
+latency every five seconds (``--stats 5``).
 
 .. code-block:: bash
 
    python -m isaaccapture_examples.televiz examples/televiz/configs/stabilized/synthetic.yaml \
        --mode none --max-runtime 10 --stats 5
 
-**You should see** both stages at about 60 Hz. Each line starts with a time and its logger,
-left out here, and other ``INFO`` lines come between:
-
-.. code-block:: text
-   :class: code-100col
-
-   starting pipeline: camera:synthetic -> pose:cuvslam
-   camera:synthetic: 1280x720 rectified by the camera, 1280x720 out, fx=800.0 baseline=0.0630 m
-   pose:cuvslam tracks a 2x downsampled pair: 1280x720 -> 640x360
-   --- pipeline stats @ monotonic 1205058.7s ---
-   camera:synthetic   60.01 Hz  work   0.05 ms (p95   0.06)  wait   0.01 ms  age    0.0 ms (p95    0.1)  n=256
-   pose:cuvslam       60.01 Hz  work   0.38 ms (p95   0.48)  wait  16.22 ms  age    0.5 ms (p95    0.6)  n=256
+**You should see** the camera and tracker each running at about 60 Hz. See
+**Statistics** in the :code-file:`stabilized view guide
+<examples/televiz/stabilized_view.md>` for the startup messages and sample readings.
 
 Then run it in the headset, the default mode. On a Jetson Orin, run
 :code-file:`configs/stabilized/synthetic_orin.yaml
-<examples/televiz/configs/stabilized/synthetic_orin.yaml>` in its place: it sets ``composition:
-builtin`` under ``render`` (:ref:`televiz-jetson`):
+<examples/televiz/configs/stabilized/synthetic_orin.yaml>` in its place: it selects the built-in
+compositor (:ref:`televiz-jetson`):
 
 .. code-block:: bash
 
    python -m isaaccapture_examples.televiz examples/televiz/configs/stabilized/synthetic.yaml
 
 The example attaches to the running CloudXR runtime, or starts one (accept the EULA on first
-launch, or pass ``--accept-eula``), and waits for the headset. Connect it as in
-:ref:`connect-xr-headset`.
+launch, or pass ``--accept-eula`` to accept without a prompt), and waits for the headset.
+Connect it as in :ref:`connect-xr-headset`.
 
 **You should see** an image plane 2 m in front of you that starts to swing left and right after
 two seconds, as the drawn camera turns.
@@ -75,28 +68,17 @@ Running with a real camera
 --------------------------
 
 Set the camera up first (:ref:`televiz-cameras`), then start from its config in
-:code-dir:`configs/stabilized/ <examples/televiz/configs/stabilized>`:
+:code-dir:`configs/stabilized/ <examples/televiz/configs/stabilized>`.
 
-.. list-table::
-   :header-rows: 1
-   :widths: 30 16 54
+- For a stereo ZED on USB, use ``zed.yaml``. The ZED SDK supplies calibration and the IMU.
+- For an OAK-D on USB 3, use ``oakd.yaml``. It tracks the gray pair and shows the
+  colour picture, which needs a model ending in 97. To show the gray pair on any
+  OAK-D, set ``mode: stereo``.
 
-   * - Camera
-     - Config
-     - Notes
-   * - A ZED stereo camera on USB
-     - ``zed.yaml``
-     - The ZED SDK gives the calibration and the IMU.
-   * - An OAK-D on USB 3
-     - ``oakd.yaml``
-     - Tracks the gray pair and shows the colour camera's picture (``mode: stereo_rgb``), which
-       needs a model whose name ends in 97. ``mode: stereo`` shows the gray pair and runs on
-       any OAK-D.
-   * - A side-by-side stereo recording
-     - ``replay.yaml``
-     - No recording is shipped: name your own, with its calibration file.
+See **Cameras and recordings** in the :code-file:`stabilized view guide
+<examples/televiz/stabilized_view.md>` for camera modes and recording requirements.
 
-Check it once without a display, then run it in the headset:
+Check it without a display for 30 seconds, then run it in the headset.
 
 .. code-block:: bash
 
@@ -119,13 +101,22 @@ A stereo recording is one video with the left and the right eye side by side,
 unrectified. In :code-file:`configs/stabilized/replay.yaml <examples/televiz/configs/stabilized/replay.yaml>` set
 ``source.camera.path`` to it and ``source.calibration`` to its calibration file, in the format
 of :code-file:`configs/stabilized/calibrations/calibration_params.yaml
-<examples/televiz/configs/stabilized/calibrations/calibration_params.yaml>` (``K1``, ``D1``, ``K2``,
-``D2``, ``R`` and ``T`` in OpenCV's conventions, and one eye's ``image_width`` and
-``image_height``). Two recordings, one per eye, become one with:
+<examples/televiz/configs/stabilized/calibrations/calibration_params.yaml>`.
+Use the width and height of one eye. No stereo recording is shipped.
+
+See **Cameras and recordings** in the :code-file:`stabilized view guide
+<examples/televiz/stabilized_view.md>` for the OpenCV calibration fields.
+If you have one file per eye, join them first.
 
 .. code-block:: bash
 
    ffmpeg -i left.mp4 -i right.mp4 -filter_complex hstack sbs.mp4
+
+Run the recording in the headset.
+
+.. code-block:: bash
+
+   python -m isaaccapture_examples.televiz examples/televiz/configs/stabilized/replay.yaml
 
 .. _televiz-stabilize-a-list:
 
@@ -135,11 +126,11 @@ Stabilizing a fixed-view config
 A :doc:`fixed view <fixed_view>` config can run stabilized as it is, without rewriting it in
 this view's form. The file must list exactly one camera, a stereo one (a ZED, an OAK-D in a
 stereo mode, or the drawn room), shown on a flat plane. The camera must be opened on this
-machine (``source: local``, not ``source: rtp``), because the tracker reads the stereo
-calibration from the camera itself. Then:
+machine (``source: local``) because the tracker reads the stereo calibration from the
+camera itself.
 
 1. Install cuVSLAM (:ref:`televiz-cuvslam`).
-2. Delete the line ``pose: {type: none}`` from the file, if it has one. The shipped
+2. Remove ``pose: {type: none}`` if present. It keeps the view fixed. The shipped
    ``configs/fixed/zed.yaml`` and ``synthetic_room.yaml`` have it.
 
 ``--check`` prints which view a file runs, and why.
@@ -151,52 +142,18 @@ calibration from the camera itself. Then:
 Placement and controls
 ----------------------
 
-Lock modes and the controller layout work as in the fixed view; see its
-:ref:`placement and lock modes <televiz-fixed-placement>` and
-:ref:`controller bindings <camera-streaming-controls>`. The stabilized view differs in these
-points:
+To bring the picture back in front of you, click the right stick or press **space**
+in the run terminal or window. Keep the camera still for a moment while the
+tracker restarts to clear drift and tilt.
 
-.. figure:: ../../_static/televiz-controller-guide-stabilized.png
-   :alt: Stabilized view controller bindings. Left controller: the stick sets the picture's
-         size and height, Y resets the view, X switches the stabilization. Right controller:
-         the stick sets the stereo plane gap and its click recenters, B switches mono and
-         stereo, A cycles the lock mode.
-   :width: 100%
+After recentering the headset, recenter the example too. By default a recenter
+changes only heading and position, so it cannot tilt the world.
 
-   The stabilized view's bindings at a glance.
+.. _id1:
 
-- **Where the keys are:** in ``placement``, for the one picture, and not per camera.
-- **Default lock mode:** ``gimbal``. In every mode but ``head`` the picture also turns with the
-  camera; in ``head`` nothing is stabilized.
-- **Size:** with ``size`` left out the picture covers the camera's field of view, so what it
-  shows keeps its true angular size.
-- **X:** switches the stabilization off and on. Off, the picture no longer turns with the
-  camera. The picture is always a flat plane, so there is no shape to cycle.
-- **Left stick:** the picture's size (←/→) and height (↑/↓).
-- **Recenter:** the right stick's click, or **space** in the run terminal or in the window.
-  It also starts the tracker over, which clears drift and a tilted world: keep the camera
-  still for a moment. After a recenter on the headset itself, recenter the example too.
-- **Readout:** a change shows on the panel in the headset and in the log.
-
-.. dropdown:: Changing the bindings
-
-   The layout is the ``bindings`` section. Each line gives one function its
-   input, and ``none`` takes it away:
-
-   .. code-block:: yaml
-
-      bindings:
-        recenter: right_thumbstick       # click
-        lock_mode: right_primary         # A
-        mono_stereo: right_secondary     # B
-        reset: left_secondary            # Y
-        stabilization: left_primary      # X
-        size: left_thumbstick_x
-        height: left_thumbstick_y
-        stereo_gap: right_thumbstick_x
-
-   A button is ``left_`` or ``right_`` followed by ``squeeze``, ``trigger``, ``primary``,
-   ``secondary`` or ``thumbstick``; a stick axis ends in ``thumbstick_x`` or ``thumbstick_y``.
+``Y`` resets the view. In head lock mode nothing is stabilized. The :code-file:`stabilized
+view guide <examples/televiz/stabilized_view.md>` covers picture size, lock modes, the
+controller layout and how to change the bindings.
 
 .. note::
 
@@ -209,142 +166,33 @@ points:
 Configuration
 -------------
 
-A single YAML drives the example. Every key is shown below with its
-default. An unknown key is an error, and a relative path is resolved against the config file's
-directory. ``--check`` prints the resolved values, and
-:code-dir:`configs/stabilized/ <examples/televiz/configs/stabilized>` has a commented YAML per camera.
+Start with a commented YAML in :code-dir:`configs/stabilized/
+<examples/televiz/configs/stabilized>`. Relative paths start at the config's directory.
+Unknown keys are errors. Use ``--check`` to print the resolved values.
 
-.. dropdown:: The whole configuration, with its defaults
-
-   .. code-block:: yaml
-
-      display:
-        mode: xr                   # xr | window | none
-        window_width: 1280         # window mode
-        window_height: 720
-        window_fov_deg: 70.0       # the window camera's vertical field of view
-        cloudxr: {...}             # xr: variables for the CloudXR runtime, by name
-
-      source:
-        camera: {...}              # one entry of a cameras: list
-        calibration: ""            # stereo calibration YAML, for a camera that
-                                   # stores none
-        rectify_alpha: 0.0         # for images the example rectifies. 0: zoom in
-                                   # until valid pixels fill the frame; 1: keep
-                                   # every source pixel; -1: use the rectification
-                                   # stored in the calibration file
-
-      pose:
-        type: cuvslam              # cuvslam | none (none: display.mode none, or
-                                   # a cameras list shown in the fixed view)
-        mode: slam                 # vo: odometry only, smooth but it drifts
-                                   # slam: odometry with loop closure
-        downsample: 0              # of the pair the tracker reads; the picture
-                                   # keeps its resolution. 0: automatic, near
-                                   # VGA; 1: off; 2; 4
-        sync: false                # slam: loop closure on the tracking thread
-        camera: ""                 # in a cameras list: the camera to track
-
-      corrections:
-        gravity_align_s: 2.0       # hold the first pose this long and level the
-                                   # world from the camera's IMU; 0 skips it, as
-                                   # does a camera without an IMU
-
-      placement:
-        lock_mode: gimbal          # gimbal | world | lazy | head
-        distance: 2.0              # metres from the viewer
-        size: null                 # [width, height] in metres; null: the
-                                   # camera's field of view at that distance
-        offset_x: 0.0              # metres to the right of straight ahead
-        offset_y: 0.0              # metres up; both as the camera sees it, and
-                                   # in head mode as you do
-        look_away_angle_deg: 45.0  # lazy: the picture this far from where you look,
-        reposition_distance: 0.5   # or this many metres from where it would be
-                                   # seated now (0: the angle alone decides),
-        reposition_delay_s: 0.5    # for this long, brings it back
-        transition_duration_s: 0.3 # over this long
-        stereo_plane_distance_cm: 0.0
-                                   # the gap between the two eyes' planes,
-                                   # within -10..10 and held at nine tenths of
-                                   # the distance between your eyes
-
-      render:
-        stereo: true               # false: both eyes show the same image
-        composition: openxr        # openxr: the runtime composites the plane
-                                   # builtin: the visualization module draws it,
-                                   # for a runtime that shows a native quad black
-                                   # (the CloudXR runtime on a Jetson Orin)
-
-      viewpoint:
-        recenter_on_first_pose: true
-        auto_relatch: false        # true: recenter when the headset's origin jumps
-        auto_recenter_threshold_m: 0.0
-                                   # recenter when the head stays farther than
-                                   # this from the anchor; 0: off
-        latch: gravity             # gravity: a recenter changes heading and
-                                   # position only, so it cannot tilt the world
-                                   # 6dof: match the full attitudes
-        anchor_eye: left           # the eye placed at the camera's optical
-                                   # centre: left | right | midpoint
-
-      bindings:                    # none: no controller input
-        hold: none                 # an input that must be held for the others
-        recenter: none
-        lock_mode: none
-        mono_stereo: none
-        reset: none
-        stabilization: none
-        size: none
-        height: none
-        stereo_gap: none
-
-      controls:
-        hud: true                  # show a change on a panel in the headset
-        deadzone: 0.2              # a stick this near its centre is at rest
-        size_rate_m_per_s: 0.5     # what a stick held all the way changes
-        offset_rate_m_per_s: 0.5   # in a second
-        plane_distance_rate_cm_per_s: 2.0
-
-      pipeline:
-        stats_interval_s: null     # seconds between statistics; --stats replaces it
-        max_runtime_s: null        # --max-runtime replaces it
-        stop_timeout_s: 5.0        # time the stages get to stop
-
-   A camera that is shown as the picture of its one colour sensor, such as the OAK-D of
-   ``oakd.yaml``, needs ``render.stereo: false``, and ``anchor_eye: midpoint`` puts that picture
-   between the eyes.
+See **Configuration** in the :code-file:`stabilized view guide
+<examples/televiz/stabilized_view.md>` for the YAML settings, including how to show
+a single colour image between the eyes.
 
 .. _televiz-tracker-modes:
 
 Tracker modes
 ^^^^^^^^^^^^^
 
-``pose.mode`` chooses how cuVSLAM tracks the camera:
-
-- ``slam``, the default: visual odometry with loop closure, which keeps the orientation from
-  drifting (within a degree over 15 minutes with the drawn room).
-- ``vo``: visual odometry alone. The orientation drifts one to two degrees a minute; a
-  manual recenter puts the picture back in front of you.
+Tracking with loop closure limits drift. With visual odometry alone, recenter
+manually if the picture drifts. The :code-file:`stabilized view guide
+<examples/televiz/stabilized_view.md>` compares drift in the two tracker modes.
 
 .. _televiz-statistics:
 
 Statistics
 ----------
 
-With ``--stats S``, or ``pipeline.stats_interval_s`` in the config, the view prints one
-line per stage every ``S`` seconds:
-
-.. code-block:: text
-   :class: code-100col
-
-   --- pipeline stats @ monotonic 1205058.7s ---
-   camera:synthetic   60.01 Hz  work   0.05 ms (p95   0.06)  wait   0.01 ms  age    0.0 ms (p95    0.1)  n=256
-   pose:cuvslam       60.01 Hz  work   0.38 ms (p95   0.48)  wait  16.22 ms  age    0.5 ms (p95    0.6)  n=256
-
-``Hz`` is the steps a stage completed per second, ``work`` the processing time of a step (mean
-and 95th percentile), ``wait`` the rest of the step, ``age`` how old the frame is when the
-stage is done with it, and ``n`` the number of steps counted. With a display a third line,
-``render:quad``, gives the view; its ``age`` is the end-to-end latency.
-
+Use ``--stats S`` to print each stage's rate and latency every ``S`` seconds.
+``Hz`` is the steps a stage completed per second, ``work`` the processing time of a step,
+and ``wait`` the rest of the step.
+With a display, the age of the frame when rendering finishes gives the end-to-end
+latency. See **Statistics** in the :code-file:`stabilized view guide
+<examples/televiz/stabilized_view.md>` for sample output and what each field measures.
 
 .. _cuVSLAM: https://github.com/nvidia-isaac/cuVSLAM
