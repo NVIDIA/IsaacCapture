@@ -135,6 +135,12 @@ Device metadata containing docnames must come from `app.srcdir` so a multiversio
 build uses paths that exist in that ref, even when `conf.py` comes from the deploy
 checkout.
 
+After moving or shortening a page, check that its old URL, every fragment and every
+explicit label still reach the topic they named, and follow the incoming links. Compare
+the rendered `id` attributes before and after. An `id` kept on an unrelated heading
+fails this check, and a passing build does not catch a bookmark from outside the
+repository.
+
 Reuse the README architecture image in the RST overview so both entry points
 share one maintained diagram.
 
@@ -144,6 +150,34 @@ folder placement alone does not create sidebar nesting.
 The sidebar's top layer is a root toctree `:caption:` in `index.rst`; pages and
 their own toctrees nest below it. When a request names a sidebar layer, change
 that layer: do not add a landing page where a caption was asked for.
+
+## Reference detail lives beside the code
+
+The site tells a person what the product is, how its parts connect and what to do.
+Detail about a single component lives in Markdown next to the code it describes, where a
+person or an agent working in the repository reads it.
+
+Apply this split to component reference sections wherever they appear, including in
+teleoperation and development guides. Keep procedures usable on the site, including
+commands, examples, expected results and any defaults or constraints needed to act
+safely. Follow "Device pages stand alone" for hardware pages.
+
+- **Stays on the site:** first-run, licensing, reset and recovery steps with their
+  examples, a default that surprises, and any fact a procedure on the site needs.
+- **Moves:** per-component fields, defaults, formulas, behavior notes and exhaustive API
+  usage. Use one Markdown file per catalogued component, beside its code; material
+  shared by a package goes in that package's `README.md`. Where a generated reference
+  already lists a registry, link to it: its rows do not each need a file, and the site
+  keeps no second copy of the table.
+- **A catalog row** gives the component's name, one line on what it is for, and a
+  `:code-file:` link with a repository-relative path. The role takes no `#fragment`,
+  because the reference check reads the whole target as a path. Name the relevant
+  sections and key parameters of the linked file, and promise no more than it holds.
+- **Relocating preserves** meaning, examples and findability. A statement that looks
+  wrong is fixed in a separate change, not during the move.
+- **Links from the Markdown back to the site** point at the published `main` site.
+- **When behavior, defaults or file sections change,** update the affected guide, the
+  catalog description and the on-site steps in the same change.
 
 ## Synthetic XR preview narrative
 
