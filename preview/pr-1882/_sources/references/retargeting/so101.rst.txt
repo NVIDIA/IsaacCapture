@@ -7,7 +7,8 @@ Retargeters: SO-101 (5-DOF arm)
 Use these retargeters to operate the SO-101 with an XR controller, as in Isaac Lab's
 ``Isaac-Stack-Cube-SO101-IK-Abs-v0`` cube-stacking task. The SO-101 is a low-cost 5-DOF
 arm with a single-jaw gripper. Use the controller like a leader arm. The gripper follows
-its position exactly and its orientation as closely as the arm allows.
+the controller's movement from the point where you engage, with translation scaled by
+``position_scale``. It matches orientation as closely as the arm allows.
 
 At a glance
 -----------
