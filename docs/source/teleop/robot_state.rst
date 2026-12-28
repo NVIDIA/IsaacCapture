@@ -11,11 +11,35 @@ joint positions, gripper openings, status readings, and faults. A robot
 state reader uses ``isaaccapture.robot_state`` to look up measurements by
 name and check how old they are.
 
-Use a ``RobotStateStore`` in the robot application to keep the latest record
-of each series. A reader in the same process can read the store directly.
-To share the store with other processes on the same machine, use
-``RobotStateLocalService`` and a local Unix socket. The examples below
-work without a robot, a headset, or an OpenXR runtime.
+In an Isaac Teleop session, the robot application publishes measurements
+through ``TeleopSession``. The session mode determines where to run the
+reader.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 28 37 35
+
+   * - Session mode
+     - Where to run the reader
+     - How measurements reach the reader
+   * - ``SessionMode.REMOTE``
+     - On the workstation, as the user running the Teleop Session Server
+     - The robot application sends measurements over the existing session
+       connection. The server makes them available through a local socket.
+   * - ``SessionMode.LIVE`` or ``SessionMode.REPLAY``
+     - On the robot machine, as the user running the robot application
+     - The robot application serves the local socket directly.
+
+Use the same Isaac Capture version on both machines. To use
+``RobotState.connect()``, run the reader on a system with Unix domain
+sockets and a Python environment with ``isaaccapture`` installed.
+For remote session requirements and network configuration, see
+:ref:`remote-sessions`.
+
+To add robot state to an existing pipeline, set ``robot_description`` and
+:ref:`publish readings <robot-state-publish>` in the robot application.
+In the reader process, :ref:`connect to the local socket <robot-state-reader>`
+and look up each series by name.
 
 Describe the Robot
 ------------------
@@ -180,53 +204,295 @@ Joints and Grippers
   names must be unique across the robot. The ``open`` and ``closed``
   positions must differ.
 
-Read from a Store
------------------
+.. _robot-state-publish:
 
-To try the reader in one process, use the ``description`` loaded above.
-Declare the series, write the description, and add one sample for the arm.
-The last value is the gripper position.
+Publish Robot State
+-------------------
+
+Set ``robot_description`` in ``TeleopSessionConfig`` to a TOML file path
+or a loaded ``RobotDescription``. Relative paths resolve from the robot
+application's working directory. The session loads the description before
+opening a local OpenXR session or recording, or connecting to the Teleop
+Session Server. Omitting ``robot_description`` disables publishing.
+
+The following function uses the six-joint description above. Supply the
+robot application's pipeline and an iterable of measurements. Each
+measurement contains a monotonic timestamp in nanoseconds, seven positions
+in description order, a motor status flag, and a fault string. Pass the
+workstation's endpoint, such as ``tcp://workstation:47600``, for a remote
+session. Omit it for a local live session.
 
 .. code-block:: python
 
-   import time
-   from dataclasses import asdict
-
-   from isaaccapture.robot_state import RobotState, RobotStateStore, records
-
-   store = RobotStateStore()
-   store.begin_session()
-   for series in records.declarations(description):
-       store.declare_series(**asdict(series))
-
-   now = time.monotonic_ns()
-   store.put_record(
-       records.DESCRIPTION_TOPIC, records.encode_description(description, now), now
+   from isaaccapture.teleop_session_manager import (
+       SessionMode,
+       TeleopSession,
+       TeleopSessionConfig,
    )
-   positions = [0.0, 1.2, 0.4, 0.0, 0.0, 0.0, 0.75]
-   sample = records.encode_reading(description, "arm", positions, time_ns=now)
-   store.put_record("arm", sample, now)
 
-   reader = RobotState.from_store(store)
-   arm = reader.joints("arm")
-   if arm is not None and arm["joint2"].valid:
-       print(arm["joint2"].position)
+   def publish_measurements(pipeline, description, measurements, endpoint=None):
+       config = TeleopSessionConfig(
+           app_name="MyRobot",
+           pipeline=pipeline,
+           mode=SessionMode.REMOTE if endpoint is not None else SessionMode.LIVE,
+           remote_endpoint=endpoint,
+           robot_description=description,
+           wait_for_headset=False,
+       )
+       with TeleopSession(config) as session:
+           for sample_ns, positions, motors_on, fault in measurements:
+               session.step()
+               session.publish_robot_state("arm", positions, time_ns=sample_ns)
+               session.publish_robot_state(
+                   "status", [motors_on, fault], time_ns=sample_ns
+               )
 
-``RobotState.from_store()`` reads the live store on every call. Call
-``store.end_session()`` when the robot application stops publishing.
-The store retains the last records until the next ``begin_session()``.
-A store populated without a clock estimate, as in this example, uses the
-time since receipt to determine freshness.
+This example publishes measurements only. For the effect of
+``wait_for_headset=False`` on tracker input and local startup, see
+:ref:`robot-state-startup`. To publish during replay, use
+``SessionMode.REPLAY`` with a ``McapReplayConfig`` as described in
+:doc:`teleop_session`. The robot application still supplies the
+measurements. Recording and replaying robot state in MCAP are unsupported.
 
-Use ``records.encode_reading()`` with values in description order or
-a mapping by name. An unknown series or incorrectly shaped reading
-raises ``ValueError``. A record can contain up to 1 MiB of encoded data.
+Publish a Reading
+^^^^^^^^^^^^^^^^^
 
-To make the same store available to other programs, create a
-``RobotStateLocalService(store)`` from ``isaaccapture.robot_state``.
-Call ``start()`` before serving readers and ``close()`` when finished.
-The service runs in a separate thread. An unavailable socket raises
-``OSError`` at startup. See :ref:`robot-state-socket`.
+Call ``session.publish_robot_state(series, values, *, velocities=None,
+efforts=None, valid=None, faults=None, time_ns=None)`` once for each
+reading. Pass values in description order or as a mapping keyed by name.
+A series with a single scalar field also accepts a single value.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 20 80
+
+   * - Shape
+     - Arguments
+   * - ``joints``
+     - Supply one position per joint. Pass ``velocities`` and ``efforts``
+       only when the description declares them. Each declared array is
+       required and must have one entry per joint. To mark a failed
+       measurement, pass a ``valid`` array with ``False`` for that joint.
+   * - ``status``
+     - Supply a Boolean, number, string, or ``None`` for each reading.
+       Use ``None`` for an unavailable value. Include the current faults
+       in ``faults``. Omit a cleared fault from the next record.
+   * - Custom
+     - Supply the fields declared in ``[shapes.NAME]``. You can also use
+       ``session.publish_robot_record(series, record, *, time_ns=None)``
+       with a dictionary or a sequence of values.
+
+Each fault is a ``Fault`` or a tuple of strings. Supply ``(code, text)``,
+``(code, text, source)``, or ``(code, text, source, severity)``. The
+default source is an empty string. The severity can be ``"warning"``,
+``"error"`` (default), or ``"fatal"``.
+
+For example, a session configured with ``two_arm_robot.toml`` can publish
+a joint reading with efforts, a status update, and a custom force record.
+
+.. code-block:: python
+
+   session.publish_robot_state(
+       "left_arm",
+       [0.0, 0.1, 0.2, 0.0, 0.04],
+       efforts=[0.0, 1.0, 2.0, 0.0, 0.0],
+   )
+   session.publish_robot_state(
+       "status",
+       [True, "overtemperature", 47.9],
+       faults=[("overtemperature", "Motor is hot", "l_elbow", "warning")],
+   )
+   session.publish_robot_record(
+       "left_wrist_force",
+       {"fx": 0.1, "fy": -0.3, "fz": 9.6, "tx": 0.0, "ty": 0.02, "tz": 0.0},
+   )
+
+Both publish methods accept ``time_ns`` from ``time.monotonic_ns()`` on
+the robot machine at the time of measurement. Omit it to use the time of
+the publish call. Wall-clock timestamps give incorrect ages.
+
+Publishing and Delivery
+^^^^^^^^^^^^^^^^^^^^^^^
+
+You can publish from any thread after entering the session. A publish
+call hands off the reading immediately, independently of ``step()``.
+Call ``step()`` from the application loop to process tracker updates
+and detect session errors.
+
+- A return value of ``True`` means the local store or remote link
+  accepted the reading. It does not confirm that a reader received it.
+- In a local session, ``session.robot_state_active`` is ``True`` while
+  the robot application serves the socket. Keep publishing if it becomes
+  ``False`` to trigger a retry. See :ref:`robot-state-socket`.
+- In a remote session, ``robot_state_active`` indicates that the server
+  agreed to receive robot state. It can stay ``True`` after the link
+  fails. Publish calls then return ``False`` and ``step()`` raises
+  ``RuntimeError``. If the server does not support robot state, the
+  application logs a warning, publish calls return ``False``, and tracker
+  data remains available.
+- Publishing outside an active session or without ``robot_description``
+  raises ``RuntimeError``. Invalid series names, missing or unexpected
+  fields, and invalid values raise ``ValueError``. Joint limits describe
+  the robot. The robot application enforces motion limits.
+
+The remote link sends the description reliably and keeps only the latest
+pending reading of each series. Under load, newer readings can replace
+unsent readings. A record can contain up to 1 MiB of encoded data. Once a
+message starts sending, the link allows 3 seconds to send it in full.
+Exceeding that timeout closes the link.
+
+.. _robot-state-startup:
+
+Start a Session Without Waiting for a Headset
+---------------------------------------------
+
+By default, entering a remote session waits for the Teleop Session Server
+to report ``READY``. The server sends this message after the headset has
+been tracked for about a second. The robot description can be available
+to readers during the wait. The robot application can publish measurements
+once it enters the session.
+
+Set ``wait_for_headset=False`` on the robot machine to start publishing
+before a headset connects in a remote session. In a local session, this
+option changes how long Isaac Capture waits for an OpenXR system.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 33 67
+
+   * - Configuration
+     - Behavior with ``wait_for_headset=False``
+   * - ``SessionMode.REMOTE``
+     - Session entry returns as soon as the server accepts the robot
+       application. The connection and the server's response are still
+       subject to ``remote_connect_timeout_s`` (60 s by default).
+   * - ``SessionMode.LIVE`` with a session created by Isaac Capture
+     - The OpenXR runtime must have seen a headset since it started.
+       Otherwise, session entry raises ``RuntimeError`` immediately. Wake
+       the headset once or use a remote session over loopback.
+   * - ``SessionMode.REPLAY``, or ``LIVE`` with ``oxr_handles``,
+       ``oxr_session_factory``, or ``joint_publisher``
+     - The option has no effect. With ``joint_publisher``, the robot
+       twin follows its ``twin_render`` configuration.
+
+On a server configured for headset input, tracker data becomes available
+in the same session when the headset connects and the trackers start.
+Before the first server tick, ``session.last_step_info.remote_tick_age_s``
+is ``None``. The server can send ticks before it reports ``READY``.
+Check each source for input even after the headset connects.
+
+For a remote session on one machine, start the Teleop Session Server on
+that machine and set ``remote_endpoint="127.0.0.1:47600"``. The server
+still needs a working OpenXR runtime. See :ref:`remote-sessions`.
+
+.. _robot-state-no-tracker-data:
+
+Pipeline Output Without Tracker Data
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+.. important::
+
+   ``session.step()`` runs the pipeline even when tracker input is
+   missing. A retargeter can produce a valid pose at the origin or an
+   open gripper command. Before sending teleoperation commands, check the
+   source data, the age of the result, and the operator's action.
+
+Include the controller source in the pipeline outputs to distinguish
+missing input from a released grip. This example tests the right
+controller's squeeze value. The trigger and the grip are separate inputs.
+
+.. code-block:: python
+
+   from isaaccapture.retargeters import (
+       GripperRetargeter,
+       GripperRetargeterConfig,
+       Se3AbsRetargeter,
+       Se3RetargeterConfig,
+   )
+   from isaaccapture.retargeting_engine.deviceio_source_nodes import ControllersSource
+   from isaaccapture.retargeting_engine.interface import OutputCombiner
+   from isaaccapture.retargeting_engine.tensor_types import ControllerInputIndex
+
+   controllers = ControllersSource(name="controllers")
+   right = controllers.output(ControllersSource.RIGHT)
+   ee_pose = Se3AbsRetargeter(
+       Se3RetargeterConfig(input_device=ControllersSource.RIGHT), name="ee_pose"
+   ).connect({ControllersSource.RIGHT: right})
+   gripper = GripperRetargeter(
+       GripperRetargeterConfig(hand_side="right"), name="gripper"
+   ).connect({ControllersSource.RIGHT: right})
+   pipeline = OutputCombiner(
+       {
+           "ee_pose": ee_pose.output("ee_pose"),
+           "gripper": gripper.output("gripper_command"),
+           "operator": right,
+       }
+   )
+
+   def operator_holds_grip(command):
+       operator = command["operator"]
+       if operator.is_none:
+           return False
+       return float(operator[ControllerInputIndex.SQUEEZE_VALUE]) > 0.5
+
+Call ``operator_holds_grip(command)`` with the result of ``session.step()``.
+With pipelined execution the result can be from an earlier frame. Check
+``session.last_step_info`` for timing. If you use a
+``teleop_control_pipeline``, also check the execution state in
+``session.last_context`` as described in :doc:`control_state_machine`.
+A stopped state does not suppress every retargeter output.
+
+The following table summarizes how common retargeters behave when input
+is absent. A downstream node receives whatever its upstream node wrote.
+For example, a rate limiter after ``Se3AbsRetargeter`` can receive the
+pose at the origin on its first step.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 43 57
+
+   * - Retargeter
+     - Output with missing input
+   * - ``Se3AbsRetargeter``
+     - The last pose, initially the origin with identity rotation.
+       A reset restores the initial pose.
+   * - ``JointStateRetargeter``
+     - The last values. Initially all zeros in joint mode or the pose
+       at the origin and a gripper value of 0 in ``ee_pose`` mode.
+   * - ``SO101ClutchRetargeter``
+     - The configured home pose before engagement, then the last target.
+   * - ``TriHandMotionControllerRetargeter``, ``DexHandRetargeter``,
+       ``SharpaHandRetargeter``, and ``WujiHandRetargeter``
+     - Zero joint values for the affected hand. ``WujiHandRetargeter``
+       also reports ``hand_valid`` as 0.
+   * - ``GripperRetargeter``
+     - 1.0 (open) when both hand and controller inputs are missing,
+       including after a closed command.
+   * - ``SO101GripperRetargeter``
+     - The last value. A reset restores the initial value of 0.0 (open).
+   * - ``KeyboardGripperRetargeter``, ``SpaceMouseGripperRetargeter``,
+       and ``GamepadGripperRetargeter``
+     - The last toggled state, initially 1.0 (open).
+   * - ``Se3RelRetargeter`` and keyboard, gamepad, or SpaceMouse
+       relative pose and base retargeters
+     - Zero pose change or zero base command.
+   * - ``LocomotionRootCmdRetargeter``
+     - Zero velocity at the last hip height, initially ``initial_hip_height``.
+   * - ``FootPedalRootCmdRetargeter``
+     - Zero velocity at ``max_squat_pos``.
+   * - ``LocomotionFixedRootCmdRetargeter``
+     - A fixed command on every step. It requires no input.
+   * - ``ControllerPoseSource``
+     - No pose.
+   * - ``EePoseJumpGuard``
+     - No pose until it accepts one, then the last accepted pose
+       while teleoperation is running.
+   * - ``EePoseRateLimiter`` and ``JointRateLimiter``
+     - Reading the output raises ``ValueError`` until a first value is
+       available. After that they retain the last value.
+   * - ``TensorReorderer``
+     - The combined upstream outputs. Expose the source separately
+       to check ``is_none``.
 
 .. _robot-state-reader:
 
@@ -374,8 +640,11 @@ A reading is ``fresh`` while the robot application is connected and the
 age is within the series' ``stale_after_s`` limit. A zero limit keeps the
 reading fresh until the application disconnects.
 
-The ``clock_two_way`` flag indicates whether a two-way clock estimate was
-available for the reading.
+In a remote session, Isaac Capture estimates the offset between the robot
+machine and workstation clocks. The initial one-way estimate can make the
+reading appear older by the network delay. ``clock_two_way`` becomes
+``True`` when a two-way estimate is available. In a local session,
+``clock_two_way`` is ``True`` from the first reading.
 
 .. _robot-state-socket:
 
@@ -400,8 +669,144 @@ snapshot to 32 MiB. Additional readers can retry after a connection closes.
 Use the same Isaac Capture version for all processes. The socket protocol
 is private and can change between versions.
 
-To use another path, pass ``socket_path=path`` to both
-``RobotStateLocalService`` and ``RobotState.connect()``.
+In a local session, the robot application opens the socket during session
+entry and closes it on exit. In a remote session, the Teleop Session Server
+opens the socket when it first accepts a robot application with robot
+state enabled. It keeps the socket open between robot applications, until
+the server stops. The server accepts one robot application at a time,
+including when no headset is connected.
+
+To use another path on the workstation, pass ``--robot-state-socket PATH``
+to the server and ``socket_path=PATH`` to ``RobotState.connect()``. For a
+local session, give the robot application and the reader the same
+``XDG_RUNTIME_DIR``. Processes started as services can have a different
+environment from processes started in a terminal.
+
+Socket Ownership and Retries
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+If another program already serves the path, entering a session with
+``robot_description`` raises ``RuntimeError``. In a remote session, the
+server rejects the connection before waiting for a headset. In a local
+session, the robot application detects the conflict before opening
+OpenXR, starting plugins, or opening a recording. Stop the process that
+owns the path or use a separate path, then enter the session again. A
+session without ``robot_description`` does not claim the reader socket.
+
+For other socket errors, such as incorrect directory permissions or an
+overlong path, the session can start. The serving process logs a warning
+and retries.
+
+- **Local session.** A publish call requests a retry at most once every
+  2 s. A separate thread opens the socket. Publish calls return
+  ``False`` until the socket opens. Without publish calls, the robot
+  application makes no further attempts.
+- **Remote session.** The server retries once per second. The robot
+  application can still send measurements. Code running in the Teleop
+  Session Server process can read them through
+  ``isaaccapture.teleop_session_server.hosted_robot_state()``. That
+  function returns ``None`` outside a running server.
+
+If another program takes the socket path between attempts, the existing
+session keeps running and retries. New sessions requesting that path
+still fail to start.
+
+Read from a Store
+-----------------
+
+For a reader in the same process as a ``RobotStateStore``, use
+``RobotState.from_store()``. The following example fills a separate store
+without starting a teleop session. It uses the six-joint ``description``
+from `Describe the Robot`_.
+
+.. code-block:: python
+
+   import time
+   from dataclasses import asdict
+
+   from isaaccapture.robot_state import RobotState, RobotStateStore, records
+
+   store = RobotStateStore()
+   store.begin_session()
+   for series in records.declarations(description):
+       store.declare_series(**asdict(series))
+
+   now = time.monotonic_ns()
+   store.put_record(
+       records.DESCRIPTION_TOPIC, records.encode_description(description, now), now
+   )
+   positions = [0.0, 1.2, 0.4, 0.0, 0.0, 0.0, 0.75]
+   sample = records.encode_reading(description, "arm", positions, time_ns=now)
+   store.put_record("arm", sample, now)
+
+   reader = RobotState.from_store(store)
+   arm = reader.joints("arm")
+   if arm is not None and arm["joint2"].valid:
+       print(arm["joint2"].position)
+
+``RobotState.from_store()`` reads the live store on every call. Call
+``store.end_session()`` when the robot application stops publishing.
+The store retains the last records until the next ``begin_session()``.
+A store populated without a clock estimate, as in this example, uses the
+time since receipt to determine freshness.
+
+Use ``records.encode_reading()`` with values in description order or
+a mapping by name. An unknown series or incorrectly shaped reading
+raises ``ValueError``. A record can contain up to 1 MiB of encoded data.
+
+To make the same store available to other programs, create a
+``RobotStateLocalService(store)`` from ``isaaccapture.robot_state``.
+Call ``start()`` before serving readers and ``close()`` when finished.
+The service runs in a separate thread. An unavailable socket raises
+``OSError`` at startup. See :ref:`robot-state-socket`.
+
+.. _robot-state-failures:
+
+Troubleshooting
+---------------
+
+.. list-table::
+   :header-rows: 1
+   :widths: 35 65
+
+   * - Symptom
+     - What to check
+   * - ``server_reachable`` is ``False``
+     - Look for ``Serving robot state to reader programs at <path>`` in
+       the server or robot application log. Verify the user, path, Isaac
+       Capture version, and reader count. A running server can have no
+       socket yet. See :ref:`robot-state-socket`.
+   * - ``server_reachable`` is ``True`` and ``connected`` is ``False``
+     - Check whether the robot application is still connected and whether
+       the requested robot name matches its description.
+   * - The description is available but a reading is ``None``
+     - Verify that the application has entered the session and published
+       the series. Check ``stale_after_s`` and inspect the last reading
+       with ``allow_stale=True``.
+   * - The remote link closes
+     - ``step()`` raises an error. The robot application must enter a new
+       session to reconnect. While the server still runs, the reader can
+       inspect the last description and stale readings until a new robot
+       state session replaces them.
+   * - The server stops or the robot application leaves a local session
+     - The socket closes. The next failed refresh clears the description
+       and readings, including stale readings. A reader can refresh again
+       when the socket is available.
+   * - The headset disconnects
+     - Publishing can continue while the session is active. Check tracker
+       input separately from robot state.
+   * - The robot application reports a tracker schema mismatch
+     - Check that both machines use the same Isaac Capture version. With
+       ``wait_for_headset=False``, a later ``step()`` can raise this error
+       when the first tracker data arrives. Enter a new session after
+       correcting the mismatch.
+   * - The server cannot start or update the trackers
+     - The server ends the connection. With ``wait_for_headset=False``,
+       this can happen after publishing starts. Check the tracker error
+       in the server log and enter a new session.
+   * - CloudXR stops or the server's OpenXR session fails
+     - The server exits. Restore the runtime, restart the server, and
+       enter a new remote session.
 
 .. _robot-state-security:
 
@@ -416,3 +821,15 @@ Any program running as the same user can read the socket or serve the path
 first. The ``robot`` argument filters by name only. Give simulated and
 physical robots different names. Keep authorization and motion control in
 the robot application.
+
+The remote connection has no authentication or encryption. Anyone who
+can connect to the Teleop Session Server can submit a robot description
+and measurements. Use a trusted network or VPN and restrict access to
+the server ports to the robot machine.
+
+Robot state flows from the robot application to the workstation. The
+reader socket supports reads only. Commands, stop handling, and transfer
+of control between operators and agents remain the responsibility of
+the application. Camera frames use separate interfaces. See the
+:code-file:`camera API <src/core/camera/README.md>` and
+:code-file:`media bridge plugins <src/plugins/media_bridge/README.md>`.
