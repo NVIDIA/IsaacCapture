@@ -3,7 +3,6 @@
 
 #include "inc/deviceio_session/remote_session.hpp"
 
-#include <deviceio_trackers/message_channel_tracker.hpp>
 #include <mcap/sample_stream.hpp>
 #include <oxr_utils/os_time.hpp>
 #include <replay_trackers/replay_deviceio_factory.hpp>
@@ -29,15 +28,9 @@ RemoteSession::RemoteSession(RemoteSessionConfig config)
         {
             throw std::invalid_argument("RemoteSession: tracker '" + name + "' pointer is null in config");
         }
-        // Its replay impl reads records until their timestamp changes, which a stream repeating its
-        // newest record never does, and a stream keeps one record per topic, not every message.
-        if (dynamic_cast<const MessageChannelTracker*>(tracker_ptr) != nullptr)
-        {
-            throw std::invalid_argument("MessageChannelTracker is not supported over a remote session");
-        }
     }
 
-    // The replay impls read through the stream instead of a file.
+    // The factory rejects unsupported tracker types before any impl subscribes.
     ReplayDeviceIOFactory factory(*stream_, config.tracker_names);
     for (const auto& [tracker_ptr, name] : config.tracker_names)
     {

@@ -1630,6 +1630,20 @@ XrResult XRAPI_CALL headset_and_tensor_functions(XrInstance instance, const char
 
 } // namespace
 
+TEST_CASE("RemoteSessionHost: keeps a watched tracker alive until close", "[remote][session][network]")
+{
+    HeadsetLoopback loop(headset_case(0));
+    loop.start();
+    const std::weak_ptr<core::ITracker> tracker = loop.c.server_tracker;
+    loop.c.server_tracker.reset();
+    REQUIRE_FALSE(tracker.expired());
+    CHECK(loop.robot_reads_after_one_tick() == Outputs{ true });
+    loop.runtime.set_session_running(false);
+    CHECK(loop.robot_reads_after_one_tick() == Outputs{ false });
+    loop.pair.host->close();
+    CHECK(tracker.expired());
+}
+
 TEST_CASE("RemoteSessionHost: a headset tracker reads no data while the headset sleeps, as in a local session",
           "[remote][session][network]")
 {

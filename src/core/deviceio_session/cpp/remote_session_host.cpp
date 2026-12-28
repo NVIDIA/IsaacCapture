@@ -231,6 +231,7 @@ void RemoteSessionHost::start_session(const std::vector<std::shared_ptr<ITracker
     recording.sample_stream = writer.get();
     writer_ = std::move(writer);
     session_ = DeviceIOSession::run(trackers, handles, std::move(recording), vendor_config);
+    trackers_ = trackers;
     for (const auto& [tracker, name] : tracker_names)
     {
         for (const OutputWatch& watch : kOutputWatches)
@@ -302,6 +303,7 @@ void RemoteSessionHost::close()
     watched_.clear();
     // The session writes the end of its recording into the writer, so it goes first.
     session_.reset();
+    trackers_.clear();
     writer_.reset();
     link_->close_gracefully(kCloseLinger);
 }

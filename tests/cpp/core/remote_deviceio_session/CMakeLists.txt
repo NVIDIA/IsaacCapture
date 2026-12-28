@@ -20,6 +20,7 @@ target_link_libraries(remote_deviceio_session_tests PRIVATE
     test_support::remote_link_sockets
     deviceio::deviceio_session
     deviceio::deviceio_trackers
+    deviceio::replay_trackers
     mcap::mcap_core
     test_support::fake_tensor_runtime
     Catch2::Catch2WithMain

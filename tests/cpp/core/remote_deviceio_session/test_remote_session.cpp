@@ -21,6 +21,7 @@
 #include <mcap/writer.hpp>
 #include <oxr_utils/os_time.hpp>
 #include <remote_link/messages.hpp>
+#include <replay_trackers/replay_deviceio_factory.hpp>
 #include <schema/hand_generated.h>
 #include <schema/head_generated.h>
 #include <schema/joint_se3_pose_generated.h>
@@ -233,9 +234,17 @@ TEST_CASE("RemoteSession: rejects a MessageChannelTracker before subscribing any
     core::MessageChannelTracker channel(std::array<uint8_t, core::MessageChannelTracker::CHANNEL_UUID_SIZE>{});
     auto stream = std::make_shared<core::TrackerSampleStreamReader>();
 
-    CHECK_THROWS_MATCHES(core::RemoteSession::run({ stream, { { &head, "0" }, { &channel, "1" } } }),
-                         std::invalid_argument,
-                         Catch::Matchers::Message("MessageChannelTracker is not supported over a remote session"));
+    const auto unsupported = Catch::Matchers::Message("MessageChannelTracker is not supported over a remote session");
+    SECTION("through the session")
+    {
+        CHECK_THROWS_MATCHES(core::RemoteSession::run({ stream, { { &head, "0" }, { &channel, "1" } } }),
+                             std::invalid_argument, unsupported);
+    }
+    SECTION("through the stream factory directly")
+    {
+        CHECK_THROWS_MATCHES(core::ReplayDeviceIOFactory(*stream, { { &head, "0" }, { &channel, "1" } }),
+                             std::invalid_argument, unsupported);
+    }
     CHECK(stream->subscribed_topics().empty());
 }
 

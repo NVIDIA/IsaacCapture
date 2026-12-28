@@ -65,8 +65,8 @@ public:
                           const std::vector<std::pair<const ITracker*, std::string>>& tracker_names);
 
     //! `stream` must outlive every impl this factory creates, each of which subscribes to its topics on it.
-    //! Throws std::invalid_argument for a tracker with metadata (e.g. TactileTracker), whose impl reads it before
-    //! any sample arrives.
+    //! Throws std::invalid_argument for MessageChannelTracker, which needs every message, or a tracker with
+    //! metadata (e.g. TactileTracker), whose impl reads it before any sample arrives.
     ReplayDeviceIOFactory(TrackerSampleStreamReader& stream,
                           const std::vector<std::pair<const ITracker*, std::string>>& tracker_names);
 

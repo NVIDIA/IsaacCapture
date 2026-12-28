@@ -15,7 +15,7 @@ repository root with a configured build directory and tests enabled.
 
 ```bash
 cmake --build build --target remote_deviceio_session_tests mcap_tests
-ctest --test-dir build -R '^(RemoteSession|TrackerSampleStream)' --output-on-failure --no-tests=error
+ctest --test-dir build -R '^(RemoteSession|TrackerSampleStream|McapTrackerViewers|merge_samples_records)' --output-on-failure --no-tests=error
 ```
 
 The [session tests](../../../tests/cpp/core/remote_deviceio_session/test_remote_session_link.cpp)
@@ -31,7 +31,7 @@ tests simulate a loss of tracking while the user holds a trigger.
 2. The host accepts the connection and reads the request. After acknowledging
    it, the host starts a `DeviceIOSession` with the requested trackers and
    topics. `HELLO_ACK` acknowledges the request. `READY` indicates that the
-   session can stream samples.
+   application can proceed. Samples can arrive before `READY`.
 3. Each call to [tick()](cpp/inc/deviceio_session/remote_session_host.hpp)
    updates the trackers. The host sends the MCAP schemas and channels in
    `SETUP` before the first `SAMPLES` message that uses them. No recording

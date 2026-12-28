@@ -143,9 +143,13 @@ void refuse_metadata_tracker(const ITracker* tracker, const char* class_name)
     }
 }
 
-//! Throws for a tracker with metadata.
-void refuse_on_stream([[maybe_unused]] const ITracker* tracker)
+void refuse_on_stream(const ITracker* tracker)
 {
+    // Message replay reads until the timestamp changes. A stream repeats its newest record indefinitely.
+    if (dynamic_cast<const MessageChannelTracker*>(tracker) != nullptr)
+    {
+        throw std::invalid_argument("MessageChannelTracker is not supported over a remote session");
+    }
 #include "generated_replay_stream_refusals.inc"
 }
 

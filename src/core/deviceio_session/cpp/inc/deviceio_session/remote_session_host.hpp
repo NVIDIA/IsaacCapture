@@ -91,6 +91,8 @@ private:
     void handle(ReceivedLinkMessage&& message);
     void send_text(LinkMessageType type, const std::string& text);
 
+    // DeviceIOSession keeps only tracker addresses. The output watches call the trackers on every tick.
+    std::vector<std::shared_ptr<ITracker>> trackers_;
     // The writer outlives the session recording into it.
     std::unique_ptr<TrackerSampleStreamWriter> writer_;
     std::unique_ptr<DeviceIOSession> session_;
