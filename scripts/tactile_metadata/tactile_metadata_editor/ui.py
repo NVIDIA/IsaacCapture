@@ -33,7 +33,6 @@ LOG = logging.getLogger("isaaccapture.tactile_metadata.editor")
 
 SEGMENT_CUBE_SIDE_M = 0.004
 TAXEL_SIDE_M = 0.0015
-SKIN_OFFSET_M = 0.0001
 URDF_OPACITY = 0.2
 SEGMENT_FLAT_SHADING = True
 VISUALIZER_CAST_SHADOW = False
@@ -110,6 +109,7 @@ class Editor:
         self.pick_mode: str | None = None
         self.selection_gizmo_dragging = False
         self.selection_gizmo_last_position: np.ndarray | None = None
+        self._drag_positions: dict[str, np.ndarray] = {}
         self.events: queue.SimpleQueue = queue.SimpleQueue()
         self.redraw = True
         self.server = viser.ViserServer(host="0.0.0.0", port=args.port)
@@ -252,6 +252,8 @@ class Editor:
                     "The following values affect Preview only."
                 )
         self.info = gui.add_text("__Tactile Info", "")
+        # A persistent warning must survive transient action messages in both views.
+        self.live_warning = gui.add_text("__Tactile Warning", "", disabled=True)
         self.preview_error = self.info
 
         self.selection_panel = gui.add_panel()
@@ -520,7 +522,8 @@ class Editor:
     def _reset_live_metadata(self) -> None:
         self.live_document, self.live_metadata_key = None, ""
         self.live_layout = None
-        self.live_layout_error = ""
+        if self.surface:
+            self.live_warning.value = ""
         self.binding_source_editor.value = True
         self.binding_source_live.value = False
         self.binding_source_live.disabled = True
@@ -1410,6 +1413,8 @@ class Editor:
             self.preview.close()
             self.preview = None
             self._sync_closure()
+        if self.surface:
+            self.live_warning.value = ""
         self._live_active = False
         self.connect_button.label = "Connect Live"
         self.live_status.content = "Current Status: Disconnected"
@@ -1460,7 +1465,7 @@ class Editor:
 
     def _update_preview_error(self) -> None:
         if self.surface:
-            self.preview_error.value = html.escape(self.live_layout_error)
+            self.preview_error.value = ""
             return
         _, errors, _ = self._rendered_preview_taxels()
         self.preview_error.value = (
@@ -1618,16 +1623,26 @@ class Editor:
         if self.surface is surface:
             return
         self.surface = surface
-        for layout in (self.layout, self.live_layout, self.saved_layout):
+        # Pose updates change geometry, not the baselines of relative group edits.
+        for layout in {
+            self.layout,
+            self.live_layout,
+            self.saved_layout,
+            self.selection_base,
+            self.tangent_base,
+        }:
             if layout:
                 layout.set_surface(surface)
         if self.mode_value == "Edit" and self.layout.rows:
             self._sync_taxel_page()
-            if self.selected_rows and (
-                not self.selection_gizmo_dragging
-                or not self.layout.reference.valid[self.selected_rows].all()
+            rows = self.selected_rows
+            if rows and any(
+                not layout.reference.valid[rows].all()
+                for layout in (self.layout, self.selection_base)
             ):
                 self._sync_selection()
+            elif len(rows) == 1 and not self.selection_gizmo_dragging:
+                self._sync_mesh_inspector(rows)
         self._sync_closure()
         self.redraw = True
 
@@ -1675,7 +1690,8 @@ class Editor:
             mesh = TactileLayoutMetadata.from_bytes(frame["layout"]).mesh
             if mesh.asset.lod != self.document.asset.lod:
                 raise ValueError(
-                    f"Live LOD {mesh.asset.lod.name} differs from the open {self.document.asset.lod.name} mesh"
+                    f"Live LOD is {mesh.asset.lod.name}, but the editor uses {self.document.asset.lod.name}. "
+                    f"Select {mesh.asset.lod.name} under Edit → SOMA → LOD."
                 )
             self.resolver.resolve_layout(
                 mesh, expected_side=self.surface.model.hand_side
@@ -1685,7 +1701,7 @@ class Editor:
             if layout.key != key:
                 raise ValueError("Live metadata does not match its layout key")
         except (ValueError, TypeError, RuntimeError, OSError) as exc:
-            self.live_layout_error = f"Live layout rejected: {exc}"
+            self.live_warning.value = f"Cannot apply live SOMA metadata. {exc}"
         else:
             self.live_document = document
             self.live_layout = layout
@@ -1712,8 +1728,17 @@ class Editor:
                 self._sync_closure()
         self.redraw |= preview.forces is not forces
         status = preview.status if frame else self.receiver.status
-        if self.live_layout and not layout.rows:
-            status += ". Select Live to preview the received layout."
+        if self.live_layout:
+            if not layout.rows:
+                status += ". Select Live to preview the received layout."
+            self.live_warning.value = (
+                "Live forces hidden because the taxel layouts differ. "
+                "Select Metadata Source → Live to use the received layout."
+                if self.mode_value == "Preview"
+                and layout.rows
+                and layout.key != self.live_layout.key
+                else ""
+            )
         self.live_status.content = "Current Status: " + status
         return frame
 
@@ -1724,6 +1749,9 @@ class Editor:
             status = self.receiver.status
             self._disconnect()
             self.live_status.content = "Current Status: " + status
+            # The SDK may reject a metadata packet before it reaches _receive_layout.
+            if self.surface and status != "Disconnected":
+                self.live_warning.value = f"Live stopped. {status}"
             return
         try:
             if self.surface:
@@ -1789,17 +1817,15 @@ class Editor:
             return
         phase = event.phase
         position = np.array(event.target.position, dtype=float)
-        if phase == "update":
-            self._latest_drag_position = position
+        # Only coalesce moves within one gesture. A second drag may arrive
+        # before the main loop processes the first release.
+        if phase == "start":
+            self._drag_positions = {}
+        gesture = self._drag_positions
+        gesture[phase] = position
 
         def apply():
-            # Viser flushes the final update before end. Only a newer update
-            # can supersede a queued move.
-            if (
-                self.surface
-                and phase == "update"
-                and position is not self._latest_drag_position
-            ):
+            if self.surface and phase == "update" and position is not gesture[phase]:
                 return
             self._apply_selection_gizmo_event(phase, position)
 
@@ -1947,9 +1973,7 @@ class Editor:
             distance = -local_origin[2] / local_direction[2]
             local_hit = local_origin + distance * local_direction
             half_size = value.size_m / 2 if self.surface else TAXEL_SIDE_M / 2
-            if 0 < distance <= front + SKIN_OFFSET_M and np.all(
-                np.abs(local_hit[:2]) <= half_size
-            ):
+            if 0 < distance <= front and np.all(np.abs(local_hit[:2]) <= half_size):
                 hits.append((distance, row))
         return [min(hits)[1]] if hits else []
 
@@ -2536,9 +2560,12 @@ class Editor:
             True,
             self.surface is None or len(rows) > 1,
         )
-        self.selection_gizmo.position = np.asarray(
-            [values[row].pose[:3] for row in rows]
-        ).mean(axis=0)
+        centers = (
+            self.layout.reference.centers_m[rows]
+            if self.surface
+            else np.asarray([values[row].pose[:3] for row in rows])
+        )
+        self.selection_gizmo.position = centers.mean(axis=0)
         self.selection_gizmo.wxyz = (
             tf.quaternion_from_matrix(geo.matrix(values[rows[0]].pose))
             if len(rows) == 1
@@ -2558,8 +2585,7 @@ class Editor:
             return
         axes = frames.basis[valid]
         rotations = Rotation.from_matrix(axes).as_quat()[:, [3, 0, 1, 2]]
-        # Lift the rendered rectangle only, keeping the anchor exactly on the skin.
-        positions = frames.centers_m[valid] + SKIN_OFFSET_M * axes[:, :, 2]
+        positions = layout.marker_centers_m[valid]
         sizes = np.column_stack((layout.arrays.sizes_m[valid], np.ones(valid.sum())))
         colors = np.asarray(force_colors(forces, len(valid)), dtype=np.uint8)
         if selected:

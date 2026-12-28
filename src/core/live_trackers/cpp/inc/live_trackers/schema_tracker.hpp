@@ -68,15 +68,27 @@ public:
      * @param out Receives the final sample of this tick when any were read; left
      *            untouched when the collection is present but produced nothing (the
      *            last-known sample is retained); emptied when the collection is absent.
-     * @param metadata Confirmed snapshot for trackers with metadata. A null snapshot
-     *        drains samples without publishing or recording them.
-     * @throws std::runtime_error On critical OpenXR/tensor API failures or a
-     *         sample that fails validation against the confirmed metadata.
+     * @param record False suppresses MCAP writes without suppressing live output.
+     * @throws std::runtime_error On critical OpenXR/tensor API failures.
      * @note Missing collection, temporary collection loss, and "no new sample"
      *       are treated as common non-fatal conditions and do not throw.
      */
-    template <typename MetadataT = void>
-    void update(Serialized<DataTableT>& out, const MetadataT* metadata = nullptr)
+    void update(Serialized<DataTableT>& out, bool record = true)
+    {
+        update_impl<void>(out, nullptr, record);
+    }
+
+    //! Validate the batch against the confirmed snapshot before publishing or recording.
+    //! A null snapshot drains the collection and clears live output.
+    template <typename MetadataT>
+    void update(Serialized<DataTableT>& out, const MetadataT* metadata)
+    {
+        update_impl(out, metadata, true);
+    }
+
+private:
+    template <typename MetadataT>
+    void update_impl(Serialized<DataTableT>& out, const MetadataT* metadata, bool record)
     {
         samples_.clear();
         const bool present = read_all_samples(samples_);
@@ -106,7 +118,7 @@ public:
                     *metadata, *flatbuffers::GetRoot<DataTableT>(sample.buffer.data()), config().collection_id);
             }
         }
-        if (mcap_channels_)
+        if (mcap_channels_ && record)
         {
             Serialized<RecordT> last_record;
             for (const auto& sample : samples_)
@@ -140,7 +152,6 @@ public:
         out = Serialized<DataTableT>::adopt(std::move(samples_.back().buffer));
     }
 
-private:
     Channels* mcap_channels_;
     size_t mcap_channel_index_;
     std::optional<size_t> mcap_channel_tracked_index_;

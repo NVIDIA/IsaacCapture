@@ -382,12 +382,9 @@ TEST_CASE("Live tactile validates every sample before publishing or recording a 
     }
     SECTION("SOMA")
     {
-        flatbuffers::FlatBufferBuilder builder;
-        const auto native = mcap_test::make_tactile_layout();
-        core::FinishTactileLayoutMetadataBuffer(builder, core::TactileLayoutMetadata::Pack(builder, &native));
-        check_tactile_batch<core::LiveTactileLayoutTrackerImpl>(core::TactileLayoutTracker(DATA_COLLECTION),
-                                                                { builder.GetBufferPointer(), builder.GetSize() },
-                                                                "tactile_layout");
+        const auto metadata = core::pack<core::TactileLayoutMetadata>(mcap_test::make_tactile_layout());
+        check_tactile_batch<core::LiveTactileLayoutTrackerImpl>(
+            core::TactileLayoutTracker(DATA_COLLECTION), metadata.buffer(), "tactile_layout");
     }
 }
 
@@ -427,6 +424,12 @@ TEST_CASE("Schema trackers reject a different tensor before decoding or recordin
     REQUIRE(output);
     CHECK(output->joint_poses()->size() == 1);
 
+    // Suppressing a recording for one tick must still publish its sample.
+    output.reset();
+    runtime.push(std::string(collection), pose_bytes.buffer(), 2);
+    tracker.update(output, false);
+    REQUIRE(output);
+
     runtime.destroy(std::string(collection));
     runtime.create(std::string(collection), 2048, std::string(actual));
     core::SomaBodyJointRotationsT rotations;
@@ -435,7 +438,7 @@ TEST_CASE("Schema trackers reject a different tensor before decoding or recordin
         rotations.joint_rotations.emplace_back(static_cast<core::SomaBodyJoint>(joint), core::Quaternion(0, 0, 0, 1));
     }
     const auto rotation_bytes = core::pack<core::SomaBodyJointRotations>(rotations);
-    runtime.push(std::string(collection), rotation_bytes.buffer(), 2);
+    runtime.push(std::string(collection), rotation_bytes.buffer(), 3);
     for (int attempt = 0; attempt < 2; ++attempt)
     {
         CHECK_THROWS_WITH(tracker.update(output), Catch::Matchers::ContainsSubstring(std::string(actual)) &&
@@ -444,8 +447,8 @@ TEST_CASE("Schema trackers reject a different tensor before decoding or recordin
 
     runtime.destroy(std::string(collection));
     runtime.create(std::string(collection), 4096, std::string(expected));
-    runtime.push(std::string(collection), pose_bytes.buffer(), 3);
-    CHECK_NOTHROW(tracker.update(output));
+    runtime.push(std::string(collection), pose_bytes.buffer(), 4);
+    CHECK_NOTHROW(tracker.update(output, true));
     REQUIRE(output);
     CHECK(output->joint_poses()->size() == 1);
     writer->close();

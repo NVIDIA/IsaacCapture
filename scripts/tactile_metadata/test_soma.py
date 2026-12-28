@@ -250,7 +250,8 @@ def window(request):
 def face_event(surface, face, modifier=None):
     normal = surface.normals[face]
     return SimpleNamespace(
-        ray_origin=surface.triangles[face].mean(0) + normal * 1e-5,
+        # Start in front of the raised taxel as well as the underlying face.
+        ray_origin=surface.triangles[face].mean(0) + normal * 2e-4,
         ray_direction=-normal,
         modifier=modifier,
     )
@@ -299,10 +300,19 @@ def test_live_layout_requires_the_same_lod(
     mesh = s.MeshTactileLayout(soma_hand_asset_ref("right", lod=lod), [taxel])
     packet = s.TactileLayoutMetadata(mesh).to_bytes()
     frame = dict(poll(1, sdk.layout_key(mesh)), layout=packet)
+    change_field(editor, editor.mode_preview, True)
     connect(editor)
-    editor._receive_layout(frame)
-    assert "Live LOD" in editor.live_layout_error
-    assert editor.live_document is None
+    show_frame(editor, frame)
+    warning = editor.live_warning.value
+    assert lod.name in warning and "MID" in warning and "Edit" in warning
+    assert editor.live_document is None and editor.binding_source_live.disabled
+    assert editor.preview.forces is None
+    change_field(editor, editor.mode_edit, True)
+    editor._update_live()
+    assert editor.live_warning.value == warning
+    change_field(editor, editor.soma_lod, lod.name)
+    editor._update_live()
+    assert not editor.live_warning.value and not editor.binding_source_live.disabled
 
     path = tmp_path / "hand.tlay"
     path.write_bytes(packet)
@@ -311,6 +321,7 @@ def test_live_layout_requires_the_same_lod(
     connect(editor)
     show_frame(editor, frame)
     assert editor.live_document.asset.lod == lod
+    assert not editor.live_warning.value
     assert editor.preview.fit.vertices_m.shape == (vertex_count, 3)
 
 
@@ -600,7 +611,30 @@ def test_live_layout_from_blank_and_apply_static_bindings(
     )
     editor._update_live()
     assert editor.binding_source_live.disabled and editor.live_layout is None
-    assert "hand side" in editor.live_layout_error and editor.layout.key == key
+    assert "hand side" in editor.live_warning.value and editor.layout.key == key
+    editor._run_action(editor._disconnect)
+    assert not editor.live_warning.value
+
+    # A valid layout with different rows can still be used by selecting Live.
+    connect(editor)
+    other = s.MeshTactileLayout(mesh.asset, [taxel])
+    editor.receiver.latest = dict(
+        poll(4, sdk.layout_key(other)),
+        layout=s.TactileLayoutMetadata(other).to_bytes(),
+        forces=np.zeros((1, 3)),
+    )
+    editor._update_live()
+    assert "Metadata Source → Live" in editor.live_warning.value
+    change_field(editor, editor.binding_source_live, True)
+    editor._update_live()
+    assert not editor.live_warning.value and editor.layout.key == key
+    editor.receiver.status = "RuntimeError: invalid TactileLayoutMetadata"
+    editor.receiver.is_alive.return_value = False
+    editor._update_live()
+    assert (
+        editor.live_warning.value
+        == "Live stopped. RuntimeError: invalid TactileLayoutMetadata"
+    )
 
 
 @contextmanager
@@ -629,6 +663,54 @@ def offline_editor(vertices, faces, urdf=None, later_poses=()):
             yield editor
         finally:
             editor.server.stop()
+
+
+def test_oblique_click_uses_the_displayed_rectangle():
+    vertices = np.array([[-50, -50, 0], [50, -50, 0], [0, 50, 0]]) / 1000
+    with offline_editor(vertices, [[0, 1, 2]]) as e:
+        e.grid_size.value = (1.0, 1.0)
+        e._handle_mesh_pick("mesh_add", face_event(e.surface, 0))
+        center = rendered(e, "/edit/taxels")[0]
+        direction = geo.unit([6.0, 0.0, -1.0])
+        for dx, rows in [(0.0, [0]), (-0.0006, [])]:
+            event = SimpleNamespace(
+                ray_origin=center + [dx, 0, 0] - 0.15 * direction,
+                ray_direction=direction,
+                modifier=None,
+            )
+            e._handle_scene_event(event, False)
+            assert e.selected_rows == rows
+
+
+def test_group_edits_stay_relative_across_hand_poses():
+    vertices = np.array([[-30, -30, 0], [30, -30, 0], [0, 30, 0]]) / 1000
+    moved = vertices + [0.003, 0.0, 0.002]
+    with offline_editor(vertices, [[0, 1, 2]], later_poses=(moved, vertices)) as e:
+        for x in (-0.005, 0.005):
+            e._handle_mesh_pick(
+                "mesh_add",
+                SimpleNamespace(ray_origin=(x, 0, 0.1), ray_direction=(0, 0, -1)),
+            )
+        e._select_taxel_row(0, "Add to Selection")
+        original = e.layout.key
+        change_field(e, e.mesh_angle, 5.0)
+        e._set_closure(50)
+        assert e.mesh_angle.value == 5.0
+        change_field(e, e.mesh_angle, 15.0)
+        assert e.layout.angle(0) == pytest.approx(15.0)
+        change_field(e, e.mesh_angle, 0.0)
+        assert e.layout.key == original
+        change_field(e, e.selection_scale_widget, 0.8)
+        change_field(e, e.selection_rotation_widgets[2], 10.0)
+        e._set_closure(0)
+        assert e.selection_scale_widget.value == 0.8
+        assert e.selection_rotation_widgets[2].value == 10.0
+        change_field(e, e.selection_rotation_widgets[2], 0.0)
+        np.testing.assert_allclose(
+            e.layout.reference.centers_m[:, 0], [-0.004, 0.004], atol=1e-8
+        )
+        change_field(e, e.selection_scale_widget, 1.0)
+        assert e.layout.key == original
 
 
 def test_group_drag_stops_together_at_mesh_edge_and_restarts_there(tmp_path):
@@ -795,11 +877,15 @@ def test_shared_menu_capture_and_urdf_without_download(tmp_path):
         assert not e.selected_rows and len(e.document.taxels) == 1
         e._select_taxel_row(0)
         start = e.layout.reference.centers_m[0]
+        # Both gestures can finish before the editor drains its event queue.
         for phase, dx in [
             ("start", 0),
             ("update", 0.001),
             ("update", 0.002),
             ("end", 0.003),
+            ("start", 0.002),
+            ("update", 0.004),
+            ("end", 0.004),
         ]:
             target = SimpleNamespace(position=start + [dx, 0, 0])
             asyncio.run(
@@ -810,7 +896,7 @@ def test_shared_menu_capture_and_urdf_without_download(tmp_path):
         while not e.events.empty():
             e.events.get_nowait()()
         np.testing.assert_allclose(
-            e.layout.reference.centers_m[0], start + [0.002, 0, 0], atol=1e-7
+            e.layout.reference.centers_m[0], start + [0.004, 0, 0], atol=1e-7
         )
         e._toggle_pick_mode("mesh_pose")
         e._interrupt_procedure()

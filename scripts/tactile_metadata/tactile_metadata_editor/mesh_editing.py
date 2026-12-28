@@ -19,6 +19,8 @@ from isaaccapture.tactile import mesh_binding as mb
 from . import geometry as geo, sdk
 from .document import MeshDocument
 
+SKIN_OFFSET_M = 0.0001
+
 
 def _dimensions_m(size_mm) -> np.ndarray:
     with np.errstate(over="ignore"):
@@ -54,6 +56,10 @@ class Layout:
         self.surface = surface
         if self.rows:
             self.reference = self.frames(surface.vertices)
+            # Rendering and picking share the lifted plane. Bindings stay on the skin.
+            self.marker_centers_m = (
+                self.reference.centers_m + SKIN_OFFSET_M * self.reference.basis[:, :, 2]
+            )
             self.__dict__.pop("markers", None)
 
     def frames(self, vertices: np.ndarray) -> mb.TaxelFrames:
@@ -70,7 +76,7 @@ class Layout:
         frames = self.reference
         basis = np.where(frames.valid[:, None, None], frames.basis, np.eye(3))
         poses = np.column_stack(
-            (frames.centers_m, Rotation.from_matrix(basis).as_quat())
+            (self.marker_centers_m, Rotation.from_matrix(basis).as_quat())
         )
         return [
             Marker(pose, size) if valid else None

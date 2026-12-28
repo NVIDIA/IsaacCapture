@@ -3,7 +3,7 @@
 
 add_test(
     NAME tactile_example_test_modes
-    COMMAND uv run --python ${ISAAC_TELEOP_PYTHON_VERSION} --extra dev pytest -v --tb=short test_modes.py
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/python/run_soma_test.py" test_modes.py
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
 )
 set_tests_properties(tactile_example_test_modes PROPERTIES

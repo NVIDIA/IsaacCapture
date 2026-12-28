@@ -3,7 +3,7 @@
 
 add_test(
     NAME soma_test_fitting
-    COMMAND uv run --python ${ISAAC_TELEOP_PYTHON_VERSION} --extra dev pytest -v --tb=short test_fitting.py
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/python/run_soma_test.py" test_fitting.py
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
 )
 set_tests_properties(soma_test_fitting PROPERTIES

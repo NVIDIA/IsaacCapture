@@ -159,9 +159,7 @@ inline void bind_tactile_layout_metadata(py::module& m)
                      TactileLayoutMetadataT native;
                      native.mesh = std::make_shared<MeshTactileLayoutT>();
                      mesh->UnPackTo(native.mesh.get());
-                     flatbuffers::FlatBufferBuilder builder;
-                     FinishTactileLayoutMetadataBuffer(builder, TactileLayoutMetadata::Pack(builder, &native));
-                     auto metadata = Serialized<TactileLayoutMetadata>::adopt(builder);
+                     auto metadata = pack<TactileLayoutMetadata>(native);
                      validate_for_python(*metadata, verify_tactile_layout_metadata);
                      return metadata;
                  }),

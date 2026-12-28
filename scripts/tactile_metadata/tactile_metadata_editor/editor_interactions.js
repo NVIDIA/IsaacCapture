@@ -8,7 +8,10 @@
 
   let observer = null;
   let infoInput = null;
+  let warningInput = null;
   let infoElement = null;
+  const warning = document.createElement("div");
+  const message = document.createElement("div");
   let selectedNamesTextarea = null;
   let raf = 0;
   const numberDrafts = new Map();
@@ -52,6 +55,10 @@
     if (!parent) return;
     if (!infoElement) {
       infoElement = document.createElement("div");
+      infoElement.innerHTML = "<strong>Info</strong>";
+      warning.setAttribute("role", "status");
+      Object.assign(warning.style, { color: "#934800", fontWeight: "600", overflowWrap: "anywhere" });
+      infoElement.append(warning, message);
       Object.assign(infoElement.style, {
         position: "absolute",
         left: "12px",
@@ -73,7 +80,14 @@
     if (!infoInput?.isConnected) {
       infoInput = findBridge("__Tactile Info");
     }
-    infoElement.innerHTML = `<strong>Info</strong><div>${infoInput?.value || "&nbsp;"}</div>`;
+    if (!warningInput?.isConnected) {
+      warningInput = findBridge("__Tactile Warning");
+    }
+    // A validation message can contain arbitrary strings from the producer.
+    const text = warningInput?.value ? `Warning: ${warningInput.value}` : "";
+    if (warning.textContent !== text) warning.textContent = text;
+    const html = infoInput?.value || "";
+    if (message.innerHTML !== html) message.innerHTML = html;
   };
 
   // Viser writes depth even for translucent surfaces. Draw the SOMA joint
@@ -352,6 +366,7 @@
 
   const bind = () => {
     findBridge("__Tactile Info");
+    findBridge("__Tactile Warning");
     positionViserLogo();
     boldChoiceLabels();
     layoutSelectedNames();
@@ -380,6 +395,7 @@
       infoElement?.remove();
       infoElement = null;
       infoInput = null;
+      warningInput = null;
       selectedNamesTextarea = null;
       numberDrafts.clear();
     },
