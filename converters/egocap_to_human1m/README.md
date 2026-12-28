@@ -136,8 +136,10 @@ no hand geometry, and a recorded stream that is not delivered (a different glove
 stream arrays at all, only videos and metadata, has no sample times and fails as `source.no_streams`.
 
 **Writer findings.** The converter opens each shard with the writer's `validation_policy="warn"` at its default
-level: every writer validation finding (for example a frame rate or omitted-exposure count that disagrees with the
-delivered timeline) is a warning in the report and the take is still written with its values. Misuse, real write
+level: a finding that policy downgrades (for example a frame rate or omitted-exposure count that disagrees with the
+delivered timeline) is a warning in the report and the take is still written with its values; informational
+findings such as `validation.skipped` stay `info`, and a finding whose effect is `input_rejected` or
+`publication_blocked` is an error. Misuse, real write
 failures (encode, store, publish) and a media mismatch (a declared view never submitted, or a video whose images
 differ from the reported count or the rows) fail the take as in any writer use. A successful write is not a quality verdict.
 

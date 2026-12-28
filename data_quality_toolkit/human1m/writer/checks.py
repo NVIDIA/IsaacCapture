@@ -48,7 +48,8 @@ class WriterError(ValueError):
 
 
 class UsageError(WriterError):
-    """A call on a handle that is closed or finished, or from a thread that may not make it."""
+    """Misuse of the API: an invalid configuration or argument, a call in the wrong order or on a
+    closed or finished handle, or a call from a thread that may not make it."""
 
 
 class Refused(Exception):

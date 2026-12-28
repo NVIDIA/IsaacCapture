@@ -480,6 +480,7 @@ _r(
     "observed 1.20 s after 1.23 s; expected greater than 1.23 s.",
     2,
 )
+_fam("Shard close and publication", "Whether the shard can be published")
 _r("shard.empty", "integrity", _E, "shard:blk", "The shard has no episode.", "Episode list.", "", "Shard.", "")
 _r(
     "shard.incomplete",
@@ -582,7 +583,8 @@ _r(
     "Camera position and rotation of each stored frame.",
     "``freeze_s`` (default 1 s); ``freeze_tolerance`` (default 1e-6 m); ``freeze_angle_rad`` (default 1e-6 rad). "
     "``freeze_version`` 1 restores the version 1 comparison, the largest absolute component difference of "
-    "position and quaternion together against ``freeze_tolerance``.",
+    "position and quaternion together against ``freeze_tolerance``. Findings made under ``freeze_version`` 1 "
+    "carry ``rule_version`` 1.",
     _TRACK,
     "observed 1.2 s; expected at most 1 s.",
     why="A tracker that stops updating still produces well-formed rows, so a frozen pose looks like standing still.",
@@ -623,7 +625,7 @@ _r(
     "samples. A sample is valid when its confidence is above 0 and its ``source_timing`` entry is not ``None``; "
     "a change is a joint-position difference above ``hand_motion_tolerance``. The first valid sample is not a "
     "change. Windows run back to back from the first frame.",
-    "Hand confidence, joint positions and a ``None`` source timing entry for each frame.",
+    "Hand confidence and joint positions of each stored frame. ``source_timing`` is not needed; a ``None`` entry for the hand marks that frame's sample invalid.",
     "``hand_liveness_s`` (default 2 s); ``hand_motion_tolerance`` (default 1e-6, position units).",
     _TRACK,
     "observed 0 varying valid samples; expected at least 1 in 2 s.",

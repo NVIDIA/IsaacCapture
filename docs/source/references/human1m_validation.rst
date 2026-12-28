@@ -265,7 +265,7 @@ For a recording path that must not wait, pass ``on_complete``:
 This closes admission and returns at once (add ``wait_for_validation=True`` to also wait). A background thread
 then calls ``on_complete()`` exactly once, after every accepted write, rule and callback has finished and
 publication has succeeded or failed. Every finding, including a failure, is delivered before it, and none
-follows it. Completion marks a terminal outcome, not success: read the findings (``publication_blocked``) or
+follows it, except ``shard.discard`` if a later ``discard()`` fails. Completion marks a terminal outcome, not success: read the findings (``publication_blocked``) or
 check that the destination exists. An exception the callback raises is logged.
 
 A common pattern is to queue findings and handle them on your workflow thread:
@@ -322,10 +322,13 @@ wrong" or "not assessed" for these rules:
    * - ``timing.alignment``
      - ``VideoTiming`` with an ``uncertainty`` on every segment, and ``source_timing`` for the tracked side.
    * - Capture-cadence rules
-     - ``VideoTiming(basis="capture")``. With ``basis="playback"`` only delivered-cadence checks run.
+     - ``VideoTiming(basis="capture")`` and ``video.capture_coverage``.
 
-Rules that need no timing, such as free space, open-file progress, pose freeze and flat pose, take duration,
-and delivered cadence and coverage from the frame timestamps, run either way.
+The ``timing.*`` video rows above also need ``basis="capture"`` and presentation times ``ffprobe`` can read;
+under ``basis="playback"`` none of them runs.
+
+Rules that need no timing, such as free space, open-file progress, pose freeze and flat pose, take duration
+and the gap between stored rows (``timing.observation_gap``), run either way.
 
 .. code-block:: python
 
@@ -358,8 +361,8 @@ frame at ``capture`` and above, and a ``None`` entry for a hand makes that frame
 unavailable; an omitted key is unknown, and ``tracking.hand_liveness`` counts it as available.
 
 For a video, ``basis="capture"`` means the MP4's presentation times keep the measured capture spacing,
-including gaps, so cadence rules apply. ``basis="playback"`` is a generated timeline: it supports only
-delivered-cadence checks, so every capture-cadence rule stays unknown. A ``ClockSegment`` maps images
+including gaps, so cadence rules apply. ``basis="playback"`` is a generated timeline: no capture-cadence,
+coverage or clock-mapping rule runs, so those stay unknown. A ``ClockSegment`` maps images
 ``start_index <= i < end_index`` to the episode clock as ``episode_anchor + (pts - pts_anchor) * rate``.
 
 Worked examples

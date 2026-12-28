@@ -418,10 +418,11 @@ class ShardWriter:
             ``views``: for each declared view ``{"model", "parameter_names", "intrinsics"}`` (or ``None``), and
             ``extrinsics``: ``{"T_<i>_<j>": 4x4 rigid row-major matrix or None}``.
         unavailable_fields : iterable of str, keyword-only
-            Fields this episode has no source for, from ``left_hand_mask``, ``right_hand_mask``,
-            ``left_hand_confidence`` and ``right_hand_confidence``. They are omitted from every frame and
-            stored as nulls, and the episode's availability is persisted. Declaring is the only way to omit
-            a field: an undeclared omission is refused and a declared field cannot be written. Empty by default.
+            Fields this episode has no source for: any of the ten observation fields (camera position
+            and rotation; per hand the joint positions, joint rotations, visibility mask and confidence).
+            They are omitted from every frame and stored as nulls, and the episode's availability is persisted.
+            Declaring is the only way to omit a field: an undeclared omission is refused and a declared field
+            cannot be written. Empty by default.
 
         Returns
         -------
@@ -525,7 +526,8 @@ class ShardWriter:
         rule has run and every finding has been delivered. Left at ``None`` it waits unless ``on_complete`` is
         given; ``False`` only closes admission and returns at once. ``on_complete()`` is called exactly once on
         a background thread after every accepted write, rule, finding handler and the publication or failure
-        handling has finished; every finding, including a failure, is delivered before it, and none follows.
+        handling has finished; every finding, including a failure, is delivered before it, and none
+        follows it, except ``shard.discard`` if a later ``discard()`` fails.
         Completion reports a terminal outcome, including failure; an exception from the callback is logged.
         Do not call ``end_shard`` or ``discard`` from a handler or ``on_complete``.
 
