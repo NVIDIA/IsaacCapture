@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 
 # Human-1M writer validation: API guide
 
-The writer reports every problem it finds as an immutable **finding** passed to your `on_validation` callback. This guide covers how to choose how much the writer checks, what a finding contains, and what the writer guarantees about when and where the callback runs. The complete list of rules, with thresholds and example evidence, is the rule reference (`checks.md`), published on the same page after this guide.
+The writer reports every problem it finds as an immutable **finding** passed to your `on_validation` callback. This guide covers how to choose how much the writer checks, what a finding contains, and what the writer guarantees about when and where the callback runs. The complete list of rules, with thresholds and example evidence, is the rule reference generated from the rule registry, published on the same page after this guide.
 
 ## Choose a validation level
 
@@ -23,11 +23,13 @@ shard = begin_shard(destination, config, validation_level="capture", on_validati
 | `capture` | Integrity plus recording-health rules: free space at open, open-file progress, pose and hand quality, clock mapping and alignment, capture cadence and coverage, and take duration. Findings arrive as soon as their evidence exists, including when a video is submitted. | Live recording, where the operator needs early warning. |
 | `audit` | Capture plus independent readback of the stored tables: the schema, the per-episode row counts, the stored numeric fields, and the data file's indices, episode bounds, file references, dictionary indices, subtask assignment and annotation tier. | Delivery verification. |
 
-Pass `validation_policy="warn"` to run the same checks but turn every validation finding, blocking or not, into a
-warning that continues, keeping the value. Only validation findings change: misuse (`UsageError`), values that cannot
-be stored, real write failures (encode, store, read back, publish) and the media correspondence that makes an episode
-readable (a declared view never submitted, and a video whose decoded images differ from the count reported or from the
-episode's rows) behave the same in both policies and still block publication. The default, `"strict"`, refuses and blocks as listed below.
+Pass `validation_policy="warn"` to run the same checks but report the publication blocks and the semantic value and timing
+problems (`observation.invalid`, `timing.invalid`) as warnings that continue, keeping the value. These behave the same in
+both policies: misuse (`UsageError`), values that cannot be stored, real write failures (encode, store, read back,
+publish), the other refusals (`input_rejected`), and the blocks that keep the shard readable, which still block publication:
+`video.missing`, `video.unreadable`, `video.codec.unrecognized`, `video.frame_count_mismatch`, `video.frame_parity`,
+`video.capture_failed`, `frame.abandoned`, `writer.io_failed`, `episode.required_source` when a declared view was never
+submitted, the `shard.*` close blocks, `episode.persisted_count`, the `audit.*` blocks and `shard.discard`. The default, `"strict"`, refuses and blocks as listed below.
 
 Levels are cumulative and fixed for the shard's life. An unsupported value raises `UsageError` before anything is created, so no staging directory is left behind. Each rule code has exactly one minimum level; it runs once when the shard's level meets or exceeds that minimum and its evidence is available. A rule's severity and effect do not change with the level.
 
@@ -104,7 +106,7 @@ The callback runs on one writer-owned delivery thread, one finding at a time and
 
 Calls on your capture thread do bounded work: argument checks, a copy of the supplied values and a queue hand-off. File probes, `ffprobe`, Parquet readback and the tracking, timing and audit rules run on writer threads. Row batches are released to the capture thread as soon as they are written. At `capture` and above the tracking rules read from a bounded in-memory backlog that spills to the shard's staging directory when the rules fall behind, so no check is skipped and no capture slot is held. The backlog is drained before the episode's close checks run. `begin_shard()` itself checks the destination and, at `capture` and above, its free space before it returns.
 
-`end_shard()` waits until every queued row write, verification, rule and callback has finished and the shard is published or failed. When it returns, no further call to your callback will happen. `discard()` behaves the same way.
+`end_shard()` waits until every queued row write, verification, rule and callback has finished and the shard is published or failed. When it returns, every finding raised for the shard has been delivered. `discard()` behaves the same way, and a `discard()` that fails afterwards delivers `shard.discard` through the same callback.
 
 ### Waiting for validation
 
@@ -151,7 +153,7 @@ The shard configuration lists each camera's video ID only: `"views": ["observati
 
 Several capture rules need to know when measurements were taken. Both arguments are optional. The per-source measurement and interpolation times and the video clock mapping are consumed by validation only; they are not stored in the observation Parquet. The standard row timestamp is the one defined by the Human-1M specification (§2.1), and the optional [camera timing summary](../../extensions.md) is a separate file. Supplying one is validated at every level; it is evaluated at `capture` and above. Missing timing leaves the corresponding assessment unknown and recording continues.
 
-**A rule whose timing is missing does not run.** It has no evidence, so it raises no finding, and the writer does not warn that timing was left out. The exception is `timing.reference_offset`: when a video has a capture clock but its mapping states no uncertainty, or its image count differs from the row count, it reports `validation.skipped` with the reason; a video with no capture clock is not judged. `tracking.stale` and `tracking.interpolation_gap` need `source_timing` entries (`Measured`, `Interpolated`); `tracking.hand_liveness` needs a `None` entry for the hand; `timing.mapping_age`, `timing.mapping_uncertainty` and `timing.segment_boundary` need `VideoTiming` segments (`synced_at`, `uncertainty`, indices); `timing.alignment` needs an `uncertainty` on every segment plus `source_timing`; `timing.reference_offset` needs an `uncertainty` on every segment of a mapped capture clock and as many images as rows, and is judged even when every camera agrees; capture-cadence rules need `basis="capture"`. Rules that need no timing, such as free space, pose freeze, take duration and delivered cadence, run either way.
+**A rule whose timing is missing does not run.** It has no evidence, so it raises no finding, and the writer does not warn that timing was left out. The exception is `timing.reference_offset`: when a video has a capture clock but its mapping states no uncertainty, or its image count differs from the row count, it reports `validation.skipped` with the reason; a video with no capture clock is not judged. `tracking.stale` and `tracking.interpolation_gap` need `source_timing` entries (`Measured`, `Interpolated`); `tracking.hand_liveness` needs no timing and counts a `None` entry for a hand as an invalid sample; `timing.mapping_age`, `timing.mapping_uncertainty` and `timing.segment_boundary` need `VideoTiming` segments (`synced_at`, `uncertainty`, indices); `timing.alignment` needs an `uncertainty` on every segment plus `source_timing`; `timing.reference_offset` needs an `uncertainty` on every segment of a mapped capture clock and as many images as rows, and is judged even when every camera agrees; capture-cadence rules need `basis="capture"`. Rules that need no timing, such as free space, pose freeze, take duration and delivered cadence, run either way.
 
 ```python
 from data_quality_toolkit.human1m.writer import ClockSegment, Interpolated, Measured, VideoTiming
@@ -177,7 +179,7 @@ episode.submit_video_file(
 )
 ```
 
-Use the source keys `left_hand` and `right_hand` for the hands so that hand liveness can use them. `Measured` and `Interpolated` times are finite seconds on the episode clock; an interpolation needs `before < after` and `before <= timestamp <= after`. A `None` entry says the source was observed to be unavailable; an omitted key is unknown.
+Use the source keys `left_hand` and `right_hand` for the hands so that hand liveness can use them. `Measured` and `Interpolated` times are finite seconds on the episode clock; an interpolation needs `before < after` and `before <= timestamp <= after`. A `None` entry says the source was observed to be unavailable; an omitted key is unknown, and `tracking.hand_liveness` counts it as available.
 
 For a video, `basis="capture"` means the MP4's presentation times keep the measured capture spacing, including gaps, so cadence rules apply. `basis="playback"` is a generated timeline: it supports only delivered-cadence checks, so every capture-cadence rule stays unknown. A `ClockSegment` maps images `start_index <= i < end_index` to the episode clock as `episode_anchor + (pts - pts_anchor) * rate`.
 

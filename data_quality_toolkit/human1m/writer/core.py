@@ -117,9 +117,10 @@ def begin_shard(
         tables. See ``validator/README.md``.
     validation_policy : {"strict", "warn"}, optional
         ``strict`` (default) refuses or blocks on every error finding. ``warn`` runs the same checks but reports
-        each failed one as a warning and keeps the value, so the shard still publishes. A value that cannot be
-        stored (unknown field, wrong type or shape), misuse, and failures to encode, store, read back or publish
-        stay errors.
+        publication blocks and semantic value and timing problems as warnings and keeps the value. A value that
+        cannot be stored (unknown field, wrong type or shape), misuse, failures to encode, store, read back or
+        publish, other refusals, and the blocks that keep the shard readable (video and frame media checks, shard
+        close and audit blocks, a view never submitted) behave as under ``strict``.
     on_validation : callable, optional
         Called with one immutable :class:`~data_quality_toolkit.human1m.types.ValidationFinding` per finding,
         on a delivery thread of the writer, in raise order, until :meth:`ShardWriter.end_shard` or
