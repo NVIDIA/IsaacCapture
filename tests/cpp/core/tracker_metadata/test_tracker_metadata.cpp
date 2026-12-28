@@ -5,9 +5,6 @@
 // and records the data, and how replay reads the recording back. The tracker is generated from
 // trackers.toml next to this file; on timespec platforms, a fake tensor runtime stands in for OpenXR.
 
-#if defined(XR_USE_TIMESPEC)
-#    include "fake_tensor_runtime.hpp"
-#endif
 #include "live_metadata_test_tracker_impl.hpp"
 #include "mcap_test_support.hpp"
 #include "replay_metadata_test_tracker_impl.hpp"
@@ -29,6 +26,9 @@
 #include <schema/tactile_metadata_generated.h>
 #include <schema/test_tracker_metadata_generated.h>
 #include <schema/tracker_metadata.hpp>
+#if defined(XR_USE_TIMESPEC)
+#    include <test_support/fake_tensor_runtime.hpp>
+#endif
 
 #include <XR_NVX1_tensor_data.h>
 #include <array>
@@ -82,14 +82,15 @@ void write_recording(const std::string& path, const core::Serialized<core::TestT
 std::unique_ptr<core::ReplayMetadataTestTrackerImpl> open_replay(const std::string& path)
 {
     const auto recorded = recorded_schemas(path);
-    auto metadata = core::ReplayMetadataTestTrackerImpl::read_metadata(open_reader(path), BASE_NAME, recorded);
+    auto metadata = core::ReplayMetadataTestTrackerImpl::read_metadata(
+        core::TrackerSampleSource(open_reader(path), recorded), BASE_NAME);
     return std::make_unique<core::ReplayMetadataTestTrackerImpl>(
-        open_reader(path), BASE_NAME, recorded, std::move(metadata));
+        core::TrackerSampleSource(open_reader(path), recorded), BASE_NAME, std::move(metadata));
 }
 
 #if defined(XR_USE_TIMESPEC)
 
-using tracker_metadata_test::FakeTensorRuntime;
+using test_support::FakeTensorRuntime;
 
 //! The left pedal of what `get_data()` publishes, or nullopt when it publishes nothing.
 std::optional<float> published(const core::Serialized<core::Generic3AxisPedalOutput>& data)
@@ -316,14 +317,17 @@ TEST_CASE("Replay tactile metadata is semantically verified before force data is
     if (!reason.empty())
     {
         REQUIRE_THROWS_WITH(core::verify_metadata(*metadata), Catch::Matchers::ContainsSubstring(reason));
-        CHECK_THROWS_WITH(core::ReplayTactileTrackerImpl::read_metadata(open_reader(path), base_name, recorded),
+        CHECK_THROWS_WITH(core::ReplayTactileTrackerImpl::read_metadata(
+                              core::TrackerSampleSource(open_reader(path), recorded), base_name),
                           Catch::Matchers::StartsWith(std::string(base_name) + ": TactileMetadata." + reason));
         return;
     }
 
     REQUIRE_NOTHROW(core::verify_metadata(*metadata));
-    auto loaded = core::ReplayTactileTrackerImpl::read_metadata(open_reader(path), base_name, recorded);
-    core::ReplayTactileTrackerImpl replay(open_reader(path), base_name, recorded, std::move(loaded));
+    auto loaded =
+        core::ReplayTactileTrackerImpl::read_metadata(core::TrackerSampleSource(open_reader(path), recorded), base_name);
+    core::ReplayTactileTrackerImpl replay(
+        core::TrackerSampleSource(open_reader(path), recorded), base_name, std::move(loaded));
     REQUIRE(replay.get_metadata());
     replay.update(0);
     REQUIRE(replay.get_data());
