@@ -569,7 +569,15 @@ See <a class="reference internal" href="../../device/trackers/index.html"><span 
 </tr>
 <tr class="row-odd"><td><p><a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/python/isaaccapture/retargeters/WujiHandRetargeter.md" rel="noopener noreferrer" target="_blank">WujiHandRetargeter</a></p></td>
 <td><p>Drive a Wuji Hand or Wuji Hand 2 from OpenXR hand tracking.</p></td>
-<td><p>Joint commands through <code class="docutils literal notranslate"><span class="pre">wuji_sdk</span></code> and a setup link.</p></td>
+<td><p>Joint mapping, output validity, tracking loss, Python setup and validation.</p></td>
+</tr>
+<tr class="row-even"><td><p><a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/python/isaaccapture/retargeters/SharpaHandRetargeter.md" rel="noopener noreferrer" target="_blank">SharpaHandRetargeter</a></p></td>
+<td><p>Map OpenXR hand poses to Sharpa finger angles.</p></td>
+<td><p>Joint mapping, inverse kinematics, Python setup, validation, CI and V2D updates.</p></td>
+</tr>
+<tr class="row-odd"><td><p><a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/python/isaaccapture/retargeters/SharpaBiManualRetargeter.md" rel="noopener noreferrer" target="_blank">SharpaBiManualRetargeter</a></p></td>
+<td><p>Combine left and right Sharpa finger angles into one vector.</p></td>
+<td><p>Wrapping two hand retargeters to produce the target joint order.</p></td>
 </tr>
 <tr class="row-even"><td><p><a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/python/isaaccapture/retargeters/SO101/SO101ClutchRetargeter.md" rel="noopener noreferrer" target="_blank">SO101ClutchRetargeter</a></p></td>
 <td><p>Move the SO-101 arm without a jump on engagement.</p></td>
@@ -582,15 +590,15 @@ See <a class="reference internal" href="../../device/trackers/index.html"><span 
 </tr>
 <tr class="row-even"><td><p><a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/python/isaaccapture/retargeters/DVRK/DVRKPSMClutchRetargeter.md" rel="noopener noreferrer" target="_blank">DVRKPSMClutchRetargeter</a></p></td>
 <td><p>Steer a simulated dVRK tool with the controller grip.</p></td>
-<td><p>Tool target and squeeze control.</p></td>
+<td><p>Tool motion, tracking loss, reference frames and rotation offsets.</p></td>
 </tr>
 <tr class="row-odd"><td><p><a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/python/isaaccapture/retargeters/DVRK/DVRKPSMGripperRetargeter.md" rel="noopener noreferrer" target="_blank">DVRKPSMGripperRetargeter</a></p></td>
 <td><p>Control the simulated dVRK jaws with the trigger.</p></td>
-<td><p>Mirrored jaw targets.</p></td>
+<td><p>Mirrored jaw targets, trigger travel, opening delay, endpoints and reset.</p></td>
 </tr>
 <tr class="row-even"><td><p><a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/python/isaaccapture/retargeters/joint_space/JointStateRetargeter.md" rel="noopener noreferrer" target="_blank">JointStateRetargeter</a></p></td>
 <td><p>Map a leader arm or exoskeleton to a robot action.</p></td>
-<td><p>Joint and end-effector modes (<code class="docutils literal notranslate"><span class="pre">&quot;joint&quot;</span></code> and <code class="docutils literal notranslate"><span class="pre">&quot;ee_pose&quot;</span></code>) and a setup link.</p></td>
+<td><p>Joint mapping, forward kinematics, clutch engagement, the SO-101 pipeline and validation.</p></td>
 </tr>
 <tr class="row-odd"><td><p><a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/python/isaaccapture/retargeters/DexHandRetargeter.md" rel="noopener noreferrer" target="_blank">DexHandRetargeter</a></p></td>
 <td><p>Map tracked hand joints to robot finger angles.</p></td>
@@ -639,7 +647,7 @@ SE3 configuration (<code class="docutils literal notranslate"><span class="pre">
 retargeting examples (<code class="docutils literal notranslate"><span class="pre">--left-urdf</span></code>, <code class="docutils literal notranslate"><span class="pre">--right-urdf</span></code>, <code class="docutils literal notranslate"><span class="pre">--left-config</span></code> and <code class="docutils literal notranslate"><span class="pre">--right-config</span></code>).</p>
 <p>See <a class="reference internal" href="so101.html"><span class="doc">Retargeters: SO-101 (5-DOF arm)</span></a> for how the clutch and gripper work together. The
 <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/python/isaaccapture/retargeters/DVRK/README.md" rel="noopener noreferrer" target="_blank">dVRK README</a>
-identifies who solves per-arm IK and links to the controller, frame and safety contracts.</p>
+covers controller mapping, per-arm inverse kinematics, the Python pipeline and validation.</p>
 </section>
 <section id="build-a-retargeting-pipeline">
 <span id="isaac-teleop-pipeline-builder"></span><h2>Build a Retargeting Pipeline<a class="headerlink" href="#build-a-retargeting-pipeline" title="Link to this heading">#</a></h2>
