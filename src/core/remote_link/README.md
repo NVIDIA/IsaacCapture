@@ -1,0 +1,56 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: Apache-2.0
+-->
+
+# Remote link
+
+Use a `Link` to exchange messages between two peers over TCP or WebSocket on
+Linux. Each peer owns a transport and runs a sender and a receiver. The link
+does not require an OpenXR runtime.
+
+Build and run the loopback tests from the repository root with a configured
+build directory and tests enabled.
+
+```bash
+cmake --build build --target remote_link_tests transport_tcp_tests
+ctest --test-dir build -L '^(remote_link|transport_tcp)$' --output-on-failure --no-tests=error
+```
+
+The tests connect local peers, delay reads to fill a socket and close a link
+while a peer is waiting. They cover both transports.
+
+## Message delivery
+
+[Link](cpp/inc/remote_link/link.hpp) accepts a payload and a message type.
+It prepends a [24-byte header](cpp/inc/remote_link/message_header.hpp) and
+stamps the sender's monotonic time immediately before sending. A payload can
+contain up to 16 MiB. The receiver passes one complete message to the handler.
+The handler runs on the receive thread and must return promptly.
+
+- Use `send_reliable()` for messages that must arrive in order. The link
+  closes if the pending reliable queue would exceed its byte limit. The
+  default is 64 MiB.
+- Use `send_latest()` for updates that can replace a pending update of the
+  same type. A caller can supply a merge function to retain parts of both.
+  A pending update waits for earlier reliable messages and a writable
+  transport. An update already being sent cannot be replaced.
+
+[The transport](cpp/inc/remote_link/transport.hpp) handles framing. A receive
+timeout before a message starts lets the receiver check the link again. A
+message cut short or stalled after it starts ends the link. Both transports
+use `BackpressureTcpSocket` to wait for space and close the write side while
+the read side remains open.
+
+## Timing and shutdown
+
+The link sends a heartbeat when it has nothing else to send. A peer that
+stops sending eventually times out. See `LinkOptions` for the intervals and
+when the timeout starts. Enable `send_pings` to estimate the round-trip time
+and the difference between the clocks. Add the estimated offset to a peer
+timestamp to express it on the local clock. Check `ClockEstimate::valid`
+before using the estimate and `two_way` before using the round-trip time.
+
+`close()` gives queued reliable messages a bounded time to drain and stops
+both threads. A closed link stays closed. Check `close_reason()` and create
+a new link to connect again.
