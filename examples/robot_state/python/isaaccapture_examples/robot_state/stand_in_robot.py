@@ -83,7 +83,7 @@ def fault_active(record: int) -> bool:
 
 
 def status_values(series: SeriesDescription, record: int) -> list:
-    """`motors_on` is True and `fault` names the active fault; other readings follow their kind."""
+    """Generate values of the declared kind, including the simulated motor and fault readings."""
     values = []
     for index, reading in enumerate(series.values):
         if reading.kind == "flag":
@@ -92,7 +92,7 @@ def status_values(series: SeriesDescription, record: int) -> list:
             values.append(24.0 + 0.5 * _wave(record, index))
         elif reading.name == "fault":
             values.append(FAULT_CODE if fault_active(record) else "")
-        elif reading.name == "motors_on":
+        elif reading.name == "motors_on" and reading.kind == "any":
             values.append(True)
         elif reading.kind == "text":
             values.append(f"record {record % SWEEP_RECORDS}")
@@ -182,7 +182,7 @@ def run(
     Publishing starts once the server has answered; no headset is needed. A lost link raises
     from `session.step()`.
     """
-    if rate_hz <= 0.0:
+    if not math.isfinite(rate_hz) or rate_hz <= 0.0:
         raise ValueError("rate_hz must be above zero")
     stop = stop or threading.Event()
     description = load_robot_description(description_file)

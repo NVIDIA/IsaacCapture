@@ -39,8 +39,10 @@ def _stop(process: subprocess.Popen) -> None:
         process.wait()
 
 
-def _start_server(stack: ExitStack, folder: Path, socket_path: Path) -> str:
-    """Start the server and return the address it listens on."""
+def _start_server(
+    stack: ExitStack, folder: Path, socket_path: Path
+) -> tuple[str, subprocess.Popen]:
+    """Return the listening address and the server process."""
     command = [
         sys.executable,
         "-m",
@@ -60,12 +62,14 @@ def _start_server(stack: ExitStack, folder: Path, socket_path: Path) -> str:
     while time.monotonic() < deadline and server.poll() is None:
         match = BANNER.search(output.read_text(errors="replace"))
         if match:
-            return match.group(1)
+            return match.group(1), server
         time.sleep(0.05)
     raise RuntimeError("the Teleop Session Server did not start")
 
 
-def _start_robot(stack: ExitStack, endpoint: str, description: Path) -> None:
+def _start_robot(
+    stack: ExitStack, endpoint: str, description: Path
+) -> subprocess.Popen:
     command = [
         sys.executable,
         "-m",
@@ -77,6 +81,7 @@ def _start_robot(stack: ExitStack, endpoint: str, description: Path) -> None:
     ]
     robot = subprocess.Popen(command, stdin=subprocess.DEVNULL)
     stack.callback(_stop, robot)
+    return robot
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -95,13 +100,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--duration-s",
-        type=float,
+        type=stand_in_harness.positive_seconds,
         default=None,
         help="Stop after this many seconds (default: run until Ctrl+C).",
     )
     parser.add_argument(
         "--period-s",
-        type=float,
+        type=stand_in_harness.positive_seconds,
         default=1.0,
         help="Seconds between two printouts (default: %(default)s).",
     )
@@ -120,18 +125,36 @@ def main(argv: list[str] | None = None) -> int:
         )
         socket_path = folder / "rs.sock"
         try:
-            endpoint = _start_server(stack, folder, socket_path)
-            _start_robot(stack, endpoint, description)
+            endpoint, server = _start_server(stack, folder, socket_path)
+            robot = _start_robot(stack, endpoint, description)
+
+            def check_running() -> None:
+                for name, process in (
+                    ("Teleop Session Server", server),
+                    ("robot application", robot),
+                ):
+                    code = process.poll()
+                    if code is not None:
+                        raise RuntimeError(
+                            f"The {name} exited unexpectedly with code {code}"
+                        )
+
             seen = stand_in_harness.watch(
-                socket_path, period_s=args.period_s, duration_s=args.duration_s
+                socket_path,
+                period_s=args.period_s,
+                duration_s=args.duration_s,
+                check_running=check_running,
             )
+            check_running()
         except KeyboardInterrupt:
             return 0
         except RuntimeError as error:
             logger.error("%s", error)
             return 1
     if not seen:
-        logger.error("The stand-in harness read no robot description")
+        logger.error(
+            "The robot state reader received no fresh measurements at the end of the run"
+        )
         return 1
     return 0
 

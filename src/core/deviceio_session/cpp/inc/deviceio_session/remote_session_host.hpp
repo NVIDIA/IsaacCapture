@@ -83,7 +83,7 @@ public:
      *        and start_session() may be called again.
      *
      * A head, hand, controller, full-body or plugin-fed tracker that had data first gets a record without data, sent
-     * as one last SAMPLES link message; nothing is sent otherwise. Does nothing without a session. Does not throw.
+     * as one last SAMPLES link message. If queuing it fails, the link closes. Does nothing without a session.
      */
     void stop_session();
 

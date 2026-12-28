@@ -193,5 +193,8 @@ starting the CloudXR service to supply that default.
 - If CloudXR stops or OpenXR becomes unavailable, the server can keep
   the robot connected and continue serving robot state. Tracker inputs
   become unavailable. Check the workstation log, restore the runtime and
-  reconnect the headset. The server retries tracker startup. If tracker
-  shutdown fails, the connection can close. See [Troubleshooting](../../../../docs/source/teleop/robot_state.rst#troubleshooting).
+  reconnect the headset. The restart command in the log uses the server's
+  install directory, environment file and web client setting. If you
+  started a separate service, restore its original settings. The server
+  retries tracker startup. If tracker shutdown fails, the connection can
+  close. See [Troubleshooting](../../../../docs/source/teleop/robot_state.rst#troubleshooting).

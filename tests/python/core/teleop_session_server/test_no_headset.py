@@ -81,7 +81,9 @@ KEEPS_SERVING = (
     "Robot apps are served without headset data until this is fixed; the Teleop Session "
     "Server keeps checking and needs no restart"
 )
-START_HINT = ". Start CloudXR with: python -m isaaccapture.cloudxr.service start"
+START_HINT = (
+    ". Start CloudXR with: python -m isaaccapture.cloudxr.service start --host-client"
+)
 STAYS_CONNECTED = (
     "It stays connected without tracker data; the server starts the trackers again "
     "by itself"

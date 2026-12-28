@@ -22,7 +22,8 @@ from pathlib import Path
 import pytest
 
 from isaaccapture.robot_state import RobotState, load_robot_description, records
-from isaaccapture_examples.robot_state import stand_in_robot
+from isaaccapture_examples.robot_state import __main__ as launcher
+from isaaccapture_examples.robot_state import stand_in_harness, stand_in_robot
 
 needs_server = pytest.mark.skipif(
     sys.platform == "win32", reason="the Teleop Session Server runs on Linux only"
@@ -464,6 +465,46 @@ def test_a_reader_follows_a_server_that_stops_and_runs_again(tmp_path_factory, s
             _check_robot_left(robot, description)
     finally:
         server.close()
+
+
+def test_the_robot_honors_a_text_motor_status(tmp_path):
+    path = tmp_path / "robot.toml"
+    path.write_text(
+        'robot = "robot"\n[series.status]\nshape = "status"\nreadings = [{name = "motors_on", kind = "text"}]\n'
+    )
+    description = load_robot_description(path)
+    assert stand_in_robot.publish_all(_EncodingSession(description), description, 0)
+
+
+@needs_server
+def test_a_short_run_waits_for_its_last_snapshot(tmp_path_factory):
+    before = time.monotonic()
+    assert not stand_in_harness.watch(
+        tmp_path_factory.mktemp("rs") / "rs.sock", period_s=1, duration_s=0.05
+    )
+    assert time.monotonic() - before >= 0.05
+
+
+@pytest.mark.parametrize("exited", ["server", "robot"])
+def test_a_description_does_not_hide_a_child_exit(monkeypatch, exited):
+    class Child:
+        def __init__(self, name):
+            self.name = name
+            self.done = False
+
+        def poll(self):
+            return 1 if self.done and self.name == exited else None
+
+    server, robot = Child("server"), Child("robot")
+    monkeypatch.setattr(launcher, "_start_server", lambda *args: ("test", server))
+    monkeypatch.setattr(launcher, "_start_robot", lambda *args: robot)
+
+    def watch(*args, **kwargs):
+        server.done = robot.done = True
+        return True
+
+    monkeypatch.setattr(stand_in_harness, "watch", watch)
+    assert launcher.main(["--duration-s", "1"]) == 1
 
 
 @needs_server

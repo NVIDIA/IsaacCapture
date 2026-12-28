@@ -24,7 +24,8 @@ from isaaccapture.cloudxr.runtime import is_runtime_live
 logger = logging.getLogger("isaaccapture.teleop_session_server.cloudxr")
 
 # What a person runs to start CloudXR in the default install folder.
-START_COMMAND = "python -m isaaccapture.cloudxr.service start"
+_SERVICE_START = "python -m isaaccapture.cloudxr.service start"
+START_COMMAND = f"{_SERVICE_START} --host-client"
 # The install folder of the CloudXR service and the launcher when none is given.
 DEFAULT_INSTALL_DIR = "~/.cloudxr"
 EULA_NOT_ACCEPTED = "CloudXR is not started: the NVIDIA CloudXR EULA is not accepted"
@@ -40,9 +41,17 @@ class CloudXR:
     """
 
     def __init__(
-        self, launcher: Any, run_dir: str | None, unavailable: str | None = None
+        self,
+        launcher: Any,
+        run_dir: str | None,
+        unavailable: str | None = None,
+        *,
+        host_client: bool = True,
+        env_config: str | None = None,
     ) -> None:
         self._launcher = launcher
+        self._host_client = host_client
+        self._env_config = env_config
         self._run_dir = run_dir
         self._unavailable = unavailable or "CloudXR is not available"
         # False while the environment of the runtime serving run_dir is still to be read.
@@ -51,14 +60,18 @@ class CloudXR:
     @property
     def start_command(self) -> str:
         """What a person runs to start the CloudXR this server attaches to."""
+        # The standalone service hosts the web client only when explicitly requested.
+        command = START_COMMAND if self._host_client else _SERVICE_START
         default_run = os.path.join(os.path.expanduser(DEFAULT_INSTALL_DIR), "run")
-        if self._run_dir is None or os.path.abspath(self._run_dir) == os.path.abspath(
+        if self._run_dir and os.path.abspath(self._run_dir) != os.path.abspath(
             default_run
         ):
-            return START_COMMAND
-        # The service's own default is another folder, where this server does not look.
-        install_dir = os.path.dirname(os.path.abspath(self._run_dir))
-        return f"{START_COMMAND} --cloudxr-install-dir {shlex.quote(install_dir)}"
+            install_dir = os.path.dirname(os.path.abspath(self._run_dir))
+            command += f" --cloudxr-install-dir {shlex.quote(install_dir)}"
+        if self._env_config:
+            path = os.path.abspath(os.path.expanduser(self._env_config))
+            command += f" --cloudxr-env-config {shlex.quote(path)}"
+        return command
 
     def __enter__(self) -> CloudXR:
         if self._launcher is not None:
@@ -125,6 +138,8 @@ def start(args: argparse.Namespace) -> CloudXR:
         if args.launch_cloudxr_runtime
         else None
     )
+    launcher = None
+    unavailable = None
     try:
         launcher = CloudXRLauncher.launch_context(args)
     except SystemExit as stopped:
@@ -134,7 +149,13 @@ def start(args: argparse.Namespace) -> CloudXR:
         # The EULA question is on standard output without a line end; what the server prints
         # next starts a line of its own.
         print(flush=True)
-        return CloudXR(None, run_dir, EULA_NOT_ACCEPTED)
+        unavailable = EULA_NOT_ACCEPTED
     except Exception as error:
-        return CloudXR(None, run_dir, f"CloudXR is not available: {error}")
-    return CloudXR(launcher, run_dir)
+        unavailable = f"CloudXR is not available: {error}"
+    return CloudXR(
+        launcher,
+        run_dir,
+        unavailable,
+        host_client=args.host_client,
+        env_config=args.cloudxr_env_config,
+    )

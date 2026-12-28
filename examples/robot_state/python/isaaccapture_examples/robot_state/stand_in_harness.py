@@ -11,9 +11,11 @@ grippers exist, and the calls of `isaaccapture.robot_state` read them by name.
 """
 
 import argparse
+import math
 import os
 import sys
 import time
+from collections.abc import Callable
 
 from isaaccapture.robot_state import RobotState, SeriesDescription
 
@@ -90,24 +92,43 @@ def describe(robot: RobotState) -> list[str]:
     return lines
 
 
+def positive_seconds(value: str) -> float:
+    seconds = float(value)
+    if not math.isfinite(seconds) or seconds <= 0:
+        raise argparse.ArgumentTypeError(
+            "expected a finite number of seconds above zero"
+        )
+    return seconds
+
+
 def watch(
     socket_path: str | os.PathLike | None = None,
     *,
     period_s: float = 1.0,
     duration_s: float | None = None,
+    check_running: Callable[[], None] | None = None,
 ) -> bool:
-    """Print what `describe()` reads every `period_s`; True when a robot description was read."""
-    seen = False
+    """Print snapshots and report whether the last one contained fresh measurements."""
     end = None if duration_s is None else time.monotonic() + duration_s
-    # One snapshot for each printout: every read between two refresh() calls sees the same one.
     with RobotState.connect(socket_path, auto_refresh=False) as robot:
         while True:
+            if check_running is not None:
+                check_running()
             robot.refresh()
-            seen = seen or robot.description() is not None
             print("\n".join(describe(robot)), end="\n\n", flush=True)
-            if end is not None and time.monotonic() + period_s > end:
-                return seen
-            time.sleep(period_s)
+            now = time.monotonic()
+            if end is not None and now >= end:
+                return robot.connected and any(
+                    robot.record(name) is not None for name in robot.series()
+                )
+            # Take a final snapshot even when the print interval outlasts the run.
+            deadline = now + period_s if end is None else min(now + period_s, end)
+            while (remaining := deadline - time.monotonic()) > 0:
+                if check_running is None:
+                    time.sleep(remaining)
+                else:
+                    check_running()
+                    time.sleep(min(remaining, 0.2))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -129,7 +150,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--period-s",
-        type=float,
+        type=positive_seconds,
         default=1.0,
         help="Seconds between two printouts (default: %(default)s).",
     )

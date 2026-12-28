@@ -102,6 +102,7 @@ struct RemoteSessionHost::WatchedOutput
     const OutputWatch* watch;
     std::string topic;
     bool had_output = false;
+    bool next_output = false;
 };
 
 std::vector<uint8_t> merge_samples_payloads(const std::vector<uint8_t>& older, std::vector<uint8_t> newer)
@@ -345,7 +346,7 @@ void RemoteSessionHost::tick()
             writer_->add_record(
                 watched.topic, watched.watch->no_data_record(tick_time_ns), static_cast<uint64_t>(tick_time_ns));
         }
-        watched.had_output = has_output;
+        watched.next_output = has_output;
     }
     // Reliable SETUP is queued first; the link never sends a SAMPLES link message ahead of it.
     std::vector<uint8_t> setup = writer_->take_setup();
@@ -357,6 +358,11 @@ void RemoteSessionHost::tick()
     link_->send_latest(LinkMessageType::Samples,
                        encode_samples_payload(SamplesPrefix{ next_tick_seq_++, tick_time_ns }, records),
                        merge_samples_payloads);
+    // If queuing fails, stop_session() must still clear the last output the peer could have seen.
+    for (WatchedOutput& watched : watched_)
+    {
+        watched.had_output = watched.next_output;
+    }
 }
 
 void RemoteSessionHost::stop_session()
@@ -399,6 +405,9 @@ void RemoteSessionHost::stop_session()
     catch (const std::exception& error)
     {
         logger->error("RemoteSessionHost: stop_session() could not report a tracker without data: {}", error.what());
+        // A later tick must never make a stale value from this session fresh again.
+        close();
+        return;
     }
     watched_.clear();
     session_.reset();

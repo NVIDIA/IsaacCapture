@@ -59,7 +59,7 @@ KEEPS_SERVING = (
     "Robot apps are served without headset data until this is fixed; the Teleop Session "
     "Server keeps checking and needs no restart"
 )
-START_COMMAND = "python -m isaaccapture.cloudxr.service start"
+START_COMMAND = "python -m isaaccapture.cloudxr.service start --host-client"
 START_HINT = f". Start CloudXR with: {START_COMMAND}"
 EULA_QUESTION = "Accept NVIDIA CloudXR EULA? [y/N]: "
 # The words in the file names of the OpenXR loader and the CloudXR runtime's libraries.
@@ -359,6 +359,21 @@ def _started_folder(command):
     started = service_cli._build_parser().parse_args(words[3:])
     assert started.command == "start"
     return os.path.join(os.path.abspath(started.cloudxr_install_dir), "run")
+
+
+@pytest.mark.parametrize("host_client", [True, False])
+def test_restart_hint_preserves_web_client_and_environment(
+    monkeypatch, tmp_path, host_client
+):
+    _launch_context(monkeypatch, RuntimeError("no CloudXR SDK"))
+    env_file = tmp_path / "my settings.env"
+    options = [] if host_client else ["--no-host-client"]
+    command = _cloudxr.start(
+        _args(*options, "--cloudxr-env-config", str(env_file))
+    ).start_command
+    started = service_cli._build_parser().parse_args(shlex.split(command)[3:])
+    assert started.host_client is host_client
+    assert started.cloudxr_env_config == str(env_file)
 
 
 @pytest.mark.parametrize("launched", ["a launcher", "no CloudXR"])

@@ -23,7 +23,9 @@ python -m isaaccapture_examples.robot_state --duration-s 10
 The example prints readings for `rebot_b601` once per second. Look for
 `joint1` through `joint6`, the gripper opening and the status series.
 The robot application periodically reports a simulated overtemperature
-fault and clears it. Omit `--duration-s` to run until Ctrl+C.
+fault and clears it. The launcher exits with an error if the server or
+robot application exits unexpectedly or the final snapshot has no fresh
+measurements. Omit `--duration-s` to run until Ctrl+C.
 
 Try the second [robot description](python/isaaccapture_examples/robot_state/descriptions/two_arm_robot.toml).
 
@@ -87,15 +89,17 @@ to print until the server receives one. If another program owns the reader
 socket, stop that program or pass the same `--robot-state-socket PATH`
 to the server and the reader. Stop each program with Ctrl+C.
 
-A server started with `--no-headset` never starts tracking. To receive
-tracker samples later, start a normal server and keep
-`wait_for_headset=False` on the robot machine. The [robot state guide](../../docs/source/teleop/robot_state.rst)
+The example requests no tracker input. A server started with
+`--no-headset` never starts tracking. To receive tracker samples later,
+start a normal server, add a source such as `ControllersSource` to the
+robot application's pipeline and keep `wait_for_headset=False`. The [robot state guide](../../docs/source/teleop/robot_state.rst)
 covers local sessions, missing input, freshness and reader socket ownership.
 
 ## Check the example
 
-After building Isaac Capture with tests enabled, run the loopback tests
-from the repository root.
+Build Isaac Capture with `BUILD_TESTING`, `BUILD_EXAMPLES` and
+`BUILD_PYTHON_BINDINGS` enabled (the defaults). From the repository
+root, run the loopback tests.
 
 ```bash
 ctest --test-dir build -R robot_state_example_ --output-on-failure --no-tests=error
