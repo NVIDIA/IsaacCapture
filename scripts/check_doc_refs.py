@@ -40,8 +40,10 @@ MD_PY_BLOCK_RE = re.compile(r"^```+ *(?:python|py)\s*$(.*?)^```+\s*$", re.M | re
 # keeps `isaaccapture_examples`, which lives under examples/, out of the match.
 _PACKAGE_RE = r"(?:isaaccapture|isaacteleop)(?!\w)(?:\.[\w.]+)?"
 
+# The indent is [ \t]*, not \s*: \s also crosses newlines, so a match would start
+# on the blank line above the import and be reported against that line.
 IMPORT_RE = re.compile(
-    rf"^\s*(?:from\s+({_PACKAGE_RE})\s+import\b" rf"|import\s+({_PACKAGE_RE}))",
+    rf"^[ \t]*(?:from\s+({_PACKAGE_RE})\s+import\b" rf"|import\s+({_PACKAGE_RE}))",
     re.MULTILINE,
 )
 
@@ -96,7 +98,7 @@ def _role_targets(source: str) -> list[tuple[int, str, str]]:
 
 
 def _rst_python_blocks(source: str) -> list[tuple[int, str]]:
-    """Return (start_line, body) for each reST python code-block."""
+    """Return (line of the body's first line, body) for each reST python code-block."""
     lines = source.splitlines()
     blocks: list[tuple[int, str]] = []
     for match in RST_PY_BLOCK_RE.finditer(source):
@@ -111,16 +113,19 @@ def _rst_python_blocks(source: str) -> list[tuple[int, str]]:
             if len(line) - len(line.lstrip()) <= indent:
                 break
             body.append(line.strip())
-        blocks.append((start, "\n".join(body)))
+        # `start` is the directive's own line; the body begins on the next one.
+        blocks.append((start + 1, "\n".join(body)))
     return blocks
 
 
 def _python_blocks(path: Path, source: str) -> list[tuple[int, str]]:
-    """Return (start_line, body) for each documented Python block in path."""
+    """Return (line of the body's first line, body) for each documented Python block."""
     if path.suffix == ".rst":
         return _rst_python_blocks(source)
+    # Count up to the body, not up to the fence: the fence pattern's trailing \s*
+    # takes a blank first line with it, so the body can begin a line further down.
     return [
-        (source.count("\n", 0, m.start()) + 1, m.group(1))
+        (source.count("\n", 0, m.start(1)) + 1, m.group(1))
         for m in MD_PY_BLOCK_RE.finditer(source)
     ]
 
