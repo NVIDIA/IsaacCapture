@@ -402,9 +402,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../device_provider_monitoring.html">Device provider monitoring</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../televiz.html">Televiz</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../camera_streaming.html">Camera Streaming</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../human1m_user_guide.html">Writing a Human-1M dataset in Python</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../human1m_validation.html">Human-1M writer validation</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../human1m_writer.html">Human-1M shard writer</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../human1m.html">Human-1M</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../pose_provider.html">Pose Provider</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../mcap_record_replay.html">MCAP Recording &amp; Replay</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../cloudxr.html">CloudXR Service</a></li>
@@ -467,127 +465,32 @@
                   
   <section id="retargeter-manus-to-sharpa">
 <h1>Retargeter: Manus to Sharpa<a class="headerlink" href="#retargeter-manus-to-sharpa" title="Link to this heading">#</a></h1>
-<p><code class="docutils literal notranslate"><span class="pre">SharpaHandRetargeter</span></code> maps live hand-tracking poses from a <a class="reference external" href="https://www.manus-meta.com/" rel="noopener noreferrer" target="_blank">Manus glove</a> (or any other source feeding the OpenXR
-hand-tracking layer) onto Sharpa hand joint angles, frame by frame, via
-optimization-based inverse kinematics. <code class="docutils literal notranslate"><span class="pre">SharpaBiManualRetargeter</span></code> is a
-thin combiner that interleaves left and right outputs into a single
-target-ordered vector for downstream control.</p>
+<p><code class="docutils literal notranslate"><span class="pre">SharpaHandRetargeter</span></code> maps live poses from a <a class="reference external" href="https://www.manus-meta.com/" rel="noopener noreferrer" target="_blank">Manus glove</a> or any other OpenXR hand-tracking source
+to Sharpa finger joint angles.</p>
 <section id="at-a-glance">
 <h2>At a glance<a class="headerlink" href="#at-a-glance" title="Link to this heading">#</a></h2>
-<div class="pst-scrollable-table-container"><table class="table">
-<colgroup>
-<col style="width: 22.0%" />
-<col style="width: 78.0%" />
-</colgroup>
-<thead>
-<tr class="row-odd"><th class="head"><p>Stage</p></th>
-<th class="head"><p>What happens</p></th>
-</tr>
-</thead>
-<tbody>
-<tr class="row-even"><td><p>Input</p></td>
-<td><p>26-joint OpenXR <code class="docutils literal notranslate"><span class="pre">HandInput</span></code> for the configured side (xyzw quats),
-sourced from a Manus glove plugin or any other OpenXR hand-tracking
-provider.</p></td>
-</tr>
-<tr class="row-odd"><td><p>Repack</p></td>
-<td><p>Drop OpenXR palm + non-thumb metacarpals to land on the canonical
-MANO 21-joint layout, and convert quaternions to wxyz.</p></td>
-</tr>
-<tr class="row-even"><td><p>IK</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">robotic_</span><wbr><span class="pre">grounding.</span><wbr><span class="pre">retarget.</span><wbr><span class="pre">hand_</span><wbr><span class="pre">kinematics.</span><wbr><span class="pre">SharpaHandKinematics</span></code>
-runs Pink IK on a Pinocchio model loaded from the Sharpa MJCF, with
-a FreeFlyer root that re-anchors the wrist each frame.</p></td>
-</tr>
-<tr class="row-odd"><td><p>Warm-start</p></td>
-<td><p>Previous-frame qpos is kept and reused (with the wrist re-pinned to
-the new tracker reading) to keep the IK locally smooth. A frame
-with any invalid input joint zeros the output and resets the
-warm-start.</p></td>
-</tr>
-<tr class="row-even"><td><p>Output</p></td>
-<td><p>Sharpa finger DOFs (everything Pinocchio reports past the
-FreeFlyer), optionally reordered by <code class="docutils literal notranslate"><span class="pre">hand_joint_names</span></code>.</p></td>
-</tr>
-</tbody>
-</table>
-</div>
-<p>The retargeter intentionally contains no IK math itself: joint orderings,
-frame mappings, rotation corrections, and Pink/Pinocchio configuration all
-live in <code class="docutils literal notranslate"><span class="pre">robotic_grounding</span></code> (V2D). This module is the OpenXR-shaped
-adapter on top of it.</p>
-<div class="admonition seealso">
-<p class="admonition-title">See also</p>
-<p><a class="reference internal" href="../../device/hand_tracking/manus.html"><span class="doc">MANUS Gloves</span></a> – installing the Manus plugin so its tracking
-shows up on the OpenXR hand layer that this retargeter consumes.</p>
-<p><a class="reference internal" href="index.html"><span class="doc">Retargeting Interface</span></a> – the broader retargeting interface and pipeline-builder
-pattern.</p>
-</div>
+<p>For two hands, <code class="docutils literal notranslate"><span class="pre">SharpaBiManualRetargeter</span></code> interleaves the left and right
+angles in your target joint order.</p>
+<p>An absent hand produces zeros. A frame with any invalid input joint zeros
+the output and clears the previous frame’s solution used to start the next solve.</p>
 </section>
-<section id="public-v2d-source-and-the-grounding-extra">
-<h2>Public V2D source and the <code class="docutils literal notranslate"><span class="pre">[grounding]</span></code> extra<a class="headerlink" href="#public-v2d-source-and-the-grounding-extra" title="Link to this heading">#</a></h2>
-<p>The IK implementation comes from the public <a class="reference external" href="https://github.com/nvidia-isaac/video_to_data/releases/tag/v0.2.0" rel="noopener noreferrer" target="_blank">Video to Data (V2D) v0.2.0
-release</a>.
-When <code class="docutils literal notranslate"><span class="pre">BUILD_PYTHON_BINDINGS=ON</span></code>, CMake fetches the pinned public commit
-and stages only the <code class="docutils literal notranslate"><span class="pre">robotic_</span><wbr><span class="pre">grounding.</span><wbr><span class="pre">retarget</span></code> modules used here,
-the public Sharpa MJCFs and license notices, and generated mesh-free
-variants. V2D’s meshes, Git LFS pointers, and unrelated packages are not
-included.</p>
-<p>Every Isaac Capture Python wheel contains that small staged source bundle.
-The implementation remains lazy-loaded, so importing other Isaac Capture
-features does not import its heavier numerical stack. The
-<code class="docutils literal notranslate"><span class="pre">[grounding]</span></code> extra installs that runtime stack:</p>
+<section id="installation">
+<span id="public-v2d-source-and-the-grounding-extra"></span><h2>Installation<a class="headerlink" href="#installation" title="Link to this heading">#</a></h2>
+<p>Install the <code class="docutils literal notranslate"><span class="pre">grounding</span></code> extra for the inverse kinematics runtime.</p>
 <div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="gp">$ </span>pip<span class="w"> </span>install<span class="w"> </span><span class="s2">"isaaccapture[grounding]"</span>
 </pre></div>
 </div>
-<p>For a source or editable install, CMake performs the same fetch and
-staging automatically:</p>
+<p>For an editable install, CMake fetches and stages the public Video to Data
+(V2D) source automatically. No separate V2D wheel or authentication is needed.</p>
 <div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="gp">$ </span>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span><span class="s2">".[grounding]"</span>
 </pre></div>
 </div>
-<p>There is no separate V2D wheel, authentication step, source setup script,
-or CMake bundle option. A build configured with
-<code class="docutils literal notranslate"><span class="pre">BUILD_PYTHON_BINDINGS=OFF</span></code> does not fetch V2D.</p>
-</section>
-<section id="use-it-from-python">
-<h2>Use it from Python<a class="headerlink" href="#use-it-from-python" title="Link to this heading">#</a></h2>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">isaaccapture.retargeters</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
-    <span class="n">SharpaHandRetargeter</span><span class="p">,</span>
-    <span class="n">SharpaHandRetargeterConfig</span><span class="p">,</span>
-<span class="p">)</span>
-</pre></div>
-</div>
-<p>The generated mesh-free Sharpa MJCFs ship inside <code class="docutils literal notranslate"><span class="pre">robotic_grounding</span></code>.
-Resolve them with <code class="docutils literal notranslate"><span class="pre">importlib.resources</span></code>:</p>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">importlib.resources</span><span class="w"> </span><span class="kn">import</span> <span class="n">files</span>
-
-<span class="n">xml_dir</span> <span class="o">=</span> <span class="n">files</span><span class="p">(</span><span class="s2">"robotic_grounding"</span><span class="p">)</span> <span class="o">/</span> <span class="s2">"assets"</span> <span class="o">/</span> <span class="s2">"xmls"</span> <span class="o">/</span> <span class="s2">"sharpawave"</span>
-<span class="n">right_mjcf</span> <span class="o">=</span> <span class="nb">str</span><span class="p">(</span><span class="n">xml_dir</span> <span class="o">/</span> <span class="s2">"right_sharpawave_nomesh.xml"</span><span class="p">)</span>
-
-<span class="n">cfg</span> <span class="o">=</span> <span class="n">SharpaHandRetargeterConfig</span><span class="p">(</span><span class="n">hand_side</span><span class="o">=</span><span class="s2">"right"</span><span class="p">,</span> <span class="n">robot_asset_path</span><span class="o">=</span><span class="n">right_mjcf</span><span class="p">)</span>
-<span class="n">retargeter</span> <span class="o">=</span> <span class="n">SharpaHandRetargeter</span><span class="p">(</span><span class="n">cfg</span><span class="p">,</span> <span class="n">name</span><span class="o">=</span><span class="s2">"sharpa_right"</span><span class="p">)</span>
-</pre></div>
-</div>
-<p>Key <code class="docutils literal notranslate"><span class="pre">SharpaHandRetargeterConfig</span></code> fields:</p>
-<ul class="simple">
-<li><p><code class="docutils literal notranslate"><span class="pre">robot_asset_path</span></code> — the generated mesh-free Sharpa MJCF path.</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">hand_side</span></code> — <code class="docutils literal notranslate"><span class="pre">&quot;left&quot;</span></code> or <code class="docutils literal notranslate"><span class="pre">&quot;right&quot;</span></code>.</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">hand_joint_names</span></code> — optional output ordering override; defaults to
-whatever finger joints Pinocchio discovers in the MJCF, in model order.</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">source_to_robot_scale</span></code> — MANO-to-robot length scale.</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">solver</span></code> / <code class="docutils literal notranslate"><span class="pre">max_iter</span></code> / <code class="docutils literal notranslate"><span class="pre">frequency</span></code> /
-<code class="docutils literal notranslate"><span class="pre">frame_</span><wbr><span class="pre">tasks_</span><wbr><span class="pre">converged_</span><wbr><span class="pre">threshold</span></code> — Pink IK knobs forwarded to
-<code class="docutils literal notranslate"><span class="pre">SharpaHandKinematics</span></code>.</p></li>
-</ul>
-<p>For bimanual control, instantiate two <code class="docutils literal notranslate"><span class="pre">SharpaHandRetargeter</span></code>s and
-wrap them with <code class="docutils literal notranslate"><span class="pre">SharpaBiManualRetargeter</span></code> so a single output vector is
-produced in your target joint order.</p>
 </section>
 <section id="run-the-example">
 <h2>Run the example<a class="headerlink" href="#run-the-example" title="Link to this heading">#</a></h2>
-<p>The repo ships a bimanual demo in <code class="docutils literal notranslate"><span class="pre">examples/retargeting</span></code>. Install it from the
-repository root, in a venv set up as in <a class="reference internal" href="../../development/build_from_source/index.html#build-from-source-install-package"><span class="std std-ref">step 4 of Build from source</span></a>,
-with <code class="docutils literal notranslate"><span class="pre">grounding</span></code> added to the extras that step installs:</p>
+<p>Install the bimanual demo from the repository root, in a venv set up as in
+<a class="reference internal" href="../../development/build_from_source/index.html#build-from-source-install-package"><span class="std std-ref">step 4 of Build from source</span></a>.
+Include <code class="docutils literal notranslate"><span class="pre">grounding</span></code> in the extras that step installs.</p>
 <div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="gp">$ </span>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span>./examples/retargeting
 
 <span class="gp"># </span>Synthetic<span class="w"> </span>curl<span class="w"> </span>animation<span class="w"> </span><span class="o">(</span>no<span class="w"> </span>headset,<span class="w"> </span>no<span class="w"> </span>GUI<span class="w"> </span>required<span class="o">)</span>:
@@ -602,44 +505,21 @@ with <code class="docutils literal notranslate"><span class="pre">grounding</spa
 <span class="w">    </span>--right-mjcf<span class="w"> </span>/path/to/right_sharpawave.xml
 </pre></div>
 </div>
-<p>The synthetic mode is the smoke test: if it animates a curl trajectory
-and prints non-zero finger qpos each frame, the install is good.</p>
-</section>
-<section id="validate">
-<h2>Validate<a class="headerlink" href="#validate" title="Link to this heading">#</a></h2>
-<p>Run both checks after configuring and building with Python bindings:</p>
-<p><strong>End-to-end pytest</strong> – exercises the full Pinocchio + Pink IK pipeline
-through the Teleop wrapper (init, warm-start persistence, open vs. curled
-hand, absent-hand zeros, etc.):</p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="gp">$ </span>ctest<span class="w"> </span>--test-dir<span class="w"> </span>build<span class="w"> </span>-R<span class="w"> </span>retargeting_test_sharpa_hand_retargeter<span class="w"> </span>--output-on-failure
-<span class="go">...</span>
-<span class="go">100% tests passed, 0 tests failed out of 1</span>
-</pre></div>
+<p>In the synthetic smoke test, a successful install animates a curl trajectory
+and prints non-zero finger joint positions each frame.</p>
+<p class="rubric">Setup and reference</p>
+<p id="bumping-public-v2d"><span id="ci"></span><span id="validate"></span><span id="use-it-from-python"></span>The <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/python/isaaccapture/retargeters/SharpaHandRetargeter.md" rel="noopener noreferrer" target="_blank">Sharpa hand guide</a>
+covers hand joint mapping, inverse kinematics, Python configuration, validation,
+CI and updating the bundled V2D source.
+The <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/python/isaaccapture/retargeters/SharpaBiManualRetargeter.md" rel="noopener noreferrer" target="_blank">bimanual guide</a>
+explains how to combine two hand retargeters in the target joint order.</p>
+<div class="admonition seealso">
+<p class="admonition-title">See also</p>
+<p><a class="reference internal" href="../../device/hand_tracking/manus.html"><span class="doc">MANUS Gloves</span></a> – installing the Manus plugin so its tracking
+shows up on the OpenXR hand layer that this retargeter consumes.</p>
+<p><a class="reference internal" href="index.html"><span class="doc">Retargeting Interface</span></a> – the broader retargeting interface and pipeline-builder
+pattern.</p>
 </div>
-<p><strong>Full retargeting suite</strong> – regression coverage in case the wrapper
-introduced a typing or import regression elsewhere:</p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="gp">$ </span>ctest<span class="w"> </span>--test-dir<span class="w"> </span>build<span class="w"> </span>-R<span class="w"> </span><span class="s1">'^retargeting_'</span><span class="w"> </span>--output-on-failure
-<span class="go">...</span>
-<span class="go">100% tests passed, 0 tests failed</span>
-</pre></div>
-</div>
-</section>
-<section id="ci">
-<h2>CI<a class="headerlink" href="#ci" title="Link to this heading">#</a></h2>
-<p>Ubuntu, release-wheel, editable-install, and ROS 2 jobs use the same
-CMake-managed public dependency. The ROS 2 replay matrix includes
-<code class="docutils literal notranslate"><span class="pre">hand_retargeter:=pink_ik</span></code> and verifies that the installed wheel turns
-a deterministic finger-curl trajectory into finite, ordered, nonzero,
-changing Sharpa joint commands.</p>
-</section>
-<section id="bumping-public-v2d">
-<h2>Bumping public V2D<a class="headerlink" href="#bumping-public-v2d" title="Link to this heading">#</a></h2>
-<p>Update <code class="docutils literal notranslate"><span class="pre">VIDEO_TO_DATA_COMMIT</span></code> in <code class="docutils literal notranslate"><span class="pre">deps/v2d/CMakeLists.txt</span></code> to the
-full commit for the desired public release. Configure a clean build so
-FetchContent checks out that revision and the staging script validates
-that mesh references are removed without changing joints or IK target
-sites. Then run the Sharpa test and inspect the wheel contents before
-submitting the change.</p>
 </section>
 </section>
 
@@ -693,12 +573,8 @@ submitting the change.</p>
   <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
     <ul class="pst-show_toc_level nav section-nav flex-column">
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#at-a-glance">At a glance</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#public-v2d-source-and-the-grounding-extra">Public V2D source and the <code class="docutils literal notranslate"><span class="pre">[grounding]</span></code> extra</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#use-it-from-python">Use it from Python</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#installation">Installation</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#run-the-example">Run the example</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#validate">Validate</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#ci">CI</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#bumping-public-v2d">Bumping public V2D</a></li>
 </ul>
   </nav></div>
 

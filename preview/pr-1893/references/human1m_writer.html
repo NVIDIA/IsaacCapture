@@ -59,8 +59,8 @@
 
     <link rel="index" title="Index" href="../genindex.html" />
     <link rel="search" title="Search" href="../search.html" />
-    <link rel="next" title="Pose Provider" href="pose_provider.html" />
-    <link rel="prev" title="Human-1M writer validation" href="human1m_validation.html" />
+    <link rel="next" title="Writing a Human-1M dataset in Python" href="human1m_user_guide.html" />
+    <link rel="prev" title="Human-1M reader" href="human1m_reader.html" />
 
 
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
@@ -393,9 +393,16 @@
 <li class="toctree-l1"><a class="reference internal" href="device_provider_monitoring.html">Device provider monitoring</a></li>
 <li class="toctree-l1"><a class="reference internal" href="televiz.html">Televiz</a></li>
 <li class="toctree-l1"><a class="reference internal" href="camera_streaming.html">Camera Streaming</a></li>
-<li class="toctree-l1"><a class="reference internal" href="human1m_user_guide.html">Writing a Human-1M dataset in Python</a></li>
-<li class="toctree-l1"><a class="reference internal" href="human1m_validation.html">Human-1M writer validation</a></li>
-<li class="toctree-l1 current active"><a class="current reference internal" href="#">Human-1M shard writer</a></li>
+<li class="toctree-l1 current active has-children"><a class="reference internal" href="human1m.html">Human-1M</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="human1m_reader.html">Reader</a></li>
+<li class="toctree-l2 current active has-children"><a class="current reference internal" href="#">Writer</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3"><a class="reference internal" href="human1m_user_guide.html">Recording guide</a></li>
+<li class="toctree-l3"><a class="reference internal" href="human1m_validation.html">Validation</a></li>
+</ul>
+</details></li>
+<li class="toctree-l2"><a class="reference internal" href="human1m_converter.html">Converter</a></li>
+</ul>
+</details></li>
 <li class="toctree-l1"><a class="reference internal" href="pose_provider.html">Pose Provider</a></li>
 <li class="toctree-l1"><a class="reference internal" href="mcap_record_replay.html">MCAP Recording &amp; Replay</a></li>
 <li class="toctree-l1"><a class="reference internal" href="cloudxr.html">CloudXR Service</a></li>
@@ -436,6 +443,9 @@
         <i class="fa-solid fa-home"></i>
       </a>
     </li>
+    
+    <li class="breadcrumb-item"><a href="human1m.html" class="nav-link">Human-1M</a></li>
+    
     <li class="breadcrumb-item active" aria-current="page"><span class="ellipsis">Human-1M shard writer</span></li>
   </ul>
 </nav>
@@ -455,6 +465,8 @@
                   
   <section id="human-1m-shard-writer">
 <h1>Human-1M shard writer<a class="headerlink" href="#human-1m-shard-writer" title="Link to this heading">#</a></h1>
+<div class="toctree-wrapper compound">
+</div>
 <p><code class="docutils literal notranslate"><span class="pre">data_</span><wbr><span class="pre">quality_</span><wbr><span class="pre">toolkit.</span><wbr><span class="pre">human1m</span></code> writes Human-1M v1.7.1 shards on LeRobot v3.0. The application encodes each
 camera’s MP4 at a path the writer reserves and submits observations frame by frame. The writer builds the
 Parquet tables, verifies the closed videos against the observations and publishes the shard with an atomic
@@ -515,11 +527,12 @@ camera’s size and codec come from its first usable file) and optional <code cl
 <code class="docutils literal notranslate"><span class="pre">subtask_columns</span></code> and <code class="docutils literal notranslate"><span class="pre">calibration_features</span></code>. A mapping uses the same keys.</p></li>
 <li><p><strong>validation_level</strong> (<em>{&quot;integrity&quot;</em><em>, </em><em>&quot;capture&quot;</em><em>, </em><em>&quot;audit&quot;}</em><em>, </em><em>optional</em>) – Fixed for the shard’s life and cumulative. <code class="docutils literal notranslate"><span class="pre">integrity</span></code> (default) keeps the input, media and
 publication checks; <code class="docutils literal notranslate"><span class="pre">capture</span></code> adds recording-health rules; <code class="docutils literal notranslate"><span class="pre">audit</span></code> adds readback of the stored
-tables. See <code class="docutils literal notranslate"><span class="pre">validator/README.md</span></code>.</p></li>
+tables. See the Human-1M validation page of the documentation.</p></li>
 <li><p><strong>validation_policy</strong> (<em>{&quot;strict&quot;</em><em>, </em><em>&quot;warn&quot;}</em><em>, </em><em>optional</em>) – <code class="docutils literal notranslate"><span class="pre">strict</span></code> (default) refuses or blocks on every error finding. <code class="docutils literal notranslate"><span class="pre">warn</span></code> runs the same checks but reports
-each failed one as a warning and keeps the value, so the shard still publishes. A value that cannot be
-stored (unknown field, wrong type or shape), misuse, and failures to encode, store, read back or publish
-stay errors.</p></li>
+publication blocks and semantic value and timing problems as warnings and keeps the value. A value that
+cannot be stored (unknown field, wrong type or shape), misuse, failures to encode, store, read back or
+publish, other refusals, and the blocks that keep the shard readable (video and frame media checks, shard
+close and audit blocks, a view never submitted) behave as under <code class="docutils literal notranslate"><span class="pre">strict</span></code>.</p></li>
 <li><p><strong>on_validation</strong> (<em>callable</em><em>, </em><em>optional</em>) – Called with one immutable <a class="reference internal" href="#data_quality_toolkit.human1m.types.ValidationFinding" title="data_quality_toolkit.human1m.types.ValidationFinding"><code class="xref py py-class docutils literal notranslate"><span class="pre">ValidationFinding</span></code></a> per finding,
 on a delivery thread of the writer, in raise order, until <a class="reference internal" href="#data_quality_toolkit.human1m.writer.ShardWriter.end_shard" title="data_quality_toolkit.human1m.writer.ShardWriter.end_shard"><code class="xref py py-meth docutils literal notranslate"><span class="pre">ShardWriter.end_shard()</span></code></a> or
 <a class="reference internal" href="#data_quality_toolkit.human1m.writer.ShardWriter.discard" title="data_quality_toolkit.human1m.writer.ShardWriter.discard"><code class="xref py py-meth docutils literal notranslate"><span class="pre">ShardWriter.discard()</span></code></a> returns. Keep it brief; do not call <code class="docutils literal notranslate"><span class="pre">end_shard</span></code> or <code class="docutils literal notranslate"><span class="pre">discard</span></code> from it.
@@ -995,20 +1008,20 @@ the shard as verified.</p>
                   
 <div class="prev-next-area">
     <a class="left-prev"
-       href="human1m_validation.html"
+       href="human1m_reader.html"
        title="previous page">
       <i class="fa-solid fa-angle-left"></i>
       <div class="prev-next-info">
         <p class="prev-next-subtitle">previous</p>
-        <p class="prev-next-title">Human-1M writer validation</p>
+        <p class="prev-next-title">Human-1M reader</p>
       </div>
     </a>
     <a class="right-next"
-       href="pose_provider.html"
+       href="human1m_user_guide.html"
        title="next page">
       <div class="prev-next-info">
         <p class="prev-next-subtitle">next</p>
-        <p class="prev-next-title">Pose Provider</p>
+        <p class="prev-next-title">Writing a Human-1M dataset in Python</p>
       </div>
       <i class="fa-solid fa-angle-right"></i>
     </a>

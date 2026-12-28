@@ -4,6 +4,13 @@
 Human-1M shard writer
 =====================
 
+.. toctree::
+   :maxdepth: 1
+   :hidden:
+
+   Recording guide <human1m_user_guide>
+   Validation <human1m_validation>
+
 ``data_quality_toolkit.human1m`` writes Human-1M v1.7.1 shards on LeRobot v3.0. The application encodes each
 camera's MP4 at a path the writer reserves and submits observations frame by frame. The writer builds the
 Parquet tables, verifies the closed videos against the observations and publishes the shard with an atomic
