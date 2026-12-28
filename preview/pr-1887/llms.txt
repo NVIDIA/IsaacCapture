@@ -1,0 +1,94 @@
+# Isaac Capture
+
+> Isaac Capture is shared capture infrastructure for teleoperation (Isaac Teleop) and egocentric data (Ego Pipeline): device plugins, retargeters, and data utilities for recording, replaying, and converting human and robot demonstration data.
+
+
+2025-2026, NVIDIA CORPORATION & AFFILIATES, last updated on December 28, 2026
+
+## Pages
+
+- [Welcome to Isaac Capture](index.md): Default: Apache-2.0 EgoPost: OpenMDW-1.1
+- [Architecture](overview/architecture.md): Isaac Capture provides shared capture infrastructure for teleoperation and
+- [Isaac Teleop](overview/isaac_teleop.md): &#42;&#42;Isaac Teleop&#42;&#42; is the teleoperation component of Isaac Capture.
+- [Ecosystem](overview/ecosystem.md): The Isaac Capture ecosystem brings together the input devices, data services, and cloud
+- [Quick Start](teleop/quick_start.md): This guide walks through running a teleoperation session with an XR headset using CloudXR. By the
+- [Synthetic XR Teleoperation](teleop/synthetic_xr.md): &#42;&#42;Build and automate teleoperation from your desktop, without an XR headset.&#42;&#42;
+- [OVXR installation](getting_started/ovxr.md): Any application that supplies an OVRTX renderer and an OVStage can use Isaac
+- [Teleop Session](teleop/teleop_session.md): TeleopSessionManager provides a declarative, configuration-based API for
+- [Teleop Control State Machine](teleop/control_state_machine.md): This page describes the default teleop control state machine used by
+- [EgoHand](ego_post_processing/egohand.md): EgoHand reconstructs SOMA hand poses, 3D joints, and meshes from egocentric
+- [Build from Source](development/build_from_source/index.md): This page describes how to build Isaac Capture from source, including core libraries, plugins, and
+- [Build WebXR Client](development/build_from_source/webxr.md): A prebuilt CloudXR web client is available at https://nvidia.github.io/IsaacCapture/client/main/.
+- [Visualization Module](development/visualization.md): &#96;isaaccapture.viz&#96; is the shared visualization module for Isaac Capture. It composites what the
+- [Migrating to &#96;isaaccapture&#96;](development/migration.md): In 1.6 the Python import package and the distribution were both renamed from
+- [Contributing](development/contributing.md): We welcome contributions. Please see the repository’s CONTRIBUTING.md for:
+- [License](development/license.md): Unless otherwise noted, the code in this repository is licensed under the
+- [Isaac Lab &amp; Sim](integrations/isaac_lab_sim.md): This integration guide is being prepared.
+- [Isaac ROS](integrations/isaac_ros.md): Isaac ROS Teleop consumes &#96;teleop_ros2&#96;, the reference ROS 2 publisher for Isaac Teleop
+- [LeRobot and SO-101](integrations/lerobot/index.md): With Isaac Teleop, we got an end-to-end data collection and training pipeline for SO-101 in both sim...
+- [Supported Teleop devices](integrations/lerobot/devices.md): Isaac Teleop drives the SO-101 from two input devices today. Both command the same SO-101 follower
+- [Data Collection in Real](integrations/lerobot/data_collection_real.md): Record demonstrations on a physical SO-101 into a LeRobot dataset, driving the follower with either ...
+- [Data Collection in Sim](integrations/lerobot/data_collection_sim.md): Collect SO-101 demonstrations in simulation with NVIDIA Isaac Lab, on the cube-stacking task. You dr...
+- [Model Training with GR00T](integrations/lerobot/training_groot.md): With a LeRobot dataset collected on real hardware (Data Collection in Real) or in simulation
+- [reBot B601-RS on Jetson AGX Orin](integrations/lerobot/rebot.md): The reBot B601-RS is a 6-DOF arm built from
+- [XR headsets](device/xr/index.md): XR headsets provide head poses and controller or hand input.
+- [Hand tracking](device/hand_tracking/index.md): Hand tracking includes native XR hand poses and vendor devices such as gloves
+- [MANUS Gloves](device/hand_tracking/manus.md): A Linux-only plugin for integrating MANUS gloves
+- [AgiLink OmniGlove](device/hand_tracking/omniglove.md): OmniGlove is a USB glove that measures the operator’s finger skeleton. Its
+- [Wuji Glove](device/hand_tracking/wuji_glove.md): A Linux-only plugin for integrating Wuji
+- [Sharpa AvatarExo Glove](device/hand_tracking/sharpa_avatar.md): A Linux-only plugin for integrating Sharpa AvatarExo (AE) Gloves into the
+- [Haptikos Exoskeletons](device/hand_tracking/haptikos.md): &lt;div style="margin-top: 1rem;"&gt;&lt;/div&gt;!&#91;Haptikos exoskeletons used with Isaac Teleop&#93;(../../&#95;images/h...
+- [RevoHuman Glove](device/hand_tracking/revohuman.md): A Linux-only plugin for BrainCo RevoHuman exoskeleton gloves. It reads each
+- [RealHand FFG Glove](device/hand_tracking/realhand_ffg_glove.md): The Linux RealHand FFG Glove plugin reads one or two gloves over USB serial and publishes each
+- [Body Tracking](device/body_tracking/index.md): Isaac Teleop supports streaming full-body tracking data from an XR headset
+- [SOMA Pose Transport](device/body_tracking/soma.md): Isaac Capture can transport SOMA body and hand data through FlatBuffers and
+- [Cameras](device/cameras/index.md): A teleoperation or data-capture setup uses cameras for the operator’s view of the robot,
+- [V4L2 cameras](device/cameras/v4l2.md): &#96;camera_v4l2&#96; is the camera plugin for the cameras the Linux kernel has a video capture
+- [Jetson cameras](device/cameras/jetson.md): Two plugins serve the cameras of a Jetson, one for each of the board’s camera frameworks:
+- [ZED cameras](device/cameras/zed.md): &#96;camera_zed&#96; is the camera plugin for Stereolabs ZED stereo cameras, through the ZED SDK.
+- [OAK cameras](device/cameras/oak.md): Two plugins use a Luxonis OAK device, each for a different purpose. &#96;camera_oak&#96; publishes
+- [Add a Camera’s Calibration](device/cameras/calibration.md): A reader gets a camera’s parameters with the camera: each stream’s &#96;intrinsics&#96;, the lens,
+- [Add a New Camera](device/cameras/add_camera.md): For a camera whose SDK has no plugin yet, create a camera plugin (C++ level). The SDK may be
+- [Generic Joint-Space Device](device/joint_space/index.md): A reusable device path for any &#42;&#42;joint-encoder source&#42;&#42; – leader arms, exoskeletons, haptic
+- [Tactile devices](device/tactile/index.md): Tactile devices capture contact measurements. For actuator output, see
+- [Tactile Metadata Editor](device/tactile/metadata_editor.md): Use the editor to place taxels on a glove model, bind them to OpenXR hand joints,
+- [OGLO Tactile Glove Plugin](device/tactile/oglo.md): C++ plugin that streams &#42;&#42;OGLO&#42;&#42; tactile gloves over BLE into the standard
+- [Spatial controllers](device/spatial_controllers/index.md): Spatial controllers provide motion input for teleoperation. The SpaceMouse
+- [SpaceMouse Plugin](device/spatial_controllers/spacemouse.md): C++ plugin that streams a &#42;&#42;3Dconnexion SpaceMouse&#42;&#42; (a 6-DoF cap plus buttons) into the
+- [Gamepads](device/gamepads/index.md): Gamepads provide button, stick, and trigger input through the DeviceIO path.
+- [Gamepad Plugin](device/gamepad.md): C++ plugin that streams a &#42;&#42;gamepad&#42;&#42; (USB or Bluetooth) into the standard DeviceIO path in one
+- [Spatial Trackers and Device Data](device/trackers/index.md): Spatial tracking includes headset and controller poses, articulated hands and
+- [VIVE Ultimate Tracker](device/trackers/vive_ultimate_tracker.md): Use HTC VIVE Ultimate Trackers
+- [Add a New Device](device/add_device.md): For new hardware that requires a custom driver or SDK, create an Isaac Capture device plugin
+- [Device Conformance Testing](conformance/overview.md): You have integrated a device that publishes hand or full-body poses into Isaac Capture. The
+- [Set Up the Tools](conformance/setup.md): This page gets a workstation ready to record: the repository built, the CTS tool environments
+- [Hand Suite](conformance/hand.md): The hand tolerances are provisional and not yet calibrated against glove
+- [Full-Body Suite](conformance/full_body.md): The full-body suite records one take of ten standing poses and motions, then checks the
+- [Submit Your Results](conformance/submit.md): This page shows how to package a checked take and send it through the submission form for your
+- [System Requirements](references/requirements.md): Isaac Teleop can be used for teleoperation of robots, data collection, and human-centric data
+- [Build System](references/build.md): The layout below reflects the actual &#96;CMakeLists.txt&#96; hierarchy (root &#96;CMakeLists.txt&#96; and &#96;src/core...
+- [Wheel contents SBOM and license evidence](references/sbom.md): Every &#96;isaaccapture&#96; wheel published from 1.7 on lists what it redistributes and carries the
+- [Generated Tracker Code](references/generated_trackers.md): Trackers whose live impl only moves a FlatBuffer between a plugin and the host via
+- [Retargeting Interface](references/retargeting/index.md): Isaac Capture provides the graph-based retargeting pipeline used by Isaac Teleop. Data flows from &#42;&#42;...
+- [Retargeter: Manus to Sharpa](references/retargeting/sharpa.md): &#96;SharpaHandRetargeter&#96; maps live hand-tracking poses from a Manus glove (or any other source feeding...
+- [Retargeters: SO-101 (5-DOF arm)](references/retargeting/so101.md): The SO-101 is a low-cost 5-DOF arm with a single-jaw gripper. The controller is meant to feel
+- [dVRK PSM retargeters](references/retargeting/dvrk.md): The da Vinci Research Kit (dVRK) fills a role in surgical robotics similar to
+- [Retargeter: Joint-Space Device](references/retargeting/joint_space.md): &#96;JointStateRetargeter&#96; maps a name-keyed joint-state input (from
+- [RealHand P7 Dual-Arm Targets](references/retargeting/p7.md): The P7 example consumes controller or standard hand wrists and produces absolute
+- [Retargeter: Wuji Glove to Wuji Hand](references/retargeting/wuji.md): &#96;WujiHandRetargeter&#96; maps hand tracking from any OpenXR
+- [RealHand L6 / O6 / L20 Hands](references/retargeting/realhand.md): L6, O6, and L20 use the official &#96;DexHandRetargeter&#96; with packaged left/right
+- [Device provider monitoring](references/device_provider_monitoring.md): &#96;TeleopSession&#96; exposes a read-only snapshot of the providers and devices in
+- [Televiz](references/televiz.md): Televiz is an example that shows cameras in an XR headset. It has two views, and one setup
+- [Setup](references/televiz/setup.md): One environment runs both views of Televiz. The base install runs
+- [Fixed view](references/televiz/fixed_view.md): The fixed view places any number of cameras in front of you, one surface per camera:
+- [Stabilized view](references/televiz/stabilized_view.md): The stabilized view shows one stereo camera so that the picture stays where the camera is
+- [Camera Streaming](references/camera_streaming.md): The Televiz example can show cameras that are captured on another
+- [Writing a Human-1M dataset in Python](references/human1m_user_guide.md): SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION &amp; AFFILIATES. All rights reserved.
+- [Human-1M writer validation](references/human1m_validation.md): The Human-1M shard writer checks what you hand it while you record and what it
+- [Human-1M shard writer](references/human1m_writer.md): &#96;data_quality_toolkit.human1m&#96; writes Human-1M v1.7.1 shards on LeRobot v3.0. The application encode...
+- [Pose Provider](references/pose_provider.md): Pose Provider is a plugin that tracks a stereo camera: it reads the camera’s images and publishes
+- [MCAP Recording &amp; Replay](references/mcap_record_replay.md): Isaac Capture supports recording live tracking data to MCAP
+- [CloudXR Service](references/cloudxr.md): A host runs &#42;&#42;one&#42;&#42; CloudXR runtime, and the CloudXR service owns it, together
+- [Out-of-Band Teleop Control](references/oob_teleop_control.md): The &#42;&#42;OOB (out-of-band) teleop control hub&#42;&#42; lets you coordinate Isaac Teleop
+- [Haptic Feedback](references/haptic_feedback.md): Drive a haptic actuator from a simulator signal through the existing Isaac Teleop
+- [Remote Device Bridge](references/remote_device_bridge.md): The &#42;&#42;remote device bridge&#42;&#42; lets a device plugin run on a different machine

@@ -1,0 +1,16 @@
+# Isaac Capture
+
+> Isaac Capture is shared capture infrastructure for teleoperation (Isaac Teleop) and egocentric data (Ego Pipeline): device plugins, retargeters, and data utilities for recording, replaying, and converting human and robot demonstration data.
+
+
+2025-2026, NVIDIA CORPORATION & AFFILIATES, last updated on December 28, 2026
+
+## Pages in this subsection
+
+- [Setup](setup.md): One environment runs both views of Televiz. The base install runs
+- [Fixed view](fixed_view.md): The fixed view places any number of cameras in front of you, one surface per camera:
+- [Stabilized view](stabilized_view.md): The stabilized view shows one stereo camera so that the picture stays where the camera is
+
+## Optional
+
+- [Top-level llms.txt](../../llms.txt): Complete documentation index.

@@ -1,0 +1,20 @@
+# Isaac Capture
+
+> Isaac Capture is shared capture infrastructure for teleoperation (Isaac Teleop) and egocentric data (Ego Pipeline): device plugins, retargeters, and data utilities for recording, replaying, and converting human and robot demonstration data.
+
+
+2025-2026, NVIDIA CORPORATION & AFFILIATES, last updated on December 28, 2026
+
+## Pages in this subsection
+
+- [Cameras](index.md): A teleoperation or data-capture setup uses cameras for the operator’s view of the robot,
+- [V4L2 cameras](v4l2.md): &#96;camera_v4l2&#96; is the camera plugin for the cameras the Linux kernel has a video capture
+- [Jetson cameras](jetson.md): Two plugins serve the cameras of a Jetson, one for each of the board’s camera frameworks:
+- [ZED cameras](zed.md): &#96;camera_zed&#96; is the camera plugin for Stereolabs ZED stereo cameras, through the ZED SDK.
+- [OAK cameras](oak.md): Two plugins use a Luxonis OAK device, each for a different purpose. &#96;camera_oak&#96; publishes
+- [Add a Camera’s Calibration](calibration.md): A reader gets a camera’s parameters with the camera: each stream’s &#96;intrinsics&#96;, the lens,
+- [Add a New Camera](add_camera.md): For a camera whose SDK has no plugin yet, create a camera plugin (C++ level). The SDK may be
+
+## Optional
+
+- [Top-level llms.txt](../../llms.txt): Complete documentation index.

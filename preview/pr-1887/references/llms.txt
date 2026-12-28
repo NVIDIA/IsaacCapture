@@ -1,0 +1,40 @@
+# Isaac Capture
+
+> Isaac Capture is shared capture infrastructure for teleoperation (Isaac Teleop) and egocentric data (Ego Pipeline): device plugins, retargeters, and data utilities for recording, replaying, and converting human and robot demonstration data.
+
+
+2025-2026, NVIDIA CORPORATION & AFFILIATES, last updated on December 28, 2026
+
+## Pages in this subsection
+
+- [System Requirements](requirements.md): Isaac Teleop can be used for teleoperation of robots, data collection, and human-centric data
+- [Build System](build.md): The layout below reflects the actual &#96;CMakeLists.txt&#96; hierarchy (root &#96;CMakeLists.txt&#96; and &#96;src/core...
+- [Wheel contents SBOM and license evidence](sbom.md): Every &#96;isaaccapture&#96; wheel published from 1.7 on lists what it redistributes and carries the
+- [Generated Tracker Code](generated_trackers.md): Trackers whose live impl only moves a FlatBuffer between a plugin and the host via
+- [Retargeting Interface](retargeting/index.md): Isaac Capture provides the graph-based retargeting pipeline used by Isaac Teleop. Data flows from &#42;&#42;...
+- [Retargeter: Manus to Sharpa](retargeting/sharpa.md): &#96;SharpaHandRetargeter&#96; maps live hand-tracking poses from a Manus glove (or any other source feeding...
+- [Retargeters: SO-101 (5-DOF arm)](retargeting/so101.md): The SO-101 is a low-cost 5-DOF arm with a single-jaw gripper. The controller is meant to feel
+- [dVRK PSM retargeters](retargeting/dvrk.md): The da Vinci Research Kit (dVRK) fills a role in surgical robotics similar to
+- [Retargeter: Joint-Space Device](retargeting/joint_space.md): &#96;JointStateRetargeter&#96; maps a name-keyed joint-state input (from
+- [RealHand P7 Dual-Arm Targets](retargeting/p7.md): The P7 example consumes controller or standard hand wrists and produces absolute
+- [Retargeter: Wuji Glove to Wuji Hand](retargeting/wuji.md): &#96;WujiHandRetargeter&#96; maps hand tracking from any OpenXR
+- [RealHand L6 / O6 / L20 Hands](retargeting/realhand.md): L6, O6, and L20 use the official &#96;DexHandRetargeter&#96; with packaged left/right
+- [Device provider monitoring](device_provider_monitoring.md): &#96;TeleopSession&#96; exposes a read-only snapshot of the providers and devices in
+- [Televiz](televiz.md): Televiz is an example that shows cameras in an XR headset. It has two views, and one setup
+- [Setup](televiz/setup.md): One environment runs both views of Televiz. The base install runs
+- [Fixed view](televiz/fixed_view.md): The fixed view places any number of cameras in front of you, one surface per camera:
+- [Stabilized view](televiz/stabilized_view.md): The stabilized view shows one stereo camera so that the picture stays where the camera is
+- [Camera Streaming](camera_streaming.md): The Televiz example can show cameras that are captured on another
+- [Writing a Human-1M dataset in Python](human1m_user_guide.md): SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION &amp; AFFILIATES. All rights reserved.
+- [Human-1M writer validation](human1m_validation.md): The Human-1M shard writer checks what you hand it while you record and what it
+- [Human-1M shard writer](human1m_writer.md): &#96;data_quality_toolkit.human1m&#96; writes Human-1M v1.7.1 shards on LeRobot v3.0. The application encode...
+- [Pose Provider](pose_provider.md): Pose Provider is a plugin that tracks a stereo camera: it reads the camera’s images and publishes
+- [MCAP Recording &amp; Replay](mcap_record_replay.md): Isaac Capture supports recording live tracking data to MCAP
+- [CloudXR Service](cloudxr.md): A host runs &#42;&#42;one&#42;&#42; CloudXR runtime, and the CloudXR service owns it, together
+- [Out-of-Band Teleop Control](oob_teleop_control.md): The &#42;&#42;OOB (out-of-band) teleop control hub&#42;&#42; lets you coordinate Isaac Teleop
+- [Haptic Feedback](haptic_feedback.md): Drive a haptic actuator from a simulator signal through the existing Isaac Teleop
+- [Remote Device Bridge](remote_device_bridge.md): The &#42;&#42;remote device bridge&#42;&#42; lets a device plugin run on a different machine
+
+## Optional
+
+- [Top-level llms.txt](../llms.txt): Complete documentation index.

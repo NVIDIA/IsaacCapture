@@ -1,0 +1,42 @@
+# Isaac Capture
+
+> Isaac Capture is shared capture infrastructure for teleoperation (Isaac Teleop) and egocentric data (Ego Pipeline): device plugins, retargeters, and data utilities for recording, replaying, and converting human and robot demonstration data.
+
+
+2025-2026, NVIDIA CORPORATION & AFFILIATES, last updated on December 28, 2026
+
+## Pages in this subsection
+
+- [XR headsets](xr/index.md): XR headsets provide head poses and controller or hand input.
+- [Hand tracking](hand_tracking/index.md): Hand tracking includes native XR hand poses and vendor devices such as gloves
+- [MANUS Gloves](hand_tracking/manus.md): A Linux-only plugin for integrating MANUS gloves
+- [AgiLink OmniGlove](hand_tracking/omniglove.md): OmniGlove is a USB glove that measures the operator’s finger skeleton. Its
+- [Wuji Glove](hand_tracking/wuji_glove.md): A Linux-only plugin for integrating Wuji
+- [Sharpa AvatarExo Glove](hand_tracking/sharpa_avatar.md): A Linux-only plugin for integrating Sharpa AvatarExo (AE) Gloves into the
+- [Haptikos Exoskeletons](hand_tracking/haptikos.md): &lt;div style="margin-top: 1rem;"&gt;&lt;/div&gt;!&#91;Haptikos exoskeletons used with Isaac Teleop&#93;(../../&#95;images/h...
+- [RevoHuman Glove](hand_tracking/revohuman.md): A Linux-only plugin for BrainCo RevoHuman exoskeleton gloves. It reads each
+- [RealHand FFG Glove](hand_tracking/realhand_ffg_glove.md): The Linux RealHand FFG Glove plugin reads one or two gloves over USB serial and publishes each
+- [Body Tracking](body_tracking/index.md): Isaac Teleop supports streaming full-body tracking data from an XR headset
+- [SOMA Pose Transport](body_tracking/soma.md): Isaac Capture can transport SOMA body and hand data through FlatBuffers and
+- [Cameras](cameras/index.md): A teleoperation or data-capture setup uses cameras for the operator’s view of the robot,
+- [V4L2 cameras](cameras/v4l2.md): &#96;camera_v4l2&#96; is the camera plugin for the cameras the Linux kernel has a video capture
+- [Jetson cameras](cameras/jetson.md): Two plugins serve the cameras of a Jetson, one for each of the board’s camera frameworks:
+- [ZED cameras](cameras/zed.md): &#96;camera_zed&#96; is the camera plugin for Stereolabs ZED stereo cameras, through the ZED SDK.
+- [OAK cameras](cameras/oak.md): Two plugins use a Luxonis OAK device, each for a different purpose. &#96;camera_oak&#96; publishes
+- [Add a Camera’s Calibration](cameras/calibration.md): A reader gets a camera’s parameters with the camera: each stream’s &#96;intrinsics&#96;, the lens,
+- [Add a New Camera](cameras/add_camera.md): For a camera whose SDK has no plugin yet, create a camera plugin (C++ level). The SDK may be
+- [Generic Joint-Space Device](joint_space/index.md): A reusable device path for any &#42;&#42;joint-encoder source&#42;&#42; – leader arms, exoskeletons, haptic
+- [Tactile devices](tactile/index.md): Tactile devices capture contact measurements. For actuator output, see
+- [Tactile Metadata Editor](tactile/metadata_editor.md): Use the editor to place taxels on a glove model, bind them to OpenXR hand joints,
+- [OGLO Tactile Glove Plugin](tactile/oglo.md): C++ plugin that streams &#42;&#42;OGLO&#42;&#42; tactile gloves over BLE into the standard
+- [Spatial controllers](spatial_controllers/index.md): Spatial controllers provide motion input for teleoperation. The SpaceMouse
+- [SpaceMouse Plugin](spatial_controllers/spacemouse.md): C++ plugin that streams a &#42;&#42;3Dconnexion SpaceMouse&#42;&#42; (a 6-DoF cap plus buttons) into the
+- [Gamepads](gamepads/index.md): Gamepads provide button, stick, and trigger input through the DeviceIO path.
+- [Gamepad Plugin](gamepad.md): C++ plugin that streams a &#42;&#42;gamepad&#42;&#42; (USB or Bluetooth) into the standard DeviceIO path in one
+- [Spatial Trackers and Device Data](trackers/index.md): Spatial tracking includes headset and controller poses, articulated hands and
+- [VIVE Ultimate Tracker](trackers/vive_ultimate_tracker.md): Use HTC VIVE Ultimate Trackers
+- [Add a New Device](add_device.md): For new hardware that requires a custom driver or SDK, create an Isaac Capture device plugin
+
+## Optional
+
+- [Top-level llms.txt](../llms.txt): Complete documentation index.
