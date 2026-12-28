@@ -457,9 +457,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../device_provider_monitoring.html">Device provider monitoring</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../televiz.html">Televiz</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../camera_streaming.html">Camera Streaming</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../human1m_user_guide.html">Writing a Human-1M dataset in Python</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../human1m_validation.html">Human-1M writer validation</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../human1m_writer.html">Human-1M shard writer</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../human1m.html">Human-1M</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../pose_provider.html">Pose Provider</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../mcap_record_replay.html">MCAP Recording &amp; Replay</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../cloudxr.html">CloudXR Service</a></li>
@@ -545,9 +543,10 @@ for a valid pose and permission to engage again.</p>
 engage again. The task should return the arm to that same home. The clutch can
 engage on the reset frame. If it uses a measured position before the arm moves
 home, that position still belongs to the previous episode.</p>
-<p>If you connect <code class="docutils literal notranslate"><span class="pre">MEASURED_</span><wbr><span class="pre">BASE_</span><wbr><span class="pre">T_</span><wbr><span class="pre">EE_</span><wbr><span class="pre">INPUT</span></code>, it supplies only the arm’s measured
-position when the clutch engages. The clutch ignores the measured orientation
-and always uses the last commanded rotation as the home orientation.</p>
+<p>When the clutch engages, it uses the measured position if
+<code class="docutils literal notranslate"><span class="pre">MEASURED_</span><wbr><span class="pre">BASE_</span><wbr><span class="pre">T_</span><wbr><span class="pre">EE_</span><wbr><span class="pre">INPUT</span></code> supplies a pose on that frame. Otherwise it uses
+the last commanded position. The home orientation always comes from the last
+commanded rotation.</p>
 <p>If your application leaves the arm in place on reset, keep the configured home
 up to date with <code class="docutils literal notranslate"><span class="pre">set_home_base_T_ee</span></code> or skip sending <code class="docutils literal notranslate"><span class="pre">reset</span></code>.</p>
 <p class="rubric">Setup and reference</p>

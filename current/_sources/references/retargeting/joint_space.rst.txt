@@ -24,9 +24,12 @@ Use ``--mode ee`` for a robot with different kinematics. The example generates
 and prints end-effector targets and gripper commands. This mode computes the
 pose from joint positions and a URDF, ignoring any pose supplied by the device.
 
-The optional clutch captures an origin on the first running frame to avoid
-a jump on engagement. If you provide the robot's live end-effector transform,
-the clutch uses the current end-effector as home.
+The optional clutch rebases position around an origin captured on the first
+running frame with a joint sample. If that frame also carries the robot's live
+end-effector transform, position starts from the robot's current end-effector
+without a jump. Otherwise the clutch leaves the computed position unchanged,
+so it can jump. Orientation is not rebased. It always comes from the computed
+pose and can jump on engagement in either case.
 
 Run the example
 ---------------

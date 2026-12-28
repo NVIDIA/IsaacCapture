@@ -397,9 +397,7 @@
 </ul>
 </details></li>
 <li class="toctree-l1"><a class="reference internal" href="camera_streaming.html">Camera Streaming</a></li>
-<li class="toctree-l1"><a class="reference internal" href="human1m_user_guide.html">Writing a Human-1M dataset in Python</a></li>
-<li class="toctree-l1"><a class="reference internal" href="human1m_validation.html">Human-1M writer validation</a></li>
-<li class="toctree-l1"><a class="reference internal" href="human1m_writer.html">Human-1M shard writer</a></li>
+<li class="toctree-l1"><a class="reference internal" href="human1m.html">Human-1M</a></li>
 <li class="toctree-l1"><a class="reference internal" href="pose_provider.html">Pose Provider</a></li>
 <li class="toctree-l1"><a class="reference internal" href="mcap_record_replay.html">MCAP Recording &amp; Replay</a></li>
 <li class="toctree-l1"><a class="reference internal" href="cloudxr.html">CloudXR Service</a></li>
@@ -505,42 +503,12 @@ its head the picture moves with it, and when you turn your own head it stays put
 </section>
 <section id="which-view-a-config-runs">
 <span id="televiz-camera-lists"></span><h2>Which view a config runs<a class="headerlink" href="#which-view-a-config-runs" title="Link to this heading">#</a></h2>
-<p>One command runs both views, and the config file decides which:</p>
-<div class="pst-scrollable-table-container"><table class="table">
-<colgroup>
-<col style="width: 22.0%" />
-<col style="width: 39.0%" />
-<col style="width: 39.0%" />
-</colgroup>
-<thead>
-<tr class="row-odd"><th class="head"></th>
-<th class="head"><p>Fixed view</p></th>
-<th class="head"><p>Stabilized view</p></th>
-</tr>
-</thead>
-<tbody>
-<tr class="row-even"><td><p>Config</p></td>
-<td><p>A camera list, in <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/tree/main/examples/televiz/configs/fixed" rel="noopener noreferrer" target="_blank">examples/televiz/configs/fixed/</a></p></td>
-<td><p><a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/tree/main/examples/televiz/configs/stabilized" rel="noopener noreferrer" target="_blank">examples/televiz/configs/stabilized/</a></p></td>
-</tr>
-<tr class="row-odd"><td><p>Holds</p></td>
-<td><p>Any number of cameras under <code class="docutils literal notranslate"><span class="pre">cameras</span></code></p></td>
-<td><p>One stereo camera under <code class="docutils literal notranslate"><span class="pre">source.camera</span></code></p></td>
-</tr>
-<tr class="row-even"><td><p>Needs cuVSLAM</p></td>
-<td><p>No</p></td>
-<td><p>Yes</p></td>
-</tr>
-<tr class="row-odd"><td><p>Guide</p></td>
-<td><p><a class="reference internal" href="televiz/fixed_view.html"><span class="doc">Fixed view</span></a></p></td>
-<td><p><a class="reference internal" href="televiz/stabilized_view.html"><span class="doc">Stabilized view</span></a></p></td>
-</tr>
-</tbody>
-</table>
-</div>
-<p>One exception: a camera list that holds exactly one stereo camera is stabilized when cuVSLAM
-is installed, unless the file sets <code class="docutils literal notranslate"><span class="pre">pose:</span> <span class="pre">{type:</span> <span class="pre">none}</span></code>
-(<a class="reference internal" href="televiz/stabilized_view.html#televiz-stabilize-a-list"><span class="std std-ref">details</span></a>). <code class="docutils literal notranslate"><span class="pre">--check</span></code> says which view a file runs, and why.</p>
+<p>One command runs both views. Choose a camera list for the fixed view or a stereo
+camera config for the stabilized view. With cuVSLAM installed to track the camera,
+a list with one local stereo camera on a flat plane can also
+<a class="reference internal" href="televiz/stabilized_view.html#televiz-stabilize-a-list"><span class="std std-ref">run stabilized</span></a>.</p>
+<p>Use <code class="docutils literal notranslate"><span class="pre">--check</span></code> to see which view will run and why. The <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/televiz/README.md" rel="noopener noreferrer" target="_blank">Televiz README</a> compares the two config forms and shows how to keep
+a stereo camera list fixed.</p>
 <p>The example lives at <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/tree/main/examples/televiz" rel="noopener noreferrer" target="_blank">examples/televiz/</a> and draws with the
 <a class="reference internal" href="../development/visualization.html"><span class="doc">visualization module</span></a>. It does not send robot commands or
 record demonstrations; see <a class="reference internal" href="#next-steps">Next steps</a> for those.</p>
@@ -552,47 +520,11 @@ record demonstrations; see <a class="reference internal" href="#next-steps">Next
 <code class="docutils literal notranslate"><span class="pre">isaaccapture_</span><wbr><span class="pre">examples.</span><wbr><span class="pre">televiz</span></code>, and <code class="docutils literal notranslate"><span class="pre">deploy</span></code> copies the sender to <code class="docutils literal notranslate"><span class="pre">~/televiz_cameras</span></code>
 on the robot, no longer <code class="docutils literal notranslate"><span class="pre">~/camera_viz</span></code>. Your configs are read as before.</p>
 </div>
-<details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3" id="televiz-how-it-works">
-<summary class="sd-summary-title sd-card-header">
-<span class="sd-summary-text">How it works</span><span class="sd-summary-state-marker sd-summary-chevron-right"><svg version="1.1" width="1.5em" height="1.5em" class="sd-octicon sd-octicon-chevron-right" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.72 18.78a.75.75 0 0 1 0-1.06L14.44 12 8.72 6.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018l6.25 6.25a.75.75 0 0 1 0 1.06l-6.25 6.25a.75.75 0 0 1-1.06 0Z"></path></svg></span></summary><div class="sd-summary-content sd-card-body docutils">
-<p class="sd-card-text">A stabilized run is a pipeline of stages, each on its own thread, that hand each other the newest
-result: <code class="docutils literal notranslate"><span class="pre">camera</span> <span class="pre">-&gt;</span> <span class="pre">tracker</span> <span class="pre">-&gt;</span> <span class="pre">view</span></code>. A camera list is run by the camera package’s viewer.</p>
-<div class="code-100col highlight-text notranslate"><div class="highlight"><pre><span></span>examples/televiz/
-├── configs/
-│   ├── fixed/             — the camera lists, one YAML per source kind
-│   └── stabilized/        — one YAML per camera, and an example calibration
-├── python/isaaccapture_examples/televiz/
-│   ├── app.py             — command line, CloudXR runtime, session, shutdown
-│   ├── fetch_cuvslam.py   — downloads, builds and installs cuVSLAM
-│   ├── pipeline/          — config, stage base, mailboxes, statistics
-│   ├── sources/           — the camera stage and its rectification
-│   ├── stages/            — the tracker stage and the corrections to its pose
-│   └── render/            — the plane, its placement and controls, recenter, the window
-├── televiz.sh             — setup / loopback / deploy / service-*
-└── cameras/               — the camera package
-    └── python/isaaccapture_examples/televiz_cameras/
-        ├── viewer.py          — the viewer of a camera list
-        ├── camera_streamer.py — robot-side RTP sender
-        ├── sources/           — V4L2 / OAK-D / ZED / Argus / video / synthetic / RTP
-        ├── transports/        — RTP sender and receiver
-        ├── placements/        — the lock modes
-        └── controls/          — controller bindings, shapes, the in-headset panel
-</pre></div>
-</div>
-<ul class="simple">
-<li><p class="sd-card-text"><strong>The camera stage</strong> opens <code class="docutils literal notranslate"><span class="pre">source.camera</span></code> through <code class="docutils literal notranslate"><span class="pre">build_stereo_camera</span></code> of the camera
-package and rectifies, on the camera’s GPU, images that the camera does not.</p></li>
-<li><p class="sd-card-text"><strong>The tracker stage</strong> runs cuVSLAM on the gray pair, downsampled to near VGA. The picture
-keeps its resolution.</p></li>
-<li><p class="sd-card-text"><strong>The view stage</strong> joins each image to the pose of the same timestamp and places one flat
-plane: a native OpenXR quad layer on a <code class="docutils literal notranslate"><span class="pre">VizSession</span></code> in the headset, drawn by the example in
-the window.</p></li>
-<li><p class="sd-card-text"><strong>The viewer</strong> adds one layer per enabled camera to a <code class="docutils literal notranslate"><span class="pre">VizSession</span></code> and submits each frame
-to it. Placement is application policy: the visualization module renders a layer at
-whatever pose the application sets.</p></li>
-</ul>
-</div>
-</details></section>
+<p id="televiz-how-it-works">The fixed view shows one surface per camera. The stabilized view matches each
+image to the camera’s orientation at the same time. See <strong>How it works</strong> in the
+<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/televiz/README.md" rel="noopener noreferrer" target="_blank">Televiz README</a> for the source tree,
+the camera, tracker and view stages, and the camera list viewer.</p>
+</section>
 <section id="next-steps">
 <h2>Next steps<a class="headerlink" href="#next-steps" title="Link to this heading">#</a></h2>
 <ul class="simple">

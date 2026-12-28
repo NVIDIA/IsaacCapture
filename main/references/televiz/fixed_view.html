@@ -453,9 +453,7 @@
 </ul>
 </details></li>
 <li class="toctree-l1"><a class="reference internal" href="../camera_streaming.html">Camera Streaming</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../human1m_user_guide.html">Writing a Human-1M dataset in Python</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../human1m_validation.html">Human-1M writer validation</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../human1m_writer.html">Human-1M shard writer</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../human1m.html">Human-1M</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../pose_provider.html">Pose Provider</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../mcap_record_replay.html">MCAP Recording &amp; Replay</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../cloudxr.html">CloudXR Service</a></li>
@@ -523,7 +521,7 @@ single-view cameras, recordings, panoramas, and cameras streamed from a robot to
 workstation. Nothing is tracked, so it needs no cuVSLAM: only the <a class="reference internal" href="setup.html"><span class="doc">setup</span></a>.</p>
 <p>Its config is a <strong>camera list</strong>, in <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/tree/main/examples/televiz/configs/fixed" rel="noopener noreferrer" target="_blank">examples/televiz/configs/fixed/</a>. A camera list is the form of the <code class="docutils literal notranslate"><span class="pre">camera_viz</span></code> example of
 earlier releases; its configs run here unchanged (in a headset on a Jetson Orin each camera
-needs <code class="docutils literal notranslate"><span class="pre">compositor:</span> <span class="pre">builtin</span></code>):</p>
+needs <code class="docutils literal notranslate"><span class="pre">compositor:</span> <span class="pre">builtin</span></code> to use the visualization module’s compositor):</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.televiz<span class="w"> </span>examples/televiz/configs/fixed/multi_camera.yaml
 </pre></div>
 </div>
@@ -561,200 +559,65 @@ colors. If a check fails, see <a class="reference internal" href="setup.html#tel
 </section>
 <section id="live-cameras">
 <span id="camera-streaming-live-camera"></span><h2>Live cameras<a class="headerlink" href="#live-cameras" title="Link to this heading">#</a></h2>
-<p>Set the camera up first (<a class="reference internal" href="setup.html#televiz-cameras"><span class="std std-ref">Cameras</span></a>). Then keep <code class="docutils literal notranslate"><span class="pre">source:</span> <span class="pre">local</span></code>, edit the device,
-resolution and frame rate in the camera’s config, and run it:</p>
+<p>Set the camera up first (<a class="reference internal" href="setup.html#televiz-cameras"><span class="std std-ref">Cameras</span></a>). Keep <code class="docutils literal notranslate"><span class="pre">source:</span> <span class="pre">local</span></code> to open it on
+this machine. Edit the device, resolution and frame rate in the camera’s config, then run it.</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.televiz<span class="w"> </span>examples/televiz/configs/fixed/v4l2.yaml<span class="w">     </span><span class="c1"># or oakd.yaml / zed.yaml / argus_shw5g.yaml</span>
 </pre></div>
 </div>
 <p><strong>You should see</strong> the startup lines with the camera’s tag (<code class="docutils literal notranslate"><span class="pre">[v4l2]</span></code>, <code class="docutils literal notranslate"><span class="pre">[oakd]</span></code>, <code class="docutils literal notranslate"><span class="pre">[zed]</span></code>,
 <code class="docutils literal notranslate"><span class="pre">[argus]</span></code>) and the live feed, one plane per entry of the list. A node without the configured
-resolution logs <code class="docutils literal notranslate"><span class="pre">requested</span> <span class="pre">1920x1080,</span> <span class="pre">got</span> <span class="pre">1280x720</span></code> with <code class="docutils literal notranslate"><span class="pre">0.0</span> <span class="pre">submit/s</span></code>.</p>
+resolution logs <code class="docutils literal notranslate"><span class="pre">requested</span> <span class="pre">1920x1080,</span> <span class="pre">got</span> <span class="pre">1280x720</span></code> with <code class="docutils literal notranslate"><span class="pre">0.0</span> <span class="pre">submit/s</span></code> (no frames submitted).</p>
 <p><code class="docutils literal notranslate"><span class="pre">v4l2.yaml</span></code> defaults to a ZED Mini’s 2560×720 UVC mode, which shows the packed side-by-side
-image on one plane. For per-eye stereo use <code class="docutils literal notranslate"><span class="pre">zed.yaml</span></code> (<code class="docutils literal notranslate"><span class="pre">type:</span> <span class="pre">zed</span></code>, <code class="docutils literal notranslate"><span class="pre">stereo:</span> <span class="pre">true</span></code>).</p>
+image on one plane. For per-eye stereo use <code class="docutils literal notranslate"><span class="pre">zed.yaml</span></code>. It selects the ZED source
+(<code class="docutils literal notranslate"><span class="pre">type:</span> <span class="pre">zed</span></code>) and sends each eye its own image (<code class="docutils literal notranslate"><span class="pre">stereo:</span> <span class="pre">true</span></code>).</p>
 </section>
 <section id="your-own-recording">
 <h2>Your own recording<a class="headerlink" href="#your-own-recording" title="Link to this heading">#</a></h2>
 <p>In <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/televiz/configs/fixed/replay.yaml" rel="noopener noreferrer" target="_blank">configs/fixed/replay.yaml</a> point <code class="docutils literal notranslate"><span class="pre">path</span></code> at a file OpenCV’s FFmpeg
-backend reads (mp4, mkv or webm). A missing or unreadable file fails at once:</p>
-<div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">cameras</span><span class="p">:</span>
-<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">replay</span>
-<span class="w">    </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">video</span>
-<span class="w">    </span><span class="nt">path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">../../cameras/test_data/recording.mp4</span><span class="w">   </span><span class="c1"># relative to this YAML's directory</span>
-<span class="w">    </span><span class="nt">loop</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span><span class="w">                         </span><span class="c1"># false = hold the last frame at end of file</span>
-<span class="w">    </span><span class="nt">fps</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0</span><span class="w">                             </span><span class="c1"># 0 = the file's native rate</span>
-<span class="w">    </span><span class="nt">stereo</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">false</span><span class="w">                      </span><span class="c1"># true = split a side-by-side recording into eyes</span>
+backend reads (mp4, mkv or webm). Relative paths start at the YAML file’s directory.
+A missing or unreadable file fails at once. Run the replay command again.</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.televiz<span class="w"> </span>examples/televiz/configs/fixed/replay.yaml
 </pre></div>
 </div>
+<p>See <strong>Your own recording</strong> in the <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/televiz/cameras/fixed_view.md" rel="noopener noreferrer" target="_blank">fixed view guide</a> for looping or holding the last frame,
+using the file’s native rate and splitting a side-by-side recording into eyes.</p>
 <p>To show cameras that are captured on another machine, see <a class="reference internal" href="../camera_streaming.html"><span class="doc">Camera Streaming</span></a>.</p>
 </section>
 <section id="display-surfaces">
 <span id="televiz-untracked-view"></span><h2>Display surfaces<a class="headerlink" href="#display-surfaces" title="Link to this heading">#</a></h2>
-<p>A camera list shows one surface per camera. The default is a flat plane; wide and
-panoramic sources look better on a curved one. Set <code class="docutils literal notranslate"><span class="pre">shape</span></code> per camera under
-<code class="docutils literal notranslate"><span class="pre">display.placements.&lt;name&gt;</span></code>:</p>
-<div class="pst-scrollable-table-container"><table class="table">
-<colgroup>
-<col style="width: 24.0%" />
-<col style="width: 76.0%" />
-</colgroup>
-<thead>
-<tr class="row-odd"><th class="head"><p>Shape</p></th>
-<th class="head"><p>Behavior</p></th>
-</tr>
-</thead>
-<tbody>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">quad</span></code> (default)</p></td>
-<td><p>Flat plane. All lock modes apply.</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">cylinder</span></code></p></td>
-<td><p>Curved arc facing you: <code class="docutils literal notranslate"><span class="pre">cylinder_radius_m</span></code> (default 2.0) sets its distance and
-<code class="docutils literal notranslate"><span class="pre">cylinder_angle_deg</span></code> (default 90) its width. All lock modes apply.</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">equirect</span></code></p></td>
-<td><p>Full 360°×180° sphere around you, for equirectangular panoramas. Lock modes don’t
-apply.</p></td>
-</tr>
-</tbody>
-</table>
-</div>
-<p>Curved shapes exist only in XR mode. Surfaces are composited by the OpenXR runtime
-(<a class="reference internal" href="../../development/visualization.html#openxr-composition-layers"><span class="std std-ref">OpenXR composition layers</span></a>); for a flat plane,
-<code class="docutils literal notranslate"><span class="pre">compositor:</span> <span class="pre">builtin</span></code> uses the visualization module’s compositor instead, which a Jetson
-Orin needs (<a class="reference internal" href="../../development/visualization.html#orin-openxr-composition"><span class="std std-ref">Jetson Orin, XR</span></a>).</p>
+<p>Each camera gets a flat plane by default. For wide or panoramic sources, use a curved
+surface in XR. The <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/televiz/cameras/fixed_view.md" rel="noopener noreferrer" target="_blank">fixed view guide</a>
+describes the shapes, how to size the curved arc and which shapes support lock modes.</p>
 <section id="aiming-an-equirect">
 <h3>Aiming an equirect<a class="headerlink" href="#aiming-an-equirect" title="Link to this heading">#</a></h3>
-<p>The middle of the texture points where the headset faced when it last recentered. Aim a camera
-mounted facing another way with <code class="docutils literal notranslate"><span class="pre">equirect_yaw_deg</span></code>; positive turns left:</p>
-<div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">display</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">placements</span><span class="p">:</span>
-<span class="w">    </span><span class="nt">sky</span><span class="p">:</span>
-<span class="w">      </span><span class="nt">shape</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">equirect</span>
-<span class="w">      </span><span class="nt">equirect_yaw_deg</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">-90.0</span><span class="w">  </span><span class="c1"># heading the middle of the feed points at</span>
-</pre></div>
-</div>
-<p>The right stick pans live, its click centers the panorama on your view, and <code class="docutils literal notranslate"><span class="pre">Y</span></code> restores the
-YAML value.</p>
+<p>A panoramic sphere ignores lock modes. Click the right stick to center the
+panorama on your view. <code class="docutils literal notranslate"><span class="pre">Y</span></code> restores the heading from the YAML.
+The <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/televiz/cameras/fixed_view.md" rel="noopener noreferrer" target="_blank">fixed view guide</a> explains
+how to set the initial heading and pan live.</p>
 </section>
 </section>
 <section id="placement-and-lock-modes">
 <span id="televiz-fixed-placement"></span><h2>Placement and lock modes<a class="headerlink" href="#placement-and-lock-modes" title="Link to this heading">#</a></h2>
-<p>Each camera’s entry under <code class="docutils literal notranslate"><span class="pre">display.placements.&lt;name&gt;</span></code> sets where its surface sits.
-<code class="docutils literal notranslate"><span class="pre">lock_mode</span></code> says how the surface follows you:</p>
-<div class="pst-scrollable-table-container"><table class="table">
-<colgroup>
-<col style="width: 14.0%" />
-<col style="width: 86.0%" />
-</colgroup>
-<thead>
-<tr class="row-odd"><th class="head"><p>Mode</p></th>
-<th class="head"><p>Behavior</p></th>
-</tr>
-</thead>
-<tbody>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">lazy</span></code></p></td>
-<td><p>The default. Stays where it was placed, and glides back in front of you once you have
-looked away (<code class="docutils literal notranslate"><span class="pre">look_away_angle_deg</span></code>, 45° by default) or moved away.</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">world</span></code></p></td>
-<td><p>Stays where it was placed.</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">gimbal</span></code></p></td>
-<td><p>Follows your position but not your rotation: turn your head and it stays where it is,
-walk and it comes with you.</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">head</span></code></p></td>
-<td><p>Stays in front of your eyes.</p></td>
-</tr>
-</tbody>
-</table>
-</div>
-<p>The surface is <code class="docutils literal notranslate"><span class="pre">distance</span></code> metres away, and <code class="docutils literal notranslate"><span class="pre">size:</span> <span class="pre">[width,</span> <span class="pre">height]</span></code> in metres sets its size.</p>
+<p>By default the surface glides back in front of you when you look or move away.
+The <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/televiz/cameras/fixed_view.md" rel="noopener noreferrer" target="_blank">fixed view guide</a> describes
+how each lock mode follows you and how to set the distance and size.</p>
 </section>
 <section id="controller-bindings">
 <span id="camera-streaming-controls"></span><h2>Controller bindings<a class="headerlink" href="#controller-bindings" title="Link to this heading">#</a></h2>
-<p>In the headset the controllers retune the view live, for every camera at once: the right hand
-changes how the picture reads, the left its size and shape.</p>
-<figure class="align-default" id="id1">
-<a class="reference internal image-reference" href="../../_images/televiz-controller-guide-fixed.png"><img alt="Fixed view controller bindings. Left controller: the stick adjusts the active shape, Y resets the view, X cycles the shape. Right controller: the stick sets the stereo plane gap and its click recenters, B switches mono and stereo, A cycles the lock mode." src="../../_images/televiz-controller-guide-fixed.png" style="width: 100%;" />
-</a>
-<figcaption>
-<p><span class="caption-text">The fixed view’s bindings at a glance.</span><a class="headerlink" href="#id1" title="Link to this image">#</a></p>
-</figcaption>
-</figure>
-<div class="pst-scrollable-table-container"><table class="table">
-<colgroup>
-<col style="width: 24.0%" />
-<col style="width: 76.0%" />
-</colgroup>
-<thead>
-<tr class="row-odd"><th class="head"><p>Input</p></th>
-<th class="head"><p>What it does</p></th>
-</tr>
-</thead>
-<tbody>
-<tr class="row-even"><td><p>Right stick ←/→</p></td>
-<td><p>The gap between the two eyes’ planes, for stereo pictures; on <code class="docutils literal notranslate"><span class="pre">equirect</span></code> it pans the
-panorama.</p></td>
-</tr>
-<tr class="row-odd"><td><p>Right stick click</p></td>
-<td><p>Recenter on your view.</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">A</span></code></p></td>
-<td><p>Cycles the lock mode: <code class="docutils literal notranslate"><span class="pre">world</span></code> → <code class="docutils literal notranslate"><span class="pre">head</span></code> → <code class="docutils literal notranslate"><span class="pre">gimbal</span></code> → <code class="docutils literal notranslate"><span class="pre">lazy</span></code>.</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">B</span></code></p></td>
-<td><p>Mono or stereo: both eyes see the left image, or each its own.</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">X</span></code></p></td>
-<td><p>Cycles the shape: <code class="docutils literal notranslate"><span class="pre">quad</span></code> → <code class="docutils literal notranslate"><span class="pre">cylinder</span></code> → <code class="docutils literal notranslate"><span class="pre">equirect</span></code>. Not on a Jetson Orin, which
-shows a <code class="docutils literal notranslate"><span class="pre">quad</span></code> only.</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">Y</span></code></p></td>
-<td><p>Reset: back to the YAML’s values.</p></td>
-</tr>
-<tr class="row-even"><td><p>Left stick</p></td>
-<td><p>Size and height of a <code class="docutils literal notranslate"><span class="pre">quad</span></code>, arc and height of a <code class="docutils literal notranslate"><span class="pre">cylinder</span></code>, span of an
-<code class="docutils literal notranslate"><span class="pre">equirect</span></code>.</p></td>
-</tr>
-</tbody>
-</table>
-</div>
-<p>A change shows for about 2.5 seconds on a panel in the headset, and on the
-<a class="reference internal" href="#televiz-status-panel"><span class="std std-ref">status panel</span></a>. Nothing is written back to the YAML.</p>
-<details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3">
-<summary class="sd-summary-title sd-card-header">
-<span class="sd-summary-text">Control settings</span><span class="sd-summary-state-marker sd-summary-chevron-right"><svg version="1.1" width="1.5em" height="1.5em" class="sd-octicon sd-octicon-chevron-right" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.72 18.78a.75.75 0 0 1 0-1.06L14.44 12 8.72 6.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018l6.25 6.25a.75.75 0 0 1 0 1.06l-6.25 6.25a.75.75 0 0 1-1.06 0Z"></path></svg></span></summary><div class="sd-summary-content sd-card-body docutils">
-<p class="sd-card-text">The settings are under
-<code class="docutils literal notranslate"><span class="pre">display.controls</span></code>:</p>
-<div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">display</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">controls</span><span class="p">:</span>
-<span class="w">    </span><span class="nt">enabled</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span><span class="w">                      </span><span class="c1"># false disables the bindings</span>
-<span class="w">    </span><span class="nt">hud</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span><span class="w">                          </span><span class="c1"># false disables the in-headset readout</span>
-<span class="w">    </span><span class="nt">shape_switching</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span><span class="w">              </span><span class="c1"># keep all three shapes resident for X</span>
-<span class="w">    </span><span class="nt">deadzone</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.2</span><span class="w">                      </span><span class="c1"># stick rest-position tolerance</span>
-<span class="w">    </span><span class="nt">plane_distance_rate_cm_per_s</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">2.0</span><span class="w">  </span><span class="c1"># held-stick ramp rates</span>
-<span class="w">    </span><span class="nt">size_rate_m_per_s</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.5</span>
-<span class="w">    </span><span class="nt">offset_rate_m_per_s</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.5</span>
-<span class="w">    </span><span class="nt">angle_rate_deg_per_s</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">40.0</span>
-</pre></div>
-</div>
-<p class="sd-card-text"><a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/televiz/configs/fixed/zed.yaml" rel="noopener noreferrer" target="_blank">configs/fixed/zed.yaml</a> shows the
-limits of each control.</p>
-</div>
-</details><section id="stereo-plane-distance">
+<p>In the headset, changes apply to every camera at once. They leave the YAML unchanged,
+and <code class="docutils literal notranslate"><span class="pre">Y</span></code> restores its values.</p>
+<p id="id1">The <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/televiz/cameras/fixed_view.md" rel="noopener noreferrer" target="_blank">fixed view guide</a> shows the
+controller layout, what each input changes and how to configure the controls and
+in-headset readout.</p>
+<section id="stereo-plane-distance">
 <h3>Stereo plane distance<a class="headerlink" href="#stereo-plane-distance" title="Link to this heading">#</a></h3>
-<p>A stereo layer draws each eye’s image on its own plane. <code class="docutils literal notranslate"><span class="pre">stereo_</span><wbr><span class="pre">plane_</span><wbr><span class="pre">distance_</span><wbr><span class="pre">cm</span></code> sets the
-gap between them: at zero both eyes share one plane, and widening it pushes the scene back.</p>
-<div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">display</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">placements</span><span class="p">:</span>
-<span class="w">    </span><span class="nt">zed</span><span class="p">:</span>
-<span class="w">      </span><span class="nt">distance</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">1.0</span><span class="w">                  </span><span class="c1"># how far away the planes are, in meters</span>
-<span class="w">      </span><span class="nt">stereo_plane_distance_cm</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">5.0</span><span class="w">  </span><span class="c1"># how far apart they are, in centimeters</span>
-</pre></div>
-</div>
-<p>The right stick adjusts it in 0.1 cm steps, up to the headset’s measured IPD. The status panel
-shows the current and a suggested value (for example <code class="docutils literal notranslate"><span class="pre">5.0/5.2</span></code>). It is separate from the
-camera’s lens baseline, and has no effect on an equirect sphere.</p>
+<p>In the camera’s entry under <code class="docutils literal notranslate"><span class="pre">display.placements</span></code>, <code class="docutils literal notranslate"><span class="pre">stereo_</span><wbr><span class="pre">plane_</span><wbr><span class="pre">distance_</span><wbr><span class="pre">cm</span></code> sets the
+gap between the eyes’ planes in centimetres. At zero, the default if you leave the key
+out, both eyes share one plane.</p>
+<p>Push the right stick left or right to adjust the gap. Widening it pushes the scene back.
+The gap is separate from the camera’s lens baseline and has no effect on a panoramic sphere.
+The <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/televiz/cameras/fixed_view.md" rel="noopener noreferrer" target="_blank">fixed view guide</a> explains
+how to adjust the gap and read the suggested value.</p>
 </section>
 <section id="recenter">
 <h3>Recenter<a class="headerlink" href="#recenter" title="Link to this heading">#</a></h3>
@@ -764,98 +627,17 @@ reads no keys; the space key recenters the <a class="reference internal" href="s
 </section>
 <section id="configuration">
 <span id="televiz-list-configuration"></span><h2>Configuration<a class="headerlink" href="#configuration" title="Link to this heading">#</a></h2>
-<p>In the list form each entry of <code class="docutils literal notranslate"><span class="pre">cameras</span></code> becomes its own surface (and, in split mode, its
-own RTP port). <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/tree/main/examples/televiz/configs/fixed" rel="noopener noreferrer" target="_blank">configs/fixed/</a> has a commented
-YAML per source kind. Abbreviated:</p>
-<div class="admonition note">
-<p class="admonition-title">Note</p>
-<p>A list that holds <strong>exactly one stereo camera</strong> on a flat plane, opened on this machine
-(<code class="docutils literal notranslate"><span class="pre">source:</span> <span class="pre">local</span></code>), runs the <a class="reference internal" href="stabilized_view.html"><span class="doc">stabilized view</span></a> when cuVSLAM is
-installed. <code class="docutils literal notranslate"><span class="pre">pose:</span> <span class="pre">{type:</span> <span class="pre">none}</span></code>
-at the top level of the file keeps it fixed. The shipped <code class="docutils literal notranslate"><span class="pre">zed.yaml</span></code> and
-<code class="docutils literal notranslate"><span class="pre">synthetic_room.yaml</span></code> set it; add it to your own list. <code class="docutils literal notranslate"><span class="pre">--check</span></code> prints which view a
-file runs.</p>
-</div>
-<details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3">
-<summary class="sd-summary-title sd-card-header">
-<span class="sd-summary-text">A camera list, abbreviated</span><span class="sd-summary-state-marker sd-summary-chevron-right"><svg version="1.1" width="1.5em" height="1.5em" class="sd-octicon sd-octicon-chevron-right" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.72 18.78a.75.75 0 0 1 0-1.06L14.44 12 8.72 6.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018l6.25 6.25a.75.75 0 0 1 0 1.06l-6.25 6.25a.75.75 0 0 1-1.06 0Z"></path></svg></span></summary><div class="sd-summary-content sd-card-body docutils">
-<div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">source</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">local | rtp</span>
-<span class="nt">streaming</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">host</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">192.168.1.100</span><span class="w">         </span><span class="c1"># workstation IP (overridden at deploy time)</span>
-<span class="nt">encoder</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">auto | native | gstreamer</span>
-
-<span class="nt">cameras</span><span class="p">:</span>
-<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">cam</span>
-<span class="w">    </span><span class="nt">enabled</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
-<span class="w">    </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">v4l2</span><span class="w">                </span><span class="c1"># v4l2 | oakd | zed | argus | video | synthetic</span>
-<span class="w">    </span><span class="nt">width</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">2560</span><span class="w">               </span><span class="c1"># video: optional — defaults to the file's size</span>
-<span class="w">    </span><span class="nt">height</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">720</span><span class="w">               </span><span class="c1"># (required when source: rtp)</span>
-<span class="w">    </span><span class="nt">fps</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">30</span>
-<span class="w">    </span><span class="nt">stereo</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">false</span><span class="w">             </span><span class="c1"># zed / oakd / argus / video / synthetic — per-eye capture + SBS in XR</span>
-<span class="w">    </span><span class="nt">path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">clip.mp4</span><span class="w">            </span><span class="c1"># video only — file to replay, relative to this YAML</span>
-<span class="w">    </span><span class="nt">loop</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span><span class="w">                </span><span class="c1"># video only — rewind at end of file</span>
-<span class="w">    </span><span class="nt">sensor_id</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0</span><span class="w">              </span><span class="c1"># argus mono only; use sensor_id_left/right for stereo</span>
-<span class="w">    </span><span class="nt">sensor_mode</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0</span><span class="w">            </span><span class="c1"># argus only</span>
-<span class="w">    </span><span class="nt">repeat_capture</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span><span class="w">      </span><span class="c1"># argus only — use repeat requests when supported</span>
-<span class="w">    </span><span class="nt">pair_emit_mode</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">both</span><span class="w">      </span><span class="c1"># argus independent stereo only: either | both</span>
-<span class="w">    </span><span class="nt">scene</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">room</span><span class="w">               </span><span class="c1"># synthetic stereo only, optional — in place of the test pattern,</span>
-<span class="w">                              </span><span class="c1"># draw a scene for a slowly turning pair of eyes: room, or the</span>
-<span class="w">                              </span><span class="c1"># path of an MJCF file, relative to this YAML (Linux with EGL;</span>
-<span class="w">                              </span><span class="c1"># local only: not sent over RTP)</span>
-<span class="w">    </span><span class="nt">exposure</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">auto</span><span class="w">            </span><span class="c1"># zed only, optional — auto | 0..100; also gain, white_balance</span>
-<span class="w">                              </span><span class="c1"># (auto | 2800..6500), brightness, contrast, saturation,</span>
-<span class="w">                              </span><span class="c1"># sharpness (0..8), gamma (1..9). Absent keys leave the camera</span>
-<span class="w">                              </span><span class="c1"># as the last application set it.</span>
-<span class="w">    </span><span class="nt">rtp</span><span class="p">:</span>
-<span class="w">      </span><span class="nt">port</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">5000</span><span class="w">              </span><span class="c1"># left eye when stereo</span>
-<span class="w">      </span><span class="nt">port_right</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">5001</span><span class="w">        </span><span class="c1"># required when stereo + source: rtp</span>
-<span class="w">      </span><span class="nt">bitrate_mbps</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">15</span>
-<span class="w">      </span><span class="c1"># gop: 150              # default fps*5</span>
-<span class="w">      </span><span class="c1"># gpu_id: 0             # multi-GPU pin</span>
-
-<span class="nt">display</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">mode</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">xr | window</span><span class="w">           </span><span class="c1"># default: xr</span>
-<span class="w">  </span><span class="nt">window</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="w"> </span><span class="nv">width</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">height</span><span class="w"> </span><span class="p p-Indicator">}</span>
-<span class="w">  </span><span class="nt">xr</span><span class="p">:</span>
-<span class="w">    </span><span class="nt">near_z</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.05</span><span class="w">              </span><span class="c1"># default</span>
-<span class="w">    </span><span class="nt">far_z</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">100.0</span><span class="w">              </span><span class="c1"># default</span>
-<span class="w">    </span><span class="nt">system_wait_seconds</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">-1</span><span class="w">   </span><span class="c1"># default; wait forever (0 fails fast)</span>
-<span class="w">  </span><span class="nt">clear_color</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">r</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">g</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">b</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">a</span><span class="p p-Indicator">]</span>
-<span class="w">  </span><span class="nt">placements</span><span class="p">:</span>
-<span class="w">    </span><span class="nt">cam</span><span class="p">:</span>
-<span class="w">      </span><span class="nt">lock_mode</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">lazy</span><span class="w">         </span><span class="c1"># world | head | lazy | gimbal</span>
-<span class="w">      </span><span class="nt">distance</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">1.5</span>
-<span class="w">      </span><span class="nt">offset_x</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.0</span>
-<span class="w">      </span><span class="nt">offset_y</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.0</span>
-<span class="w">      </span><span class="c1"># size: [w_m, h_m]</span>
-<span class="w">      </span><span class="c1"># stereo_plane_distance_cm: 0   # gap between the eyes' planes</span>
-<span class="w">      </span><span class="c1"># shape: quad           # quad | cylinder | equirect (cylinder/equirect are XR-only)</span>
-<span class="w">      </span><span class="c1"># equirect_yaw_deg: 0.0  # equirect: heading the middle of the feed points at</span>
-<span class="w">      </span><span class="c1"># compositor: openxr    # openxr (default) | builtin — quads only</span>
-<span class="w">      </span><span class="c1"># cylinder_radius_m: 2.0</span>
-<span class="w">      </span><span class="c1"># cylinder_angle_deg: 90</span>
-</pre></div>
-</div>
-</div>
-</details></section>
+<p>With cuVSLAM installed, a list with exactly one local stereo camera on a flat
+plane can <a class="reference internal" href="stabilized_view.html#televiz-stabilize-a-list"><span class="std std-ref">run stabilized</span></a>. Add <code class="docutils literal notranslate"><span class="pre">pose:</span> <span class="pre">{type:</span> <span class="pre">none}</span></code>
+at the top level to keep it fixed. Use <code class="docutils literal notranslate"><span class="pre">--check</span></code> to see which view will run.</p>
+<p>See <strong>Configuration</strong> in the <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/televiz/cameras/fixed_view.md" rel="noopener noreferrer" target="_blank">fixed view guide</a> for an abbreviated camera list with
+source, streaming, display and placement settings.</p>
+</section>
 <section id="status-panel">
 <span id="televiz-status-panel"></span><h2>Status panel<a class="headerlink" href="#status-panel" title="Link to this heading">#</a></h2>
-<p>In a terminal, the fixed view redraws a snapshot in place:</p>
-<div class="code-100col highlight-text notranslate"><div class="highlight"><pre><span></span>televiz_cameras  xr · local · 1 camera
-────────────────────────────────────────────────────────────────────
-  render 58.0 fps (target 72)   missed 0   gpu 2.1 ms
-
-  camera      shape          lock    eyes   size m  height m  planes cm   submit/s
-  zed         cylinder       lazy    stereo 1.00    +0.00     5.0/5.2     64.0
-
-  headset IPD 63 mm
-
-  stereo planes: 5.0 cm  ·  suggested: 5.2 cm · IPD: 63 mm
-</pre></div>
-</div>
-<p><code class="docutils literal notranslate"><span class="pre">planes</span> <span class="pre">cm</span></code> shows the current and suggested stereo gaps, and <code class="docutils literal notranslate"><span class="pre">-</span></code> means a field does not
-apply. When stderr is not a terminal, the viewer prints one line every five seconds with the
-same numbers.</p>
+<p>The terminal shows a live snapshot of the view and camera feeds. The
+<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/televiz/cameras/fixed_view.md" rel="noopener noreferrer" target="_blank">fixed view guide</a> shows a sample
+panel and explains the stereo gaps, missing fields and output when stderr is not a terminal.</p>
 </section>
 </section>
 
