@@ -32,8 +32,8 @@ Run the example
 ---------------
 
 Run :code-file:`joint_space_device_example.py <examples/teleop/python/isaaccapture_examples/teleop/joint_space_device_example.py>`
-from the repository root. For end-effector mode, install the ``retargeters``
-extra for Pinocchio and pass the URDF path with ``--urdf``.
+from the repository root. For end-effector mode, pass the URDF path with
+``--urdf``; installing the example also installs Pinocchio, which this mode needs.
 The file ``Simulation/SO101/so101_new_calib.urdf`` comes from
 `TheRobotStudio/SO-ARM100 <https://github.com/TheRobotStudio/SO-ARM100>`_
 and is not shipped here.
@@ -41,9 +41,6 @@ and is not shipped here.
 .. code-block:: console
 
    $ uv pip install -e ./examples/teleop
-
-   # End-effector mode only
-   $ pip install 'isaaccapture[retargeters]'
 
    # --launch-plugin starts so101_leader_plugin before the example connects to
    # CloudXR, so start the service and load its environment first:
