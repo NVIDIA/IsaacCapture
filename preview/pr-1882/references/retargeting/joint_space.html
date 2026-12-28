@@ -474,9 +474,9 @@ joint positions to an Isaac Lab action.</p>
 <p>The source must list joint names in the same order the retargeter reads them.</p>
 <p id="joint-mode">Use <code class="docutils literal notranslate"><span class="pre">--mode</span> <span class="pre">joint</span></code> in the SO-101 example to mirror joints when the leader
 and follower share the same kinematics. This needs no extra dependencies.</p>
-<p id="ee-pose-mode">Use <code class="docutils literal notranslate"><span class="pre">--mode</span> <span class="pre">ee</span></code> to control a different robot by end-effector pose and
-gripper command. This mode computes the pose from joint positions and a
-URDF, ignoring any pose supplied by the device.</p>
+<p id="ee-pose-mode">Use <code class="docutils literal notranslate"><span class="pre">--mode</span> <span class="pre">ee</span></code> for a robot with different kinematics. The example generates
+and prints end-effector targets and gripper commands. This mode computes the
+pose from joint positions and a URDF, ignoring any pose supplied by the device.</p>
 <p>The optional clutch captures an origin on the first running frame to avoid
 a jump on engagement. If you provide the robot’s live end-effector transform,
 the clutch uses the current end-effector as home.</p>
@@ -484,15 +484,12 @@ the clutch uses the current end-effector as home.</p>
 <section id="run-the-example">
 <h2>Run the example<a class="headerlink" href="#run-the-example" title="Link to this heading">#</a></h2>
 <p>Run <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/teleop/python/isaaccapture_examples/teleop/joint_space_device_example.py" rel="noopener noreferrer" target="_blank">joint_space_device_example.py</a>
-from the repository root. For end-effector mode, install the <code class="docutils literal notranslate"><span class="pre">retargeters</span></code>
-extra for Pinocchio and pass the URDF path with <code class="docutils literal notranslate"><span class="pre">--urdf</span></code>.
+from the repository root. For end-effector mode, pass the URDF path with
+<code class="docutils literal notranslate"><span class="pre">--urdf</span></code>; installing the example also installs Pinocchio, which this mode needs.
 The file <code class="docutils literal notranslate"><span class="pre">Simulation/SO101/so101_new_calib.urdf</span></code> comes from
 <a class="reference external" href="https://github.com/TheRobotStudio/SO-ARM100" rel="noopener noreferrer" target="_blank">TheRobotStudio/SO-ARM100</a>
 and is not shipped here.</p>
 <div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="gp">$ </span>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span>./examples/teleop
-
-<span class="gp"># </span>End-effector<span class="w"> </span>mode<span class="w"> </span>only
-<span class="gp">$ </span>pip<span class="w"> </span>install<span class="w"> </span><span class="s1">'isaaccapture[retargeters]'</span>
 
 <span class="gp"># </span>--launch-plugin<span class="w"> </span>starts<span class="w"> </span>so101_leader_plugin<span class="w"> </span>before<span class="w"> </span>the<span class="w"> </span>example<span class="w"> </span>connects<span class="w"> </span>to
 <span class="gp"># </span>CloudXR,<span class="w"> </span>so<span class="w"> </span>start<span class="w"> </span>the<span class="w"> </span>service<span class="w"> </span>and<span class="w"> </span>load<span class="w"> </span>its<span class="w"> </span>environment<span class="w"> </span>first:
