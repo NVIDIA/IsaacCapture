@@ -56,6 +56,13 @@ page as Wuji or Manus: what the hardware is, data flow, install, run,
 published collections, and troubleshooting. Keep volatile operator detail
 in the plugin README; do not shrink the site page to a stub.
 
+## Procedure pages carry one agent prompt
+
+Give a new or updated procedure page one `agent-prompt`, after its introduction. The
+argument is a short verb phrase that completes "Help me ...", with a `<...>` fill-in where
+the reader must choose. Reserve page-specific lines for constraints, inputs and checks.
+Keep the shared templates in `source/_ext/agent_prompt.py`.
+
 ## Never wrap styled layout in `.. container::`
 
 Docutils renders `container` as `class="docutils container"`, and Bootstrap claims the same

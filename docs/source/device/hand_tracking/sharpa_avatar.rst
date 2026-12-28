@@ -20,6 +20,8 @@ Plugin sources and the operator README live under
 :code-dir:`src/plugins/sharpa_avatar`. A TeleopSession visualization example
 is :code-dir:`examples/sharpa_avatar`.
 
+.. agent-prompt:: run <the plugin or the visualization example> for Sharpa AvatarExo gloves
+
 .. contents:: On this page
    :local:
    :depth: 2

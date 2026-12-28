@@ -10,6 +10,8 @@ commands to the terminal.
 
 No headset? See :doc:`synthetic_xr` for desktop controller inputs and examples.
 
+.. agent-prompt:: run the CloudXR gripper example with <which headset or browser>
+
 .. contents:: Steps
    :local:
    :depth: 1

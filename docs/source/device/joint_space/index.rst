@@ -15,6 +15,8 @@ The **SO-101 leader arm** (`TheRobotStudio SO-ARM100 <https://github.com/TheRobo
 (`Seeed reBot DevArm <https://github.com/Seeed-Projects/reBot-DevArm>`_, 7 Damiao DM-series or
 RobStride RS-series motors) is a second instance built from the same recipe.
 
+.. agent-prompt:: stream joint positions from <which leader> using <real or synthetic input>
+
 At a glance
 -----------
 

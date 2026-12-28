@@ -13,6 +13,8 @@ The schemas and examples are defined and verified against the SOMA-X v0.3.1
 pose interface. See the `SOMA-X repository <https://github.com/NVlabs/SOMA-X>`_
 for the upstream model and assets.
 
+.. agent-prompt:: run the SOMA <body or hand> example with <rotations or poses>
+
 .. contents:: On this page
    :local:
    :depth: 2

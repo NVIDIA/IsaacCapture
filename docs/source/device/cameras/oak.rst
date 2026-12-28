@@ -33,6 +33,8 @@ two are built by different options and do not share a device at the same time.
       +++
       The OAK recorder
 
+.. agent-prompt:: set up OAK for <reading frames or recording H.264>
+
 .. _oak-camera-oak:
 
 Read frames: camera_oak

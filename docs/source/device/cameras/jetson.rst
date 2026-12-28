@@ -21,6 +21,8 @@ the board's hardware buffers, and that buffer is what the reader gets: an ``nv12
 a DMA-BUF that the hardware encoder takes as it is, and in the default layout with a CUDA
 address for each plane.
 
+.. agent-prompt:: set up a Jetson camera with <Argus or SIPL>
+
 Pick your plugin
 ----------------
 

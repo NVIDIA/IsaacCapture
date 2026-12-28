@@ -14,6 +14,8 @@ page runs from a LeRobot source checkout. ``teleoperate.py`` drives the arm live
 ``--robot.*`` / ``--teleop.*`` flags; ``--teleop.type`` selects the device
 (``xr_controller`` | ``so101_leader``).
 
+.. agent-prompt:: record real SO-101 demonstrations in LeRobot using <an XR controller or SO-101 leader>
+
 Before you start
 ----------------
 

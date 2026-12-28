@@ -10,6 +10,8 @@ skeleton over the network via the wuji_sdk C API and injects the resulting
 poses into the OpenXR hand-tracking layer, so any downstream consumer can read
 them as standard hand tracking.
 
+.. agent-prompt:: set up Wuji gloves with <which wrist source>
+
 .. contents:: On this page
    :local:
    :depth: 2

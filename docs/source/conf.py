@@ -71,6 +71,7 @@ extensions = [
     "sphinx_design",
     "ecosystem_grid",
     "breakable_literals",
+    "agent_prompt",
 ]
 
 autodoc_mock_imports = ["numpy", "pyarrow", "cv2"]

@@ -9,6 +9,8 @@ Supply virtual controller inputs through IWER and use the same WebXR, CloudXR
 and native robot-control path as a human operator. Start with Franka stacking,
 then bring your own task logic.
 
+.. agent-prompt:: automate <Franka stacking or my own task> with Synthetic XR
+
 Franka simulation example
 -------------------------
 

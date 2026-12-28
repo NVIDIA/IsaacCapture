@@ -39,6 +39,8 @@ and the BD skeleton format used on the server.
 
 .. _`GR00T-WholeBodyControl (SONIC)`: https://nvlabs.github.io/GR00T-WholeBodyControl/tutorials/isaac_teleop_publisher_setup.html
 
+.. agent-prompt:: set up body tracking for <which headset and trackers, if any>
+
 .. contents:: On this page
    :local:
    :depth: 2

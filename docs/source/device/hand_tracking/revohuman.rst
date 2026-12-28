@@ -11,6 +11,8 @@ OpenXR hand joints and injects them into the OpenXR hand-tracking layer. It also
 states and the forces with the common tactile contract, laid out with the SDK's
 taxel layout.
 
+.. agent-prompt:: set up RevoHuman gloves with <which wrist source>
+
 .. contents:: On this page
    :local:
    :depth: 2

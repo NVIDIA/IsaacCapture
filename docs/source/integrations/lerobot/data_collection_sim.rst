@@ -24,6 +24,8 @@ device:
    * - ``IsaacContrib-Stack-Cube-SO101-v0``
      - Joint-position control baseline (no teleop).
 
+.. agent-prompt:: record simulated SO-101 stacking in HDF5 using <an XR controller or SO-101 leader>
+
 Before you start
 ----------------
 

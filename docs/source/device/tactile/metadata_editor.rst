@@ -8,6 +8,8 @@ Use the editor to place taxels on a glove model, bind them to OpenXR hand joints
 and check how they move before publishing a ``TactileMetadata`` layout. You can
 edit a layout offline and use live hand poses and forces to check it with hardware.
 
+.. agent-prompt:: edit and preview tactile bindings <offline or live>
+
 Launch the editor
 -----------------
 

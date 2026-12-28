@@ -23,6 +23,8 @@ publish into host memory, at the cost of one download per image.
    * - Source
      - :code-dir:`src/plugins/camera_zed`
 
+.. agent-prompt:: configure ZED stereo capture in <GPU or host> memory
+
 Build
 -----
 

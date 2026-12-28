@@ -11,6 +11,8 @@ any downstream retargeter can consume them transparently. Optionally it also
 publishes Manus flex-sensor (RawDeviceData) tip poses as ``JointSe3PoseOutput``
 tensors and consumes inbound haptic commands for vibration gloves.
 
+.. agent-prompt:: set up MANUS gloves for <local or remote use>
+
 .. contents:: On this page
    :local:
    :depth: 2
