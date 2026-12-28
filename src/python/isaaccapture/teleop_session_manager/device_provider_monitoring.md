@@ -43,6 +43,10 @@ current snapshot was assembled. It is not an observation-history field.
   owns `openxr/controller/left` and `openxr/controller/right`.
 - Replay sessions expose neither a live OpenXR provider nor configured plugin
   providers.
+- In a remote session, the robot application can query `openxr/runtime`
+  and `openxr/headset`. A controller input source also adds
+  `openxr/controller/left` and `openxr/controller/right`. Start plugins
+  on the workstation. Their providers do not appear in the remote session.
 
 Plugin device descriptors come from `PluginInfo.devices` in `plugin.yaml`.
 Unknown paths in a status report never create devices. The identity rules form

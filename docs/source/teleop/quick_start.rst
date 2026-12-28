@@ -209,6 +209,15 @@ the bridge's port (47500 unless ``--listen`` names another):
 Please see the `CloudXR network setup`_ for more details for other network configurations (such as
 running the CloudXR runtime and wss proxy in containerized environment; or using Vision Pro client).
 
+For :ref:`remote sessions <remote-sessions>`, allow the robot machine to
+connect to the workstation on TCP port 47600. If you also enable the
+WebSocket listener, allow its port (47601 by default) from the same address.
+Replace ``ROBOT_IP`` with the address of the robot machine.
+
+.. code-block:: bash
+
+   sudo ufw allow from ROBOT_IP to any port 47600 proto tcp
+
 .. _connect-xr-headset:
 
 5. Connect an XR headset

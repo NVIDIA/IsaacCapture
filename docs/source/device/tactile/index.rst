@@ -212,7 +212,8 @@ samples. Metadata has its own
 ``TRACKER_METADATA_MAX_SIZE`` limit, including FlatBuffer overhead.
 The data array length must match the metadata's taxel count.
 
-Applications can read ``TactileTracker`` directly for live or replay data.
+Applications can read ``TactileTracker`` directly in live and replay sessions.
+:ref:`Remote sessions <remote-sessions>` do not support this tracker.
 Retargeting graphs can instead use ``TactileSource(name, collection_id,
 num_segments, num_taxels)`` from
 ``isaaccapture.retargeting_engine.deviceio_source_nodes``. It emits

@@ -29,6 +29,7 @@ manage them directly.
 | Guide | Topics |
 | --- | --- |
 | [Configuration classes](TeleopSessionConfig.md) | Live and replay sessions, external OpenXR handles, tracker vendors and plugins |
+| [Remote sessions](RemoteSessions.md) | Teleop Session Server, TCP and WebSocket, tracker status and connection errors |
 | [Retargeting execution](RetargetingExecutionConfig.md) | Synchronous and pipelined steps, frame timing and deadline pacing |
 | [API reference](TeleopSession.md) | Session methods, properties, cleanup and helper functions |
 | [Teleop control state machine](DefaultTeleopStateManager.md) | Control outputs, button wiring and execution events in application logic |
