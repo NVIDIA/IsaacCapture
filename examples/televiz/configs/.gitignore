@@ -1,0 +1,7 @@
+# Replay clips for ``type: video`` beside a config: user-supplied or
+# generated, never committed.
+*.mp4
+*.mkv
+*.webm
+*.avi
+*.mov

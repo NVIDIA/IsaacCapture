@@ -95,9 +95,9 @@ public:
         // runtime-composited, client-reconstructed streaming — the shared
         // projection layer is dropped). Stereo emits one quad per eye via
         // eyeVisibility. Ignored outside kXr (window/offscreen are always
-        // composited by Televiz).
+        // composited by the module).
         //
-        // false: Televiz's built-in compositor draws the quad into the
+        // false: the built-in compositor draws the quad into the
         // shared render target, where 3D-placed quads depth-test against
         // each other — a runtime-composited quad carries NO depth (OpenXR
         // quad layers have none), so it's a flat billboard ordered by

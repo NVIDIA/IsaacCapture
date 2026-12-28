@@ -99,6 +99,20 @@ def _visit_image(self, node):
     self.add(f"![{node.get('alt', 'image')}]({uri})")
 
 
+def _visit_comment(self, node):
+    type(self).visit_comment(self, node)
+
+
+def _depart_comment(self, node):
+    """End the comment's HTML block, or a reader takes what follows on its line as part of it.
+
+    A comment straight after another, as in a license header, stays on the next line.
+    """
+    self._pop_context_and_status(node)
+    following = node.next_node(descend=False, siblings=True, ascend=False)
+    self.ensure_eol(1 if isinstance(following, nodes.comment) else 2)
+
+
 def _visit_download_reference(self, node):
     if "refuri" in node or "filename" not in node:
         type(self).visit_download_reference(self, node)
@@ -161,6 +175,9 @@ def setup(app):
         markdown=(_visit_reference, _depart_reference),
     )
     app.add_node(nodes.image, override=True, markdown=(_visit_image, None))
+    app.add_node(
+        nodes.comment, override=True, markdown=(_visit_comment, _depart_comment)
+    )
     app.add_node(
         addnodes.download_reference,
         override=True,

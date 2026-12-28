@@ -36,7 +36,7 @@
 import * as CloudXR from '@nvidia/cloudxr';
 import { useFrame, useThree } from '@react-three/fiber';
 import { useXR } from '@react-three/xr';
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { WebGLRenderer } from 'three';
 import { Color } from 'three';
 
@@ -46,9 +46,9 @@ import type {
   NetworkMetricsUpdate,
   RenderMetricsUpdate,
 } from '@helpers/metricsUpdates';
+import { createRendererHandoff } from '@helpers/rendererHandoff';
 import { isRecoverable } from '@helpers/streamingErrorClassification';
 import { CloudXRConfig, ConnectionConfiguration, getConnectionConfig } from '@helpers/utils';
-import { bindGL } from '@helpers/WebGLStateBinding';
 import { clearPendingGLErrors } from '@helpers/WebGlUtils';
 
 import { applyTargetFrameRate } from '../../src/config/frameRate';
@@ -617,7 +617,7 @@ export default function CloudXRComponent({
   // Access Three.js WebXRManager and WebGL context.
   const gl: WebGL2RenderingContext = threeRenderer.getContext() as WebGL2RenderingContext;
 
-  const trackedGL = bindGL(gl);
+  const rendererHandoff = useMemo(() => createRendererHandoff(threeRenderer), [threeRenderer]);
 
   // Set up event listeners in useEffect to add them only once
   useEffect(() => {
@@ -852,14 +852,9 @@ export default function CloudXRComponent({
               console.debug('Network test complete:', result);
               onStreamTestStopped?.(result);
             },
-            onWebGLStateChangeBegin: () => {
-              // Save the current render target before CloudXR changes state
-              trackedGL.save();
-            },
-            onWebGLStateChangeEnd: () => {
-              // Restore the tracked GL state to the state before CloudXR rendering.
-              trackedGL.restore();
-            },
+            // CloudXR draws raw GL into the shared context; hand three.js back afterwards.
+            onWebGLStateChangeBegin: () => rendererHandoff.begin(),
+            onWebGLStateChangeEnd: () => rendererHandoff.end(),
             onStreamStarted: () => {
               hasStreamStartedRef.current = true;
               if (streamAttachTimerRef.current !== null) {

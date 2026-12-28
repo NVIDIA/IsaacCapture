@@ -9,10 +9,11 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from capture_server import protocol as p
+from egocap.recording.capture_qc_policy import load_policy, resolve_policy
 from egocap_web.app import app as real_app
 from egocap_web.config import CaptureStatusConfig, VisualizationConfig
 from egocap_web.settings_routes import EffectiveSettings, router
@@ -72,8 +73,8 @@ def test_defaults_serialise_as_names_and_booleans(monkeypatch):
     body = response.json()
     assert body["capture"]["server_url"] == "ws://127.0.0.1:8082"
     assert body["capture"]["sources"] == ["head", "controllers", "hands"]
-    assert body["capture"]["plugins"] == [] and body["capture"]["cameras"] == []
-    assert body["preview"] == {"camera_sample_hz": 10.0, "tracking_sample_hz": 10.0}
+    assert body["capture"]["plugins"] == [] and "cameras" not in body["capture"]
+    assert body["preview"] == {"tracking_sample_hz": 10.0}
     assert body["station"] == {
         "path": None,
         "error": None,
@@ -116,7 +117,7 @@ def test_station_and_view_failures_are_reported_not_hidden(monkeypatch, tmp_path
     assert body["origins"]["trusted_hostnames"] == ["10.0.0.5", "station-pc"]
 
 
-def test_a_resolved_station_is_reported_with_its_cameras(monkeypatch, tmp_path):
+def test_a_resolved_station_is_reported(monkeypatch, tmp_path):
     _clear_env(monkeypatch)
     station = ResolvedStation(
         station_id="station_01",
@@ -125,7 +126,6 @@ def test_a_resolved_station_is_reported_with_its_cameras(monkeypatch, tmp_path):
         auto_fill_operator_name=True,
         task_description="Fold the towel",
         data_dir=tmp_path / "data",
-        cameras=(),
         latency={},
         alignment_index=None,
     )
@@ -136,11 +136,10 @@ def test_a_resolved_station_is_reported_with_its_cameras(monkeypatch, tmp_path):
     assert body["station"]["data_dir"] == str(tmp_path / "data")
 
 
-def test_configured_cameras_are_reported_by_name_and_type(monkeypatch):
+def test_the_capture_section_names_no_cameras(monkeypatch):
     _clear_env(monkeypatch)
-    cameras = (p.CameraSelection(name="head", type=p.CameraType.OAK_D_COLOR),)
-    body = _client(_snapshot(capture=CaptureStatusConfig(cameras=cameras))).get("/api/settings").json()
-    assert body["capture"]["cameras"] == [{"name": "head", "type": "oak_d_color"}]
+    body = _client(_snapshot(capture=CaptureStatusConfig())).get("/api/settings").json()
+    assert "cameras" not in body["capture"]
 
 
 def test_the_real_application_reports_what_it_started_with(monkeypatch, unused_tcp_port):
@@ -181,3 +180,113 @@ def test_deployment_snapshot_requires_a_valid_token_before_disclosing_any_values
         assert response.status_code == 403
         assert response.headers["cache-control"] == "no-store"
         assert response.json() == {"detail": "control token rejected"}
+
+
+def test_the_quality_checks_report_the_thresholds_in_force_and_where_they_came_from(monkeypatch):
+    _clear_env(monkeypatch)
+    policy = resolve_policy(
+        {"guardrails": {"freeze_seconds": 2.0}},
+        {"guardrails": {"camera_min_fps_ratio": 0.8, "camera_expected_fps": {"head": 30}}},
+        defaults_file="site_checks.yaml",
+        defaults_sha256="digest-of-the-file",
+    )
+    body = _client(_snapshot(qc_policy=policy)).get("/api/settings").json()
+    checks = body["quality_checks"]
+    assert (checks["error"], checks["defaults_file"], checks["defaults_sha256"]) == (
+        None,
+        "site_checks.yaml",
+        "digest-of-the-file",
+    )
+    assert checks["station_overrides"] == {
+        "guardrails.camera_expected_fps": {"head": 30.0},
+        "guardrails.camera_min_fps_ratio": 0.8,
+    }
+    effective = checks["effective"]
+    assert (
+        effective["guardrails"]["camera_min_fps_ratio"] == 0.8 and effective["guardrails"]["freeze_seconds"] == 2.0
+    )
+    assert effective["guardrails"]["quarantine"] is True
+    assert effective["guardrails"]["camera_expected_fps"] == {"head": 30.0}
+    assert effective["duration"] == {
+        "default": {"min_duration_s": 1.0, "max_duration_s": 600.0},
+        "marks_bad": False,
+    }
+    assert effective["timestamp"] == {"fps_deviation_pct": 10.0} and effective["resolution"] == {"enabled": True}
+
+
+def test_the_shipped_defaults_file_is_named_by_base_name_and_digest_never_by_its_directory(monkeypatch):
+    _clear_env(monkeypatch)
+    checks = _client(_snapshot(qc_policy=load_policy())).get("/api/settings").json()["quality_checks"]
+    assert checks["defaults_file"] == "data_check_config.yaml" and len(checks["defaults_sha256"]) == 64
+    assert checks["station_overrides"] == {} and "/" not in checks["defaults_file"]
+
+
+def test_unreadable_quality_checks_report_the_public_reason_and_no_thresholds(monkeypatch):
+    _clear_env(monkeypatch)
+    snapshot = _snapshot(qc_policy=None, qc_error="quality-check configuration is invalid; see backend logs")
+    assert _client(snapshot).get("/api/settings").json()["quality_checks"] == {
+        "error": "quality-check configuration is invalid; see backend logs",
+        "defaults_file": None,
+        "defaults_sha256": None,
+        "station_overrides": {},
+        "effective": None,
+        "notices": [],
+    }
+
+
+@pytest.mark.parametrize(
+    ("station", "notices"),
+    [
+        ({}, []),
+        ({"guardrails": {"freeze_seconds": 3.0, "quarantine": False}}, []),
+        (
+            {"guardrails": {"camera_min_fps_enabled": False}},
+            ["The camera rate rule is switched off for this station: no take is rejected for a low camera rate."],
+        ),
+        (
+            {"guardrails": {"camera_min_fps_ratio": 0.01}},
+            [
+                "The camera rate rule is relaxed for this station: a camera may fall to 0.01 of its expected rate "
+                "(built in: 0.86)."
+            ],
+        ),
+        ({"guardrails": {"camera_min_fps_ratio": 0.95}}, []),  # stricter than built in needs no notice
+        (
+            {"guardrails": {"enabled": False, "camera_min_fps_enabled": False}},
+            ["Capture checks are switched off for this station: no take is judged, rejected or marked bad."],
+        ),
+        (
+            {"guardrails": {"camera_expected_fps": {"head_human_camera": 1.0}}},
+            [
+                "This station sets its own expected camera rate (head_human_camera at 1 Hz): the camera rate rule "
+                "judges against that rate, not the camera's declared one."
+            ],
+        ),
+        (
+            {"guardrails": {"camera_min_fps_ratio": 0.5, "camera_expected_fps": {"head": 30, "wrist": 15}}},
+            [
+                "The camera rate rule is relaxed for this station: a camera may fall to 0.5 of its expected rate "
+                "(built in: 0.86).",
+                "This station sets its own expected camera rate (head at 30 Hz, wrist at 15 Hz): the camera rate "
+                "rule judges against that rate, not the camera's declared one.",
+            ],
+        ),
+    ],
+)
+def test_the_settings_say_when_a_station_does_not_run_the_camera_rate_rule_as_built_in(
+    monkeypatch, station, notices
+):
+    """Nothing else on the page shows that a station's file stopped rejecting takes for a low camera rate."""
+    _clear_env(monkeypatch)
+    policy = resolve_policy({}, station)
+    checks = _client(_snapshot(qc_policy=policy)).get("/api/settings").json()["quality_checks"]
+    assert checks["notices"] == notices
+
+
+def test_a_defaults_file_that_switches_the_rule_off_is_noticed_like_a_stations_own_section(monkeypatch):
+    _clear_env(monkeypatch)
+    policy = resolve_policy({"guardrails": {"camera_min_fps_enabled": False}}, {})
+    checks = _client(_snapshot(qc_policy=policy)).get("/api/settings").json()["quality_checks"]
+    assert checks["notices"] == [
+        "The camera rate rule is switched off for this station: no take is rejected for a low camera rate."
+    ]

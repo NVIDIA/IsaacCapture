@@ -145,6 +145,11 @@ class TestIsTegraT234:
         (paths / "compatible").write_bytes(b"nvidia,p3737-0000\x00nvidia,tegra234\x00")
         assert runtime._is_tegra_t234() is True
 
+    def test_the_public_name_gives_the_same_answer(self, paths):
+        assert runtime.is_jetson_orin() is False
+        (paths / "compatible").write_bytes(b"nvidia,p3737-0000\x00nvidia,tegra234\x00")
+        assert runtime.is_jetson_orin() is True
+
 
 class TestShouldUseExp:
     """Tests for ISAAC_TELEOP_CLOUDXR_EXP selection."""

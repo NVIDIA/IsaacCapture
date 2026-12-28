@@ -4,10 +4,10 @@
 cmake_minimum_required(VERSION 3.20)
 
 # ==============================================================================
-# Televiz visualization module
+# Visualization module
 # ==============================================================================
 #
-# Televiz mirrors the structure of src/core: a container of sub-modules, each
+# It mirrors the structure of src/core: a container of sub-modules, each
 # with its own static library. Tests live under tests/cpp/viz/ and
 # tests/python/viz/ (see tests/AGENTS.md).
 #
@@ -33,7 +33,7 @@ add_subdirectory(core)
 
 # Robot twin: MuJoCo's renderer read back into CUDA, over a private MuJoCo. The whole
 # sub-module is one pybind11 extension and no viz:: target links it, so it goes with the
-# bindings rather than with Televiz.
+# bindings rather than with the viz libraries.
 if(BUILD_PYTHON_BINDINGS)
     add_subdirectory(robot_twin/cpp)
 endif()

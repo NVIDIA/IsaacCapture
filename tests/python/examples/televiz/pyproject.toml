@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+[project]
+name = "televiz-tests"
+version = "0.0.0"
+requires-python = ">=3.11,<3.14"
+
+[project.optional-dependencies]
+dev = [
+    "pytest",
+    "numpy",
+    "pyyaml>=6.0",
+    # Calibration loading and the rectification maps in test_rectify.py.
+    "opencv-python>=4.5,<5",
+    # The picture is placed by the camera package's placements, which use Rotation.
+    "scipy>=1.15",
+    # the camera package's controls draw their panel with PIL.
+    "pillow>=10.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]

@@ -141,12 +141,20 @@ def select_preview(event_name, event, request=api):
     }
 
 
+def write_outputs(output, selected):
+    print(f"publish={str(selected is not None).lower()}", file=output)
+    for key, value in (selected or {}).items():
+        text = str(value)
+        # Single-line `key=value` form: a newline would let a value inject extra outputs.
+        if "\n" in text or "\r" in text:
+            raise ValueError(f"Refusing to write multi-line value for {key!r}")
+        print(f"{key}={text}", file=output)
+
+
 if __name__ == "__main__":
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     selected = select_preview(os.environ["GITHUB_EVENT_NAME"], event)
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-        print(f"publish={str(selected is not None).lower()}", file=output)
-        for key, value in (selected or {}).items():
-            print(f"{key}={value}", file=output)
+        write_outputs(output, selected)
     if selected is None:
         print("No eligible preview for this event.")

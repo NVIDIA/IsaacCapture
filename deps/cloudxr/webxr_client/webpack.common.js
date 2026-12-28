@@ -73,6 +73,8 @@ if (useLocalWebxrAssets) {
   }
 }
 
+const GOOEYXR_SRC = path.resolve(__dirname, 'gooeyxr/src');
+
 module.exports = {
   entry: {
     main: ['./src/index.tsx'],
@@ -101,6 +103,20 @@ module.exports = {
         },
       },
       {
+        // Vendored GooeyXR source: ES modules (import.meta.url) and ES2022, unlike the
+        // client's CommonJS/ES2020 settings.
+        test: /\.tsx?$/,
+        include: GOOEYXR_SRC,
+        use: {
+          loader: 'ts-loader',
+          options: {
+            instance: 'gooeyxr-loader',
+            transpileOnly: true,
+            compilerOptions: { module: 'ESNext', target: 'ES2022' },
+          },
+        },
+      },
+      {
         test: /\.tsx?$/,
         use: {
           loader: 'ts-loader',
@@ -109,7 +125,19 @@ module.exports = {
             transpileOnly: true,
           },
         },
-        exclude: [/node_modules/, /[\\/]helpers[\\/]LoadIWER\.ts$/],
+        exclude: [/node_modules/, /[\\/]helpers[\\/]LoadIWER\.ts$/, GOOEYXR_SRC],
+      },
+      // The panel loads only the Regular face, inlined into bundle.js: host-client sync copies
+      // just the bundle files, so a separate font file would 404. The heavier faces are never
+      // requested and are not emitted.
+      {
+        test: /fontAssets[\\/]Inter-Regular\.ttf$/,
+        type: 'asset/inline',
+      },
+      {
+        test: /fontAssets[\\/]Inter-(Medium|Bold)\.ttf$/,
+        type: 'asset/resource',
+        generator: { emit: false },
       },
       {
         test: /\.css$/,
@@ -125,6 +153,8 @@ module.exports = {
   // Resolve configuration for module resolution
   resolve: {
     extensions: ['.tsx', '.ts', '.js'],
+    // The vendored runtime imports its TypeScript files with explicit .js specifiers.
+    extensionAlias: { '.js': ['.ts', '.tsx', '.js'] },
     alias: {
       // @helpers can be used instead of relative paths to the helpers directory
       '@helpers': path.resolve(__dirname, './helpers'),

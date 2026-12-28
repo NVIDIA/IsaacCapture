@@ -70,7 +70,7 @@ Table of Contents
    :caption: Development
 
    development/build_from_source/index
-   development/televiz
+   development/visualization
    development/migration
    development/contributing
    development/license
@@ -111,11 +111,17 @@ Table of Contents
    references/generated_trackers
    references/retargeting/index
    references/device_provider_monitoring
+   references/televiz
    references/camera_streaming
+   references/human1m_user_guide
+   references/human1m_validation
+   references/human1m_writer
+   references/pose_provider
    references/mcap_record_replay
    references/cloudxr
    references/oob_teleop_control
    references/haptic_feedback
+   references/remote_device_bridge
 
 Indices and tables
 ------------------

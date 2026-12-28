@@ -37,10 +37,6 @@ STOP_TIMEOUT_SEC = 15.0
 
 _MODULE = "isaaccapture.cloudxr.service"
 
-#: Recognised, never spawned: a detached service outlives the shell, so an upgrade
-#: meets a /proc cmdline no import alias rewrites.  TODO(1.9): drop with isaacteleop.
-_LEGACY_MODULES = ("isaacteleop.cloudxr.service",)
-
 
 #: Refusal shown wherever a start meets a runtime that is already serving.
 ALREADY_SERVING = (
@@ -55,6 +51,21 @@ class AlreadyServingError(RuntimeError):
     Distinct from the other startup failures because it is not one for some
     callers: a launcher that only wants a runtime can attach to that one.
     """
+
+
+def process_is_probeable(pid: object) -> bool:
+    """Whether a positive POSIX PID can be checked by this process.
+
+    Permission denial means status is unavailable, not that the PID is absent.
+    """
+    if os.name != "posix" or type(pid) is not int or pid <= 0:
+        return False
+    try:
+        # POSIX signal 0 is a probe; on Windows os.kill would terminate instead.
+        os.kill(pid, 0)  # NOSONAR
+    except (OSError, ValueError, OverflowError):
+        return False
+    return True
 
 
 def pid_path(run_dir: str) -> Path:
@@ -95,7 +106,7 @@ def _is_our_service(pid: int) -> bool:
     # that merely names the module -- a log path, a `tail`, a `pkill` pattern --
     # would otherwise be mistaken for the service and survive `stop`.
     argv = cmdline.decode(errors="replace").split("\0")
-    return any(arg in (_MODULE, *_LEGACY_MODULES) for arg in argv)
+    return _MODULE in argv
 
 
 def read_run_flags(run_dir: str) -> list[str]:

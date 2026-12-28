@@ -25,7 +25,9 @@ std::string writeRmap(uint32_t destWidth,
                       const std::vector<float>& mapY,
                       const char* magic = "RMAP")
 {
-    char path[] = "/tmp/argus_sender_rmap_XXXXXX";
+    // mkstemp reserves a mode-0600 file; root-owned sticky /tmp protects
+    // its name from other users when reopened.
+    char path[] = "/tmp/argus_sender_rmap_XXXXXX"; // NOSONAR
     const int fd = mkstemp(path);
     if (fd < 0)
         return "";
@@ -38,6 +40,17 @@ std::string writeRmap(uint32_t destWidth,
     file.write(reinterpret_cast<const char*>(&balance), 4);
     file.write(reinterpret_cast<const char*>(mapX.data()), static_cast<std::streamsize>(mapX.size() * sizeof(float)));
     file.write(reinterpret_cast<const char*>(mapY.data()), static_cast<std::streamsize>(mapY.size() * sizeof(float)));
+    return path;
+}
+
+std::string writeFile(const std::string& content)
+{
+    char path[] = "/tmp/argus_sender_rmap_XXXXXX";
+    const int fd = mkstemp(path);
+    if (fd < 0)
+        return "";
+    close(fd);
+    std::ofstream(path, std::ios::binary) << content;
     return path;
 }
 
@@ -198,7 +211,7 @@ int main()
 
         const std::string badMagic = writeRmap(3, 2, mapX, mapY, "RMPX");
         TEST_CHECK(test, !argus_sender::loadNvRemapTable(badMagic, srcWidth, srcHeight, 4, 2, &table, &error));
-        TEST_CHECK(test, error.find("not an RMAP") != std::string::npos);
+        TEST_CHECK_EQ(test, error, "'" + badMagic + "' is not an RMAP file");
         std::remove(badMagic.c_str());
 
         // dest 6x2 is not out 4x2 times a shared factor of 1 or 2.
@@ -208,6 +221,32 @@ int main()
         TEST_CHECK(test, !argus_sender::loadNvRemapTable(badFactor, srcWidth, srcHeight, 4, 2, &table, &error));
         TEST_CHECK(test, error.find("supersample") != std::string::npos);
         std::remove(badFactor.c_str());
+    }
+
+    // --- a Git LFS pointer in place of the map is named as one; other
+    // files that are not maps keep the plain message. ---
+    {
+        argus_sender::NvRemapTable table;
+        std::string error;
+
+        const std::string pointer = writeFile(
+            "version https://git-lfs.github.com/spec/v1\noid sha256:" + std::string(64, '0') + "\nsize 9830416\n");
+        TEST_CHECK(test, !argus_sender::loadNvRemapTable(pointer, srcWidth, srcHeight, 4, 2, &table, &error));
+        TEST_CHECK_EQ(test, error,
+                      "'" + pointer +
+                          "' is not an RMAP file: it is a Git LFS pointer; run 'git lfs install && git lfs pull' on "
+                          "the machine that deployed it, then deploy again");
+        std::remove(pointer.c_str());
+
+        // Shorter than the map header, shorter than the pointer's first
+        // line, and text of another kind.
+        for (const char* content : { "", "version https://git-lfs", "version https://example.com/spec/v1\nsize 16\n" })
+        {
+            const std::string other = writeFile(content);
+            TEST_CHECK(test, !argus_sender::loadNvRemapTable(other, srcWidth, srcHeight, 4, 2, &table, &error));
+            TEST_CHECK_EQ(test, error, "'" + other + "' is not an RMAP file");
+            std::remove(other.c_str());
+        }
     }
 
     return test.finish();

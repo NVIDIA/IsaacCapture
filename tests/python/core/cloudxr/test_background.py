@@ -20,6 +20,37 @@ _posix_only = pytest.mark.skipif(
 )
 
 
+@pytest.mark.parametrize("pid", [None, True, False, 0, -1, "123", 1.5])
+def test_process_probe_rejects_invalid_pids_without_calling_kill(pid):
+    with patch.object(background.os, "kill") as kill:
+        assert background.process_is_probeable(pid) is False
+    kill.assert_not_called()
+
+
+def test_process_probe_never_uses_windows_kill():
+    with (
+        patch.object(background.os, "name", "nt"),
+        patch.object(background.os, "kill") as kill,
+    ):
+        result = background.process_is_probeable(123)
+    assert result is False
+    kill.assert_not_called()
+
+
+@_posix_only
+@pytest.mark.parametrize(
+    "error", [ProcessLookupError, PermissionError, ValueError, OverflowError]
+)
+def test_process_probe_treats_unusable_pids_as_unavailable(error):
+    with patch.object(background.os, "kill", side_effect=error):
+        assert background.process_is_probeable(123) is False
+
+
+@_posix_only
+def test_process_probe_recognizes_this_process():
+    assert background.process_is_probeable(os.getpid()) is True
+
+
 @pytest.fixture
 def stand_in_service(tmp_path, monkeypatch):
     """Have spawn() run a module that sleeps for its last argument.
@@ -79,14 +110,16 @@ class TestReadPid:
             other.kill()
             other.wait()
 
-    @pytest.mark.parametrize(
-        "module", [background._MODULE, *background._LEGACY_MODULES]
-    )
-    def test_recognises_a_service_under_any_shipped_module_name(self, tmp_path, module):
-        """An upgrade meets a detached service whose cmdline predates the rename;
-        not recognising it makes `service stop` report success, exit 0."""
+    def test_recognises_a_service_by_its_module_name(self, tmp_path):
+        """Not recognising it makes `service stop` report success, exit 0."""
         proc = subprocess.Popen(
-            [sys.executable, "-c", "import time; time.sleep(30)", module, "run"]
+            [
+                sys.executable,
+                "-c",
+                "import time; time.sleep(30)",
+                background._MODULE,
+                "run",
+            ]
         )
         try:
             _await_exec(proc.pid)

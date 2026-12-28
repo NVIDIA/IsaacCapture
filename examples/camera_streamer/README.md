@@ -30,6 +30,7 @@ the same physical GPU; its handles cannot be sent to another machine.
 | [argus_sender](argus_sender/README.md) | Argus capture, stereo SOF pairing, mixed-rate streams, HEVC/NV12, optional sender remapping, TCP streaming and wire dumps |
 | [camera_receiver](camera_receiver/README.md) | Reconnecting TCP receiver, parallel stream processing, NVDEC decode, presentation rotation and GPU ring publication |
 | [cuda_ipc_consumer](cuda_ipc_consumer/README.md) | Stream subscription, NV12/RGBA preview, finite headless runs and latency CSV output |
+| [mock_sender](mock_sender/README.md) | Camera-free AVS1 HEVC sender for running the receiver and downstream consumers without a Jetson; synthetic clock, pause and disconnect scripts |
 | [argus_sender/remaps](argus_sender/remaps/README.md) | Bundled example wrist remaps, calibration, manifest and a standalone generator |
 | [tests](tests/) | Checks spanning sender and receiver configurations; component tests live inside their own folders |
 
@@ -44,7 +45,7 @@ C++14 compiler. Install the camera vendor's matching BSP and initialize its
 serializer/deserializer as required before capture. Confirm the camera works in
 the vendor's Argus sample first. A sensor can have only one capture owner.
 
-**Host:** Ubuntu 22.04 or 24.04, an NVIDIA GPU supporting HEVC NVDEC and CUDA IPC,
+**Host:** Ubuntu 22.04 or 24.04, an NVIDIA GPU supporting HEVC NVDEC and NVENC (the bridge encodes every published track with NVENC) and CUDA IPC,
 a compatible NVIDIA driver and CUDA 12 toolkit including `nvcc`, CMake, a C++17
 compiler, and Python 3.10–3.12 with `venv` support. Install the driver and CUDA
 toolkit for your GPU using NVIDIA's installation instructions. The component
@@ -62,8 +63,11 @@ Stereo SOF TSC deltas and local processing durations use their own clock domains
 
 ## Transfer the example
 
-Fetch Git LFS assets before copying; the remaps must be binary RMAP files rather
-than pointer text:
+The remaps are Git LFS assets, needed only for a config that names a remap, as
+the default `argus_sender/configs/cameras.yaml` does. For such a config, fetch
+them before copying, so that the remaps are binary RMAP files rather than pointer
+text; the sender reports a pointer it is asked to load as a Git LFS pointer. For
+a config without a remap, the `git lfs pull` line can be left out:
 
 ```bash
 # From the repository root on the machine that holds this checkout:

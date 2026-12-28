@@ -13,4 +13,4 @@ runs:
       with:
         # Pinning explicitly avoids setup-uv version-resolution API calls and fallback paths.
         # Required for package-scoped dependency exclusions in pyproject.toml.
-        version: "0.12.13"
+        version: "0.13.13"

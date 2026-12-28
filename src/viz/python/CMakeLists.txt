@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 #
-# Python bindings for Televiz — _viz.so + isaaccapture.viz package.
+# Python bindings for the viz module — _viz.so + isaaccapture.viz package.
 # Output lands in ${CMAKE_BINARY_DIR}/python_package/<cfg>/isaaccapture/viz/
 # next to the __init__.py staged by src/python/CMakeLists.txt.
 

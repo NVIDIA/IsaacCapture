@@ -7,6 +7,31 @@ from tactile_metadata_editor.document import Document, Segment, State, Taxel
 
 
 class BindingTests(unittest.TestCase):
+    def test_wrist_matches_alignment_with_roundoff_and_opposite_quaternion_sign(self):
+        document = Document()
+        document.alignment = [0.1, -0.2, 0.3, 0.0, 0.6, 0.0, 0.8]
+        wrist = Segment("WRIST", [0.1, -0.2, 0.3, 0.0, -0.6, 0.0, -0.8])
+        document.segments = [wrist]
+        wrist.pose[0] += 1e-9
+        wrist.pose[3] += 1e-9
+        self.assertFalse(document.validate())
+
+        wrist.pose[4] *= -1
+        self.assertEqual(document.validate()[0]["field"], "pose")
+
+    def test_wrist_is_optional_and_other_joints_may_have_offsets(self):
+        document = Document()
+        document.segments = [Segment("INDEX_TIP")]
+        document.segments[0].pose[0] = 0.01
+        self.assertFalse(document.validate())
+
+    def test_malformed_wrist_reports_only_the_pose_error(self):
+        document = Document()
+        document.segments = [Segment("WRIST", [0.0] * 7)]
+        issues = document.validate()
+        self.assertEqual(len(issues), 1)
+        self.assertIn("unit quaternion", issues[0]["message"])
+
     def test_segment_edits_update_the_preserved_copy(self):
         taxel = Taxel(
             segments=["WRIST", None, None, None],
@@ -42,14 +67,14 @@ class StateTests(unittest.TestCase):
         state.replace(first, "first.json")
 
         first.segments[0].pose[0] = 0.01
-        first.alignment[0][3] = 0.01
+        first.alignment[0] = 0.01
         self.assertEqual(state.saved.segments[0].pose[0], 0.0)
-        self.assertEqual(state.saved.alignment[0][3], 0.0)
+        self.assertEqual(state.saved.alignment[0], 0.0)
         self.assertEqual(state.saved.q, {})
         self.assertEqual(first.q, {"joint": 0.5})
 
         second = Document()
-        self.assertEqual(second.alignment[0][3], 0.0)
+        self.assertEqual(second.alignment, [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0])
         state.replace(second, "second.json")
         self.assertIs(state.document, second)
         self.assertEqual(state.path, "second.json")

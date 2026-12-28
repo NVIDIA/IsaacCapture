@@ -72,6 +72,8 @@ _sink_warned = False
 def _no_sink(reason: str) -> None:
     """Report capture failure once through the configured logger tree."""
     global _sink_warned
+    # Children must not inherit a stale session path when this sink is unavailable.
+    os.environ.pop(CAPTURE_FILE_ENV, None)
     if _sink_warned:
         return
     _sink_warned = True

@@ -7,7 +7,8 @@
 
 # Sharpa hand retargeter (Pinocchio + Pink IK)
 scipy>=1.15.0
-torch>=2.7.0
+# Bundled grounding uses torch.jit.script, removed from the public API in 2.16.
+torch>=2.7.0,<2.16
 trimesh
 viser
 pin>=4.1

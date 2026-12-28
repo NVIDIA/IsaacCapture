@@ -45,7 +45,8 @@ async def read_authorized_json(
         raw.extend(chunk)
     try:
         body = json.loads(raw)
-    except (ValueError, UnicodeError):
+    except (ValueError, UnicodeError, RecursionError):
+        # Brackets nested deeper than the parser follows fit the size bound, and are no more a body for it.
         return _refusal("body must be JSON", 400)
     if not isinstance(body, dict):
         return _refusal("body must be an object", 400)

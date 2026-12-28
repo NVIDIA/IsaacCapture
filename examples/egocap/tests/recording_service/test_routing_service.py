@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 from real import CAMERA, make_config, needs_real_episode, samples, submit_all
 
+import recording_service.native_recorder as native
 import recording_service.recording_service as impl
 from egocap.recording.episode_layout import read_manifest
 from recording_service import (
@@ -257,7 +258,7 @@ async def test_discarding_a_take_whose_slot_was_assigned_releases_that_slot(tmp_
     def failing(*args):
         raise OSError("metadata write failed")
 
-    monkeypatch.setattr(impl, "write_episode_attributes", failing)
+    monkeypatch.setattr(native, "write_episode_attributes", failing)
     service, session = await _service(_config(tmp_path), own)
     stuck = await _take(service, "stack blocks")
     assert stuck.disposition is Disposition.RECOVERY_REQUIRED

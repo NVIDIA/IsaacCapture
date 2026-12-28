@@ -7,7 +7,7 @@
  * main column (and the other way round); it also works from the keyboard and resets on double-click.
  */
 
-import { useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 
 const KEY_STEP_PX = 24;
 const KEY_STEP_LARGE_PX = 96;
@@ -27,6 +27,17 @@ interface SidebarResizerProps {
 /** The divider itself: pointer drag, keyboard and double-click all report a requested width to the caller. */
 export function SidebarResizer({ width, min, max, onResize, onReset, onDragChange }: SidebarResizerProps) {
   const [dragging, setDragging] = useState(false);
+  // The panel can close under a drag (its button takes a key while the pointer is held). The divider then leaves
+  // the page without a pointer-up, so it ends the drag itself: otherwise the page would keep the 3D view shielded
+  // from the pointer and would not save a width again.
+  const latest = useRef({ dragging, onDragChange });
+  latest.current = { dragging, onDragChange };
+  useEffect(
+    () => () => {
+      if (latest.current.dragging) latest.current.onDragChange(false);
+    },
+    [],
+  );
 
   const end = (event: PointerEvent<HTMLDivElement>) => {
     if (!dragging) return;

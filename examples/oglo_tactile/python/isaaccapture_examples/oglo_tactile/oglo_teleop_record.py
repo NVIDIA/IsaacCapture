@@ -5,7 +5,7 @@
 """End-to-end OGLO + MetaQuest data-collection demo.
 
 Runs on the Linux host. It:
-  1. Creates a TeleViz XR session (CloudXR runtime) shared with a DeviceIOSession.
+  1. Creates an XR VizSession (CloudXR runtime) shared with a DeviceIOSession.
   2. Launches the two ``oglo_tactile`` BLE plugins (one per hand) which push
      tactile/IMU tensors into the shared runtime.
   3. Records Quest hand + head pose and both gloves to one time-synced MCAP.

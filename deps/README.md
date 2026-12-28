@@ -51,7 +51,7 @@ machine and are located via `find_package`.
 - **Linux**: `apt-get install libvulkan-dev` (provides headers + `libvulkan.so.1`).
 - **Windows**: install the LunarG Vulkan SDK and ensure `VULKAN_SDK` env var is set.
   CI uses `humbletim/install-vulkan-sdk@v1.2`.
-- **Min version**: 1.2 (Televiz checks `VK_API_VERSION_1_2` at device select time).
+- **Min version**: 1.2 (the viz module checks `VK_API_VERSION_1_2` at device select time).
 - **License**: Apache 2.0 (loader); per-vendor for ICD drivers.
 
 ### CUDA Toolkit
@@ -157,4 +157,4 @@ To add a new third-party dependency:
 
 3. If you need to preserve a specific version, use the full commit SHA in GIT_TAG
 
-4. Update the [Build from Source](../docs/source/getting_started/build_from_source/index.rst) doc with any new requirements
+4. Update the [Build from Source](../docs/source/development/build_from_source/index.rst) doc with any new requirements

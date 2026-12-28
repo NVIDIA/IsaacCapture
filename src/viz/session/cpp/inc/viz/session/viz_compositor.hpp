@@ -64,7 +64,7 @@ public:
     // submits with the same fence as signal target, and returns
     // without host-waiting on completion. CPU pacing is the caller's
     // responsibility — the window backend prefers MAILBOX (no vsync
-    // block), so a hot loop would burn a core; camera_viz drives this
+    // block), so a hot loop would burn a core; televiz drives this
     // from an event-driven condition variable that wakes per producer
     // publish.
     //

@@ -16,7 +16,7 @@ import pytest_asyncio
 import zarr
 from real import CAMERA, make_config, needs_real_episode, samples, submit_all
 
-import recording_service.recording_service as impl
+import recording_service.native_recorder as native
 from egocap.recording.dataset_check import check_episode
 from recording_service import Disposition, Outcome, QcConfig, RecordingService
 
@@ -145,13 +145,13 @@ async def test_take_missing_a_required_source_is_rejected_and_its_data_retained(
 
 async def test_corrupted_staged_output_is_rejected_by_the_service_not_just_the_checker(tmp_path, monkeypatch, own):
     """Output corrupted between seal and check (real checker, corrupted copy of real output) is never finalized."""
-    real_check = impl.check_episode
+    real_check = native.check_episode
 
     def corrupt_then_check(pending_dir, *args):
         shutil.rmtree(pending_dir / "pico_controller" / "head_pose")
         return real_check(pending_dir, *args)
 
-    monkeypatch.setattr(impl, "check_episode", corrupt_then_check)
+    monkeypatch.setattr(native, "check_episode", corrupt_then_check)
     service = own(RecordingService(make_config(tmp_path / "out")))
     session = await service.open_session()
     episode = await service.start_episode("t")
