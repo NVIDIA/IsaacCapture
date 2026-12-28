@@ -112,7 +112,7 @@ jobs:
             author=$(git log -1 --format="%an <%ae>" "$sha")
 
             # 1. Must have at least one Signed-off-by line.
-            if ! echo "$msg" | grep -qP "^Signed-off-by:\s+\S"; then
+            if ! grep -qP "^Signed-off-by:\s+\S" <<<"$msg"; then
               echo "::error::Commit $sha by $author is missing a Signed-off-by trailer."
               echo "  Fix with:  git commit --amend -s  (then force-push)"
               fail=1
