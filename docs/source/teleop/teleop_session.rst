@@ -68,7 +68,7 @@ and warns if the versions differ.
 
    python -m isaaccapture.teleop_session_server
 
-The server attaches to CloudXR or starts it if necessary. Look for
+By default, the server tries to attach to CloudXR or start it. Look for
 ``Teleop Session Server listening on tcp://0.0.0.0:47600``. Follow the
 :ref:`headset connection instructions <connect-xr-headset>`. In the web
 client, select **Headless** before connecting. The server reads tracking
@@ -98,6 +98,9 @@ measurements while it waits for the headset. Check for missing tracker
 input before using pipeline output. See :ref:`robot-state-startup` for
 the behavior in each mode and :ref:`robot-state-no-tracker-data` for
 examples of retargeter output.
+
+Use a normal server if a headset can join later. With ``--no-headset``,
+tracking stays disabled for the lifetime of the server.
 
 Configuration Classes
 ---------------------

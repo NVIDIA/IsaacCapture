@@ -41,6 +41,31 @@ To add robot state to an existing pipeline, set ``robot_description`` and
 In the reader process, :ref:`connect to the local socket <robot-state-reader>`
 and look up each series by name.
 
+Run the Example
+---------------
+
+Try a remote session on one Linux workstation with a simulated robot.
+The :code-dir:`robot state example <examples/robot_state>` runs the Teleop
+Session Server with ``--no-headset``, starts a robot application, and prints
+what the robot state reader receives. It requires no robot hardware,
+headset, CloudXR, or OpenXR runtime.
+
+From the Isaac Capture repository root, activate the Python environment
+where you installed Isaac Capture and run the following commands.
+
+.. code-block:: bash
+
+   uv pip install -e ./examples/robot_state --no-sources
+   python -m isaaccapture_examples.robot_state --duration-s 10
+   python -m isaaccapture_examples.robot_state --description two_arm_robot --duration-s 10
+
+The first run prints joint positions, the gripper opening, and status for
+``rebot_b601``. The second run uses a different description for a robot
+with two arms and two wrist sensors. Each run uses an available loopback
+port and a temporary reader socket. Omit ``--duration-s`` to run until
+Ctrl+C. Use ``--period-s`` to change the default one-second interval
+between printouts.
+
 Describe the Robot
 ------------------
 
@@ -388,9 +413,31 @@ Before the first server tick, ``session.last_step_info.remote_tick_age_s``
 is ``None``. The server can send ticks before it reports ``READY``.
 Check each source for input even after the headset connects.
 
-For a remote session on one machine, start the Teleop Session Server on
-that machine and set ``remote_endpoint="127.0.0.1:47600"``. The server
-still needs a working OpenXR runtime. See :ref:`remote-sessions`.
+Run the Server Without a Headset
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+If the session never needs tracker data, start the Teleop Session Server
+on the workstation with ``--no-headset``. This command restricts access to
+the same machine.
+
+.. code-block:: bash
+
+   python -m isaaccapture.teleop_session_server \
+       --no-headset --listen tcp://127.0.0.1:47600
+
+Use ``remote_endpoint="127.0.0.1:47600"`` and ``wait_for_headset=False``
+in the robot application. For a separate robot machine, bind the server
+to a workstation address reachable from the robot machine and use that
+address in ``remote_endpoint``. Follow the
+:ref:`network precautions <robot-state-security>`.
+
+With ``--no-headset``, the server skips CloudXR and OpenXR entirely.
+It never sends ``READY`` or tracker data, including plugin samples.
+With the default ``wait_for_headset=True``, session entry raises
+``TimeoutError`` after ``remote_connect_timeout_s`` or waits indefinitely
+if the timeout is ``None``. If an operator may connect a headset later,
+start the server without ``--no-headset`` and keep
+``wait_for_headset=False`` in the robot application.
 
 .. _robot-state-no-tracker-data:
 
@@ -809,13 +856,17 @@ Troubleshooting
        ``wait_for_headset=False``, a later ``step()`` can raise this error
        when the first tracker data arrives. Enter a new session after
        correcting the mismatch.
-   * - The server cannot start or update the trackers
-     - The server ends the connection. With ``wait_for_headset=False``,
-       this can happen after publishing starts. Check the tracker error
-       in the server log and enter a new session.
-   * - CloudXR stops or the server's OpenXR session fails
-     - The server exits. Restore the runtime, restart the server, and
-       enter a new remote session.
+   * - CloudXR stops or the server loses its OpenXR session or trackers
+     - The server normally keeps the robot application connected and
+       continues to receive robot state. Check the workstation log.
+       Restart CloudXR if it stopped. The server checks for CloudXR once
+       per second and retries OpenXR and tracker failures after 5 s,
+       doubling the delay up to 60 s for repeated failures. If the server
+       cannot stop the trackers, it closes the connection.
+   * - CloudXR stops responding
+     - A blocked OpenXR call can stall the server and interrupt robot
+       state. For sessions that never need tracker input, use
+       ``--no-headset``.
 
 .. _robot-state-security:
 
