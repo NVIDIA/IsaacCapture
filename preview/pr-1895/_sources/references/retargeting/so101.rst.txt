@@ -1,0 +1,66 @@
+.. SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+.. SPDX-License-Identifier: Apache-2.0
+
+Retargeters: SO-101 (5-DOF arm)
+===============================
+
+Use these retargeters to operate the SO-101 with an XR controller, as in Isaac Lab's
+``Isaac-Stack-Cube-SO101-IK-Abs-v0`` cube-stacking task. The SO-101 is a low-cost 5-DOF
+arm with a single-jaw gripper. Use the controller like a leader arm. The gripper follows
+the controller's movement from the point where you engage, with translation scaled by
+``position_scale``. It matches orientation as closely as the arm allows.
+
+At a glance
+-----------
+
+``SO101ClutchRetargeter`` controls the gripper's position and orientation.
+``SO101GripperRetargeter`` closes the jaw in proportion to how far you press the trigger.
+
+.. _engaging:
+
+Why a clutch
+------------
+
+When the system is running, squeeze past the threshold to engage the clutch.
+Each time you engage, motion starts from the controller's current position and
+orientation so the arm doesn't jump. After a tracking dropout, the clutch waits
+for a valid pose and permission to engage again.
+
+Reset
+-----
+
+Reset restores the held pose to the configured home and prepares the clutch to
+engage again. The task should return the arm to that same home. The clutch can
+engage on the reset frame. If it uses a measured position before the arm moves
+home, that position still belongs to the previous episode.
+
+If you connect ``MEASURED_BASE_T_EE_INPUT``, it supplies only the arm's measured
+position when the clutch engages. The clutch ignores the measured orientation
+and always uses the last commanded rotation as the home orientation.
+
+If your application leaves the arm in place on reset, keep the configured home
+up to date with ``set_home_base_T_ee`` or skip sending ``reset``.
+
+.. rubric:: Setup and reference
+
+.. _frames:
+.. _the-home:
+.. _latch-permission:
+
+The :code-file:`clutch guide <src/python/isaaccapture/retargeters/SO101/SO101ClutchRetargeter.md>`
+covers why a clutch is used, frames, engaging, the home, latch permission and reset.
+It explains ``position_scale``, ``squeeze_threshold``, ``home_base_T_ee``,
+``set_home_base_T_ee``, ``is_engaged``, ``MEASURED_BASE_T_EE_INPUT`` and
+``ENGAGE_PERMITTED_INPUT``.
+
+.. _gripper:
+
+The :code-file:`gripper guide <src/python/isaaccapture/retargeters/SO101/SO101GripperRetargeter.md>`
+covers trigger deadzone, jaw closedness ``c`` and the joint mapping with ``offset`` and ``scale``.
+
+.. _use-it-from-python:
+.. _validate:
+
+The :code-file:`SO-101 README <src/python/isaaccapture/retargeters/SO101/README.md>`
+includes the outputs at a glance, the Python pipeline with ``home_base_T_ee``,
+``input_device`` and ``output_order``, and the command to validate both retargeters.
