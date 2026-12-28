@@ -337,8 +337,14 @@ and detect session errors.
 
 The remote link sends the description reliably and keeps only the latest
 pending reading of each series. Under load, newer readings can replace
-unsent readings. A record can contain up to 1 MiB of encoded data. Once a
-message starts sending, the link allows 3 seconds to send it in full.
+unsent readings. A record can contain up to 1 MiB of encoded data. The
+pending readings and their headers must fit in one 16 MiB message. If
+merging a reading would exceed this limit, the publish call raises
+``ValueError`` and the previous readings stay queued. The server also limits
+the text and schema data in the schema cache and expanded series
+declarations to 32 MiB, counting each copy of a shared schema.
+
+Once a message starts sending, the link allows 3 seconds to send it in full.
 Exceeding that timeout closes the link.
 
 .. _robot-state-startup:
@@ -397,9 +403,11 @@ Pipeline Output Without Tracker Data
    open gripper command. Before sending teleoperation commands, check the
    source data, the age of the result, and the operator's action.
 
+Install Isaac Capture with the ``retargeters-lite`` extra for this example.
 Include the controller source in the pipeline outputs to distinguish
 missing input from a released grip. This example tests the right
-controller's squeeze value. The trigger and the grip are separate inputs.
+controller's grip pose validity and squeeze value. The trigger and the grip
+are separate inputs.
 
 .. code-block:: python
 
@@ -431,7 +439,7 @@ controller's squeeze value. The trigger and the grip are separate inputs.
 
    def operator_holds_grip(command):
        operator = command["operator"]
-       if operator.is_none:
+       if operator.is_none or not bool(operator[ControllerInputIndex.GRIP_IS_VALID]):
            return False
        return float(operator[ControllerInputIndex.SQUEEZE_VALUE]) > 0.5
 

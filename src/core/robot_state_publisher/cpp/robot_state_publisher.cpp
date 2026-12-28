@@ -223,7 +223,7 @@ std::vector<uint8_t> encode_robot_samples_payload(const RobotSamplesPrefix& pref
     return out;
 }
 
-std::vector<uint8_t> merge_robot_samples_payloads(std::vector<uint8_t> older, std::vector<uint8_t> newer)
+std::vector<uint8_t> merge_robot_samples_payloads(const std::vector<uint8_t>& older, std::vector<uint8_t> newer)
 {
     std::vector<MessageRef> messages;
     collect_messages(older, messages);

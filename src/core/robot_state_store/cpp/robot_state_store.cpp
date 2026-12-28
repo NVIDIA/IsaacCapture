@@ -13,7 +13,6 @@
 #include <limits>
 #include <map>
 #include <mutex>
-#include <set>
 #include <stdexcept>
 #include <system_error>
 #include <type_traits>
@@ -29,6 +28,9 @@ namespace
 constexpr size_t kMaxSeries = 256;
 //! Largest record data and largest schema data taken.
 constexpr size_t kMaxBlobBytes = size_t{ 1 } << 20;
+
+//! Bound the expanded setup before copying a shared schema for each series.
+constexpr size_t kMaxSetupBytes = size_t{ 32 } << 20;
 
 //! MCAP record opcodes; each record is the opcode, a u64 body length and the body.
 constexpr uint8_t kOpSchema = 0x03;
@@ -454,36 +456,56 @@ void RobotStateStore::add_setup(std::span<const uint8_t> payload)
     std::lock_guard<std::mutex> lock(m_impl->mutex);
     Impl& impl = *m_impl;
 
-    // Validate references in order. Copying a schema into each pending channel would let repeated
-    // declarations of one topic multiply the memory needed for a setup payload.
-    std::set<uint16_t> new_schemas;
-    std::set<std::string_view> new_names;
+    // One wire schema can supply many series. Account for the schema cache and each series
+    // separately, including declarations retained from earlier setup messages.
+    std::unordered_map<uint16_t, size_t> schemas;
+    std::map<std::string_view, size_t> series;
+    size_t bytes = 0;
+    auto account = [&](auto& table, const auto& key, size_t size)
+    {
+        auto& previous = table[key];
+        bytes -= previous;
+        if (table.size() > kMaxSeries)
+        {
+            throw std::runtime_error("RobotStateStore: the setup payload would make more than " +
+                                     std::to_string(kMaxSeries) + " series or schemas");
+        }
+        if (size > kMaxSetupBytes - bytes)
+        {
+            throw std::runtime_error("RobotStateStore: expanded setup exceeds " + std::to_string(kMaxSetupBytes) +
+                                     " bytes");
+        }
+        previous = size;
+        bytes += size;
+    };
+    auto account_schema = [&](const SchemaDeclaration& schema)
+    { account(schemas, schema.id, schema.name.size() + schema.encoding.size() + schema.data.size()); };
+    auto account_series = [&](const RobotSeriesInfo& info, size_t schema_bytes)
+    { account(series, info.name, info.name.size() + info.shape.size() + info.message_encoding.size() + schema_bytes); };
+    for (const auto& entry : impl.schemas)
+    {
+        account_schema(entry.second);
+    }
+    for (const auto& held : impl.series)
+    {
+        const auto& info = held.info;
+        account_series(info, info.schema_name.size() + info.schema_encoding.size() + info.schema_data.size());
+    }
     for (const SetupItem& item : items)
     {
         if (item.is_schema)
         {
-            if (!impl.schemas.contains(item.schema.id))
-            {
-                new_schemas.insert(item.schema.id);
-            }
+            account_schema(item.schema);
             continue;
         }
         const ChannelDeclaration& channel = item.channel;
-        if (channel.schema_id != 0 && !new_schemas.contains(channel.schema_id) &&
-            !impl.schemas.contains(channel.schema_id))
+        const auto schema = schemas.find(channel.schema_id);
+        if (channel.schema_id != 0 && schema == schemas.end())
         {
             throw std::runtime_error("RobotStateStore: the Channel of series '" + channel.info.name +
                                      "' names the undeclared Schema " + std::to_string(channel.schema_id));
         }
-        if (!impl.index.contains(channel.info.name))
-        {
-            new_names.insert(channel.info.name);
-        }
-    }
-    if (impl.series.size() + new_names.size() > kMaxSeries || impl.schemas.size() + new_schemas.size() > kMaxSeries)
-    {
-        throw std::runtime_error("RobotStateStore: the setup payload would make more than " +
-                                 std::to_string(kMaxSeries) + " series or schemas");
+        account_series(channel.info, channel.schema_id == 0 ? 0 : schema->second);
     }
 
     for (SetupItem& item : items)

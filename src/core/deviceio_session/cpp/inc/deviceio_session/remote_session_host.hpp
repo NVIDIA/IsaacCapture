@@ -28,7 +28,7 @@ class TrackerSampleStreamWriter;
  *
  * SAMPLES payloads are deltas, so a channel only `older` wrote keeps its record. Throws on a malformed payload.
  */
-std::vector<uint8_t> merge_samples_payloads(std::vector<uint8_t> older, std::vector<uint8_t> newer);
+std::vector<uint8_t> merge_samples_payloads(const std::vector<uint8_t>& older, std::vector<uint8_t> newer);
 
 /*!
  * @brief The server end of a remote session: owns the Link, the sample stream writer and the DeviceIOSession.

@@ -57,7 +57,7 @@ std::vector<uint8_t> encode_robot_samples_payload(const RobotSamplesPrefix& pref
  * @throws std::runtime_error on a malformed payload: shorter than its prefix, ending inside a record, or holding
  *         a record other than a complete Message.
  */
-std::vector<uint8_t> merge_robot_samples_payloads(std::vector<uint8_t> older, std::vector<uint8_t> newer);
+std::vector<uint8_t> merge_robot_samples_payloads(const std::vector<uint8_t>& older, std::vector<uint8_t> newer);
 
 /*!
  * @brief The robot end of robot state: turns declared series and record bytes into link message payload parts.

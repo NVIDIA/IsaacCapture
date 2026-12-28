@@ -104,7 +104,7 @@ struct RemoteSessionHost::WatchedOutput
     bool had_output = false;
 };
 
-std::vector<uint8_t> merge_samples_payloads(std::vector<uint8_t> older, std::vector<uint8_t> newer)
+std::vector<uint8_t> merge_samples_payloads(const std::vector<uint8_t>& older, std::vector<uint8_t> newer)
 {
     decode_samples_prefix(older); // validates the length
     const SamplesPrefix prefix = decode_samples_prefix(newer);

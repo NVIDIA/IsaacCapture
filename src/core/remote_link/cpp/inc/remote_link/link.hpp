@@ -49,7 +49,7 @@ struct ReceivedLinkMessage
 //! Runs on the receive thread; must not block or call into Python. An exception kills the link.
 using LinkMessageHandler = std::function<void(ReceivedLinkMessage&&)>;
 //! Combines an unsent queued payload with a newer one; runs on the send_latest() caller's thread.
-using MergeFn = std::function<std::vector<uint8_t>(std::vector<uint8_t> queued, std::vector<uint8_t> incoming)>;
+using MergeFn = std::function<std::vector<uint8_t>(const std::vector<uint8_t>& queued, std::vector<uint8_t> incoming)>;
 
 struct ClockEstimate
 {
@@ -88,8 +88,8 @@ public:
 
     //! Queued before start() is allowed. Throws std::invalid_argument above kMaxPayloadSize; ignored once dead.
     void send_reliable(LinkMessageType type, std::vector<uint8_t> payload);
-    //! Replaces the unsent payload of this type, or merges with it when `merge` is set. If `merge` throws, both
-    //! payloads are dropped and the exception propagates.
+    //! Replaces the unsent payload of this type, or merges with it when `merge` is set. If merging fails or
+    //! exceeds kMaxPayloadSize, the previous payload stays queued and the exception propagates.
     void send_latest(LinkMessageType type, std::vector<uint8_t> payload, MergeFn merge = {});
 
     //! False once the link died or close() ran.

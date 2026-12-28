@@ -446,24 +446,18 @@ class TeleopSessionConfig:
         remote_connect_timeout_s: How long entering the session waits for the server to
             answer and, with ``wait_for_headset``, to report READY, retrying while it is
             not up yet; ``None`` waits without limit.
-        robot_description: What the robot is, for robot state: the path of a robot
-            description file, or a loaded ``isaaccapture.robot_state.RobotDescription``.
-            With it ``publish_robot_state()`` sends readings to the readers on the machine
-            that runs the headset runtime: through the Teleop Session Server in REMOTE
-            mode, from this program in LIVE and REPLAY mode. One robot per machine is
-            served: entering the session raises ``RuntimeError`` while another program
-            there serves a robot's state.
-        wait_for_headset: Whether entering the session waits for a headset. True
-            (default): REMOTE waits for the server's READY (a headset tracked for about a
-            second), LIVE until a headset has reached the OpenXR runtime. False: entering
-            does not wait. REMOTE returns once the server has answered; until a headset is
-            tracked every tracker reports no data and ``step()`` still runs the pipeline
-            (in ``ExecutionState.RUNNING`` without a ``teleop_control_pipeline``): the
-            session holds no output back, so move the robot only on a deliberate operator
-            input. LIVE returns when a headset has reached the OpenXR runtime since it
-            started and raises ``RuntimeError`` when none has. No effect in REPLAY mode and
-            with ``oxr_handles``, ``oxr_session_factory`` or ``joint_publisher`` (the twin
-            waits ``twin_render.system_wait_seconds``).
+        robot_description: Path to a robot description file or a loaded
+            ``isaaccapture.robot_state.RobotDescription``. Set this to publish robot state.
+            In REMOTE mode, readers connect to the Teleop Session Server on the workstation.
+            In LIVE and REPLAY modes, readers connect to the robot application.
+            Only one process can serve a given reader socket.
+        wait_for_headset: In REMOTE mode, wait for READY by default. Set to False
+            to enter when the server accepts the connection. Tracker updates can
+            start before READY. Check each input and operator action before using
+            pipeline output. In LIVE mode, False stops the wait for an OpenXR
+            system and raises ``RuntimeError`` if none is available. This setting
+            has no effect in REPLAY or with ``oxr_handles``, ``oxr_session_factory``
+            or ``joint_publisher``.
 
     Example (auto-discovery):
         # Source creates its own tracker automatically!

@@ -381,6 +381,38 @@ TEST_CASE("RemoteSessionClient: robot state samples the link cannot send yet mer
     CHECK(store->dropped_records() == 0);
 }
 
+TEST_CASE("RemoteSessionClient: an oversized merge leaves pending robot measurements intact",
+          "[remote][session][robot_state]")
+{
+    const auto store = std::make_shared<core::RobotStateStore>();
+    Session session(store);
+    // Each record fits on its own. Together the records plus their headers exceed one link payload.
+    constexpr size_t count = core::kMaxPayloadSize / core::kMaxRobotRecordBytes;
+    std::vector<core::RobotSeriesDeclaration> declarations;
+    for (size_t i = 0; i < count; ++i)
+    {
+        declarations.push_back(series("sensor" + std::to_string(i)));
+    }
+    session.client->set_robot_state(declarations);
+    session.client->start_robot_state();
+    REQUIRE(wait_until([&] { return store->series().size() == count; }));
+
+    session.link->hold(true);
+    const std::vector<uint8_t> data(core::kMaxRobotRecordBytes, 1);
+    const int64_t now_ns = core::os_monotonic_now_ns();
+    for (size_t i = 0; i + 1 < count; ++i)
+    {
+        REQUIRE(session.client->publish_robot_record(declarations[i].name, data, now_ns));
+    }
+    REQUIRE_THROWS_AS(
+        session.client->publish_robot_record(declarations.back().name, data, now_ns), std::invalid_argument);
+    session.link->hold(false);
+    REQUIRE(wait_until([&] { return store->latest("sensor0", now_ns).data != nullptr; }));
+    CHECK_FALSE(store->latest(declarations.back().name, now_ns).data);
+    REQUIRE(session.client->publish_robot_record(declarations.back().name, bytes("retry"), now_ns));
+    CHECK(wait_until([&] { return latest_text(*store, declarations.back().name) == "retry"; }));
+}
+
 TEST_CASE("RemoteSessionClient: robot state records of an in-order series all arrive, in order",
           "[remote][session][robot_state]")
 {

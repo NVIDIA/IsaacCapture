@@ -175,17 +175,15 @@ void Link::send_latest(LinkMessageType type, std::vector<uint8_t> payload, Merge
         }
         if (slot->payload)
         {
-            ++m_stats.latest_replaced;
             if (merge)
             {
-                std::vector<uint8_t> queued = std::move(*slot->payload);
-                slot->payload.reset();
-                payload = merge(std::move(queued), std::move(payload));
+                payload = merge(*slot->payload, std::move(payload));
                 if (payload.size() > kMaxPayloadSize)
                 {
                     throw std::invalid_argument("remote link: merged payload exceeds the limit");
                 }
             }
+            ++m_stats.latest_replaced;
         }
         slot->payload = std::move(payload);
     }
