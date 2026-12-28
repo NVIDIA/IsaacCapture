@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """
-Tests for controller pose validity handling in the Se3 retargeters.
+Tests for controller and hand pose validity handling in the Se3 retargeters.
 
 A connected controller can report an invalid grip pose (e.g. resting on a
 table with pose tracking lost): the ControllerInput group is present (not
@@ -11,6 +11,10 @@ zero-norm quaternion. Regression: Se3AbsRetargeter/Se3RelRetargeter used to
 feed that quaternion to ``Rotation.from_quat``, raising
 ``ValueError: Found zero norm quaternions in `quat`.`` and killing the
 retargeting pipeline.
+
+An active hand can likewise carry invalid joints: the HandInput group is
+present but ``joint_valid`` is False for a joint whose orientation is a
+zero-norm quaternion. Se3RelRetargeter read those joints without checking.
 """
 
 import numpy as np
@@ -28,7 +32,11 @@ from isaaccapture.retargeting_engine.interface.retargeter_core_types import Grap
 from isaaccapture.retargeting_engine.interface.tensor_group_type import (
     OptionalTensorGroupType,
 )
-from isaaccapture.retargeting_engine.tensor_types import ControllerInputIndex
+from isaaccapture.retargeting_engine.tensor_types import (
+    ControllerInputIndex,
+    HandInputIndex,
+    HandJointIndex,
+)
 
 from isaaccapture.retargeters import (
     Se3AbsRetargeter,
@@ -37,6 +45,8 @@ from isaaccapture.retargeters import (
 )
 
 _DEVICE = "controller_right"
+_HAND_DEVICE = "hand_right"
+_NUM_HAND_JOINTS = len(HandJointIndex)
 
 
 def _make_context() -> ComputeContext:
@@ -80,6 +90,27 @@ def _fill_controller(group, *, grip_valid: bool, position=(0.0, 0.0, 0.0)) -> No
     group[ControllerInputIndex.GRIP_POSITION] = np.asarray(position, dtype=np.float32)
     group[ControllerInputIndex.GRIP_ORIENTATION] = orientation
     group[ControllerInputIndex.GRIP_IS_VALID] = grip_valid
+
+
+def _fill_hand(group, *, invalid_joints=(), position=(0.0, 0.0, 0.0)) -> None:
+    """Populate a present HandInput group with every joint at *position*.
+
+    Joints in *invalid_joints* are flagged invalid and carry the all-zero pose,
+    including a zero-norm orientation, of a joint that was not located.
+    """
+    positions = np.tile(np.asarray(position, dtype=np.float32), (_NUM_HAND_JOINTS, 1))
+    orientations = np.tile(
+        np.array([0.0, 0.0, 0.0, 1.0], dtype=np.float32), (_NUM_HAND_JOINTS, 1)
+    )
+    valid = np.ones(_NUM_HAND_JOINTS, dtype=np.uint8)
+    for joint in invalid_joints:
+        positions[joint] = 0.0
+        orientations[joint] = 0.0
+        valid[joint] = 0
+    group[HandInputIndex.JOINT_POSITIONS] = positions
+    group[HandInputIndex.JOINT_ORIENTATIONS] = orientations
+    group[HandInputIndex.JOINT_RADII] = np.zeros(_NUM_HAND_JOINTS, dtype=np.float32)
+    group[HandInputIndex.JOINT_VALID] = valid
 
 
 class TestSe3AbsRetargeterPoseValidity:
@@ -178,3 +209,73 @@ class TestSe3RelRetargeterPoseValidity:
 
         delta = np.from_dlpack(outputs["ee_delta"][0])
         npt.assert_array_almost_equal(delta, np.zeros(6))
+
+
+class TestSe3RelRetargeterHandJointValidity:
+    @pytest.fixture()
+    def retargeter(self):
+        cfg = Se3RetargeterConfig(input_device=_HAND_DEVICE)
+        return Se3RelRetargeter(cfg, name="se3rel_hand")
+
+    def test_invalid_wrist_emits_zero_delta(self, retargeter):
+        """An active hand with an invalid wrist must not raise and must emit a zero delta."""
+        inputs, outputs = _build_io(retargeter)
+
+        _fill_hand(inputs[_HAND_DEVICE])
+        retargeter.compute(inputs, outputs, _make_context())
+
+        _fill_hand(inputs[_HAND_DEVICE], invalid_joints=[HandJointIndex.WRIST])
+        retargeter.compute(inputs, outputs, _make_context())
+
+        delta = np.from_dlpack(outputs["ee_delta"][0])
+        npt.assert_array_almost_equal(delta, np.zeros(6))
+
+    def test_wrist_recovery_rebaselines_without_jump(self, retargeter):
+        """The first valid frame after an invalid wrist must not emit a jump."""
+        inputs, outputs = _build_io(retargeter)
+
+        _fill_hand(inputs[_HAND_DEVICE])
+        retargeter.compute(inputs, outputs, _make_context())
+
+        _fill_hand(inputs[_HAND_DEVICE], invalid_joints=[HandJointIndex.WRIST])
+        retargeter.compute(inputs, outputs, _make_context())
+
+        # Hand re-tracks far from the pre-loss baseline.
+        _fill_hand(inputs[_HAND_DEVICE], position=(1.0, 1.0, 1.0))
+        retargeter.compute(inputs, outputs, _make_context())
+
+        delta = np.from_dlpack(outputs["ee_delta"][0])
+        npt.assert_array_almost_equal(delta, np.zeros(6))
+
+    @pytest.mark.parametrize(
+        "invalid_joints",
+        [
+            [HandJointIndex.THUMB_TIP],
+            [HandJointIndex.INDEX_TIP],
+            [HandJointIndex.THUMB_TIP, HandJointIndex.INDEX_TIP],
+        ],
+    )
+    def test_invalid_fingertip_falls_back_to_wrist(self, invalid_joints):
+        """An invalid fingertip must not raise; the delta comes from the wrist."""
+        cfg = Se3RetargeterConfig(
+            input_device=_HAND_DEVICE,
+            use_wrist_position=False,
+            use_wrist_rotation=False,
+        )
+        retargeter = Se3RelRetargeter(cfg, name="se3rel_hand_tips")
+        inputs, outputs = _build_io(retargeter)
+
+        _fill_hand(inputs[_HAND_DEVICE])
+        retargeter.compute(inputs, outputs, _make_context())
+
+        _fill_hand(
+            inputs[_HAND_DEVICE],
+            invalid_joints=invalid_joints,
+            position=(0.1, 0.0, 0.0),
+        )
+        retargeter.compute(inputs, outputs, _make_context())
+
+        # The wrist moved 0.1 m along x and did not rotate.
+        expected = cfg.alpha_pos * 0.1 * cfg.delta_pos_scale_factor
+        delta = np.from_dlpack(outputs["ee_delta"][0])
+        npt.assert_array_almost_equal(delta, [expected, 0.0, 0.0, 0.0, 0.0, 0.0])

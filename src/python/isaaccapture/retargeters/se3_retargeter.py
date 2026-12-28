@@ -371,37 +371,40 @@ class Se3RelRetargeter(BaseRetargeter):
         if "hand" in device_name:
             joint_positions = np.from_dlpack(inp[HandInputIndex.JOINT_POSITIONS])
             joint_orientations = np.from_dlpack(inp[HandInputIndex.JOINT_ORIENTATIONS])
+            joint_valid = np.from_dlpack(inp[HandInputIndex.JOINT_VALID])
 
+            # An active hand can carry invalid joints with the same zero-norm
+            # orientation as the invalid grip below. Without the wrist there
+            # is no delta; a missing fingertip falls back to the wrist delta.
+            if not joint_valid[HandJointIndex.WRIST]:
+                self._emit_zero_delta_and_rearm(ee_delta)
+                return
             wrist = np.concatenate(
                 [
                     joint_positions[HandJointIndex.WRIST],
                     joint_orientations[HandJointIndex.WRIST],
                 ]
             )
-            thumb_tip = np.concatenate(
-                [
-                    joint_positions[HandJointIndex.THUMB_TIP],
-                    joint_orientations[HandJointIndex.THUMB_TIP],
-                ]
-            )
-            index_tip = np.concatenate(
-                [
-                    joint_positions[HandJointIndex.INDEX_TIP],
-                    joint_orientations[HandJointIndex.INDEX_TIP],
-                ]
-            )
+            if joint_valid[HandJointIndex.THUMB_TIP]:
+                thumb_tip = np.concatenate(
+                    [
+                        joint_positions[HandJointIndex.THUMB_TIP],
+                        joint_orientations[HandJointIndex.THUMB_TIP],
+                    ]
+                )
+            if joint_valid[HandJointIndex.INDEX_TIP]:
+                index_tip = np.concatenate(
+                    [
+                        joint_positions[HandJointIndex.INDEX_TIP],
+                        joint_orientations[HandJointIndex.INDEX_TIP],
+                    ]
+                )
         else:
             # A connected controller can report an invalid grip pose (e.g. at
             # rest with pose tracking lost) whose zero-norm orientation
-            # Rotation.from_quat rejects. Emit a zero delta and, as in the
-            # reset handler above, re-arm the first-frame baseline and clear
-            # the smoothing state so the next valid frame neither jumps nor
-            # blends with pre-loss motion.
+            # Rotation.from_quat rejects.
             if not bool(inp[ControllerInputIndex.GRIP_IS_VALID]):
-                self._first_frame = True
-                self._smoothed_delta_pos = np.zeros(3)
-                self._smoothed_delta_rot = np.zeros(3)
-                ee_delta[0] = np.zeros(6, dtype=np.float32)
+                self._emit_zero_delta_and_rearm(ee_delta)
                 return
             grip_pos = np.from_dlpack(inp[ControllerInputIndex.GRIP_POSITION])
             grip_ori = np.from_dlpack(inp[ControllerInputIndex.GRIP_ORIENTATION])
@@ -481,6 +484,18 @@ class Se3RelRetargeter(BaseRetargeter):
         self._previous_index_tip = index_tip
 
         ee_delta[0] = np.concatenate([position, rotation]).astype(np.float32)
+
+    def _emit_zero_delta_and_rearm(self, ee_delta) -> None:
+        """Emit a zero delta for a frame without a usable pose.
+
+        As in the reset handler, re-arm the first-frame baseline and clear the
+        smoothing state so the next valid frame neither jumps nor blends with
+        pre-loss motion.
+        """
+        self._first_frame = True
+        self._smoothed_delta_pos = np.zeros(3)
+        self._smoothed_delta_rot = np.zeros(3)
+        ee_delta[0] = np.zeros(6, dtype=np.float32)
 
     def _calculate_delta_pose(
         self, joint_pose: np.ndarray, previous_joint_pose: np.ndarray
