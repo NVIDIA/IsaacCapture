@@ -114,7 +114,7 @@ def begin_shard(
     validation_level : {"integrity", "capture", "audit"}, optional
         Fixed for the shard's life and cumulative. ``integrity`` (default) keeps the input, media and
         publication checks; ``capture`` adds recording-health rules; ``audit`` adds readback of the stored
-        tables. See ``validator/README.md``.
+        tables. See the Human-1M validation page of the documentation.
     validation_policy : {"strict", "warn"}, optional
         ``strict`` (default) refuses or blocks on every error finding. ``warn`` runs the same checks but reports
         publication blocks and semantic value and timing problems as warnings and keeps the value. A value that

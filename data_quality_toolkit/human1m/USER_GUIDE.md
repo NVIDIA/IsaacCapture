@@ -159,7 +159,7 @@ If an encoder fails, close it and report the reason on the reserved video. For e
 
 ## Choose how much to validate
 
-By default the writer checks what you hand it and what it publishes. To add recording-health warnings while you record, or readback of the stored tables for delivery, open the shard with `validation_level="capture"` or `"audit"`. The levels, the finding fields, the thread guarantees and the optional timing arguments are in the validation API guide (`writer/validator/README.md`), published on the Human-1M validation page. Every rule, with its level, thresholds and example evidence, is in the rule reference generated on the same page.
+By default the writer checks what you hand it and what it publishes. To add recording-health warnings while you record, or readback of the stored tables for delivery, open the shard with `validation_level="capture"` or `"audit"`. The levels, the finding fields, the thread guarantees and the optional timing arguments are in the [validation guide](https://nvidia.github.io/IsaacCapture/main/references/human1m_validation.html), which also has the rule reference generated from the registry, with each rule's level, thresholds and example evidence.
 
 Some findings say what to do:
 
