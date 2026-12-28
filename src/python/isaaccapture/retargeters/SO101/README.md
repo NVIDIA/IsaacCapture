@@ -6,7 +6,8 @@ SPDX-License-Identifier: Apache-2.0
 # Retargeters: SO-101 (5-DOF arm)
 
 The SO-101 is a low-cost 5-DOF arm with a single-jaw gripper. The controller is meant to feel
-like holding the **leader arm**: the gripper pose follows the controller pose directly. A
+like holding the **leader arm**: the gripper follows the controller's movement from the point
+where you engage, with translation scaled by `position_scale`. A
 full SE3 pose is commanded and a single differential IK solves all 5 arm joints, tracking
 position exactly and orientation best-effort (a 5-DOF arm is over-determined by one DOF on a
 6-DOF pose). These retargeters provide the pieces for comfortable XR controller
