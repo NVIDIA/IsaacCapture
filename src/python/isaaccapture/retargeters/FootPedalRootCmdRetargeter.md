@@ -12,7 +12,7 @@ as [`LocomotionRootCmdRetargeter`](LocomotionRootCmdRetargeter.md).
 Uses `Generic3AxisPedalSource`. Two modes (`FootPedalRootCmdRetargeterConfig.mode`):
 In `"horizontal"` mode the right and left pedals drive forward and backward motion. In
 `"vertical"` mode the left pedal controls hip height and there is no forward or backward
-motion. In both modes, the rudder controls yaw unless either pedal exceeds
+motion. In both modes, the rudder controls yaw unless either pedal, after the deadzone, exceeds
 `strafe_pedal_pressed_threshold`. Above that pedal threshold it controls strafing. Each
 action has its own rudder threshold. Active strafing sets forward velocity to zero and
 scales lateral speed by the larger pedal input after the deadzone. Config includes velocity
