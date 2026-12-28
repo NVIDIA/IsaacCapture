@@ -12,6 +12,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_subdirectory(sharpa_avatar/integration)
     add_subdirectory(spacemouse)
     add_subdirectory(gamepad)
+    add_subdirectory(umi_gripper)
     # What the tests of the camera plugins share. Headers only.
     add_subdirectory(camera_support)
     add_subdirectory(camera_synthetic)

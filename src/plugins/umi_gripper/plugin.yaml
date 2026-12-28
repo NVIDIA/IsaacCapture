@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+name: umi_gripper
+description: "Handheld UMI gripper measured jaw separation"
+command: "./umi_gripper_plugin"
+version: "1.0.0"
+devices:
+  - path: "/gripper"
+    type: "joint_state"
+    description: "Calibrated gap between the inner gripping faces, in metres"

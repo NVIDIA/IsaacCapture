@@ -22,6 +22,7 @@ add_subdirectory(spacemouse)
 add_subdirectory(gamepad)
 add_subdirectory(xsens_full_body)
 add_subdirectory(so101_leader)
+add_subdirectory(umi_gripper)
 add_subdirectory(rebot_devarm_leader)
 # Before manus: its app links Teleop::remote_plugin_session when the target exists.
 if(BUILD_PLUGIN_REMOTE_DEVICE_BRIDGE)

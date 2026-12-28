@@ -37,6 +37,7 @@ Every module runs the same way, as
 | `joint_space_device_example` | An SO-101 leader arm to an Isaac Lab action. |
 | `gamepad_printer_example` | Gamepad axes and buttons, and what the gamepad retargeters make of them. |
 | `spacemouse_printer_example` | SpaceMouse axes and buttons. |
+| `umi_gripper_printer_example` | Measured UMI gripper gap in millimeters and sample validity. |
 | `keyboard_printer_example` | Keys from a small GLFW window. |
 | `keyboard_terminal_example` | Keys from the terminal, with no window. |
 
@@ -53,3 +54,21 @@ uv pip install -e './examples/teleop[ui]'
 
 The retargeters these examples use are documented in
 [Retargeting](https://nvidia.github.io/IsaacCapture/main/references/retargeting/index.html).
+
+## UMI gripper
+
+Connect the gripper and pass its calibration file. The example starts the
+bundled `umi_gripper` plugin through `TeleopSession`; no camera or headset is
+required.
+
+```bash
+python -m isaaccapture_examples.teleop.umi_gripper_printer_example --config calibration.yaml
+```
+
+The serial in the calibration file selects the gripper. If you specify
+`--port PATH`, the device on that port must match the calibrated serial.
+Use `--collection-id ID` to override the `umi_gripper` joint collection. The display
+shows elapsed time, the physical `device_id`, and the measured gap at up to
+10 Hz. Valid readings with degraded encoder health show the gap with a warning.
+Missing, invalid, stale or disconnected readings show `gap=-- valid=false` with
+a reason. Press Ctrl+C to stop, or set `--duration SECONDS`.
