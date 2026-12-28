@@ -72,6 +72,7 @@ extensions = [
     "ecosystem_grid",
     "breakable_literals",
     "agent_prompt",
+    "human1m_rules",
 ]
 
 autodoc_mock_imports = ["numpy", "pyarrow", "cv2"]
