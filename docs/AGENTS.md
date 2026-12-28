@@ -61,6 +61,11 @@ it forwards the HTML build's tags, `html` included, to the Markdown build.
 sphinx-llm treats every `*.md` in its output as a page, `:download:` copies included.
 Keep non-page output paths in `llms_txt_exclude`, not out of the docs.
 
+`-W` does not see a page that builds and reads wrong. A link needs its anchor in the
+Markdown too, and a node written as HTML has to end its block: a CommonMark reader takes
+what follows on the same line as part of it. Check a new kind of page as a reader would,
+rendered, not only for warnings.
+
 ## Device pages stand alone
 
 `docs/source/device/*.rst` is what the public site renders. A `:code-file:`
