@@ -19,6 +19,5 @@ See [Human-1M extensions](extensions.md) for hand-label availability and camera 
 
 Every call returns immediately, except that `discard` waits and `end_shard` waits unless `on_complete` is given. `FrameWriter.end`, `end_episode` and `end_shard` accept `wait_for_validation=True` to wait until their checks have run and every finding raised so far has been delivered.
 
-- [Validation API guide](writer/validator/README.md): validation levels, the finding fields and thread guarantees.
-- [Validation rules](writer/validator/checks.md): every rule code with its level, thresholds and evidence.
+- [Validation guide](https://nvidia.github.io/IsaacCapture/main/references/human1m_validation.html): validation levels, the finding fields, thread guarantees and the generated rule reference.
 - [Reader](reader/README.md): reading shards back with NumPy and Arrow.
