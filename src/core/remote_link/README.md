@@ -25,8 +25,9 @@ while a peer is waiting. They cover both transports.
 [Link](cpp/inc/remote_link/link.hpp) accepts a payload and a message type.
 It prepends a [24-byte header](cpp/inc/remote_link/message_header.hpp) and
 stamps the sender's monotonic time immediately before sending. A payload can
-contain up to 16 MiB. The receiver passes one complete message to the handler.
-The handler runs on the receive thread and must return promptly.
+contain up to 16 MiB. The link handles heartbeats, pings and pongs
+internally. For other messages it calls the handler on the receive thread
+with one complete message. The handler must return promptly.
 
 - Use `send_reliable()` for messages that must arrive in order. The link
   closes if the pending reliable queue would exceed its byte limit. The
@@ -45,7 +46,8 @@ the read side remains open.
 ## Timing and shutdown
 
 The link sends a heartbeat when it has nothing else to send. A peer that
-stops sending eventually times out. See `LinkOptions` for the intervals and
+stops sending eventually times out. A heartbeat only confirms the peer is
+connected. Check the age of the samples separately. See `LinkOptions` for the intervals and
 when the timeout starts. Enable `send_pings` to estimate the round-trip time
 and the difference between the clocks. Add the estimated offset to a peer
 timestamp to express it on the local clock. Check `ClockEstimate::valid`

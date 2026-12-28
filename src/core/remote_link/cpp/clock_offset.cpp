@@ -10,6 +10,21 @@
 namespace core
 {
 
+namespace
+{
+
+// Peer timestamps can span the entire wire type. Check the result before updating the clock estimate.
+int64_t checked_ns(__int128 value)
+{
+    if (value < std::numeric_limits<int64_t>::min() || value > std::numeric_limits<int64_t>::max())
+    {
+        throw std::overflow_error("remote link: timestamp out of range");
+    }
+    return static_cast<int64_t>(value);
+}
+
+} // namespace
+
 ClockOffsetEstimator::ClockOffsetEstimator(size_t max_samples, int64_t window_ns)
     : m_max_samples(max_samples), m_window_ns(window_ns)
 {
@@ -21,12 +36,12 @@ ClockOffsetEstimator::ClockOffsetEstimator(size_t max_samples, int64_t window_ns
 
 void ClockOffsetEstimator::add_sample(int64_t remote_t_send_ns, int64_t local_t_recv_ns)
 {
-    m_samples.push_back(Sample{ local_t_recv_ns, local_t_recv_ns - remote_t_send_ns });
+    m_samples.push_back(Sample{ local_t_recv_ns, checked_ns(static_cast<__int128>(local_t_recv_ns) - remote_t_send_ns) });
     while (m_samples.size() > m_max_samples)
     {
         m_samples.pop_front();
     }
-    while (m_samples.front().local_t_recv_ns < local_t_recv_ns - m_window_ns)
+    while (m_samples.front().local_t_recv_ns < static_cast<__int128>(local_t_recv_ns) - m_window_ns)
     {
         m_samples.pop_front();
     }
@@ -37,12 +52,14 @@ void ClockOffsetEstimator::add_sample(int64_t remote_t_send_ns, int64_t local_t_
 
 void ClockOffsetEstimator::add_two_way_sample(int64_t t1_ns, int64_t t2_ns, int64_t t3_ns, int64_t t4_ns)
 {
-    const int64_t rtt_ns = (t4_ns - t1_ns) - (t3_ns - t2_ns);
+    const __int128 start = static_cast<__int128>(t1_ns) - t2_ns;
+    const __int128 end = static_cast<__int128>(t4_ns) - t3_ns;
+    const __int128 rtt_ns = end - start;
     if (rtt_ns < 0)
     {
         return;
     }
-    m_exchanges.push_back(Exchange{ rtt_ns, ((t1_ns - t2_ns) + (t4_ns - t3_ns)) / 2 });
+    m_exchanges.push_back(Exchange{ checked_ns(rtt_ns), checked_ns((start + end) / 2) });
     if (m_exchanges.size() > kTwoWayWindow)
     {
         m_exchanges.pop_front();
@@ -61,7 +78,7 @@ int64_t ClockOffsetEstimator::offset_ns() const
 
 int64_t ClockOffsetEstimator::remote_to_local(int64_t remote_ns) const
 {
-    return remote_ns + offset_ns();
+    return checked_ns(static_cast<__int128>(remote_ns) + offset_ns());
 }
 
 int64_t ClockOffsetEstimator::rtt_min_ns() const

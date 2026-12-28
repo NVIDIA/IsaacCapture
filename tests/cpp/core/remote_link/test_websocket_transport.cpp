@@ -308,6 +308,21 @@ TEST_CASE("RemoteLink: WebSocket control frames", "[remote_link][unit]")
     }
 }
 
+TEST_CASE("RemoteLink: buffered WebSocket control frames cannot extend an expired poll", "[remote_link][unit]")
+{
+    const uint8_t opcode = GENERATE(0x9, 0xA);
+    auto [raw, server_end] = socket_pair();
+    auto server = upgraded_server(std::move(server_end), raw);
+    const auto sent = message_of_size(kHeaderSize);
+    raw_send(raw, raw_frame(opcode, true, {}));
+    raw_send(raw, raw_frame(0x2, true, sent));
+
+    std::vector<uint8_t> message;
+    REQUIRE(server->receive(message, std::chrono::milliseconds{ 0 }) == ReceiveResult::Timeout);
+    REQUIRE(server->receive(message, kWait) == ReceiveResult::Ok);
+    REQUIRE(message == sent);
+}
+
 TEST_CASE("RemoteLink: WebSocket reports a message cut off as Truncated", "[remote_link][unit]")
 {
     auto [raw, server_end] = socket_pair();

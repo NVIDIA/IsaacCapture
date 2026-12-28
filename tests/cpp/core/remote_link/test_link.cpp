@@ -46,6 +46,7 @@ struct Pipe
     bool write_closed[2] = { false, false }; //!< write_closed[i]: end i half-closed its sending direction
     bool held[2] = { false, false };
     bool blocked[2] = { false, false };
+    bool writable_once[2] = { false, false };
 };
 
 /*!
@@ -111,6 +112,11 @@ public:
     bool wait_writable(std::chrono::milliseconds timeout) override
     {
         std::unique_lock<std::mutex> lock(m_pipe->mutex);
+        if (m_pipe->writable_once[m_index])
+        {
+            m_pipe->writable_once[m_index] = false;
+            return true;
+        }
         return m_pipe->cv.wait_for(lock, timeout, [this] { return !m_pipe->held[m_index] || m_pipe->closed; });
     }
 
@@ -380,6 +386,26 @@ TEST_CASE("RemoteLink: Link latest-wins keeps only the newest unsent payload per
     const auto next = f.peer.next(LinkMessageType::Samples);
     REQUIRE(next);
     REQUIRE(text(next->payload) == "samples 4");
+}
+
+TEST_CASE("RemoteLink: pending samples can be replaced while a status send stalls", "[remote_link][unit]")
+{
+    Fixture f;
+    // The socket reports writable, then fills during the first send.
+    f.peer.hold_link(true);
+    f.pipe->writable_once[0] = true;
+    f.link->send_latest(LinkMessageType::Status, bytes("status"));
+    f.link->send_latest(LinkMessageType::Samples, bytes("old"));
+    f.link->start();
+    REQUIRE(wait_until([&] { return f.peer.link_send_blocked(); }));
+    f.link->send_latest(LinkMessageType::Samples, bytes("new"));
+    f.peer.hold_link(false);
+
+    REQUIRE(f.peer.next(LinkMessageType::Status));
+    const auto samples = f.peer.next(LinkMessageType::Samples);
+    REQUIRE(samples);
+    CHECK(text(samples->payload) == "new");
+    CHECK(f.link->stats().latest_replaced == 1);
 }
 
 TEST_CASE("RemoteLink: Link merges a latest-wins payload with the unsent one", "[remote_link][unit]")

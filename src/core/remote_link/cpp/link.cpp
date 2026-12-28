@@ -359,7 +359,7 @@ void Link::sender_loop()
             }
             else
             {
-                std::vector<std::vector<uint8_t>> latest;
+                std::vector<uint8_t> latest;
                 {
                     std::lock_guard<std::mutex> relock(m_mutex);
                     // A reliable message queued since the swap goes first: it may be what the latest payload
@@ -367,24 +367,21 @@ void Link::sender_loop()
                     const size_t count = m_closing || !m_reliable.empty() ? 0 : m_latest.size();
                     for (size_t i = 0; i < count; ++i)
                     {
-                        LatestSlot& slot = m_latest[(m_latest_cursor + i) % count];
+                        const size_t index = (m_latest_cursor + i) % count;
+                        LatestSlot& slot = m_latest[index];
                         if (slot.payload)
                         {
-                            latest.push_back(encode_link_message(slot.type, *slot.payload));
+                            // This send may fill the socket. Keep every other slot replaceable until writable again.
+                            latest = encode_link_message(slot.type, *slot.payload);
                             slot.payload.reset();
+                            m_latest_cursor = (index + 1) % count;
+                            break;
                         }
                     }
-                    if (count > 0)
-                    {
-                        m_latest_cursor = (m_latest_cursor + 1) % count;
-                    }
                 }
-                for (auto& message : latest)
+                if (!latest.empty())
                 {
-                    if (!(ok = send_now(message)))
-                    {
-                        break;
-                    }
+                    ok = send_now(latest);
                 }
             }
         }

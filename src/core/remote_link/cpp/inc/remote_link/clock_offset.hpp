@@ -16,6 +16,7 @@ namespace core
  * One-way: the minimum (local receive - remote send) over a sliding window, biased by the minimum one-way delay.
  * Two-way: once a PING/PONG exchange arrives, the offset of the minimum-RTT exchange of the last kTwoWayWindow
  * (error = path asymmetry / 2); one-way samples no longer move it. Not thread-safe.
+ * An unrepresentable clock difference or conversion throws std::overflow_error.
  */
 class ClockOffsetEstimator
 {

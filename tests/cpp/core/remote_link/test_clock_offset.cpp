@@ -180,3 +180,23 @@ TEST_CASE("RemoteLink: PingScheduler gives up once without a PONG within 2 s", "
     REQUIRE_FALSE(pings.active());
     REQUIRE(pings.next_due_ns() == std::numeric_limits<int64_t>::max());
 }
+
+TEST_CASE("RemoteLink: clock estimates reject unrepresentable timestamps without changing the estimate",
+          "[remote_link][unit]")
+{
+    constexpr int64_t lo = std::numeric_limits<int64_t>::min();
+    constexpr int64_t hi = std::numeric_limits<int64_t>::max();
+    ClockOffsetEstimator estimator;
+    REQUIRE_THROWS_AS(estimator.add_sample(lo, 100), std::overflow_error);
+    REQUIRE_FALSE(estimator.has_sample());
+
+    // Both differences fit in int64_t, but their sum does not.
+    estimator.add_two_way_sample(0, hi - 10, hi - 5, 5);
+    REQUIRE(estimator.offset_ns() == 10 - hi);
+    REQUIRE(estimator.rtt_min_ns() == 0);
+    REQUIRE_THROWS_AS(estimator.remote_to_local(lo), std::overflow_error);
+    REQUIRE_THROWS_AS(estimator.add_two_way_sample(lo, 0, 0, hi), std::overflow_error);
+    REQUIRE_THROWS_AS(estimator.add_two_way_sample(hi, lo, lo, hi), std::overflow_error);
+    REQUIRE(estimator.offset_ns() == 10 - hi);
+    REQUIRE(estimator.rtt_last_ns() == 0);
+}

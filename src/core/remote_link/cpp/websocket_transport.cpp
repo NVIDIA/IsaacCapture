@@ -497,13 +497,17 @@ ReceiveResult WebSocketTransport::receive(std::vector<uint8_t>& message, std::ch
             dest[i] ^= mask[i % 4];
         }
 
-        if (opcode == kPing)
+        if (opcode == kPing || opcode == kPong)
         {
-            send_frame(kPong, control_payload.data(), control_payload.size());
-            continue;
-        }
-        if (opcode == kPong)
-        {
+            if (opcode == kPing)
+            {
+                send_frame(kPong, control_payload.data(), control_payload.size());
+            }
+            // Even a zero-time poll can read buffered control frames indefinitely.
+            if (!in_message && std::chrono::steady_clock::now() >= deadline)
+            {
+                return ReceiveResult::Timeout;
+            }
             continue;
         }
         if (opcode == kClose)
