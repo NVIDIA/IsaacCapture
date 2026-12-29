@@ -136,7 +136,8 @@ A suite page keeps what the test looks for, every step's picture, any rehearsal 
 one agent prompt at the step it runs. Commands, recovery and packaging live in the
 READMEs under `src/python/isaaccapture/cts/`: the prompts and links send people and agents to
 that one text. This is an exception to keeping procedures on the site, so do not copy
-them back. The setup prompt names a README section, "Set up"; rename both together.
+them back. The pages name two sections of the shared README, "Set up" and "Submit"; rename
+them together.
 
 ## Removing cache overrides
 

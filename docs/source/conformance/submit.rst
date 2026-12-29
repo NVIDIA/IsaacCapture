@@ -21,7 +21,8 @@ Before you submit
 - Your plugin is in an open pull request (:doc:`/development/contributing`).
 - You recorded the take from a commit you pushed to it: :doc:`overview`.
 - You have the archive, ``<take>-hand.<verdict>.zip`` or ``<take>-body.<verdict>.zip``. The agent
-  packages it for you.
+  packages it for you. To do it by hand, follow "Submit" in :code-file:`the guide
+  <src/python/isaaccapture/cts/README.md>`.
 
 The form is for integration pull requests. If you tested a headset's own tracking without one, keep
 the take for your own review.
