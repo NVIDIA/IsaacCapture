@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 
 Decides whether a hand or glove integration works, from one MCAP recording of the
 prescribed hand script and its label sidecar. It reads the `core.HandPoseRecord` channels
-of both hands, runs every check below over them and returns one verdict.
+of both hands, runs its checks over them and returns one verdict.
 
 Recording the take is [`../README.md`](../README.md). This page is the reference for
 the checker itself.
@@ -45,9 +45,10 @@ idempotent and writes nothing outside this directory.
 .venv/bin/python -m hand_cts.cli ~/isaaccapture-cts/<take>/<take>-hand.mcap
 ```
 
-Spell the recording out. The checker reads the labels from `<recording>.labels.json` as
-the path is written, so a symlink or a copy elsewhere finds none and the window checks go
-unanswered.
+Open the original `.mcap`, with its labels beside it. The checker looks for
+`<recording>.labels.json` at the path as you wrote it, so a lone copy, or a symlink
+with no labels beside it, hides them: the window checks go unanswered and a `retake` can
+read `pass`. The report then has a missing-label note. `--labels` names the file directly.
 
 | Option | Effect |
 |---|---|
@@ -66,10 +67,11 @@ they could not be answered, and the rest are judged as usual.
 .venv/bin/python -m hand_cts.package /path/to/take-hand.mcap --output-dir /path/to/output
 ```
 
-This uses the viewer's bundle builder, reruns all checks, verifies the original
-recording and companion files, and prints the archive's verdict and SHA-256.
-It does not require the optional panel dependencies. Existing archives are never
-overwritten.
+This uses the viewer's bundle builder: it reruns all checks on a private copy of the
+take's four files, packs that same copy, and prints the archive's verdict and SHA-256. It
+writes no archive when a file is missing, or when the originals no longer match the copy
+at the end. It does not require the optional panel dependencies.
+Existing archives are never overwritten.
 
 ## Read the report
 
@@ -114,7 +116,8 @@ argued against the integration, not that the integration is good.
 .venv/bin/python -m hand_cts.panel ~/isaaccapture-cts/<take>/<take>-hand.mcap
 ```
 
-Prints the same report, then serves a viewer on `http://127.0.0.1:8080`. Options:
+Prints the same report, then serves a viewer on port 8080, or the next free one; open the address it
+prints. Options:
 `--labels SIDECAR`, `--host` (`0.0.0.0` to reach it from another machine) and `--port`.
 
 | | |
@@ -154,6 +157,44 @@ along the bone toward the tip, +Y dorsal), so they need no threshold.
 
 Finger flexion between open and fist is not measured; the fist check asks only that the
 fingers are fully curled.
+
+### What each step is judged on
+
+*Straightness* is the window's median of each frame's average over the four fingers: 1
+when they are straight, lower as they curl. The last column is what a miss contributes. A
+device failure (`fail`) outweighs a performance one (`retake`), and a failed check can
+leave the checks that build on it unanswered.
+
+| Step | Check | Limit | Verdict |
+|---|---|---|---|
+| 1, 11 flat | `posture.flat_hand_extension` | straightness 0.80 or more | `retake` |
+| | `table.fingers_coplanar` | in each resting frame, take the finger joint furthest from that frame's fitted plane; the median of those distances is 15 mm or less | `fail` |
+| | `table.level` | the plane's median tilt is 10° or less | `fail` |
+| | `table.hands_same_height` | with both hands resting, their median height difference is 3 cm or less | `fail` |
+| 2 fist | `posture.fist_closure` | straightness 0.60 or less | `retake` |
+| 3–6 pinches | `pinch.finger_identity` | the named fingertip is nearest the thumb in 60% or more of the frames where one is within 4 cm | `fail`; a pinch with fewer than 5 such frames is skipped |
+| | `pinch.contact_distance` | measured only | — |
+| 7 palms | `palms.fingertip_gap` | in the frames where the palm centres are within 8 cm and the palms face each other (normals 120° or more apart), each pair of same-named fingertips has a median gap of 5 cm or less | `fail`; `retake` with fewer than 10 such frames |
+| 8 fingertips | `tips.roll_contact` | the median offset between the middle fingertips is 8 cm or less | `retake` |
+| 9, 10 rolls | `tips.roll_contact` | that offset, right tip minus left, changes from step 8 by 3 cm or less in 95% of the frames | `fail` |
+| | `tips.roll_contact` | the hand turns 90° or more | `retake` |
+| | `consistency.position_orientation_same_frame` | the wrist quaternion stays within 30° of the turn its positions show, in 95% of the frames | `fail`; unanswered when the hand turns less than 90° |
+| 11 flat | `drift.flat_hand_between_windows` | measured only: hand shape and table height against step 1 | — |
+
+The fingertip check needs 30 usable left-right pairs in step 8 and 30 in each roll. A
+shorter roll is skipped; without step 8 or any roll it goes unanswered.
+
+Two more checks cover the whole script, and a miss on either contributes a `retake`.
+`segmentation.labelled_step_actually_performed` asks for the gross motion that each label
+names; for a roll that is a 60° turn. `segmentation.step_order_matches_labels` asks that
+the fist is more curled than each flat step, and that each hand turns at least as far in
+its own roll as in the other.
+
+Each label window needs a frame, and at least 98% of it inside the recorded span. A
+labels file that misses this, has no windows, or has them empty, overlapping, duplicated or
+out of order, gives a `fail`
+(`segmentation.label_windows_wellformed`, `segmentation.label_alignment`). Without labels
+the window checks go unanswered.
 
 ## Labels
 

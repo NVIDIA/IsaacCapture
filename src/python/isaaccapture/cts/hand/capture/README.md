@@ -5,8 +5,9 @@ SPDX-License-Identifier: Apache-2.0
 
 # Hand capture
 
-Reference for this directory. The step-by-step guide — setup, headset, recording, what to
-do when it goes wrong — is [`../README.md`](../README.md).
+Reference for this directory. The step-by-step recording guide is
+[`../README.md`](../README.md); the setup and the headset connection are in
+[`../../README.md`](../../README.md#set-up).
 
 `record.sh` records one take of the hand script through `TeleopSession` — both hand
 channels and both controllers — into `~/isaaccapture-cts/<device>_<date>_<time>/`.
@@ -32,9 +33,9 @@ stored as `device` in the provenance file.
 
 | Option | Effect |
 |---|---|
-| `--plugin NAME` | Launch a hand plugin, repeatable. `NAME` is the plugin's name in its `plugin.yaml` (`manus_hand_plugin`, `wuji_glove_plugin`), looked up in `plugins/` and `install/plugins/`. Without it the take uses the headset's hands. |
+| `--plugin NAME` | Launch a hand plugin, repeatable. `NAME` is the plugin's name in its `plugin.yaml` looked up in `plugins/` and `install/plugins/`. Without it the take uses the headset's hands. |
 | `--plugin-version NAME=VERSION` | Record this version instead of the one in `plugin.yaml`. |
-| `--wrist-source SOURCE` | Record where a glove's wrist came from, e.g. `hand_tracking` or `controller`. Defaults to each `--plugin NAME`'s `$NAME_WRIST_SOURCE`, upper-cased without a trailing `_plugin` (`$WUJI_GLOVE_WRIST_SOURCE` for `wuji_glove_plugin`); required when two plugins' variables disagree. It labels the take; the plugin reads the variable itself. |
+| `--wrist-source SOURCE` | Record where a glove's wrist came from, e.g. `hand_tracking` or `controller`. Defaults to each `--plugin NAME`'s `$NAME_WRIST_SOURCE`, upper-cased without a trailing `_plugin` (`$GLOVE_X_WRIST_SOURCE` for a plugin named `glove_x_plugin`); required when two plugins' variables disagree. It labels the take; the plugin reads the variable itself. |
 | `--note TEXT` | Free text kept in the provenance file. |
 | `--host HOST` / `--port PORT` | Where the panel listens; `0.0.0.0` and `8081` by default. A busy port moves to the next free one. |
 | CloudXR flags | `--accept-eula`, `--cloudxr-install-dir`, `--cloudxr-device-profile`, `--cloudxr-env-config`, `--[no-]launch-cloudxr-runtime`, `--[no-]host-client`, `--[no-]launch-wss-proxy` |
@@ -67,8 +68,8 @@ held.
 
 When the script ends the recording closes and `make_labels.py` writes the sidecar and
 audits it against the file: both hand channels present, every window inside the recorded
-span, and the checker's own "was the step performed" result. A `BAD` row there means a
-step was missed.
+span, and the checker's own "was the step performed" result. `BAD` means the audit could
+not confirm the row; its detail says whether a step was missed or could not be measured.
 
 ## Cues
 
