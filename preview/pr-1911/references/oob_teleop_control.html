@@ -1,0 +1,923 @@
+
+
+<!DOCTYPE html>
+
+
+<html lang="en" data-content_root="../" >
+
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <title>Out-of-Band Teleop Control &#8212; Isaac Capture Documentation</title>
+  
+  
+  
+  <script data-cfasync="false">
+    document.documentElement.dataset.mode = localStorage.getItem("mode") || "";
+    document.documentElement.dataset.theme = localStorage.getItem("theme") || "";
+  </script>
+  <!--
+    this give us a css class that will be invisible only if js is disabled
+  -->
+  <noscript>
+    <style>
+      .pst-js-only { display: none !important; }
+
+    </style>
+  </noscript>
+  
+  <!-- Loaded before other Sphinx assets -->
+  <link href="../_static/styles/theme.css?digest=a95f357e85573c9b56d5" rel="stylesheet" />
+<link href="../_static/styles/pydata-sphinx-theme.css?digest=a95f357e85573c9b56d5" rel="stylesheet" />
+
+    <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=8f2a1f02" />
+    <link rel="stylesheet" type="text/css" href="../_static/styles/nvidia-sphinx-theme.css?v=933278ad" />
+    <link rel="stylesheet" type="text/css" href="../_static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../_static/sphinx-design.min.css?v=95c83b7e" />
+    <link rel="stylesheet" type="text/css" href="../_static/css/custom.css?v=36007acf" />
+    <link rel="stylesheet" type="text/css" href="../_static/css/ecosystem.css?v=9c450ab6" />
+  
+  <!-- So that users can add custom icons -->
+  <script defer src="../_static/scripts/fontawesome.js?digest=a95f357e85573c9b56d5"></script>
+  <!-- Pre-loaded scripts that we'll load fully later -->
+  <link rel="preload" as="script" href="../_static/scripts/bootstrap.js?digest=a95f357e85573c9b56d5" />
+<link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=a95f357e85573c9b56d5" />
+
+
+
+    <script src="../_static/documentation_options.js?v=20b08e1d"></script>
+    <script src="../_static/doctools.js?v=9bcbadda"></script>
+    <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/clipboard.min.js?v=a7894cd8"></script>
+    <script src="../_static/copybutton.js?v=2c21a7a3"></script>
+    <script src="../_static/design-tabs.js?v=f930bc37"></script>
+    <script>DOCUMENTATION_OPTIONS.pagename = 'references/oob_teleop_control';</script>
+    <script>DOCUMENTATION_OPTIONS.search_as_you_type = false;</script>
+
+    <link rel="icon" href="../_static/favicon.ico"/>
+
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="Haptic Feedback" href="haptic_feedback.html" />
+    <link rel="prev" title="CloudXR Service" href="cloudxr.html" />
+
+
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <meta name="docsearch:language" content="en"/>
+  <meta name="docsearch:version" content="1.9.x" />
+  
+    
+    <script src="../_static/searchtools.js"></script>
+    <script src="../_static/language_data.js"></script>
+    <script src="../searchindex.js"></script>
+  
+
+
+  </head>
+
+  <body data-default-mode="">
+
+
+  
+  
+  <div id="pst-skip-link" class="skip-link d-print-none"><a href="#main-content">Skip to main content</a></div>
+
+  
+  <div id="pst-scroll-pixel-helper"></div>
+  
+  <button type="button" class="btn rounded-pill" id="pst-back-to-top">
+    <i class="fa-solid fa-arrow-up"></i>Back to top</button>
+  
+  
+  
+  
+  <dialog id="pst-search-dialog">
+    
+<form class="bd-search d-flex align-items-center"
+      action="../search.html"
+      method="get">
+  <i class="fa-solid fa-magnifying-glass"></i>
+  <input type="search"
+         class="form-control"
+         name="q"
+         placeholder="Search..."
+         aria-label="Search..."
+         autocomplete="off"
+         autocorrect="off"
+         autocapitalize="off"
+         spellcheck="false"/>
+  <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd>K</kbd></span>
+</form>
+  </dialog>
+
+  <div class="pst-async-banner-revealer d-none">
+  <aside id="bd-header-version-warning" class="d-none d-print-none" aria-label="Version warning"></aside>
+</div>
+
+  
+    <header id="pst-header" class="bd-header navbar navbar-expand-lg bd-navbar d-print-none">
+<div class="bd-header__inner bd-page-width">
+  <button class="pst-navbar-icon sidebar-toggle primary-toggle" aria-label="Site navigation">
+    <span class="fa-solid fa-bars"></span>
+  </button>
+  
+  
+  <div class="col-lg-3 navbar-header-items__start">
+    
+      <div class="navbar-item">
+
+  
+    
+  
+
+<a class="navbar-brand logo" href="../index.html">
+  
+  
+  
+  
+  
+    
+    
+      
+    
+    
+    <img src="../_static/nvidia-logo-horiz-rgb-blk-for-screen.svg" class="logo__image only-light" alt="Isaac Capture Documentation - Home"/>
+    <img src="../_static/nvidia-logo-horiz-rgb-wht-for-screen.svg" class="logo__image only-dark pst-js-only" alt="Isaac Capture Documentation - Home"/>
+  
+  
+    <p class="title logo__title">Isaac Capture Documentation</p>
+  
+</a></div>
+    
+  </div>
+  
+  <div class="col-lg-9 navbar-header-items">
+    
+    
+    <div class="navbar-header-items__end">
+      
+        <div class="navbar-item navbar-persistent--container">
+          
+
+<button class="btn btn-sm pst-navbar-icon search-button search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="fa-solid fa-magnifying-glass fa-lg"></i>
+</button>
+        </div>
+      
+      
+        <div class="navbar-item"><!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+</div>
+      
+        <div class="navbar-item">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button></div>
+      
+        <div class="navbar-item">
+
+<div class="theme-switch-container dropdown pst-js-only" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Color mode">
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button dropdown-toggle" aria-label="Color mode" data-bs-toggle="dropdown">
+    <i class="theme-switch fa-solid fa-sun fa-lg fa-fw" data-mode="light" title="Light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg fa-fw" data-mode="dark" title="Dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg fa-fw" data-mode="auto" title="System Settings"></i>
+  </button>
+  <ul class="dropdown-menu dropdown-menu-end">
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="auto"><i class="fa-solid fa-circle-half-stroke fa-lg fa-fw me-1"></i>System Settings</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="light"><i class="fa-solid fa-sun fa-lg fa-fw me-1"></i>Light</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="dark"><i class="fa-solid fa-moon fa-lg fa-fw me-1"></i>Dark</button></li>
+  </ul>
+</div></div>
+      
+    </div>
+    
+  </div>
+  
+  
+    <div class="navbar-persistent--mobile">
+
+<button class="btn btn-sm pst-navbar-icon search-button search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="fa-solid fa-magnifying-glass fa-lg"></i>
+</button>
+    </div>
+  
+
+  
+    <button class="pst-navbar-icon sidebar-toggle secondary-toggle" aria-label="On this page">
+      <span class="fa-solid fa-outdent"></span>
+    </button>
+  
+</div>
+
+    </header>
+  
+
+  <div class="bd-container">
+    <div class="bd-container__inner bd-page-width">
+      
+      
+      
+      <dialog id="pst-primary-sidebar-modal"></dialog>
+      <div id="pst-primary-sidebar" class="bd-sidebar-primary bd-sidebar">
+        
+
+
+
+  
+    
+  
+
+<a class="navbar-brand logo" href="../index.html">
+  
+  
+  
+  
+  
+    
+    
+      
+    
+    
+    <img src="../_static/nvidia-logo-horiz-rgb-blk-for-screen.svg" class="logo__image only-light" alt="Isaac Capture Documentation - Home"/>
+    <img src="../_static/nvidia-logo-horiz-rgb-wht-for-screen.svg" class="logo__image only-dark pst-js-only" alt="Isaac Capture Documentation - Home"/>
+  
+  
+    <p class="title logo__title">Isaac Capture Documentation</p>
+  
+</a>
+
+
+  
+  <div class="sidebar-header-items sidebar-primary__section">
+    
+    
+    
+    
+      <div class="sidebar-header-items__end">
+        
+          <div class="navbar-item"><!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+</div>
+        
+          <div class="navbar-item">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button></div>
+        
+          <div class="navbar-item">
+
+<div class="theme-switch-container dropdown pst-js-only" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Color mode">
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button dropdown-toggle" aria-label="Color mode" data-bs-toggle="dropdown">
+    <i class="theme-switch fa-solid fa-sun fa-lg fa-fw" data-mode="light" title="Light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg fa-fw" data-mode="dark" title="Dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg fa-fw" data-mode="auto" title="System Settings"></i>
+  </button>
+  <ul class="dropdown-menu dropdown-menu-end">
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="auto"><i class="fa-solid fa-circle-half-stroke fa-lg fa-fw me-1"></i>System Settings</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="light"><i class="fa-solid fa-sun fa-lg fa-fw me-1"></i>Light</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="dark"><i class="fa-solid fa-moon fa-lg fa-fw me-1"></i>Dark</button></li>
+  </ul>
+</div></div>
+        
+      </div>
+    
+  </div>
+  
+    <div class="sidebar-primary-items__start sidebar-primary__section">
+        <div class="sidebar-primary-item"><ul class="navbar-icon-links"
+    aria-label="Icon Links">
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://github.com/NVIDIA/IsaacCapture" title="GitHub" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><i class="fa-brands fa-square-github fa-lg" aria-hidden="true"></i><span class="visually-hidden">GitHub</span></a>
+        </li>
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://docs.nvidia.com/cloudxr-sdk" title="CloudXR" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><img src="https://img.shields.io/badge/CloudXR-6-green.svg" class="icon-link-image" alt="CloudXR"/></a>
+        </li>
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://isaac-sim.github.io/IsaacLab" title="Isaac Lab" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><img src="https://img.shields.io/badge/IsaacLab-3.0-silver.svg" class="icon-link-image" alt="Isaac Lab"/></a>
+        </li>
+</ul></div>
+        <div class="sidebar-primary-item">
+
+
+
+<nav class="bd-docs-nav bd-links"
+     aria-label="Table of Contents">
+  <p class="bd-links__title" role="heading" aria-level="1">Table of Contents</p>
+  <div class="bd-toc-item navbar-nav"><p aria-level="2" class="caption" role="heading"><span class="caption-text">Overview</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../overview/architecture.html">Architecture</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../overview/isaac_teleop.html">Isaac Teleop</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../overview/ecosystem.html">Ecosystem</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Isaac Teleop</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../teleop/quick_start.html">Quick Start</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../teleop/synthetic_xr.html">Synthetic XR Teleoperation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../getting_started/ovxr.html">OVXR installation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../teleop/teleop_session.html">Teleop Session</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../teleop/control_state_machine.html">Teleop Control State Machine</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Ego Post Processing</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../ego_post_processing/egohand.html">EgoHand</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Development</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../development/build_from_source/index.html">Build from Source</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../development/visualization.html">Visualization Module</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../development/migration.html">Migrating to <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code></a></li>
+<li class="toctree-l1"><a class="reference internal" href="../development/contributing.html">Contributing</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../development/license.html">License</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Integrations</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../integrations/isaac_lab_sim.html">Isaac Lab &amp; Sim</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../integrations/isaac_ros.html">Isaac ROS</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../integrations/lerobot/index.html">LeRobot and SO-101</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Devices</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../device/xr/index.html">XR headsets</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/hand_tracking/index.html">Hand tracking</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/body_tracking/index.html">Body tracking</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/cameras/index.html">Cameras</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/joint_space/index.html">Joint-space devices</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/tactile/index.html">Tactile devices</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/spatial_controllers/index.html">Spatial controllers</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/gamepads/index.html">Gamepads</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/trackers/index.html">Spatial trackers</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/add_device.html">Add a New Device</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../conformance/overview.html">Device Conformance</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">References</span></p>
+<ul class="current nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="requirements.html">System Requirements</a></li>
+<li class="toctree-l1"><a class="reference internal" href="build.html">Build System</a></li>
+<li class="toctree-l1"><a class="reference internal" href="sbom.html">Wheel contents SBOM and license evidence</a></li>
+<li class="toctree-l1"><a class="reference internal" href="generated_trackers.html">Generated Tracker Code</a></li>
+<li class="toctree-l1"><a class="reference internal" href="retargeting/index.html">Retargeting Interface</a></li>
+<li class="toctree-l1"><a class="reference internal" href="device_provider_monitoring.html">Device provider monitoring</a></li>
+<li class="toctree-l1"><a class="reference internal" href="televiz.html">Televiz</a></li>
+<li class="toctree-l1"><a class="reference internal" href="camera_streaming.html">Camera Streaming</a></li>
+<li class="toctree-l1"><a class="reference internal" href="human1m.html">Human-1M</a></li>
+<li class="toctree-l1"><a class="reference internal" href="pose_provider.html">Pose Provider</a></li>
+<li class="toctree-l1"><a class="reference internal" href="mcap_record_replay.html">MCAP Recording &amp; Replay</a></li>
+<li class="toctree-l1"><a class="reference internal" href="cloudxr.html">CloudXR Service</a></li>
+<li class="toctree-l1 current active"><a class="current reference internal" href="#">Out-of-Band Teleop Control</a></li>
+<li class="toctree-l1"><a class="reference internal" href="haptic_feedback.html">Haptic Feedback</a></li>
+<li class="toctree-l1"><a class="reference internal" href="remote_device_bridge.html">Remote Device Bridge</a></li>
+</ul>
+</div>
+</nav></div>
+    </div>
+  
+  
+  <div class="sidebar-primary-items__end sidebar-primary__section">
+  </div>
+
+
+
+      </div>
+      
+      <main id="main-content" class="bd-main" role="main">
+        
+        
+          <div class="bd-content">
+            <div class="bd-article-container">
+              
+              <div class="bd-header-article d-print-none">
+<div class="header-article-items header-article__inner">
+  
+    <div class="header-article-items__start">
+      
+        <div class="header-article-item">
+
+<nav aria-label="Breadcrumb" class="d-print-none">
+  <ul class="bd-breadcrumbs">
+    
+    <li class="breadcrumb-item breadcrumb-home">
+      <a href="../index.html" class="nav-link" aria-label="Home">
+        <i class="fa-solid fa-home"></i>
+      </a>
+    </li>
+    <li class="breadcrumb-item active" aria-current="page"><span class="ellipsis">Out-of-Band Teleop Control</span></li>
+  </ul>
+</nav>
+</div>
+      
+    </div>
+  
+  
+</div>
+</div>
+              
+              
+              
+                
+<div id="searchbox"></div>
+                <article class="bd-article">
+                  
+  <section id="out-of-band-teleop-control">
+<h1>Out-of-Band Teleop Control<a class="headerlink" href="#out-of-band-teleop-control" title="Link to this heading">#</a></h1>
+<p>The <strong>OOB (out-of-band) teleop control hub</strong> lets you coordinate Isaac Teleop
+from outside the headset — read streaming metrics, inspect connected clients,
+and push configuration changes — over the <strong>same TLS port</strong> as the CloudXR
+proxy.</p>
+<p>The default proxy port is <strong>48322</strong>. Use <code class="docutils literal notranslate"><span class="pre">PROXY_PORT</span></code> to change it.</p>
+<section id="architecture">
+<h2>Architecture<a class="headerlink" href="#architecture" title="Link to this heading">#</a></h2>
+<div class="pst-scrollable-table-container"><table class="table">
+<colgroup>
+<col style="width: 20.0%" />
+<col style="width: 41.0%" />
+<col style="width: 39.0%" />
+</colgroup>
+<thead>
+<tr class="row-odd"><th class="head"><p>Component</p></th>
+<th class="head"><p>What it does</p></th>
+<th class="head"><p>Reference</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><strong>Streaming host</strong></p></td>
+<td><p>Runs the CloudXR runtime, WSS proxy and OOB hub. Opens the teleop
+page and clicks CONNECT on the headset.</p></td>
+<td><p id="environment-variables"><a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/python/isaaccapture/cloudxr/oob_teleop_env.md" rel="noopener noreferrer" target="_blank">Environment variables</a>
+for ports, addresses, bookmarks, headset and browser selection,
+recordings and recovery timing.</p>
+</td>
+</tr>
+<tr class="row-odd"><td><p><strong>XR headset</strong></p></td>
+<td><p>Runs the Isaac Teleop web client in the browser, reports streaming
+metrics and receives configuration changes.</p></td>
+<td><p id="url-query-parameter-overrides"><span id="web-client-integration"></span><a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/deps/cloudxr/webxr_client/oob_teleop.md" rel="noopener noreferrer" target="_blank">Web client integration</a>
+covers the connection URL, saved settings, profile and bookmark
+overrides, token handling and bundle requirements.</p>
+</td>
+</tr>
+<tr class="row-even"><td><p><strong>OOB hub</strong></p></td>
+<td><p>Registers headsets over WebSocket and collects their metrics.</p></td>
+<td><p id="id1"><span id="browser-health-exchange"></span><span id="headset-hub-clientmetrics"></span><span id="registration-first-message"></span><span id="websocket-protocol"></span><a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/python/isaaccapture/cloudxr/oob_teleop_hub.md" rel="noopener noreferrer" target="_blank">WebSocket protocol</a>
+describes registration, metrics by cadence, XR tracking status and
+browser health messages.</p>
+</td>
+</tr>
+<tr class="row-odd"><td><p><strong>Operator or scripts</strong></p></td>
+<td><p>Read state and push configuration over HTTP using <code class="docutils literal notranslate"><span class="pre">curl</span></code>, a browser
+or custom tooling.</p></td>
+<td><p id="get-api-oob-v1-connect"><span id="get-api-oob-v1-config"></span><span id="get-api-oob-v1-state"></span><span id="http-api"></span><a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/python/isaaccapture/cloudxr/oob_teleop_hub.md" rel="noopener noreferrer" target="_blank">HTTP API</a>
+shows state and configuration requests and responses, supported
+keys, headset targeting and deferred setup.</p>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<section id="quick-start">
+<h2>Quick start<a class="headerlink" href="#quick-start" title="Link to this heading">#</a></h2>
+<p><strong>Step 1 — Start the streaming host with OOB enabled</strong></p>
+<p>For automatic setup with Wi-Fi streaming, put <code class="docutils literal notranslate"><span class="pre">adb</span></code> (Android SDK Platform
+Tools) on <code class="docutils literal notranslate"><span class="pre">PATH</span></code>. Connect the headset by USB with USB debugging enabled. The cable
+carries ADB commands. The web page and stream use the same Wi-Fi network
+as the streaming host.</p>
+<p>On first use, we recommend running once without <code class="docutils literal notranslate"><span class="pre">--setup-oob</span></code>. Check that
+<code class="docutils literal notranslate"><span class="pre">adb</span> <span class="pre">devices</span></code> lists the headset and manually accept the self-signed certificate in the
+headset browser on both the web client page and <code class="docutils literal notranslate"><span class="pre">https://&lt;host&gt;:48322</span></code>.</p>
+<p>Add <code class="docutils literal notranslate"><span class="pre">--setup-oob</span></code> to start the hub and automate headset setup. Use
+<code class="docutils literal notranslate"><span class="pre">--accept-eula</span></code> on first run to accept the license agreement.</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture.cloudxr.service<span class="w"> </span>run<span class="w"> </span>--accept-eula<span class="w"> </span>--setup-oob
+</pre></div>
+</div>
+<p>The host checks prerequisites and starts the WSS proxy and hub. It waits for
+one ready headset, opens the teleop page via <code class="docutils literal notranslate"><span class="pre">adb</span> <span class="pre">shell</span> <span class="pre">am</span> <span class="pre">start</span></code>, accepts
+the certificate and clicks <strong>CONNECT</strong> via Chrome DevTools Protocol (CDP).</p>
+<p>Look for the proxy and hub in the startup output.</p>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>CloudXR WSS proxy: running, log file: /home/&lt;user&gt;/.cloudxr/logs/wss.2026-04-13T202133Z.log
+        oob:       enabled  (hub + USB adb automation — see OOB TELEOP block)
+</pre></div>
+</div>
+<p>Startup confirms only that the host is listening. Headset setup continues
+even if no headset is attached at startup.</p>
+<p id="authentication"><strong>Authentication.</strong> Every hub operation requires a token. For <code class="docutils literal notranslate"><span class="pre">&lt;CONTROL_TOKEN&gt;</span></code>,
+use the token you set with <code class="docutils literal notranslate"><span class="pre">CONTROL_TOKEN</span></code> or the random session token
+printed in the startup banner on the command-line service’s stdout. If you use
+<code class="docutils literal notranslate"><span class="pre">service</span> <span class="pre">start</span></code> to start the service, look for the banner in <code class="docutils literal notranslate"><span class="pre">service.log</span></code>
+in the logs directory.
+An application that embeds <code class="docutils literal notranslate"><span class="pre">CloudXRService(setup_oob=True)</span></code> has no startup
+banner. Read the token from <code class="docutils literal notranslate"><span class="pre">service.control_token</span></code> (<code class="docutils literal notranslate"><span class="pre">None</span></code> without
+<code class="docutils literal notranslate"><span class="pre">setup_oob</span></code>).
+The <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/python/isaaccapture/cloudxr/oob_teleop_hub.md" rel="noopener noreferrer" target="_blank">hub guide</a>
+explains how to pass tokens over HTTP and WebSocket and retrieve the token
+in an embedded service.</p>
+<p><strong>If the OpenXR application starts later</strong>, add <code class="docutils literal notranslate"><span class="pre">--defer-oob-connect</span></code> to
+delay headset setup until there is a stream. Once the application has its
+OpenXR session, the <code class="docutils literal notranslate"><span class="pre">curl</span></code> request releases setup. In the commands
+below, <code class="docutils literal notranslate"><span class="pre">X-Control-Token</span></code> supplies the session token and <code class="docutils literal notranslate"><span class="pre">-k</span></code> skips the
+self-signed certificate check.</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture.cloudxr.service<span class="w"> </span>run<span class="w"> </span>--accept-eula<span class="w"> </span>--setup-oob<span class="w"> </span>--defer-oob-connect
+<span class="c1"># once the application has its OpenXR session:</span>
+curl<span class="w"> </span>-k<span class="w"> </span>-H<span class="w"> </span><span class="s2">"X-Control-Token: &lt;CONTROL_TOKEN&gt;"</span><span class="w"> </span>https://localhost:48322/api/oob/v1/connect
+</pre></div>
+</div>
+<p><strong>To run without ADB</strong> in a container, CI or a wireless-only environment,
+set <code class="docutils literal notranslate"><span class="pre">TELEOP_OOB_HUB_ONLY=1</span></code> with <code class="docutils literal notranslate"><span class="pre">--setup-oob</span></code>. This Wi-Fi-only mode
+cannot be combined with <code class="docutils literal notranslate"><span class="pre">--usb-local</span></code>, which routes streaming over USB.</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="nv">TELEOP_OOB_HUB_ONLY</span><span class="o">=</span><span class="m">1</span><span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture.cloudxr.service<span class="w"> </span>run<span class="w"> </span>--accept-eula<span class="w"> </span>--setup-oob
+</pre></div>
+</div>
+<p>Hub-only mode does not launch the headset or deliver a bookmark. Build
+the URL in step 2 and open it manually.</p>
+<p><strong>Step 2 — (Manual fallback) Open the web client on the headset</strong></p>
+<p>If ADB automation fails or you use hub-only mode, open this URL in the
+headset browser.</p>
+<pre class="literal-block"><a class="reference external" href="https://nvidia.github.io/IsaacCapture/client/main/" rel="noopener noreferrer" target="_blank">https://nvidia.github.io/IsaacCapture/client/main/</a>?oobEnable=1&amp;serverIP=&lt;HOST_IP&gt;&amp;port=48322#?controlToken=&lt;CONTROL_TOKEN&gt;</pre>
+<p><code class="docutils literal notranslate"><span class="pre">oobEnable=1</span></code> enables the control channel. Set <code class="docutils literal notranslate"><span class="pre">serverIP</span></code> to the streaming
+host’s LAN IP (<code class="docutils literal notranslate"><span class="pre">&lt;HOST_IP&gt;</span></code>) and <code class="docutils literal notranslate"><span class="pre">port</span></code> to the proxy port. All three are
+required. Without the address or port, streaming still works but the client
+silently skips hub registration and metrics.</p>
+<p>URL parameters such as <code class="docutils literal notranslate"><span class="pre">serverIP</span></code>, <code class="docutils literal notranslate"><span class="pre">port</span></code>, <code class="docutils literal notranslate"><span class="pre">codec</span></code> and <code class="docutils literal notranslate"><span class="pre">panelHiddenAtStart</span></code>
+override their corresponding form fields and <code class="docutils literal notranslate"><span class="pre">localStorage</span></code> values, so
+bookmarked links always take priority over previously saved settings.</p>
+<p>When no URL override is present, form fields restore from <code class="docutils literal notranslate"><span class="pre">localStorage</span></code>, with one
+exception: a saved device profile other than <code class="docutils literal notranslate"><span class="pre">Custom</span></code> is re-applied from the current
+profile table at startup, so profile default updates (frame rate, bitrate, codec)
+reach returning clients. Only <code class="docutils literal notranslate"><span class="pre">Custom</span></code> keeps manually edited values.</p>
+<p>Put the session token in <code class="docutils literal notranslate"><span class="pre">controlToken</span></code> in the URL fragment, replacing
+<code class="docutils literal notranslate"><span class="pre">&lt;REDACTED&gt;</span></code> if you copied the banner’s bookmark. Without the token the
+hub rejects the headset and the client does not retry.</p>
+<div class="admonition warning">
+<p class="admonition-title">Warning</p>
+<p>Treat the bookmark as a secret. The fragment stays out of the browser
+request but is visible to the page, in ADB command arguments and to
+anyone who sees the URL.</p>
+<p>Putting the token in the query instead sends it in the request.</p>
+</div>
+<p><strong>Step 3 — Verify the headset registered with the hub</strong></p>
+<p>From a PC on the same network, query the hub for connected headsets.</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>curl<span class="w"> </span>-k<span class="w"> </span>-H<span class="w"> </span><span class="s2">"X-Control-Token: &lt;CONTROL_TOKEN&gt;"</span><span class="w"> </span>https://&lt;HOST_IP&gt;:48322/api/oob/v1/state
+</pre></div>
+</div>
+<p>Look for your headset in <code class="docutils literal notranslate"><span class="pre">&quot;headsets&quot;</span></code> with <code class="docutils literal notranslate"><span class="pre">&quot;connected&quot;:</span> <span class="pre">true</span></code> to confirm
+registration. If the list is empty, check the address and port in the
+headset URL and verify that the headset can reach the host.</p>
+<p><strong>Step 4 — (Optional) Push config to the headset</strong></p>
+<p>Before or after the stream connects, push the server address, proxy port
+and video codec (<code class="docutils literal notranslate"><span class="pre">codec=av1</span></code> in this example) to the headset.</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>curl<span class="w"> </span>-k<span class="w"> </span>-H<span class="w"> </span><span class="s2">"X-Control-Token: &lt;CONTROL_TOKEN&gt;"</span><span class="w"> </span><span class="s2">"https://&lt;HOST_IP&gt;:48322/api/oob/v1/config?serverIP=&lt;HOST_IP&gt;&amp;port=48322&amp;codec=av1"</span>
+</pre></div>
+</div>
+<p>See the <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/python/isaaccapture/cloudxr/oob_teleop_hub.md" rel="noopener noreferrer" target="_blank">HTTP API in the hub guide</a>
+for the supported configuration keys and how to target one headset.</p>
+<p><strong>Step 5 — Stream and poll for metrics</strong></p>
+<p>If automation did not click <strong>CONNECT</strong>, press it on the headset. Once
+streaming begins, the headset reports metrics every 500 ms by default.
+If you selected a recording before CONNECT, start replay yourself.
+Poll the hub from a PC to collect metrics.</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="c1"># Poll every 2 seconds (adjust to taste)</span>
+watch<span class="w"> </span>-n<span class="w"> </span><span class="m">2</span><span class="w"> </span><span class="s1">'curl -sk -H "X-Control-Token: &lt;CONTROL_TOKEN&gt;" https://&lt;HOST_IP&gt;:48322/api/oob/v1/state | python3 -m json.tool'</span>
+</pre></div>
+</div>
+<p>Look in each headset’s <code class="docutils literal notranslate"><span class="pre">metricsByCadence</span></code> for live metrics grouped by
+how often the client reports them. Cached samples age even when reported
+again, and metrics clear when the stream stops.</p>
+</section>
+<section id="adb-automation">
+<h2>ADB automation<a class="headerlink" href="#adb-automation" title="Link to this heading">#</a></h2>
+<p><strong>Headset selection.</strong> If more than one ADB device is visible, set
+<code class="docutils literal notranslate"><span class="pre">ANDROID_SERIAL</span></code> before startup to select the intended Meta Quest or PICO.
+If selection is ambiguous, restart with that serial. If the selected headset
+disconnects or loses authorization, the service waits for it and ignores
+other devices.</p>
+<p><strong>If setup stalls</strong>, check the progress messages for ADB authorization,
+missing Wi-Fi or USB problems. An absent, offline or unauthorized headset
+or a failed browser recovery leaves the host running. It retries every
+five seconds for 60 seconds, then checks every five seconds until a device,
+network, rule or browser change starts another recovery attempt.</p>
+<p>If the host has clicked <strong>CONNECT</strong> but is still waiting for a fresh browser
+report, it keeps checking without clicking again. If automation fails,
+use <code class="docutils literal notranslate"><span class="pre">chrome://inspect/#devices</span></code> on the PC or tap <strong>CONNECT</strong> on the headset.
+To reopen the page without restarting the launcher, pass the step 2 bookmark
+to <code class="docutils literal notranslate"><span class="pre">python</span> <span class="pre">-m</span> <span class="pre">isaaccapture.cloudxr.webclient</span></code> (see <a class="reference internal" href="cloudxr.html"><span class="doc">CloudXR Service</span></a>).</p>
+<p><strong>Automatic presence recovery</strong> needs authorized ADB access to the selected
+headset in both Wi-Fi and USB-local mode. It preserves the browser page
+and XR session, changes no headset settings and stops with the service.</p>
+<ul class="simple">
+<li><p>A sleeping PICO wakes automatically only when its supported proximity
+sensor detects you wearing it. Wake it manually if sensor data is missing
+or private, or the sensor reports that you are away.</p></li>
+<li><p>Recovery allows up to three attempts five seconds apart, even if the
+headset wakes briefly. If recovery fails, take the headset off and put
+it back on or press the power button.</p></li>
+<li><p>Quest gets one wake request before browser automation. Wake unknown
+devices manually. If the service reports the headset asleep, wear or
+unlock it or cover its proximity sensor.</p></li>
+<li><p>An awake headset may still lack tracking. Wait for fresh visible XR
+frames and head poses to confirm recovery after a session or visibility
+change resets tracking freshness.</p></li>
+<li><p>Missing controllers alone do not indicate a failure in head-only or
+hand-tracking modes.</p></li>
+</ul>
+<p><strong>If the runtime stops</strong> with <code class="docutils literal notranslate"><span class="pre">OOB</span> <span class="pre">stopped</span></code>, an unexpected worker or proxy
+exit has cleared readiness and streaming status. Check <code class="docutils literal notranslate"><span class="pre">service</span> <span class="pre">status</span></code>
+for the retained failure reason and the session’s WSS log for details, even
+in hub-only mode.</p>
+<p>The <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/python/isaaccapture/cloudxr/oob_teleop_lifecycle.md" rel="noopener noreferrer" target="_blank">setup and recovery guide</a>
+covers ADB and browser automation, wake attempts, progress messages,
+readiness checks and fatal failures.</p>
+</section>
+<section id="usb-local-mode-setup-oob-usb-local">
+<h2>USB-local mode (<code class="docutils literal notranslate"><span class="pre">--setup-oob</span> <span class="pre">--usb-local</span></code>)<a class="headerlink" href="#usb-local-mode-setup-oob-usb-local" title="Link to this heading">#</a></h2>
+<p>Use <code class="docutils literal notranslate"><span class="pre">--usb-local</span></code> with <code class="docutils literal notranslate"><span class="pre">--setup-oob</span></code> to carry the web client, signalling
+and WebRTC media over USB. Install the apt packages <code class="docutils literal notranslate"><span class="pre">adb</span></code>
+(<code class="docutils literal notranslate"><span class="pre">android-tools-adb</span></code>) for headset access and <code class="docutils literal notranslate"><span class="pre">coturn</span></code> for the media relay.
+No Node.js or <code class="docutils literal notranslate"><span class="pre">npm</span></code> is required at runtime.</p>
+<p>Keep the headset connected to Wi-Fi throughout the session so WebRTC can
+find a network interface. The headset needs no internet access.</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture.cloudxr.service<span class="w"> </span>run<span class="w"> </span>--accept-eula<span class="w"> </span>--setup-oob<span class="w"> </span>--usb-local
+</pre></div>
+</div>
+<p>After the selected headset is ready, the launcher creates <code class="docutils literal notranslate"><span class="pre">adb</span> <span class="pre">reverse</span></code>
+rules for 48322 (the WSS proxy and the web client), 49100 (the CloudXR
+backend) and 3478 (TURN). <code class="docutils literal notranslate"><span class="pre">USB_BACKEND_PORT</span></code> names the CloudXR backend
+port the headset reaches via <code class="docutils literal notranslate"><span class="pre">adb</span> <span class="pre">reverse</span></code> (default <code class="docutils literal notranslate"><span class="pre">49100</span></code>).
+<code class="docutils literal notranslate"><span class="pre">USB_TURN_PORT</span></code> names the coturn TURN-server port for WebRTC ICE relay
+(default <code class="docutils literal notranslate"><span class="pre">3478</span></code>).</p>
+<p>The launcher clears the teleop page’s stored settings, cookies and cache
+once per selected session so stale settings cannot override the URL. It
+skips this step if the headset browser is not running yet.</p>
+<p>After cable loss, reconnect the same headset. The host repairs the
+connection and gives the client time to reconnect in the existing tab,
+even if the client is not retrying.</p>
+<p>Fresh stream metrics resume the session. A stable terminal event allows one
+<strong>CONNECT</strong> click in that tab, and the host relaunches the browser only
+if no usable tab survives.</p>
+<p>The USB-local section of the
+<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/python/isaaccapture/cloudxr/oob_teleop_lifecycle.md" rel="noopener noreferrer" target="_blank">setup and recovery guide</a>
+describes startup, port forwarding, browser storage, network checks and
+repairs after transport loss.</p>
+</section>
+<section id="troubleshooting">
+<h2>Troubleshooting<a class="headerlink" href="#troubleshooting" title="Link to this heading">#</a></h2>
+<section id="teleop-client-error-no-local-connection-candidates-0xc0f2220f">
+<h3>Teleop client error: “No local connection candidates” (0xC0F2220F)<a class="headerlink" href="#teleop-client-error-no-local-connection-candidates-0xc0f2220f" title="Link to this heading">#</a></h3>
+<p>WebRTC needs a non-loopback interface with an IP address even in USB-local
+mode. Associate the headset with any Wi-Fi network and retry. A phone
+hotspot without a SIM or an open access point without login works.</p>
+<p>Restoring Wi-Fi resumes recovery. A failed ADB check indicates cable or
+transport loss. See the network checks in the
+<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/python/isaaccapture/cloudxr/oob_teleop_lifecycle.md" rel="noopener noreferrer" target="_blank">setup and recovery guide</a>
+for how the host distinguishes the two failures.</p>
+</section>
+<section id="web-client-ui-has-no-text-oob-host-client">
+<h3>Web client UI has no text (OOB / <code class="docutils literal notranslate"><span class="pre">--host-client</span></code>)<a class="headerlink" href="#web-client-ui-has-no-text-oob-host-client" title="Link to this heading">#</a></h3>
+<p>With <code class="docutils literal notranslate"><span class="pre">--host-client</span></code>, the proxy serves the web client. A missing or
+outdated static cache, especially a truncated <code class="docutils literal notranslate"><span class="pre">bundle.js</span></code>, can leave the
+in-VR panel without text.</p>
+<p>Check the static directory set by <code class="docutils literal notranslate"><span class="pre">TELEOP_</span><wbr><span class="pre">WEB_</span><wbr><span class="pre">CLIENT_</span><wbr><span class="pre">STATIC_</span><wbr><span class="pre">DIR</span></code> for
+<code class="docutils literal notranslate"><span class="pre">index.html</span></code> (the page), <code class="docutils literal notranslate"><span class="pre">bundle.js</span></code> (the app, panel and font) and
+<code class="docutils literal notranslate"><span class="pre">bundle.emulator.js</span></code> (desktop emulation). Run the launcher once with
+network access, copy a full <code class="docutils literal notranslate"><span class="pre">npm</span> <span class="pre">run</span> <span class="pre">build</span></code> output or use the GitHub Pages
+URL directly. See <a class="reference internal" href="../development/build_from_source/webxr.html"><span class="doc">Build WebXR Client</span></a>.</p>
+<p>If startup rejects an older local bundle, run <code class="docutils literal notranslate"><span class="pre">npm</span> <span class="pre">run</span> <span class="pre">build</span></code> in
+<code class="docutils literal notranslate"><span class="pre">deps/cloudxr/webxr_client</span></code> and point <code class="docutils literal notranslate"><span class="pre">TELEOP_</span><wbr><span class="pre">WEB_</span><wbr><span class="pre">CLIENT_</span><wbr><span class="pre">STATIC_</span><wbr><span class="pre">DIR</span></code> at
+its <code class="docutils literal notranslate"><span class="pre">build</span></code> directory before starting the service. The
+<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/deps/cloudxr/webxr_client/oob_teleop.md" rel="noopener noreferrer" target="_blank">web client guide</a>
+explains the browser health and bookmark token support required of the bundle.</p>
+</section>
+<section id="cdp-startbutton-marked-failed-not-actionable">
+<h3>CDP: startButton marked failed / not actionable<a class="headerlink" href="#cdp-startbutton-marked-failed-not-actionable" title="Link to this heading">#</a></h3>
+<p>A missing browser capability disables the CONNECT button (<code class="docutils literal notranslate"><span class="pre">startButton</span></code>)
+and stops automation. The button reads <code class="docutils literal notranslate"><span class="pre">CONNECT</span> <span class="pre">(capability</span> <span class="pre">check</span> <span class="pre">failed)</span></code>.</p>
+<p>Open the teleop URL manually on the headset and read the error message
+to identify the missing capability. Check whether WebLayer opened the
+page instead of Meta Quest Browser or device policy disabled WebGL2.
+The <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/deps/cloudxr/webxr_client/oob_teleop.md" rel="noopener noreferrer" target="_blank">web client guide</a>
+lists the capability checks and explains the WebLayer fallback.</p>
+</section>
+<section id="coturn-not-found-turn-server-failed-to-start">
+<h3><code class="docutils literal notranslate"><span class="pre">coturn</span></code> not found / TURN server failed to start<a class="headerlink" href="#coturn-not-found-turn-server-failed-to-start" title="Link to this heading">#</a></h3>
+<p><code class="docutils literal notranslate"><span class="pre">--usb-local</span></code> requires coturn to relay WebRTC media between
+the headset (TCP via adb reverse) and the CloudXR backend (UDP on
+loopback).</p>
+<p>Install the relay with <code class="docutils literal notranslate"><span class="pre">sudo</span> <span class="pre">apt-get</span> <span class="pre">install</span> <span class="pre">-y</span> <span class="pre">coturn</span></code>. The launcher
+starts its own <code class="docutils literal notranslate"><span class="pre">turnserver</span></code> process on 127.0.0.1:3478. No systemd service
+is needed. Stop the system <code class="docutils literal notranslate"><span class="pre">coturn.service</span></code> if enabled to avoid a conflict.</p>
+<p>Inspect <code class="docutils literal notranslate"><span class="pre">/tmp/coturn-cloudxr-3478.log</span></code> for bind errors or credential
+mismatches. The launcher truncates this file on every start so only the
+current session’s output is present.</p>
+</section>
+<section id="tab-not-found-within-timeout">
+<h3>Tab not found within timeout<a class="headerlink" href="#tab-not-found-within-timeout" title="Link to this heading">#</a></h3>
+<p>The headset’s default URL handler is something other than Meta
+Quest Browser (e.g. WebLayer on Meta Quest) and did not open the teleop
+URL in a browser with remote-debugging exposed.</p>
+<p>Open <code class="docutils literal notranslate"><span class="pre">chrome://inspect#devices</span></code> on this PC, inspect the
+headset tab manually, and click CONNECT. Or set a different default
+browser on the headset.</p>
+</section>
+<section id="webxr-static-download-fails-offline-proxy">
+<h3>WebXR static download fails (offline / proxy)<a class="headerlink" href="#webxr-static-download-fails-offline-proxy" title="Link to this heading">#</a></h3>
+<p>On first run, the launcher syncs the client page and both bundles into the
+static directory. Behind a proxy or without internet access, this fails and
+<code class="docutils literal notranslate"><span class="pre">--usb-local</span></code> aborts.</p>
+<p>Pre-stage the full client <code class="docutils literal notranslate"><span class="pre">build/</span></code> tree (or the published
+<code class="docutils literal notranslate"><span class="pre">/client/&lt;version&gt;/</span></code> directory) into the static dir, then re-run. The
+launcher only downloads missing or empty files. Override the target directory
+via <code class="docutils literal notranslate"><span class="pre">TELEOP_</span><wbr><span class="pre">WEB_</span><wbr><span class="pre">CLIENT_</span><wbr><span class="pre">STATIC_</span><wbr><span class="pre">DIR</span></code>.</p>
+</section>
+</section>
+</section>
+
+
+                </article>
+              
+              
+              
+              
+              
+                <footer class="prev-next-footer d-print-none">
+                  
+<div class="prev-next-area">
+    <a class="left-prev"
+       href="cloudxr.html"
+       title="previous page">
+      <i class="fa-solid fa-angle-left"></i>
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">previous</p>
+        <p class="prev-next-title">CloudXR Service</p>
+      </div>
+    </a>
+    <a class="right-next"
+       href="haptic_feedback.html"
+       title="next page">
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">next</p>
+        <p class="prev-next-title">Haptic Feedback</p>
+      </div>
+      <i class="fa-solid fa-angle-right"></i>
+    </a>
+</div>
+                </footer>
+              
+            </div>
+            
+            
+
+
+              
+                <dialog id="pst-secondary-sidebar-modal"></dialog>
+                <div id="pst-secondary-sidebar" class="bd-sidebar-secondary bd-toc"><div class="sidebar-secondary-items sidebar-secondary__inner">
+
+
+  <div class="sidebar-secondary-item">
+<div
+    id="pst-page-navigation-heading-2"
+    class="page-toc tocsection onthispage">
+    <i class="fa-solid fa-list"></i> On this page
+  </div>
+  <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
+    <ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#architecture">Architecture</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#quick-start">Quick start</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#adb-automation">ADB automation</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#usb-local-mode-setup-oob-usb-local">USB-local mode (<code class="docutils literal notranslate"><span class="pre">--setup-oob</span> <span class="pre">--usb-local</span></code>)</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#troubleshooting">Troubleshooting</a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#teleop-client-error-no-local-connection-candidates-0xc0f2220f">Teleop client error: “No local connection candidates” (0xC0F2220F)</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#web-client-ui-has-no-text-oob-host-client">Web client UI has no text (OOB / <code class="docutils literal notranslate"><span class="pre">--host-client</span></code>)</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#cdp-startbutton-marked-failed-not-actionable">CDP: startButton marked failed / not actionable</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#coturn-not-found-turn-server-failed-to-start"><code class="docutils literal notranslate"><span class="pre">coturn</span></code> not found / TURN server failed to start</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#tab-not-found-within-timeout">Tab not found within timeout</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#webxr-static-download-fails-offline-proxy">WebXR static download fails (offline / proxy)</a></li>
+</ul>
+</li>
+</ul>
+  </nav></div>
+
+</div></div>
+              
+            
+
+          </div>
+          <footer class="bd-footer-content">
+            
+          </footer>
+        
+      </main>
+    </div>
+  </div>
+  
+
+  <!-- Scripts loaded after <body> so the DOM is not blocked -->
+  <script defer src="../_static/scripts/bootstrap.js?digest=a95f357e85573c9b56d5"></script>
+<script defer src="../_static/scripts/pydata-sphinx-theme.js?digest=a95f357e85573c9b56d5"></script>
+
+
+  <footer class="bd-footer">
+<div class="bd-footer__inner bd-page-width">
+  
+    <div class="footer-items__start">
+      
+        <div class="footer-item">
+<a class="footer-brand logo" href="https://www.nvidia.com">
+  <img src="../_static/nvidia-logo-horiz-rgb-1c-blk-for-screen.svg" class="logo__image only-light" alt="NVIDIA"/>
+  <img src="../_static/nvidia-logo-horiz-rgb-1c-wht-for-screen.svg" class="logo__image only-dark" alt="NVIDIA"/>
+</a></div>
+      
+        <div class="footer-item">
+
+<div class="footer-links">
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/privacy-policy/">Privacy Policy</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/privacy-center/">Your Privacy Choices</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/terms-of-service/">Terms of Service</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/accessibility/">Accessibility</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/company-policies/">Corporate Policies</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/product-security/">Product Security</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/contact/">Contact</a>
+  
+  
+  
+</div>
+</div>
+      
+        <div class="footer-item">
+
+
+
+
+  <p class="copyright">
+    
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 29, 2026.
+      <br/>
+    
+  </p>
+</div>
+      
+    </div>
+  
+  
+  
+</div>
+
+  </footer>
+  </body>
+</html>
