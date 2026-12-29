@@ -260,7 +260,7 @@ do most of this.
 
 .. agent-prompt:: add a camera plugin to Isaac Capture
 
-   My SDK is <SDK>. My camera model is <model>. The SDK is installed at <path>.
+   First ask me which camera model it is, which SDK it uses and where the SDK is installed.
    Work in an Isaac Capture checkout. Follow steps 1–5 of "Add a New Camera" in
    docs/source/device/cameras/add_camera.rst at the matching revision.
    Before writing code, read "Publishing cameras" in src/core/camera/AGENTS.md. Follow

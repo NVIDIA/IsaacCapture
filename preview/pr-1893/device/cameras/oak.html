@@ -505,10 +505,11 @@ Record H.264</div>
 </div>
 </div>
 </div>
-<p>Copy this prompt to your coding agent and fill in any blanks before sending it.</p>
-<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>Help me set up OAK for &lt;reading frames or recording H.264&gt;.
-Read "OAK cameras" (device/cameras/oak.rst, relative to docs/source/). If you can't access it,
-ask me to paste it.
+<p>Copy this prompt to your coding agent as it is. The agent asks you for what it needs.</p>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>Help me set up my OAK camera.
+Read "OAK cameras" (device/cameras/oak.rst, relative to docs/source/).
+If you can't access it, ask me to paste it.
+When a choice is mine, ask one question at a time and list the options you found.
 Answer documentation questions without accessing my machine. Before acting, check
 relevant versions, host and container details where possible.
 Stay within my request. Flag applicable warnings first.
@@ -516,6 +517,8 @@ Pause only the affected action for physical steps, licence acceptance or real de
 effects. Get my approval before privileged changes, destructive operations or
 external publication.
 Report gaps, verified results and what remains for me.
+
+First ask me what I want to do: read frames (camera_oak) or record H.264 files (oak).
 </pre></div>
 </div>
 <section id="read-frames-camera-oak">
@@ -1049,7 +1052,7 @@ ffprobe<span class="w"> </span>-show_entries<span class="w"> </span><span class=
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 28, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 29, 2026.
       <br/>
     
   </p>

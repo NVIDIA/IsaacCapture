@@ -473,10 +473,11 @@ publishes what it says, and a reader finds the parameters where it finds any cam
 <p>This is part of the camera library, so the file and the setting are the same for every
 camera plugin. A camera that publishes parameters of its own can be given a file too, and
 then the file’s take their place.</p>
-<p>Copy this prompt to your coding agent and fill in any blanks before sending it.</p>
-<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>Help me apply calibration to &lt;which camera&gt; using &lt;a configuration file or the command line&gt;.
-Read "Add a Camera's Calibration" (device/cameras/calibration.rst, relative to docs/source/). If you can't access it,
-ask me to paste it.
+<p>Copy this prompt to your coding agent as it is. The agent asks you for what it needs.</p>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>Help me apply calibration to my camera.
+Read "Add a Camera's Calibration" (device/cameras/calibration.rst, relative to docs/source/).
+If you can't access it, ask me to paste it.
+When a choice is mine, ask one question at a time and list the options you found.
 Answer documentation questions without accessing my machine. Before acting, check
 relevant versions, host and container details where possible.
 Stay within my request. Flag applicable warnings first.
@@ -484,6 +485,10 @@ Pause only the affected action for physical steps, licence acceptance or real de
 effects. Get my approval before privileged changes, destructive operations or
 external publication.
 Report gaps, verified results and what remains for me.
+
+First ask me which camera it is. Offer the cameras in my configuration file, if I have
+one. Then ask where to name the calibration file: in the configuration file or on the
+command line.
 </pre></div>
 </div>
 <section id="step-1-measure-the-camera">
@@ -798,7 +803,7 @@ the parameters its readers were given; start the plugin again after changing the
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 28, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 29, 2026.
       <br/>
     
   </p>

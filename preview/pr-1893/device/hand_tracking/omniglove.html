@@ -469,10 +469,11 @@
 Linux C++ plugin wraps the AgiLink OmniGlove SDK and publishes standard OpenXR
 hand tracking for Isaac Capture. Robot-specific joint mapping runs in the
 host’s hand retargeter.</p>
-<p>Copy this prompt to your coding agent and fill in any blanks before sending it.</p>
-<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>Help me set up OmniGlove with &lt;which wrist source&gt;.
-Read "AgiLink OmniGlove" (device/hand_tracking/omniglove.rst, relative to docs/source/). If you can't access it,
-ask me to paste it.
+<p>Copy this prompt to your coding agent as it is. The agent asks you for what it needs.</p>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>Help me set up OmniGlove.
+Read "AgiLink OmniGlove" (device/hand_tracking/omniglove.rst, relative to docs/source/).
+If you can't access it, ask me to paste it.
+When a choice is mine, ask one question at a time and list the options you found.
 Answer documentation questions without accessing my machine. Before acting, check
 relevant versions, host and container details where possible.
 Stay within my request. Flag applicable warnings first.
@@ -480,6 +481,9 @@ Pause only the affected action for physical steps, licence acceptance or real de
 effects. Get my approval before privileged changes, destructive operations or
 external publication.
 Report gaps, verified results and what remains for me.
+
+First ask me where the wrist pose comes from: optical hand tracking (the default),
+controllers fixed to the gloves, or auto, which allows both.
 </pre></div>
 </div>
 <nav class="contents local" id="on-this-page">
@@ -793,7 +797,7 @@ only the SDK runtime library is copied into this plugin’s install tree.</p>
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 28, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 29, 2026.
       <br/>
     
   </p>

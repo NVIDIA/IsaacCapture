@@ -721,10 +721,11 @@ in <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/bl
 <h2>Let an agent do it<a class="headerlink" href="#let-an-agent-do-it" title="Link to this heading">#</a></h2>
 <p>The template, the interface and the rules are all in the repository, so a coding agent can
 do most of this.</p>
-<p>Copy this prompt to your coding agent and fill in any blanks before sending it.</p>
+<p>Copy this prompt to your coding agent as it is. The agent asks you for what it needs.</p>
 <div class="highlight-text notranslate"><div class="highlight"><pre><span></span>Help me add a camera plugin to Isaac Capture.
-Read "Add a New Camera" (device/cameras/add_camera.rst, relative to docs/source/). If you can't access it,
-ask me to paste it.
+Read "Add a New Camera" (device/cameras/add_camera.rst, relative to docs/source/).
+If you can't access it, ask me to paste it.
+When a choice is mine, ask one question at a time and list the options you found.
 Answer documentation questions without accessing my machine. Before acting, check
 relevant versions, host and container details where possible.
 Stay within my request. Flag applicable warnings first.
@@ -733,7 +734,7 @@ effects. Get my approval before privileged changes, destructive operations or
 external publication.
 Report gaps, verified results and what remains for me.
 
-My SDK is &lt;SDK&gt;. My camera model is &lt;model&gt;. The SDK is installed at &lt;path&gt;.
+First ask me which camera model it is, which SDK it uses and where the SDK is installed.
 Work in an Isaac Capture checkout. Follow steps 1–5 of "Add a New Camera" in
 docs/source/device/cameras/add_camera.rst at the matching revision.
 Before writing code, read "Publishing cameras" in src/core/camera/AGENTS.md. Follow
@@ -891,7 +892,7 @@ README. Mark any outstanding hardware checks as unverified.
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 28, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 29, 2026.
       <br/>
     
   </p>

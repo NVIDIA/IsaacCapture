@@ -1060,10 +1060,11 @@ add up, so raise <code class="docutils literal notranslate"><span class="pre">--
 <h2>Let an agent do it<a class="headerlink" href="#let-an-agent-do-it" title="Link to this heading">#</a></h2>
 <p>The repository carries its rules for coding agents beside the code, as <code class="docutils literal notranslate"><span class="pre">AGENTS.md</span></code>
 files.</p>
-<p>Copy this prompt to your coding agent and fill in any blanks before sending it.</p>
-<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>Help me add camera input to my &lt;Python or C++&gt; application.
-Read "Cameras" (device/cameras/index.rst, relative to docs/source/). If you can't access it,
-ask me to paste it.
+<p>Copy this prompt to your coding agent as it is. The agent asks you for what it needs.</p>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>Help me add camera input to my application.
+Read "Cameras" (device/cameras/index.rst, relative to docs/source/).
+If you can't access it, ask me to paste it.
+When a choice is mine, ask one question at a time and list the options you found.
 Answer documentation questions without accessing my machine. Before acting, check
 relevant versions, host and container details where possible.
 Stay within my request. Flag applicable warnings first.
@@ -1072,9 +1073,10 @@ effects. Get my approval before privileged changes, destructive operations or
 external publication.
 Report gaps, verified results and what remains for me.
 
+First ask me whether the application is in Python or C++. Then ask which camera it reads
+and what uses the frames. Offer the cameras in my configuration file, if I have one.
 Use Isaac Capture's CameraReader. Follow "Reading cameras" in
 src/core/camera/README.md at the matching revision.
-My camera ID is &lt;id&gt;. Its plugin is &lt;plugin&gt;. &lt;Frame consumer&gt; reads the frames.
 Do not link a camera SDK or start the plugin from the reader.
 Hold each frame set only while its pixels are in use. Wait for any GPU or encoder
 reads to finish before releasing it.
@@ -1235,7 +1237,7 @@ Check the result with camera_bench. Report the camera ID and frame timings.
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 28, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 29, 2026.
       <br/>
     
   </p>

@@ -471,8 +471,9 @@ to Sharpa finger joint angles.</p>
 <h2>At a glance<a class="headerlink" href="#at-a-glance" title="Link to this heading">#</a></h2>
 <p>For two hands, <code class="docutils literal notranslate"><span class="pre">SharpaBiManualRetargeter</span></code> interleaves the left and right
 angles in your target joint order.</p>
-<p>An absent hand produces zeros. A frame with any invalid input joint zeros
-the output and clears the previous frame’s solution used to start the next solve.</p>
+<p>An absent hand produces zeros. If any of the 21 joints the retargeter uses is
+invalid, the frame zeros the output and clears the previous frame’s solution
+used to start the next solve.</p>
 </section>
 <section id="installation">
 <span id="public-v2d-source-and-the-grounding-extra"></span><h2>Installation<a class="headerlink" href="#installation" title="Link to this heading">#</a></h2>
@@ -657,7 +658,7 @@ pattern.</p>
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 28, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 29, 2026.
       <br/>
     
   </p>

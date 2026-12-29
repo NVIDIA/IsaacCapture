@@ -463,10 +463,11 @@
 with the Isaac Capture framework. The <code class="docutils literal notranslate"><span class="pre">vive_se3_tracker</span></code> plugin streams each tracker as its own
 generic SE3 (6-DoF) pose collection, which can be read live with <code class="docutils literal notranslate"><span class="pre">Se3Tracker</span></code>, recorded to MCAP
 and replayed. Currently only Linux is supported, on x86_64 and arm64. No headset is required.</p>
-<p>Copy this prompt to your coding agent and fill in any blanks before sending it.</p>
-<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>Help me use VIVE Ultimate Tracker poses for &lt;live tracking, recording or replay&gt;.
-Read "VIVE Ultimate Tracker" (device/trackers/vive_ultimate_tracker.rst, relative to docs/source/). If you can't access it,
-ask me to paste it.
+<p>Copy this prompt to your coding agent as it is. The agent asks you for what it needs.</p>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>Help me use VIVE Ultimate Tracker poses.
+Read "VIVE Ultimate Tracker" (device/trackers/vive_ultimate_tracker.rst, relative to docs/source/).
+If you can't access it, ask me to paste it.
+When a choice is mine, ask one question at a time and list the options you found.
 Answer documentation questions without accessing my machine. Before acting, check
 relevant versions, host and container details where possible.
 Stay within my request. Flag applicable warnings first.
@@ -474,6 +475,8 @@ Pause only the affected action for physical steps, licence acceptance or real de
 effects. Get my approval before privileged changes, destructive operations or
 external publication.
 Report gaps, verified results and what remains for me.
+
+First ask me what I want to do: read live poses, record them or replay a recording.
 </pre></div>
 </div>
 <nav class="contents local" id="on-this-page">
@@ -991,7 +994,7 @@ and are <strong>not</strong> redistributed by this project.</p>
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 28, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 29, 2026.
       <br/>
     
   </p>

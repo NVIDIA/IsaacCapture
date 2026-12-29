@@ -23,7 +23,10 @@ one frame publishes both as one frame set.
    * - Source
      - :code-dir:`src/plugins/camera_v4l2`
 
-.. agent-prompt:: configure <which video node> for V4L2 <mono or stereo> capture
+.. agent-prompt:: configure V4L2 capture for my camera
+
+   First list the video nodes on my machine and ask me which one to use. Then ask whether I
+   want mono or stereo capture.
 
 Build
 -----

@@ -491,10 +491,11 @@ one frame publishes both as one frame set.</p>
 </tbody>
 </table>
 </div>
-<p>Copy this prompt to your coding agent and fill in any blanks before sending it.</p>
-<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>Help me configure &lt;which video node&gt; for V4L2 &lt;mono or stereo&gt; capture.
-Read "V4L2 cameras" (device/cameras/v4l2.rst, relative to docs/source/). If you can't access it,
-ask me to paste it.
+<p>Copy this prompt to your coding agent as it is. The agent asks you for what it needs.</p>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>Help me configure V4L2 capture for my camera.
+Read "V4L2 cameras" (device/cameras/v4l2.rst, relative to docs/source/).
+If you can't access it, ask me to paste it.
+When a choice is mine, ask one question at a time and list the options you found.
 Answer documentation questions without accessing my machine. Before acting, check
 relevant versions, host and container details where possible.
 Stay within my request. Flag applicable warnings first.
@@ -502,6 +503,9 @@ Pause only the affected action for physical steps, licence acceptance or real de
 effects. Get my approval before privileged changes, destructive operations or
 external publication.
 Report gaps, verified results and what remains for me.
+
+First list the video nodes on my machine and ask me which one to use. Then ask whether I
+want mono or stereo capture.
 </pre></div>
 </div>
 <section id="build">
@@ -855,7 +859,7 @@ plugin’s rules in <a class="reference external" href="https://github.com/NVIDI
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 28, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 29, 2026.
       <br/>
     
   </p>

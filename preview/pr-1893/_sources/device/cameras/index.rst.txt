@@ -530,12 +530,13 @@ Let an agent do it
 The repository carries its rules for coding agents beside the code, as ``AGENTS.md``
 files.
 
-.. agent-prompt:: add camera input to my <Python or C++> application
+.. agent-prompt:: add camera input to my application
    :code-file: src/core/camera/README.md
 
+   First ask me whether the application is in Python or C++. Then ask which camera it reads
+   and what uses the frames. Offer the cameras in my configuration file, if I have one.
    Use Isaac Capture's CameraReader. Follow "Reading cameras" in
    src/core/camera/README.md at the matching revision.
-   My camera ID is <id>. Its plugin is <plugin>. <Frame consumer> reads the frames.
    Do not link a camera SDK or start the plugin from the reader.
    Hold each frame set only while its pixels are in use. Wait for any GPU or encoder
    reads to finish before releasing it.

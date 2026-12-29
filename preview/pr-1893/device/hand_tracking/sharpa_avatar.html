@@ -478,10 +478,11 @@ interfaces. The plugin talks to the gloves directly, so do not run
 <p>Plugin sources and the operator README live under
 <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/tree/main/src/plugins/sharpa_avatar" rel="noopener noreferrer" target="_blank">src/plugins/sharpa_avatar</a>. A TeleopSession visualization example
 is <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/tree/main/examples/sharpa_avatar" rel="noopener noreferrer" target="_blank">examples/sharpa_avatar</a>.</p>
-<p>Copy this prompt to your coding agent and fill in any blanks before sending it.</p>
-<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>Help me run &lt;the plugin or the visualization example&gt; for Sharpa AvatarExo gloves.
-Read "Sharpa AvatarExo Glove" (device/hand_tracking/sharpa_avatar.rst, relative to docs/source/). If you can't access it,
-ask me to paste it.
+<p>Copy this prompt to your coding agent as it is. The agent asks you for what it needs.</p>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>Help me run Sharpa AvatarExo gloves.
+Read "Sharpa AvatarExo Glove" (device/hand_tracking/sharpa_avatar.rst, relative to docs/source/).
+If you can't access it, ask me to paste it.
+When a choice is mine, ask one question at a time and list the options you found.
 Answer documentation questions without accessing my machine. Before acting, check
 relevant versions, host and container details where possible.
 Stay within my request. Flag applicable warnings first.
@@ -489,6 +490,8 @@ Pause only the affected action for physical steps, licence acceptance or real de
 effects. Get my approval before privileged changes, destructive operations or
 external publication.
 Report gaps, verified results and what remains for me.
+
+First ask me what to run: the plugin on its own or the visualization example.
 </pre></div>
 </div>
 <nav class="contents local" id="on-this-page">
@@ -887,7 +890,7 @@ is subject to its own license; this project does not redistribute it.</p>
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 28, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 29, 2026.
       <br/>
     
   </p>

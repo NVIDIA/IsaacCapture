@@ -9,7 +9,10 @@ Linux C++ plugin wraps the AgiLink OmniGlove SDK and publishes standard OpenXR
 hand tracking for Isaac Capture. Robot-specific joint mapping runs in the
 host's hand retargeter.
 
-.. agent-prompt:: set up OmniGlove with <which wrist source>
+.. agent-prompt:: set up OmniGlove
+
+   First ask me where the wrist pose comes from: optical hand tracking (the default),
+   controllers fixed to the gloves, or auto, which allows both.
 
 .. contents:: On this page
    :local:

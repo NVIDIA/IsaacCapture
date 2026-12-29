@@ -34,9 +34,10 @@ engage again. The task should return the arm to that same home. The clutch can
 engage on the reset frame. If it uses a measured position before the arm moves
 home, that position still belongs to the previous episode.
 
-If you connect ``MEASURED_BASE_T_EE_INPUT``, it supplies only the arm's measured
-position when the clutch engages. The clutch ignores the measured orientation
-and always uses the last commanded rotation as the home orientation.
+When the clutch engages, it uses the measured position if
+``MEASURED_BASE_T_EE_INPUT`` supplies a pose on that frame. Otherwise it uses
+the last commanded position. The home orientation always comes from the last
+commanded rotation.
 
 If your application leaves the arm in place on reset, keep the configured home
 up to date with ``set_home_base_T_ee`` or skip sending ``reset``.

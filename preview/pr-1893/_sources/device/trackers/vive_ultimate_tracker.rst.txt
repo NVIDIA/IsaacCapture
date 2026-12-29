@@ -9,7 +9,9 @@ with the Isaac Capture framework. The ``vive_se3_tracker`` plugin streams each t
 generic SE3 (6-DoF) pose collection, which can be read live with ``Se3Tracker``, recorded to MCAP
 and replayed. Currently only Linux is supported, on x86_64 and arm64. No headset is required.
 
-.. agent-prompt:: use VIVE Ultimate Tracker poses for <live tracking, recording or replay>
+.. agent-prompt:: use VIVE Ultimate Tracker poses
+
+   First ask me what I want to do: read live poses, record them or replay a recording.
 
 .. contents:: On this page
    :local:

@@ -467,10 +467,11 @@ standard DeviceIO path. It reads the device’s raw HID node (<code class="docut
 Notebooks, and the 3Dconnexion Universal Receiver.</p>
 <p>This plugin follows the <a class="reference internal" href="../add_device.html"><span class="doc">Add a New Device</span></a> pattern (FlatBuffer schema → plugin <code class="docutils literal notranslate"><span class="pre">SchemaPusher</span></code> →
 tracker → MCAP).</p>
-<p>Copy this prompt to your coding agent and fill in any blanks before sending it.</p>
-<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>Help me set up my SpaceMouse from &lt;a wheel or source&gt;.
-Read "SpaceMouse Plugin" (device/spatial_controllers/spacemouse.rst, relative to docs/source/). If you can't access it,
-ask me to paste it.
+<p>Copy this prompt to your coding agent as it is. The agent asks you for what it needs.</p>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>Help me set up my SpaceMouse.
+Read "SpaceMouse Plugin" (device/spatial_controllers/spacemouse.rst, relative to docs/source/).
+If you can't access it, ask me to paste it.
+When a choice is mine, ask one question at a time and list the options you found.
 Answer documentation questions without accessing my machine. Before acting, check
 relevant versions, host and container details where possible.
 Stay within my request. Flag applicable warnings first.
@@ -478,6 +479,9 @@ Pause only the affected action for physical steps, licence acceptance or real de
 effects. Get my approval before privileged changes, destructive operations or
 external publication.
 Report gaps, verified results and what remains for me.
+
+First ask me which plugin to use: the one in the installed wheel or one built from
+source.
 </pre></div>
 </div>
 <nav class="contents local" id="on-this-page">
@@ -755,7 +759,7 @@ reconnecting through a FIFO standing in for the device node.</p>
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 28, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 29, 2026.
       <br/>
     
   </p>

@@ -462,10 +462,11 @@ example was <code class="docutils literal notranslate"><span class="pre">camera_
 <code class="docutils literal notranslate"><span class="pre">isaaccapture_</span><wbr><span class="pre">examples.</span><wbr><span class="pre">camera_</span><wbr><span class="pre">viz</span></code> is now <code class="docutils literal notranslate"><span class="pre">isaaccapture_</span><wbr><span class="pre">examples.</span><wbr><span class="pre">televiz_</span><wbr><span class="pre">cameras</span></code> for the
 sender and <code class="docutils literal notranslate"><span class="pre">isaaccapture_</span><wbr><span class="pre">examples.</span><wbr><span class="pre">televiz</span></code> for the viewer, and the robot’s copy is
 <code class="docutils literal notranslate"><span class="pre">~/televiz_cameras</span></code>.</p>
-<p>Copy this prompt to your coding agent and fill in any blanks before sending it.</p>
-<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>Help me stream camera video to Televiz via &lt;split mode or loopback&gt;.
-Read "Camera Streaming" (references/camera_streaming.rst, relative to docs/source/). If you can't access it,
-ask me to paste it.
+<p>Copy this prompt to your coding agent as it is. The agent asks you for what it needs.</p>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>Help me stream camera video to Televiz.
+Read "Camera Streaming" (references/camera_streaming.rst, relative to docs/source/).
+If you can't access it, ask me to paste it.
+When a choice is mine, ask one question at a time and list the options you found.
 Answer documentation questions without accessing my machine. Before acting, check
 relevant versions, host and container details where possible.
 Stay within my request. Flag applicable warnings first.
@@ -473,6 +474,9 @@ Pause only the affected action for physical steps, licence acceptance or real de
 effects. Get my approval before privileged changes, destructive operations or
 external publication.
 Report gaps, verified results and what remains for me.
+
+First ask me which mode to use: split mode, from a robot to my workstation, or loopback,
+to test the stream on one machine.
 </pre></div>
 </div>
 <nav class="contents local" id="on-this-page">
@@ -721,7 +725,7 @@ default). Set <code class="docutils literal notranslate"><span class="pre">displ
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 28, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 29, 2026.
       <br/>
     
   </p>

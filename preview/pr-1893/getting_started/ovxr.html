@@ -456,10 +456,11 @@
 <p>Any application that supplies an OVRTX renderer and an OVStage can use Isaac
 Capture for XR presentation and teleoperation input. Select the <code class="docutils literal notranslate"><span class="pre">ovxr</span></code> extra
 when installing Isaac Capture to include OVXR and its rendering dependencies.</p>
-<p>Copy this prompt to your coding agent and fill in any blanks before sending it.</p>
-<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>Help me set up OVXR for &lt;which application and features&gt;.
-Read "OVXR installation" (getting_started/ovxr.rst, relative to docs/source/). If you can't access it,
-ask me to paste it.
+<p>Copy this prompt to your coding agent as it is. The agent asks you for what it needs.</p>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>Help me set up OVXR for my application.
+Read "OVXR installation" (getting_started/ovxr.rst, relative to docs/source/).
+If you can't access it, ask me to paste it.
+When a choice is mine, ask one question at a time and list the options you found.
 Answer documentation questions without accessing my machine. Before acting, check
 relevant versions, host and container details where possible.
 Stay within my request. Flag applicable warnings first.
@@ -467,6 +468,9 @@ Pause only the affected action for physical steps, licence acceptance or real de
 effects. Get my approval before privileged changes, destructive operations or
 external publication.
 Report gaps, verified results and what remains for me.
+
+First ask me which application it is. Then ask which optional features I want: camera
+panels, the desktop mirror, both or neither.
 </pre></div>
 </div>
 <section id="install-xr-support">
@@ -809,7 +813,7 @@ those resources. There is no automatic retry of uncertain native destruction.</p
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 28, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 29, 2026.
       <br/>
     
   </p>

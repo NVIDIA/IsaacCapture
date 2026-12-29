@@ -494,10 +494,11 @@ The reference implementation is the <strong>generic 3-axis foot pedal</strong>:<
 </tbody>
 </table>
 </div>
-<p>Copy this prompt to your coding agent and fill in any blanks before sending it.</p>
-<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>Help me add a plugin and tracker for &lt;which device&gt;.
-Read "Add a New Device" (device/add_device.rst, relative to docs/source/). If you can't access it,
-ask me to paste it.
+<p>Copy this prompt to your coding agent as it is. The agent asks you for what it needs.</p>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>Help me add a plugin and tracker for my device.
+Read "Add a New Device" (device/add_device.rst, relative to docs/source/).
+If you can't access it, ask me to paste it.
+When a choice is mine, ask one question at a time and list the options you found.
 Answer documentation questions without accessing my machine. Before acting, check
 relevant versions, host and container details where possible.
 Stay within my request. Flag applicable warnings first.
@@ -505,6 +506,8 @@ Pause only the affected action for physical steps, licence acceptance or real de
 effects. Get my approval before privileged changes, destructive operations or
 external publication.
 Report gaps, verified results and what remains for me.
+
+First ask me which device it is and which SDK, driver or protocol it uses.
 </pre></div>
 </div>
 <section id="step-1-define-the-data-schema">
@@ -895,7 +898,7 @@ To push hand-tracking or schema data from a machine other than the one running t
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 28, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 29, 2026.
       <br/>
     
   </p>
