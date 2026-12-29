@@ -1,0 +1,869 @@
+
+
+<!DOCTYPE html>
+
+
+<html lang="en" data-content_root="../" >
+
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <title>MCAP Recording &amp; Replay &#8212; Isaac Capture Documentation</title>
+  
+  
+  
+  <script data-cfasync="false">
+    document.documentElement.dataset.mode = localStorage.getItem("mode") || "";
+    document.documentElement.dataset.theme = localStorage.getItem("theme") || "";
+  </script>
+  <!--
+    this give us a css class that will be invisible only if js is disabled
+  -->
+  <noscript>
+    <style>
+      .pst-js-only { display: none !important; }
+
+    </style>
+  </noscript>
+  
+  <!-- Loaded before other Sphinx assets -->
+  <link href="../_static/styles/theme.css?digest=a95f357e85573c9b56d5" rel="stylesheet" />
+<link href="../_static/styles/pydata-sphinx-theme.css?digest=a95f357e85573c9b56d5" rel="stylesheet" />
+
+    <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=8f2a1f02" />
+    <link rel="stylesheet" type="text/css" href="../_static/styles/nvidia-sphinx-theme.css?v=933278ad" />
+    <link rel="stylesheet" type="text/css" href="../_static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../_static/sphinx-design.min.css?v=95c83b7e" />
+    <link rel="stylesheet" type="text/css" href="../_static/css/custom.css?v=36007acf" />
+    <link rel="stylesheet" type="text/css" href="../_static/css/ecosystem.css?v=9c450ab6" />
+  
+  <!-- So that users can add custom icons -->
+  <script defer src="../_static/scripts/fontawesome.js?digest=a95f357e85573c9b56d5"></script>
+  <!-- Pre-loaded scripts that we'll load fully later -->
+  <link rel="preload" as="script" href="../_static/scripts/bootstrap.js?digest=a95f357e85573c9b56d5" />
+<link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=a95f357e85573c9b56d5" />
+
+
+
+    <script src="../_static/documentation_options.js?v=20b08e1d"></script>
+    <script src="../_static/doctools.js?v=9bcbadda"></script>
+    <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/clipboard.min.js?v=a7894cd8"></script>
+    <script src="../_static/copybutton.js?v=2c21a7a3"></script>
+    <script src="../_static/design-tabs.js?v=f930bc37"></script>
+    <script>DOCUMENTATION_OPTIONS.pagename = 'references/mcap_record_replay';</script>
+    <script>DOCUMENTATION_OPTIONS.search_as_you_type = false;</script>
+
+    <link rel="icon" href="../_static/favicon.ico"/>
+
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="CloudXR Service" href="cloudxr.html" />
+    <link rel="prev" title="Pose Provider" href="pose_provider.html" />
+
+
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <meta name="docsearch:language" content="en"/>
+  <meta name="docsearch:version" content="1.9.x" />
+  
+    
+    <script src="../_static/searchtools.js"></script>
+    <script src="../_static/language_data.js"></script>
+    <script src="../searchindex.js"></script>
+  
+
+
+  </head>
+
+  <body data-default-mode="">
+
+
+  
+  
+  <div id="pst-skip-link" class="skip-link d-print-none"><a href="#main-content">Skip to main content</a></div>
+
+  
+  <div id="pst-scroll-pixel-helper"></div>
+  
+  <button type="button" class="btn rounded-pill" id="pst-back-to-top">
+    <i class="fa-solid fa-arrow-up"></i>Back to top</button>
+  
+  
+  
+  
+  <dialog id="pst-search-dialog">
+    
+<form class="bd-search d-flex align-items-center"
+      action="../search.html"
+      method="get">
+  <i class="fa-solid fa-magnifying-glass"></i>
+  <input type="search"
+         class="form-control"
+         name="q"
+         placeholder="Search..."
+         aria-label="Search..."
+         autocomplete="off"
+         autocorrect="off"
+         autocapitalize="off"
+         spellcheck="false"/>
+  <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd>K</kbd></span>
+</form>
+  </dialog>
+
+  <div class="pst-async-banner-revealer d-none">
+  <aside id="bd-header-version-warning" class="d-none d-print-none" aria-label="Version warning"></aside>
+</div>
+
+  
+    <header id="pst-header" class="bd-header navbar navbar-expand-lg bd-navbar d-print-none">
+<div class="bd-header__inner bd-page-width">
+  <button class="pst-navbar-icon sidebar-toggle primary-toggle" aria-label="Site navigation">
+    <span class="fa-solid fa-bars"></span>
+  </button>
+  
+  
+  <div class="col-lg-3 navbar-header-items__start">
+    
+      <div class="navbar-item">
+
+  
+    
+  
+
+<a class="navbar-brand logo" href="../index.html">
+  
+  
+  
+  
+  
+    
+    
+      
+    
+    
+    <img src="../_static/nvidia-logo-horiz-rgb-blk-for-screen.svg" class="logo__image only-light" alt="Isaac Capture Documentation - Home"/>
+    <img src="../_static/nvidia-logo-horiz-rgb-wht-for-screen.svg" class="logo__image only-dark pst-js-only" alt="Isaac Capture Documentation - Home"/>
+  
+  
+    <p class="title logo__title">Isaac Capture Documentation</p>
+  
+</a></div>
+    
+  </div>
+  
+  <div class="col-lg-9 navbar-header-items">
+    
+    
+    <div class="navbar-header-items__end">
+      
+        <div class="navbar-item navbar-persistent--container">
+          
+
+<button class="btn btn-sm pst-navbar-icon search-button search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="fa-solid fa-magnifying-glass fa-lg"></i>
+</button>
+        </div>
+      
+      
+        <div class="navbar-item"><!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+</div>
+      
+        <div class="navbar-item">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button></div>
+      
+        <div class="navbar-item">
+
+<div class="theme-switch-container dropdown pst-js-only" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Color mode">
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button dropdown-toggle" aria-label="Color mode" data-bs-toggle="dropdown">
+    <i class="theme-switch fa-solid fa-sun fa-lg fa-fw" data-mode="light" title="Light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg fa-fw" data-mode="dark" title="Dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg fa-fw" data-mode="auto" title="System Settings"></i>
+  </button>
+  <ul class="dropdown-menu dropdown-menu-end">
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="auto"><i class="fa-solid fa-circle-half-stroke fa-lg fa-fw me-1"></i>System Settings</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="light"><i class="fa-solid fa-sun fa-lg fa-fw me-1"></i>Light</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="dark"><i class="fa-solid fa-moon fa-lg fa-fw me-1"></i>Dark</button></li>
+  </ul>
+</div></div>
+      
+    </div>
+    
+  </div>
+  
+  
+    <div class="navbar-persistent--mobile">
+
+<button class="btn btn-sm pst-navbar-icon search-button search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="fa-solid fa-magnifying-glass fa-lg"></i>
+</button>
+    </div>
+  
+
+  
+    <button class="pst-navbar-icon sidebar-toggle secondary-toggle" aria-label="On this page">
+      <span class="fa-solid fa-outdent"></span>
+    </button>
+  
+</div>
+
+    </header>
+  
+
+  <div class="bd-container">
+    <div class="bd-container__inner bd-page-width">
+      
+      
+      
+      <dialog id="pst-primary-sidebar-modal"></dialog>
+      <div id="pst-primary-sidebar" class="bd-sidebar-primary bd-sidebar">
+        
+
+
+
+  
+    
+  
+
+<a class="navbar-brand logo" href="../index.html">
+  
+  
+  
+  
+  
+    
+    
+      
+    
+    
+    <img src="../_static/nvidia-logo-horiz-rgb-blk-for-screen.svg" class="logo__image only-light" alt="Isaac Capture Documentation - Home"/>
+    <img src="../_static/nvidia-logo-horiz-rgb-wht-for-screen.svg" class="logo__image only-dark pst-js-only" alt="Isaac Capture Documentation - Home"/>
+  
+  
+    <p class="title logo__title">Isaac Capture Documentation</p>
+  
+</a>
+
+
+  
+  <div class="sidebar-header-items sidebar-primary__section">
+    
+    
+    
+    
+      <div class="sidebar-header-items__end">
+        
+          <div class="navbar-item"><!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+</div>
+        
+          <div class="navbar-item">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button></div>
+        
+          <div class="navbar-item">
+
+<div class="theme-switch-container dropdown pst-js-only" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Color mode">
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button dropdown-toggle" aria-label="Color mode" data-bs-toggle="dropdown">
+    <i class="theme-switch fa-solid fa-sun fa-lg fa-fw" data-mode="light" title="Light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg fa-fw" data-mode="dark" title="Dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg fa-fw" data-mode="auto" title="System Settings"></i>
+  </button>
+  <ul class="dropdown-menu dropdown-menu-end">
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="auto"><i class="fa-solid fa-circle-half-stroke fa-lg fa-fw me-1"></i>System Settings</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="light"><i class="fa-solid fa-sun fa-lg fa-fw me-1"></i>Light</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="dark"><i class="fa-solid fa-moon fa-lg fa-fw me-1"></i>Dark</button></li>
+  </ul>
+</div></div>
+        
+      </div>
+    
+  </div>
+  
+    <div class="sidebar-primary-items__start sidebar-primary__section">
+        <div class="sidebar-primary-item"><ul class="navbar-icon-links"
+    aria-label="Icon Links">
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://github.com/NVIDIA/IsaacCapture" title="GitHub" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><i class="fa-brands fa-square-github fa-lg" aria-hidden="true"></i><span class="visually-hidden">GitHub</span></a>
+        </li>
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://docs.nvidia.com/cloudxr-sdk" title="CloudXR" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><img src="https://img.shields.io/badge/CloudXR-6-green.svg" class="icon-link-image" alt="CloudXR"/></a>
+        </li>
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://isaac-sim.github.io/IsaacLab" title="Isaac Lab" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><img src="https://img.shields.io/badge/IsaacLab-3.0-silver.svg" class="icon-link-image" alt="Isaac Lab"/></a>
+        </li>
+</ul></div>
+        <div class="sidebar-primary-item">
+
+
+
+<nav class="bd-docs-nav bd-links"
+     aria-label="Table of Contents">
+  <p class="bd-links__title" role="heading" aria-level="1">Table of Contents</p>
+  <div class="bd-toc-item navbar-nav"><p aria-level="2" class="caption" role="heading"><span class="caption-text">Overview</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../overview/architecture.html">Architecture</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../overview/isaac_teleop.html">Isaac Teleop</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../overview/ecosystem.html">Ecosystem</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Isaac Teleop</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../teleop/quick_start.html">Quick Start</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../teleop/synthetic_xr.html">Synthetic XR Teleoperation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../getting_started/ovxr.html">OVXR installation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../teleop/teleop_session.html">Teleop Session</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../teleop/control_state_machine.html">Teleop Control State Machine</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Ego Post Processing</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../ego_post_processing/egohand.html">EgoHand</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Development</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../development/build_from_source/index.html">Build from Source</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../development/visualization.html">Visualization Module</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../development/migration.html">Migrating to <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code></a></li>
+<li class="toctree-l1"><a class="reference internal" href="../development/contributing.html">Contributing</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../development/license.html">License</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Integrations</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../integrations/isaac_lab_sim.html">Isaac Lab &amp; Sim</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../integrations/isaac_ros.html">Isaac ROS</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../integrations/lerobot/index.html">LeRobot and SO-101</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Devices</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../device/xr/index.html">XR headsets</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/hand_tracking/index.html">Hand tracking</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/body_tracking/index.html">Body tracking</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/cameras/index.html">Cameras</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/joint_space/index.html">Joint-space devices</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/tactile/index.html">Tactile devices</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/spatial_controllers/index.html">Spatial controllers</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/gamepads/index.html">Gamepads</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/trackers/index.html">Spatial trackers</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/add_device.html">Add a New Device</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../conformance/overview.html">Device Conformance</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">References</span></p>
+<ul class="current nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="requirements.html">System Requirements</a></li>
+<li class="toctree-l1"><a class="reference internal" href="build.html">Build System</a></li>
+<li class="toctree-l1"><a class="reference internal" href="sbom.html">Wheel contents SBOM and license evidence</a></li>
+<li class="toctree-l1"><a class="reference internal" href="generated_trackers.html">Generated Tracker Code</a></li>
+<li class="toctree-l1"><a class="reference internal" href="retargeting/index.html">Retargeting Interface</a></li>
+<li class="toctree-l1"><a class="reference internal" href="device_provider_monitoring.html">Device provider monitoring</a></li>
+<li class="toctree-l1"><a class="reference internal" href="televiz.html">Televiz</a></li>
+<li class="toctree-l1"><a class="reference internal" href="camera_streaming.html">Camera Streaming</a></li>
+<li class="toctree-l1"><a class="reference internal" href="human1m.html">Human-1M</a></li>
+<li class="toctree-l1"><a class="reference internal" href="pose_provider.html">Pose Provider</a></li>
+<li class="toctree-l1 current active"><a class="current reference internal" href="#">MCAP Recording &amp; Replay</a></li>
+<li class="toctree-l1"><a class="reference internal" href="cloudxr.html">CloudXR Service</a></li>
+<li class="toctree-l1"><a class="reference internal" href="oob_teleop_control.html">Out-of-Band Teleop Control</a></li>
+<li class="toctree-l1"><a class="reference internal" href="haptic_feedback.html">Haptic Feedback</a></li>
+<li class="toctree-l1"><a class="reference internal" href="remote_device_bridge.html">Remote Device Bridge</a></li>
+</ul>
+</div>
+</nav></div>
+    </div>
+  
+  
+  <div class="sidebar-primary-items__end sidebar-primary__section">
+  </div>
+
+
+
+      </div>
+      
+      <main id="main-content" class="bd-main" role="main">
+        
+        
+          <div class="bd-content">
+            <div class="bd-article-container">
+              
+              <div class="bd-header-article d-print-none">
+<div class="header-article-items header-article__inner">
+  
+    <div class="header-article-items__start">
+      
+        <div class="header-article-item">
+
+<nav aria-label="Breadcrumb" class="d-print-none">
+  <ul class="bd-breadcrumbs">
+    
+    <li class="breadcrumb-item breadcrumb-home">
+      <a href="../index.html" class="nav-link" aria-label="Home">
+        <i class="fa-solid fa-home"></i>
+      </a>
+    </li>
+    <li class="breadcrumb-item active" aria-current="page"><span class="ellipsis">MCAP Recording &amp; Replay</span></li>
+  </ul>
+</nav>
+</div>
+      
+    </div>
+  
+  
+</div>
+</div>
+              
+              
+              
+                
+<div id="searchbox"></div>
+                <article class="bd-article">
+                  
+  <section id="mcap-recording-replay">
+<h1>MCAP Recording &amp; Replay<a class="headerlink" href="#mcap-recording-replay" title="Link to this heading">#</a></h1>
+<p>Isaac Capture supports recording live tracking data to <a class="reference external" href="https://mcap.dev/" rel="noopener noreferrer" target="_blank">MCAP</a>
+files and replaying them offline through the same retargeting pipeline — no
+headset or OpenXR runtime required during replay.</p>
+<section id="recording-a-live-session">
+<h2>Recording a Live Session<a class="headerlink" href="#recording-a-live-session" title="Link to this heading">#</a></h2>
+<p>Keep the default live mode. To enable recording, set the session’s
+<code class="docutils literal notranslate"><span class="pre">mcap_config</span></code> to <code class="docutils literal notranslate"><span class="pre">McapRecordingConfig</span></code> with the output filename.
+In the default synchronous mode, each call to <code class="docutils literal notranslate"><span class="pre">session.step()</span></code> records tracker
+state. In pipelined mode, a newer request can replace one that has not started,
+so some calls record nothing. Leaving the session context finalizes and closes
+the file.</p>
+<p>The <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/python/isaaccapture/teleop_session_manager/mcap_record_replay.md" rel="noopener noreferrer" target="_blank">live recording example</a>
+shows how to configure the output file and run the recording loop.</p>
+<section id="auto-population-and-appending-of-tracker-names">
+<h3>Auto-population and appending of tracker names<a class="headerlink" href="#auto-population-and-appending-of-tracker-names" title="Link to this heading">#</a></h3>
+<p><code class="docutils literal notranslate"><span class="pre">TeleopSession</span></code> discovers trackers from the pipeline and uses the source
+names for MCAP channels. Extra trackers are appended to that list for both
+recording and replay. See <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/python/isaaccapture/teleop_session_manager/mcap_record_replay.md" rel="noopener noreferrer" target="_blank">Tracker names</a>
+for examples of naming channels and including trackers outside the pipeline.</p>
+</section>
+</section>
+<section id="replaying-a-recording">
+<h2>Replaying a Recording<a class="headerlink" href="#replaying-a-recording" title="Link to this heading">#</a></h2>
+<p>Set <code class="docutils literal notranslate"><span class="pre">mode=SessionMode.REPLAY</span></code> to read from a file. Set <code class="docutils literal notranslate"><span class="pre">mcap_config</span></code> to
+<code class="docutils literal notranslate"><span class="pre">McapReplayConfig</span></code> with the path to the recording. Omitting <code class="docutils literal notranslate"><span class="pre">mcap_config</span></code>
+in replay mode raises <code class="docutils literal notranslate"><span class="pre">ValueError</span></code>.
+The <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/python/isaaccapture/teleop_session_manager/mcap_record_replay.md" rel="noopener noreferrer" target="_blank">replay example</a>
+shows how to open the file and read replayed actions in the session loop.</p>
+<section id="schema-compatibility">
+<h3>Schema compatibility<a class="headerlink" href="#schema-compatibility" title="Link to this heading">#</a></h3>
+<p>Replay checks compatibility before the first frame. A readable schema change
+is reported on stderr and replay continues. If the build would misread
+the data, replay raises <code class="docutils literal notranslate"><span class="pre">RuntimeError</span></code> and there is no override.</p>
+<p>If recording was interrupted, replay scans for schemas when the file summary
+is missing. It refuses the file if neither source yields the schema list.
+See <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/core/mcap/README.md" rel="noopener noreferrer" target="_blank">MCAP schema compatibility</a> for
+the checks, examples of compatible changes and the link to the schema
+evolution rules.</p>
+</section>
+</section>
+<section id="runnable-example">
+<h2>Runnable Example<a class="headerlink" href="#runnable-example" title="Link to this heading">#</a></h2>
+<p>The Python examples record hands, controllers or full-body tracking and replay
+them in a browser with <a class="reference external" href="https://viser.studio/" rel="noopener noreferrer" target="_blank">viser</a>. The
+<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/mcap_record_replay/README.md" rel="noopener noreferrer" target="_blank">Pipelines and channels section</a>
+lists what each script records and displays, how to add sources and how the
+C++ recorder works with Python replay.</p>
+<p>For a live browser view of <strong>all</strong> human DeviceIO trackers at once (hands,
+head, controllers and full body), follow the <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/deviceio_live_view/README.md" rel="noopener noreferrer" target="_blank">DeviceIO Live View setup and browser instructions</a>.
+From the repo root, in a venv set up as in
+<a class="reference internal" href="../development/build_from_source/index.html#build-from-source-install-package"><span class="std std-ref">step 4 of Build from source</span></a>,
+install and start the viewer. Use <code class="docutils literal notranslate"><span class="pre">--accept-eula</span></code> to accept the CloudXR EULA.</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span>./examples/deviceio_live_view<span class="w"> </span>--no-sources
+python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.deviceio_live_view<span class="w"> </span>--accept-eula
+</pre></div>
+</div>
+<p>The C++ full-body recorder does not start CloudXR. Start the runtime and
+source its environment first. With no output argument it writes to the current
+directory. Pass <code class="docutils literal notranslate"><span class="pre">recordings/</span></code> so the full-body replay script finds the take.
+After <code class="docutils literal notranslate"><span class="pre">cmake</span> <span class="pre">--install</span></code> and the example installation in <a class="reference internal" href="#live-preview">Live preview</a>,
+run these commands from the repo root to record five seconds and replay them.</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture.cloudxr.service<span class="w"> </span>start<span class="w"> </span>--accept-eula
+<span class="nb">source</span><span class="w"> </span>~/.cloudxr/run/cloudxr.env
+./install/examples/mcap_record_replay/cpp/record_full_body<span class="w"> </span><span class="m">5</span><span class="w"> </span>recordings/
+python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.mcap_record_replay.replay_full_body
+</pre></div>
+</div>
+<section id="live-preview">
+<h3>Live preview<a class="headerlink" href="#live-preview" title="Link to this heading">#</a></h3>
+<p>From the repo root, in a venv set up as in
+<a class="reference internal" href="../development/build_from_source/index.html#build-from-source-install-package"><span class="std std-ref">step 4 of Build from source</span></a>,
+install the example and preview the live full-body skeleton. Use the last
+command to choose a different viewer port with <code class="docutils literal notranslate"><span class="pre">--port</span></code>.</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span>./examples/mcap_record_replay<span class="w"> </span>--no-sources
+python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.mcap_record_replay.live_full_body<span class="w"> </span>--accept-eula
+python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.mcap_record_replay.live_full_body<span class="w"> </span>--port<span class="w"> </span><span class="m">8090</span><span class="w"> </span>--accept-eula
+</pre></div>
+</div>
+<p>Open the printed URL (default <code class="docutils literal notranslate"><span class="pre">http://localhost:8080</span></code>) in a browser.
+The viewers run where the headset is and bind every interface so you can
+open them from another machine. Pass <code class="docutils literal notranslate"><span class="pre">--host</span> <span class="pre">127.0.0.1</span></code> to keep a viewer local.</p>
+</section>
+<section id="recording">
+<h3>Recording<a class="headerlink" href="#recording" title="Link to this heading">#</a></h3>
+<p>Connect an active OpenXR runtime and headset for live recording. Recording
+also needs the CloudXR runtime natives. A from-source build bundles them
+only when the CloudXR SDK tarball is available. CMake fetches it automatically
+and warns if the fetch fails. Replay needs neither the headset nor the runtime.</p>
+<p>From the repo root, record hand tracking in the same venv.</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span>./examples/mcap_record_replay<span class="w"> </span>--no-sources
+<span class="nv">R</span><span class="o">=</span><span class="s2">"python -m isaaccapture_examples.mcap_record_replay.record_hand"</span>
+<span class="nv">$R</span><span class="w">              </span><span class="c1"># 5 s → ./recordings/hands_&lt;timestamp&gt;.mcap</span>
+<span class="nv">$R</span><span class="w"> </span><span class="m">10</span><span class="w">           </span><span class="c1"># record for 10 seconds</span>
+<span class="nv">$R</span><span class="w"> </span><span class="m">10</span><span class="w"> </span>out.mcap<span class="w">  </span><span class="c1"># custom output path</span>
+</pre></div>
+</div>
+<p>Recordings are written to <code class="docutils literal notranslate"><span class="pre">./recordings/</span></code> relative to where you run the
+command.</p>
+<p><code class="docutils literal notranslate"><span class="pre">--no-sources</span></code> keeps the <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code> wheel installed in step 4 in place.
+After a rebuild, rerun that install (see
+<a class="reference internal" href="../development/build_from_source/index.html#build-from-source-editable-examples"><span class="std std-ref">step 4 of Build from source</span></a>).
+Running from <code class="docutils literal notranslate"><span class="pre">install/examples/mcap_record_replay</span></code> after <code class="docutils literal notranslate"><span class="pre">cmake</span> <span class="pre">--install</span></code>
+picks up the wheel you just built (see <a class="reference internal" href="../development/build_from_source/index.html"><span class="doc">Build from Source</span></a>).</p>
+</section>
+<section id="replaying">
+<h3>Replaying<a class="headerlink" href="#replaying" title="Link to this heading">#</a></h3>
+<p>Replay repeats until Ctrl+C. With no path, the replay script looks in
+<code class="docutils literal notranslate"><span class="pre">./recordings/</span></code> for the newest matching file.</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="nv">R</span><span class="o">=</span><span class="s2">"python -m isaaccapture_examples.mcap_record_replay.replay_hand"</span>
+<span class="nv">$R</span><span class="w">                    </span><span class="c1"># newest hands_*.mcap under ./recordings/</span>
+<span class="nv">$R</span><span class="w"> </span>path/to/file.mcap<span class="w">  </span><span class="c1"># explicit file</span>
+<span class="nv">$R</span><span class="w"> </span>--port<span class="w"> </span><span class="m">8090</span><span class="w">        </span><span class="c1"># change viser port</span>
+</pre></div>
+</div>
+<p>Open the printed URL (default <code class="docutils literal notranslate"><span class="pre">http://localhost:8080</span></code>) in a browser to see the
+left (green) and right (blue) hand skeletons update each frame.</p>
+<ul class="simple">
+<li><p>To record controllers or full-body tracking, use <code class="docutils literal notranslate"><span class="pre">record_controller</span></code> or
+<code class="docutils literal notranslate"><span class="pre">record_full_body</span></code> with the same duration, output path and CloudXR launcher
+flags as <code class="docutils literal notranslate"><span class="pre">record_hand</span></code>.</p></li>
+<li><p>To replay them, use <code class="docutils literal notranslate"><span class="pre">replay_controller</span></code> or <code class="docutils literal notranslate"><span class="pre">replay_full_body</span></code>. Like
+<code class="docutils literal notranslate"><span class="pre">replay_hand</span></code>, they accept an MCAP path, a bind address (<code class="docutils literal notranslate"><span class="pre">--host</span></code>) and a
+viewer port (<code class="docutils literal notranslate"><span class="pre">--port</span></code>). They default to the newest <code class="docutils literal notranslate"><span class="pre">controllers_*.mcap</span></code>
+or <code class="docutils literal notranslate"><span class="pre">full_body_*.mcap</span></code> under <code class="docutils literal notranslate"><span class="pre">./recordings/</span></code>.</p></li>
+<li><p>For a live full-body preview, <code class="docutils literal notranslate"><span class="pre">live_full_body</span></code> accepts the same address
+and port options and the CloudXR launcher flags.</p></li>
+</ul>
+</section>
+<section id="soma-body-workflows">
+<h3>SOMA body workflows<a class="headerlink" href="#soma-body-workflows" title="Link to this heading">#</a></h3>
+<p>Use <code class="docutils literal notranslate"><span class="pre">--body-schema</span> <span class="pre">full-body-pose</span></code> (the default) or <code class="docutils literal notranslate"><span class="pre">--body-schema</span> <span class="pre">soma</span></code>
+to select the body stream. The SOMA viewer shows the native 77-joint body,
+including available fingers, and hides unavailable joints and connecting bones.
+See <a class="reference internal" href="../device/soma.html"><span class="doc">SOMA Pose Transport</span></a> for the transport contract.</p>
+<p>FullBodyPose includes controllers by default. Pass <code class="docutils literal notranslate"><span class="pre">--no-controllers</span></code> to
+exclude them. SOMA records the body alone unless you add <code class="docutils literal notranslate"><span class="pre">--controllers</span></code>
+to record controllers too. Use the hand commands for standalone hands.
+These examples do not extract them from the body or fuse them with it.</p>
+<p>Install the example and demo publisher in a configured development checkout.</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span>./examples/mcap_record_replay
+uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span>./examples/soma_body_publisher
+</pre></div>
+</div>
+<p>Start the live viewer and connect a CloudXR client. Live preview does not read
+or write an MCAP file. These commands use joint rotations.</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>uv<span class="w"> </span>run<span class="w"> </span>--no-sync<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.mcap_record_replay.live_full_body<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--accept-eula<span class="w"> </span>--body-schema<span class="w"> </span>soma<span class="w"> </span>--soma-body-representation<span class="w"> </span>joint-rotations
+</pre></div>
+</div>
+<p>Once the runtime is running, start the publisher in a second terminal.
+Use <code class="docutils literal notranslate"><span class="pre">--loop</span></code> to repeat playback.</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="nb">source</span><span class="w"> </span>~/.cloudxr/run/cloudxr.env
+uv<span class="w"> </span>run<span class="w"> </span>--no-sync<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.soma_body_publisher<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--body-representation<span class="w"> </span>joint-rotations<span class="w"> </span>--loop
+</pre></div>
+</div>
+<p>Record in another terminal, then stop the live viewer and publisher before
+replaying on the same Viser port.</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>uv<span class="w"> </span>run<span class="w"> </span>--no-sync<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.mcap_record_replay.record_full_body<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span><span class="m">10</span><span class="w"> </span>recordings/soma_body_joint-rotations_demo.mcap<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--accept-eula<span class="w"> </span>--body-schema<span class="w"> </span>soma<span class="w"> </span>--soma-body-representation<span class="w"> </span>joint-rotations
+
+uv<span class="w"> </span>run<span class="w"> </span>--no-sync<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.mcap_record_replay.replay_full_body<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>recordings/soma_body_joint-rotations_demo.mcap<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--body-schema<span class="w"> </span>soma<span class="w"> </span>--soma-body-representation<span class="w"> </span>joint-rotations
+</pre></div>
+</div>
+<p>For evaluated poses, use <code class="docutils literal notranslate"><span class="pre">--soma-body-representation</span> <span class="pre">joint-poses</span></code> on the
+viewer, recorder, and replay commands, and <code class="docutils literal notranslate"><span class="pre">--body-representation</span> <span class="pre">joint-poses</span></code>
+on the publisher. Use a separate output file. Replay works without OpenXR.</p>
+<p><code class="docutils literal notranslate"><span class="pre">--rate</span></code> overrides the selected channel’s average capture rate for replay
+(0 is unpaced). Replay does not resample or synchronize streams.
+See <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/mcap_record_replay/README.md" rel="noopener noreferrer" target="_blank">SOMA body</a>
+for how the viewer handles rotations and poses, collection and channel names,
+file selection and playback timing.</p>
+</section>
+<section id="soma-hand-workflows">
+<h3>SOMA hand workflows<a class="headerlink" href="#soma-hand-workflows" title="Link to this heading">#</a></h3>
+<p>Use <code class="docutils literal notranslate"><span class="pre">--hand-schema</span> <span class="pre">openxr-hand-pose</span></code> (the default) or <code class="docutils literal notranslate"><span class="pre">--hand-schema</span> <span class="pre">soma</span></code>
+to select hand tracking. The SOMA viewer shows each hand’s 25-joint wrist
+and finger skeleton separately from the body. It hides unavailable joints
+and bones.</p>
+<p>Install the MCAP example and the existing hand publisher.</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span>./examples/mcap_record_replay
+uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span>./examples/soma_hand_publisher
+</pre></div>
+</div>
+<p>Start the viewer with joint rotations and connect a CloudXR client.</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>uv<span class="w"> </span>run<span class="w"> </span>--no-sync<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.mcap_record_replay.live_hand<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--accept-eula<span class="w"> </span>--hand-schema<span class="w"> </span>soma<span class="w"> </span>--soma-hand-representation<span class="w"> </span>joint-rotations
+</pre></div>
+</div>
+<p>Once the runtime is running, start the publisher in a second terminal.</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="nb">source</span><span class="w"> </span>~/.cloudxr/run/cloudxr.env
+uv<span class="w"> </span>run<span class="w"> </span>--no-sync<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.soma_hand_publisher<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--hand-representation<span class="w"> </span>joint-rotations<span class="w"> </span>--loop
+</pre></div>
+</div>
+<p>Record in another terminal, then stop the viewer and publisher before
+replaying on the same Viser port.</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>uv<span class="w"> </span>run<span class="w"> </span>--no-sync<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.mcap_record_replay.record_hand<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span><span class="m">10</span><span class="w"> </span>recordings/soma_hand_joint-rotations_demo.mcap<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--accept-eula<span class="w"> </span>--hand-schema<span class="w"> </span>soma<span class="w"> </span>--soma-hand-representation<span class="w"> </span>joint-rotations
+
+uv<span class="w"> </span>run<span class="w"> </span>--no-sync<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.mcap_record_replay.replay_hand<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>recordings/soma_hand_joint-rotations_demo.mcap<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--hand-schema<span class="w"> </span>soma<span class="w"> </span>--soma-hand-representation<span class="w"> </span>joint-rotations
+</pre></div>
+</div>
+<p>For evaluated poses, use <code class="docutils literal notranslate"><span class="pre">--soma-hand-representation</span> <span class="pre">joint-poses</span></code> on the
+viewer, recorder, and replay commands, and <code class="docutils literal notranslate"><span class="pre">--hand-representation</span> <span class="pre">joint-poses</span></code>
+on the publisher. Use a separate output file. Live preview does not read or
+write MCAP. Replay does not require OpenXR.</p>
+<p>The viewer shows the left hand in green and the right in blue. Replay
+hides missing or exhausted hands and repeats after the longer channel finishes.</p>
+<p>Playback defaults to the busier hand’s average capture rate. Use <code class="docutils literal notranslate"><span class="pre">--rate</span></code>
+to override it. The hands replay independently without timestamp
+synchronization or resampling.</p>
+<p>See <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/mcap_record_replay/README.md" rel="noopener noreferrer" target="_blank">SOMA hands</a>
+for how the viewer handles rotations and poses, left and right collections,
+tracked channels, file selection and replay timing.</p>
+</section>
+</section>
+<section id="api-reference">
+<h2>API Reference<a class="headerlink" href="#api-reference" title="Link to this heading">#</a></h2>
+<p>The session guide covers the mode choices, configuration fields and Python
+examples for recording and replay.</p>
+<div class="pst-scrollable-table-container"><table class="table">
+<thead>
+<tr class="row-odd"><th class="head"><p>Session setting</p></th>
+<th class="head"><p>Use</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p id="sessionmode"><a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/python/isaaccapture/teleop_session_manager/mcap_record_replay.md" rel="noopener noreferrer" target="_blank">SessionMode</a></p>
+</td>
+<td><p>Choose a live OpenXR session or offline replay.</p></td>
+</tr>
+<tr class="row-odd"><td><p id="mcaprecordingconfig"><a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/python/isaaccapture/teleop_session_manager/mcap_record_replay.md" rel="noopener noreferrer" target="_blank">McapRecordingConfig</a></p>
+</td>
+<td><p>Set the output file and optional extra trackers for live recording.</p></td>
+</tr>
+<tr class="row-even"><td><p id="mcapreplayconfig"><a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/python/isaaccapture/teleop_session_manager/mcap_record_replay.md" rel="noopener noreferrer" target="_blank">McapReplayConfig</a></p>
+</td>
+<td><p>Select the input file and optional extra trackers for replay.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+</section>
+
+
+                </article>
+              
+              
+              
+              
+              
+                <footer class="prev-next-footer d-print-none">
+                  
+<div class="prev-next-area">
+    <a class="left-prev"
+       href="pose_provider.html"
+       title="previous page">
+      <i class="fa-solid fa-angle-left"></i>
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">previous</p>
+        <p class="prev-next-title">Pose Provider</p>
+      </div>
+    </a>
+    <a class="right-next"
+       href="cloudxr.html"
+       title="next page">
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">next</p>
+        <p class="prev-next-title">CloudXR Service</p>
+      </div>
+      <i class="fa-solid fa-angle-right"></i>
+    </a>
+</div>
+                </footer>
+              
+            </div>
+            
+            
+
+
+              
+                <dialog id="pst-secondary-sidebar-modal"></dialog>
+                <div id="pst-secondary-sidebar" class="bd-sidebar-secondary bd-toc"><div class="sidebar-secondary-items sidebar-secondary__inner">
+
+
+  <div class="sidebar-secondary-item">
+<div
+    id="pst-page-navigation-heading-2"
+    class="page-toc tocsection onthispage">
+    <i class="fa-solid fa-list"></i> On this page
+  </div>
+  <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
+    <ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#recording-a-live-session">Recording a Live Session</a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#auto-population-and-appending-of-tracker-names">Auto-population and appending of tracker names</a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#replaying-a-recording">Replaying a Recording</a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#schema-compatibility">Schema compatibility</a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#runnable-example">Runnable Example</a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#live-preview">Live preview</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#recording">Recording</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#replaying">Replaying</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#soma-body-workflows">SOMA body workflows</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#soma-hand-workflows">SOMA hand workflows</a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#api-reference">API Reference</a></li>
+</ul>
+  </nav></div>
+
+</div></div>
+              
+            
+
+          </div>
+          <footer class="bd-footer-content">
+            
+          </footer>
+        
+      </main>
+    </div>
+  </div>
+  
+
+  <!-- Scripts loaded after <body> so the DOM is not blocked -->
+  <script defer src="../_static/scripts/bootstrap.js?digest=a95f357e85573c9b56d5"></script>
+<script defer src="../_static/scripts/pydata-sphinx-theme.js?digest=a95f357e85573c9b56d5"></script>
+
+
+  <footer class="bd-footer">
+<div class="bd-footer__inner bd-page-width">
+  
+    <div class="footer-items__start">
+      
+        <div class="footer-item">
+<a class="footer-brand logo" href="https://www.nvidia.com">
+  <img src="../_static/nvidia-logo-horiz-rgb-1c-blk-for-screen.svg" class="logo__image only-light" alt="NVIDIA"/>
+  <img src="../_static/nvidia-logo-horiz-rgb-1c-wht-for-screen.svg" class="logo__image only-dark" alt="NVIDIA"/>
+</a></div>
+      
+        <div class="footer-item">
+
+<div class="footer-links">
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/privacy-policy/">Privacy Policy</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/privacy-center/">Your Privacy Choices</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/terms-of-service/">Terms of Service</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/accessibility/">Accessibility</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/company-policies/">Corporate Policies</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/product-security/">Product Security</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/contact/">Contact</a>
+  
+  
+  
+</div>
+</div>
+      
+        <div class="footer-item">
+
+
+
+
+  <p class="copyright">
+    
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 29, 2026.
+      <br/>
+    
+  </p>
+</div>
+      
+    </div>
+  
+  
+  
+</div>
+
+  </footer>
+  </body>
+</html>
