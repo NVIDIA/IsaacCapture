@@ -392,9 +392,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../references/device_provider_monitoring.html">Device provider monitoring</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../references/televiz.html">Televiz</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../references/camera_streaming.html">Camera Streaming</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../references/human1m_user_guide.html">Writing a Human-1M dataset in Python</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../references/human1m_validation.html">Human-1M writer validation</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../references/human1m_writer.html">Human-1M shard writer</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../references/human1m.html">Human-1M</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../references/pose_provider.html">Pose Provider</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../references/mcap_record_replay.html">MCAP Recording &amp; Replay</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../references/cloudxr.html">CloudXR Service</a></li>
@@ -454,149 +452,52 @@
                   
   <section id="teleop-control-state-machine">
 <h1>Teleop Control State Machine<a class="headerlink" href="#teleop-control-state-machine" title="Link to this heading">#</a></h1>
-<p>This page describes the default teleop control state machine used by
-<code class="docutils literal notranslate"><span class="pre">DefaultTeleopStateManager</span></code> and how to connect button inputs.</p>
+<p>Use the teleop control state machine to stop, pause, run or reset teleoperation
+with controller buttons.</p>
 <section id="overview">
 <h2>Overview<a class="headerlink" href="#overview" title="Link to this heading">#</a></h2>
-<p><code class="docutils literal notranslate"><span class="pre">TeleopSession</span></code> expects the optional <code class="docutils literal notranslate"><span class="pre">teleop_control_pipeline</span></code> to expose
-this output contract:</p>
-<ul class="simple">
-<li><p><code class="docutils literal notranslate"><span class="pre">teleop_state</span></code>: one-hot execution state channels in this order:
-<code class="docutils literal notranslate"><span class="pre">stopped</span></code>, <code class="docutils literal notranslate"><span class="pre">paused</span></code>, <code class="docutils literal notranslate"><span class="pre">running</span></code></p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">reset_event</span></code>: bool pulse</p></li>
-</ul>
-<p>When provided, <code class="docutils literal notranslate"><span class="pre">TeleopSession</span></code> decodes these outputs into
-<code class="docutils literal notranslate"><span class="pre">ComputeContext.</span><wbr><span class="pre">execution_</span><wbr><span class="pre">events</span></code> so downstream retargeters and high-level app
-logic can read:</p>
-<ul class="simple">
-<li><p><code class="docutils literal notranslate"><span class="pre">context.</span><wbr><span class="pre">execution_</span><wbr><span class="pre">events.</span><wbr><span class="pre">execution_</span><wbr><span class="pre">state</span></code></p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">context.</span><wbr><span class="pre">execution_</span><wbr><span class="pre">events.</span><wbr><span class="pre">reset</span></code></p></li>
-</ul>
-<p>Isaac Teleop provides <code class="docutils literal notranslate"><span class="pre">DefaultTeleopStateManager</span></code> as a ready-to-use default
-state machine. It should work for most setups, but you can also implement your
-own control state machine as long as it preserves the same output contract.</p>
+<p>Isaac Teleop provides <code class="docutils literal notranslate"><span class="pre">DefaultTeleopStateManager</span></code> to turn button signals into
+an execution state and a reset pulse. The teleop session makes both available
+to retargeters and application logic. You can supply your own state machine
+if it provides the same outputs.</p>
 </section>
 <section id="default-state-machine-behavior">
 <h2>Default State Machine Behavior<a class="headerlink" href="#default-state-machine-behavior" title="Link to this heading">#</a></h2>
-<p>Inputs (all optional bool signals):</p>
 <ul class="simple">
-<li><p><code class="docutils literal notranslate"><span class="pre">kill_button</span></code></p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">run_toggle_button</span></code></p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">reset_button</span></code></p></li>
+<li><p><strong>Kill</strong> (<code class="docutils literal notranslate"><span class="pre">kill_button</span></code>) forces <code class="docutils literal notranslate"><span class="pre">STOPPED</span></code> while held and sends one reset
+pulse when pressed.</p></li>
+<li><p><strong>Run toggle</strong> (<code class="docutils literal notranslate"><span class="pre">run_toggle_button</span></code>) moves from <code class="docutils literal notranslate"><span class="pre">STOPPED</span></code> to <code class="docutils literal notranslate"><span class="pre">PAUSED</span></code>
+when pressed. Further presses switch between <code class="docutils literal notranslate"><span class="pre">PAUSED</span></code> and <code class="docutils literal notranslate"><span class="pre">RUNNING</span></code>.</p></li>
+<li><p><strong>Reset</strong> (<code class="docutils literal notranslate"><span class="pre">reset_button</span></code>) sends a reset pulse when pressed without
+changing the state.</p></li>
 </ul>
-<p>Transitions:</p>
-<ol class="arabic simple">
-<li><p><code class="docutils literal notranslate"><span class="pre">kill_button</span></code> held:</p>
-<ul class="simple">
-<li><p>while held, state is forced to <code class="docutils literal notranslate"><span class="pre">STOPPED</span></code></p></li>
-<li><p>its rising edge emits <code class="docutils literal notranslate"><span class="pre">reset_event</span> <span class="pre">=</span> <span class="pre">True</span></code> once per press</p></li>
-</ul>
-</li>
-<li><p><code class="docutils literal notranslate"><span class="pre">run_toggle_button</span></code> rising edge:</p>
-<ul class="simple">
-<li><p><code class="docutils literal notranslate"><span class="pre">STOPPED</span></code> -&gt; <code class="docutils literal notranslate"><span class="pre">PAUSED</span></code></p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">PAUSED</span></code> -&gt; <code class="docutils literal notranslate"><span class="pre">RUNNING</span></code></p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">RUNNING</span></code> -&gt; <code class="docutils literal notranslate"><span class="pre">PAUSED</span></code></p></li>
-</ul>
-</li>
-<li><p><code class="docutils literal notranslate"><span class="pre">reset_button</span></code> rising edge:</p>
-<ul class="simple">
-<li><p>state unchanged</p></li>
-<li><p>emits <code class="docutils literal notranslate"><span class="pre">reset_event</span> <span class="pre">=</span> <span class="pre">True</span></code></p></li>
-</ul>
-</li>
-</ol>
-<p>Safety behavior:</p>
-<ul class="simple">
-<li><p>If a required control input (kill/run-toggle) is absent for the frame, manager
-fail-safes to <code class="docutils literal notranslate"><span class="pre">STOPPED</span></code>.</p></li>
-<li><p>Loss-driven <code class="docutils literal notranslate"><span class="pre">reset_event</span></code> is edge-triggered on availability loss (emitted once
-on the first frame required inputs drop out, not unconditionally every frame),
-whether or not <code class="docutils literal notranslate"><span class="pre">reset_button</span></code> is still available.</p></li>
-<li><p>This fail-safe is immediate (same frame). If teleop control inputs are lost
-(for example controller disconnect, tracking loss, or selector output becomes
-unavailable), execution state is forced to <code class="docutils literal notranslate"><span class="pre">STOPPED</span></code> right away.</p></li>
-</ul>
+<p><strong>Input loss.</strong> The button signals are optional booleans, but the manager
+requires both kill and run toggle to operate. If either is unavailable, the
+manager forces <code class="docutils literal notranslate"><span class="pre">STOPPED</span></code> in the same frame and sends one reset pulse on the
+first frame of loss, whether or not the reset button is available.</p>
+<p>A controller disconnect, tracking loss or an unavailable selector output can
+trigger this fail-safe. The selector passes missing input through as <code class="docutils literal notranslate"><span class="pre">None</span></code>.</p>
 </section>
 <section id="connecting-inputs">
 <h2>Connecting Inputs<a class="headerlink" href="#connecting-inputs" title="Link to this heading">#</a></h2>
-<p>Use one debounced selector per signal (simple wiring, no multi-input lambdas):
-see <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/teleop_session_manager/python/isaaccapture_examples/teleop_session_manager/teleop_controls_simple_example.py" rel="noopener noreferrer" target="_blank">teleop_controls_simple_example.py</a>
-for the full runnable setup.</p>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">isaaccapture.retargeting_engine.deviceio_source_nodes</span><span class="w"> </span><span class="kn">import</span> <span class="n">ControllersSource</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">isaaccapture.retargeting_engine.tensor_types</span><span class="w"> </span><span class="kn">import</span> <span class="n">ControllerInputIndex</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">isaaccapture.teleop_session_manager</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
-    <span class="n">DefaultTeleopStateManager</span><span class="p">,</span>
-    <span class="n">create_bool_selector</span><span class="p">,</span>
-<span class="p">)</span>
-
-<span class="n">controllers</span> <span class="o">=</span> <span class="n">ControllersSource</span><span class="p">(</span><span class="n">name</span><span class="o">=</span><span class="s2">"controllers"</span><span class="p">)</span>
-<span class="n">left</span> <span class="o">=</span> <span class="n">controllers</span><span class="o">.</span><span class="n">output</span><span class="p">(</span><span class="n">ControllersSource</span><span class="o">.</span><span class="n">LEFT</span><span class="p">)</span>
-
-<span class="n">kill_signal</span> <span class="o">=</span> <span class="n">create_bool_selector</span><span class="p">(</span>
-    <span class="n">left</span><span class="p">,</span>
-    <span class="n">name</span><span class="o">=</span><span class="s2">"kill_signal_selector"</span><span class="p">,</span>
-    <span class="n">selector_fn</span><span class="o">=</span><span class="k">lambda</span> <span class="n">selected</span><span class="p">:</span> <span class="n">selected</span><span class="p">[</span><span class="n">ControllerInputIndex</span><span class="o">.</span><span class="n">SECONDARY_CLICK</span><span class="p">],</span>
-<span class="p">)</span>
-<span class="n">run_toggle_signal</span> <span class="o">=</span> <span class="n">create_bool_selector</span><span class="p">(</span>
-    <span class="n">left</span><span class="p">,</span>
-    <span class="n">name</span><span class="o">=</span><span class="s2">"run_toggle_signal_selector"</span><span class="p">,</span>
-    <span class="n">selector_fn</span><span class="o">=</span><span class="k">lambda</span> <span class="n">selected</span><span class="p">:</span> <span class="n">selected</span><span class="p">[</span><span class="n">ControllerInputIndex</span><span class="o">.</span><span class="n">PRIMARY_CLICK</span><span class="p">],</span>
-<span class="p">)</span>
-<span class="n">reset_signal</span> <span class="o">=</span> <span class="n">create_bool_selector</span><span class="p">(</span>
-    <span class="n">left</span><span class="p">,</span>
-    <span class="n">name</span><span class="o">=</span><span class="s2">"reset_signal_selector"</span><span class="p">,</span>
-    <span class="n">selector_fn</span><span class="o">=</span><span class="k">lambda</span> <span class="n">selected</span><span class="p">:</span> <span class="n">selected</span><span class="p">[</span><span class="n">ControllerInputIndex</span><span class="o">.</span><span class="n">THUMBSTICK_CLICK</span><span class="p">],</span>
-<span class="p">)</span>
-
-<span class="n">manager</span> <span class="o">=</span> <span class="n">DefaultTeleopStateManager</span><span class="p">(</span><span class="n">name</span><span class="o">=</span><span class="s2">"teleop_manager"</span><span class="p">)</span>
-<span class="n">control_pipeline</span> <span class="o">=</span> <span class="n">manager</span><span class="o">.</span><span class="n">connect</span><span class="p">(</span>
-    <span class="p">{</span>
-        <span class="n">manager</span><span class="o">.</span><span class="n">INPUT_KILL</span><span class="p">:</span> <span class="n">kill_signal</span><span class="o">.</span><span class="n">output</span><span class="p">(</span><span class="s2">"value"</span><span class="p">),</span>
-        <span class="n">manager</span><span class="o">.</span><span class="n">INPUT_RUN_TOGGLE</span><span class="p">:</span> <span class="n">run_toggle_signal</span><span class="o">.</span><span class="n">output</span><span class="p">(</span><span class="s2">"value"</span><span class="p">),</span>
-        <span class="n">manager</span><span class="o">.</span><span class="n">INPUT_RESET</span><span class="p">:</span> <span class="n">reset_signal</span><span class="o">.</span><span class="n">output</span><span class="p">(</span><span class="s2">"value"</span><span class="p">),</span>
-    <span class="p">}</span>
-<span class="p">)</span>
-</pre></div>
-</div>
-<p>To run the full example, install <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code> into the active environment
-first: from your source build as in
-<a class="reference internal" href="../development/build_from_source/index.html"><span class="doc">step 4 of Build from source</span></a>, or
-from the package index as in the <a class="reference internal" href="quick_start.html"><span class="doc">Quick Start</span></a>. Then, from
-the project root:</p>
+<p>The <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/python/isaaccapture/teleop_session_manager/DefaultTeleopStateManager.md" rel="noopener noreferrer" target="_blank">control state machine guide</a>
+describes the state and reset outputs and shows how to connect one selector
+per button, configure debounce and handle unavailable inputs.</p>
+<p>To run the full example, install <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code> in the active environment
+from your source build as in <a class="reference internal" href="../development/build_from_source/index.html"><span class="doc">step 4 of Build from source</span></a>
+or from the package index as in the <a class="reference internal" href="quick_start.html"><span class="doc">Quick Start</span></a>.
+From the project root, install and run the example.</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span>./examples/teleop_session_manager
 python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.teleop_session_manager.teleop_controls_simple_example
 </pre></div>
 </div>
-<p>Debounce behavior is configurable in <code class="docutils literal notranslate"><span class="pre">create_bool_selector</span></code>:</p>
-<ul class="simple">
-<li><p><code class="docutils literal notranslate"><span class="pre">threshold</span></code> / <code class="docutils literal notranslate"><span class="pre">release_threshold</span></code> for float hysteresis</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">activate_frames</span></code> / <code class="docutils literal notranslate"><span class="pre">deactivate_frames</span></code> for rising/falling debounce length</p></li>
-<li><p>automatic <code class="docutils literal notranslate"><span class="pre">None</span></code> propagation when upstream input is absent</p></li>
-</ul>
-<p>Important availability note:</p>
-<ul class="simple">
-<li><p><code class="docutils literal notranslate"><span class="pre">create_bool_selector</span></code> propagates unavailable upstream input as <code class="docutils literal notranslate"><span class="pre">None</span></code>.</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">DefaultTeleopStateManager</span></code> treats <code class="docutils literal notranslate"><span class="pre">None</span></code> on any required control input
-as a safety fault and immediately transitions to <code class="docutils literal notranslate"><span class="pre">STOPPED</span></code>; when required
-inputs first become unavailable it emits a single loss-driven
-<code class="docutils literal notranslate"><span class="pre">reset_event</span> <span class="pre">=</span> <span class="pre">True</span></code> pulse.</p></li>
-</ul>
 </section>
 <section id="using-context-in-high-level-app-logic">
 <h2>Using Context in High-Level App Logic<a class="headerlink" href="#using-context-in-high-level-app-logic" title="Link to this heading">#</a></h2>
-<p>After <code class="docutils literal notranslate"><span class="pre">session.step()</span></code>, use <code class="docutils literal notranslate"><span class="pre">session.last_context</span></code> to gate robot enablement
-or other high-level behavior:</p>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">isaaccapture.retargeting_engine.interface.execution_events</span><span class="w"> </span><span class="kn">import</span> <span class="n">ExecutionState</span>
-
-<span class="n">outputs</span> <span class="o">=</span> <span class="n">session</span><span class="o">.</span><span class="n">step</span><span class="p">()</span>
-<span class="n">context</span> <span class="o">=</span> <span class="n">session</span><span class="o">.</span><span class="n">last_context</span>
-<span class="k">if</span> <span class="n">context</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
-    <span class="n">robot_enabled</span> <span class="o">=</span> <span class="n">context</span><span class="o">.</span><span class="n">execution_events</span><span class="o">.</span><span class="n">execution_state</span> <span class="o">!=</span> <span class="n">ExecutionState</span><span class="o">.</span><span class="n">STOPPED</span>
-    <span class="k">if</span> <span class="n">context</span><span class="o">.</span><span class="n">execution_events</span><span class="o">.</span><span class="n">reset</span><span class="p">:</span>
-        <span class="n">handle_reset</span><span class="p">()</span>
-</pre></div>
-</div>
+<p>The application example in the
+<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/python/isaaccapture/teleop_session_manager/DefaultTeleopStateManager.md" rel="noopener noreferrer" target="_blank">control state machine guide</a>
+shows how to read the state and handle reset pulses after each step.
+The example treats the robot as enabled in both <code class="docutils literal notranslate"><span class="pre">PAUSED</span></code> and <code class="docutils literal notranslate"><span class="pre">RUNNING</span></code>.</p>
 </section>
 </section>
 
@@ -735,7 +636,7 @@ or other high-level behavior:</p>
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 22, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 29, 2026.
       <br/>
     
   </p>

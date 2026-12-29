@@ -4,9 +4,9 @@
 Build from Source
 =================
 
-This page describes how to build Isaac Capture from source, including core libraries, plugins, and
-examples. The instructions align with the project's CMake configuration and the CI workflow
-(:code-file:`build-ubuntu.yml <.github/workflows/build-ubuntu.yml>` in the GitHub repository).
+Build Isaac Capture from source for the core libraries, plugins and examples.
+These steps follow the project's CMake configuration and the
+:code-file:`Ubuntu CI workflow <.github/workflows/build-ubuntu.yml>`.
 
 .. contents:: Steps
    :local:
@@ -21,33 +21,32 @@ Prerequisites
 
 - **CMake** 3.24 or higher (Ubuntu 22.04's apt ``cmake`` is 3.22 — install a newer one
   from `Kitware's APT repository <https://apt.kitware.com/>`_ or with ``pip install cmake``).
-  A Release wheel with its contents SBOM needs 3.27, which added ``cmake_file_api()``.
+  A Release wheel with its contents SBOM needs 3.27 for ``cmake_file_api()``,
+  which queries the CMake file API.
 - **C++20** compatible compiler
-- **Python** 3.11, 3.12, or 3.13 (default 3.11; see ``ISAAC_TELEOP_PYTHON_VERSION`` in root ``CMakeLists.txt``)
+- **Python** 3.11, 3.12, or 3.13 (default 3.11)
 - **uv** for Python dependency management and managed Python
 - **Internet connection** for downloading dependencies via CMake FetchContent
 
 .. note::
-   **Optional — only needed to build the visualization module,** ``BUILD_VIZ``.
-   ``BUILD_VIZ`` is auto-detected from the GPU stack: it defaults to ``ON`` when both of the
-   following are found at configure time and to ``OFF`` otherwise, so a core-only source
-   build still configures on a machine without them. Watch the
-   ``-- BUILD_VIZ: <ON|OFF> (Vulkan=... CUDAToolkit=...)`` configure line to see which one
-   is missing.
 
-   - **Vulkan headers + loader** — ``libvulkan-dev`` on Linux, the LunarG SDK on Windows.
-   - **CUDA Toolkit** (cudart at link time) — ``nvidia-cuda-toolkit`` or the official NVIDIA
-     installer.
+   **Visualization is optional.** ``pip install isaaccapture`` already includes
+   the compiled visualization module. For source builds, CMake enables it by
+   default only if it finds both of these prerequisites:
 
-   ``BUILD_VIZ=ON`` additionally requires **glslangValidator** to compile shaders to SPIR-V
-   (``glslang-tools`` on Linux, ``brew install glslang`` on macOS; ships with the Vulkan SDK
-   on Windows). On Linux, GLFW's Wayland backend also requires **wayland-scanner**
-   (``libwayland-dev``) and **xkbcommon >= 0.5.0** (``libxkbcommon-dev``). Pass
-   ``-DGLFW_BUILD_WAYLAND=OFF`` to build the visualization module against X11 only instead.
-   These dependencies do not gate the auto-default: if one is missing, configure fails
-   naming it rather than quietly dropping the module. Most users do not need any of this:
-   ``pip install isaaccapture`` already ships the compiled ``isaaccapture.viz`` module. See
-   `Other Build options`_ for the full option table.
+   - **Vulkan headers and loader** — ``libvulkan-dev`` on Linux, the LunarG SDK on Windows.
+   - **CUDA Toolkit** (cudart at link time) — ``nvidia-cuda-toolkit`` or the official NVIDIA installer.
+
+   Check ``-- BUILD_VIZ: <ON|OFF> (Vulkan=... CUDAToolkit=...)`` for missing prerequisites.
+   A core-only build still configures without them.
+
+   With visualization enabled, you also need **glslangValidator** to compile shaders
+   to SPIR-V (``glslang-tools`` on Linux, ``brew install glslang`` on macOS, included
+   in the Vulkan SDK on Windows). On Linux, GLFW's Wayland backend needs
+   **wayland-scanner** (``libwayland-dev``) and **xkbcommon >= 0.5.0** (``libxkbcommon-dev``).
+   These additional tools do not affect the default. Configuration fails and names
+   any that are missing. Pass ``-DGLFW_BUILD_WAYLAND=OFF`` to use X11 only.
+   See the visualization override in the :code-file:`build option tables <cmake/README.md>`.
 
 .. _one-time-setup:
 
@@ -64,12 +63,10 @@ the packages a default build uses:
        libegl-dev libwayland-dev libx11-dev libxcursor-dev libxext-dev libxi-dev \
        libxinerama-dev libxkbcommon-dev libxrandr-dev
 
-CI (:code-file:`build-ubuntu.yml <.github/workflows/build-ubuntu.yml>`) installs these
-packages too, plus packages for jobs a default build does not run: Televiz
-(``libvulkan-dev``, see the note above), the wheel SBOM collector, the OAK camera plugin,
-and coverage. A default build does not need those. Configure checks for most of the
-packages above before it fetches the C++ dependencies; when one is missing, it stops and
-prints the ``apt-get install`` line for it.
+Before fetching C++ dependencies, CMake checks for most of these packages. If
+one is missing, it stops and prints the ``apt-get install`` line for it.
+The :code-file:`CMake reference <cmake/README.md>` lists the additional jobs
+that need packages beyond the default build.
 
 On Ubuntu aarch64, SOMA examples also need BLAS and LAPACK development libraries to build
 ``cholespy`` from source:
@@ -78,12 +75,12 @@ On Ubuntu aarch64, SOMA examples also need BLAS and LAPACK development libraries
 
    sudo apt-get install -y libopenblas-dev
 
-Runtime-only dependencies (needed to actually run teleop, not to build):
+Install the runtime dependencies for teleoperation over USB:
 
 .. code-block:: bash
 
    # adb — required for OOB teleop (``--setup-oob``) to talk to the headset over USB.
-   # coturn — required for USB-local mode (``--usb-local``); runs a local TURN server
+   # coturn — required for USB-local mode (``--usb-local``). It runs a local TURN server
    #          so WebRTC ICE can relay traffic from the headset to the CloudXR backend
    #          over the USB cable.
    sudo apt-get install -y android-tools-adb coturn
@@ -122,27 +119,23 @@ fails with ``uv: command not found``:
 Pre-download CloudXR SDK (Optional)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-.. note::
-
-   If you are using the default flow, skip this step. The
-   :code-file:`CMakeLists.txt <src/core/cloudxr/python/CMakeLists.txt>`
-   will automatically download the CloudXR SDK by calling the
-   :code-file:`download_cloudxr_runtime_sdk.sh <scripts/download_cloudxr_runtime_sdk.sh>`
-   script.
+Skip this step for the default build.
+:code-file:`CMakeLists.txt <src/core/cloudxr/python/CMakeLists.txt>` downloads the
+CloudXR SDK automatically with
+:code-file:`download_cloudxr_runtime_sdk.sh <scripts/download_cloudxr_runtime_sdk.sh>`.
 
 Sometimes NVIDIA might share early access CloudXR SDKs with you. In that case, you may get
 tarballs such as:
 
 - ``CloudXR-<version-for-runtime-sdk>-Linux-<arch>-sdk.tar.gz`` (CloudXR Runtime SDK)
 - ``CloudXR-exp-<version-for-runtime-sdk>-Linux-<arch>-sdk.tar.gz`` (experimental
-  runtime). Packaged by default as ``isaaccapture.cloudxr_exp``; needed for Jetson Orin
-  support (for example :doc:`/development/visualization`) until the default runtime covers
-  those platforms.
+  runtime, needed for Jetson Orin support until the default runtime covers those
+  platforms). See :doc:`/development/visualization`.
 - ``nvidia-cloudxr-<version-for-web-sdk>.tgz`` (CloudXR Web SDK)
 
 You can place them in the :code-dir:`deps/cloudxr/` directory and update the ``deps/cloudxr/.env``
 file to locally override the default version defined in :code-file:`deps/cloudxr/.env.default`,
-like this:
+setting the runtime and web SDK versions respectively:
 
 .. code-block:: bash
 
@@ -165,122 +158,56 @@ From the project root:
    cmake --build build --parallel       # build
    cmake --install build                # install
 
-Add any other options as ``-D`` flags on the configure line, for example
-``cmake -B build -DCMAKE_BUILD_TYPE=Debug``.
+CMake fetches dependencies and builds the core C++ libraries, Python bindings,
+wheel and enabled examples. It installs to ``./install`` by default. The
+:code-file:`CMake integration section <cmake/README.md>` lists the dependencies,
+libraries and build targets.
+
+Pass options with ``-D`` on the configure line. For example, use
+``cmake -B build -DCMAKE_BUILD_TYPE=Debug`` for a debug build.
 
 .. important::
 
-   The Python version is baked into a build directory's CMake cache and its build
-   venv, so ``ISAAC_TELEOP_PYTHON_VERSION`` cannot be changed on an existing tree —
-   configuring again with a different value fails with an explanatory error. Select
-   it on the first configure, and delete the tree to switch later:
-
-   .. code-block:: bash
-
-      cmake -B build -DISAAC_TELEOP_PYTHON_VERSION=3.12
-      cmake --build build --parallel
-
-This will:
-
-1. Fetch dependencies (OpenXR SDK, yaml-cpp, pybind11, FlatBuffers, MCAP, and optionally Catch2 for tests) via FetchContent in ``deps/third_party/CMakeLists.txt``
-2. Build core C++ libraries (schema, oxr_utils, plugin_manager, oxr, pusherio, deviceio, mcap, etc.) and Python bindings
-3. Build the Python wheel
-4. Build examples (if enabled)
-5. Install to ``./install`` (default prefix set in root ``CMakeLists.txt``)
-
+   Choose the Python version on the first configure with ``ISAAC_TELEOP_PYTHON_VERSION``.
+   The CMake cache and build venv retain that version. Configuring the same tree
+   for another Python fails, so delete the tree before switching (see `Examples`_).
 
 C++ Formatting Enforcement (Linux)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-On classic Linux CMake builds, **clang-format** is enforced by default; the build
-fails if formatting changes would be applied. The project uses **clang-format-14**
-for consistent results across distributions (see ``cmake/ClangFormat.cmake``).
-
-To disable enforcement, set ``ENABLE_CLANG_FORMAT_CHECK`` to ``OFF``:
-
-.. code-block:: bash
-
-   cmake -B build -DENABLE_CLANG_FORMAT_CHECK=OFF
-
-Useful targets:
-
-- ``clang_format_check`` — verifies formatting (part of ``ALL`` on Linux)
-- ``clang_format_fix`` — applies formatting in place
+Classic Linux builds use **clang-format-14** by default and fail if formatting
+would change. Use ``clang_format_check`` to verify formatting or
+``clang_format_fix`` to apply changes in place:
 
 .. code-block:: bash
 
    cmake --build build --target clang_format_check
    cmake --build build --target clang_format_fix
 
+To disable the formatting check:
+
+.. code-block:: bash
+
+   cmake -B build -DENABLE_CLANG_FORMAT_CHECK=OFF
+
 Other Build options
 ~~~~~~~~~~~~~~~~~~~
 
-The CMake options (defined in root :code-file:`CMakeLists.txt` and :code-file:`cmake/SetupPython.cmake`):
+.. Preserve the three table anchors for existing links.
 
-.. list-table:: Common CMake Options
-   :widths: 20 36 44
-   :header-rows: 1
+.. _id2:
+.. _id3:
+.. _id4:
 
-   * - Option
-     - CMake flag
-     - Default / Notes
-   * - **Build type**
-     - ``CMAKE_BUILD_TYPE``
-     - ``Release`` or ``Debug``
-   * - **Install prefix**
-     - ``CMAKE_INSTALL_PREFIX``
-     - ``./install``
-
-.. list-table:: Common Isaac Capture Options
-   :widths: 24 36 40
-   :header-rows: 1
-
-   * - Option
-     - CMake flag
-     - Default / Notes
-   * - **Examples**
-     - ``BUILD_EXAMPLES``
-     - ``ON``
-   * - **Python bindings**
-     - ``BUILD_PYTHON_BINDINGS``
-     - ``ON``
-   * - **Python version**
-     - ``ISAAC_TELEOP_PYTHON_VERSION``
-     - ``3.11`` (3.11, 3.12, or 3.13)
-   * - **Testing**
-     - ``BUILD_TESTING``
-     - ``ON``; enables CTest and Catch2
-   * - **Clang-format check**
-     - ``ENABLE_CLANG_FORMAT_CHECK``
-     - ``ON`` on Linux
-   * - **Visualization module**
-     - ``BUILD_VIZ``
-     - Auto: ``ON`` when Vulkan and the CUDA Toolkit are detected, else ``OFF``. Force with ``-DBUILD_VIZ=ON`` / ``-DBUILD_VIZ=OFF``. (Most users don't need this — ``pip install isaaccapture`` already ships the compiled ``isaaccapture.viz`` module.)
-
-.. list-table:: Plugin Specific Options
-   :widths: 26 34 40
-   :header-rows: 1
-
-   * - Option
-     - CMake flag
-     - Default / Notes
-   * - **Plugins master switch**
-     - ``BUILD_PLUGINS``
-     - ``ON``
-   * - **OAK camera plugin**
-     - ``BUILD_PLUGIN_OAK_CAMERA``
-     - ``OFF``; when ``ON``, builds DepthAI v3.x and pulls its dependencies through
-       vcpkg, so it also needs ``CMAKE_TOOLCHAIN_FILE`` on a fresh build directory.
-       See :doc:`/device/cameras/oak`.
-   * - **Teleop ROS2 example only**
-     - ``BUILD_EXAMPLE_TELEOP_ROS2``
-     - ``OFF``; when ``ON``, only ``examples/integrations/teleop_ros2`` (e.g. Docker)
+The :code-file:`build option tables <cmake/README.md>` give the CMake flags
+and defaults for the build type and install prefix, Isaac Capture modules,
+Python, testing, formatting, plugins and the ROS 2 example.
 
 Examples
 ~~~~~~~~
 
-Build for a different Python version (``3.11``, ``3.12``, ``3.13`` are supported;
-delete ``build/`` first if it is already configured for another one):
+Build for a different Python version (delete ``build/`` first if it is already
+configured for another one):
 
 .. code-block:: bash
 
@@ -319,7 +246,9 @@ reads ``CMAKE_TOOLCHAIN_FILE`` on a build tree's **first** configure, so delete
        -DCMAKE_TOOLCHAIN_FILE=$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake
    cmake --build build --target camera_plugin_oak --parallel
 
-Build only the teleop_ros2 example (e.g. for Docker, as in :code-file:`build-ubuntu.yml <.github/workflows/build-ubuntu.yml>` teleop-ros2-docker job):
+Build only the ROS 2 teleoperation example by disabling the other examples
+(e.g. for Docker, as in the ``teleop-ros2-docker`` job in
+:code-file:`build-ubuntu.yml <.github/workflows/build-ubuntu.yml>`):
 
 .. code-block:: bash
 
@@ -336,7 +265,7 @@ Clean rebuild (``--fresh`` wipes the CMake cache and reconfigures):
 3. Running tests
 ----------------
 
-When ``BUILD_TESTING`` is ``ON``, CTest is enabled at the top level. Run all tests either via the CMake ``test`` target or with ``ctest``:
+``BUILD_TESTING=ON`` enables CTest at the top level. Run all tests either via the CMake ``test`` target or with ``ctest``:
 
 .. code-block:: bash
 
@@ -345,7 +274,7 @@ When ``BUILD_TESTING`` is ``ON``, CTest is enabled at the top level. Run all tes
    # Or with ctest (e.g. parallel, output on failure)
    ctest --test-dir build --output-on-failure --parallel
 
-The CI uses ``ctest`` (see :code-file:`build-ubuntu.yml <.github/workflows/build-ubuntu.yml>`).
+CI uses ``ctest`` (see :code-file:`build-ubuntu.yml <.github/workflows/build-ubuntu.yml>`).
 
 .. _build-from-source-install-package:
 
@@ -367,14 +296,17 @@ From the repository root:
 If ``.venv`` already exists on the build's Python, activate it and skip ``uv venv``. To switch it
 to another Python, rerun ``uv venv`` with ``--clear``, which deletes everything installed in it.
 
-Install it by version. A local build is always ``X.Y+local``, where ``X.Y`` is the first two
-numbers of the repository's ``VERSION`` file; they also appear in the wheel's file name. The pin
+Install the wheel by version. A local build is always ``X.Y+local``, where ``X.Y`` is the first two
+numbers of the repository's ``VERSION`` file. They also appear in the wheel's file name. The pin
 selects your build for the venv's Python, so a newer published ``isaaccapture`` cannot replace it.
 ``--find-links`` supplies that wheel and its dependencies come from the package index, so do not
-add ``--no-index``. Run it with ``uv`` from the repository
-root. Viser, which ``ui`` installs, caps ``websockets`` below the 17.3 that ``cloudxr`` requires,
-and only uv reading the root :code-file:`pyproject.toml` ignores that cap, so ``pip`` (and ``uv``
-run from another directory) fails with ``ResolutionImpossible`` / ``No solution found``.
+add ``--no-index``, which disables the index.
+
+Use ``uv`` from the repository root to install the retargeting, CloudXR and UI
+extras. Viser, which ``ui`` installs, caps ``websockets`` below the 17.3 that
+``cloudxr`` requires. Only uv reading the root :code-file:`pyproject.toml`
+ignores that cap. Using ``pip`` or running ``uv`` elsewhere fails with
+``ResolutionImpossible`` or ``No solution found``.
 
 .. code-block:: bash
 
@@ -384,11 +316,10 @@ run from another directory) fails with ``ResolutionImpossible`` / ``No solution 
 
 .. admonition:: Smaller ``retargeters-lite`` extra
 
-   ``retargeters-lite`` installs only SciPy. The full ``retargeters`` extra adds
-   dex-retargeting and PyTorch, which ``DexHandRetargeter`` and ``DexBiManualRetargeter``
-   need, and Pinocchio, which ``JointStateRetargeter`` needs for ``mode="ee_pose"``.
-   When you use none of these, for example to keep a Jetson install small, install the
-   lite extra instead:
+   If you do not need dex-retargeting, PyTorch or Pinocchio, use
+   ``retargeters-lite`` (SciPy only), for example to keep a Jetson install small. The
+   :code-file:`Retargeter extras section <src/core/python/pip-build.md>` lists
+   which retargeters need those dependencies.
 
    .. code-block:: bash
 
@@ -396,7 +327,7 @@ run from another directory) fails with ``ResolutionImpossible`` / ``No solution 
 
 .. _build-from-source-editable-examples:
 
-Install an example into this venv with ``--no-sources``:
+Install an example into this venv with ``--no-sources`` to keep the installed wheel:
 
 .. code-block:: bash
 
@@ -407,17 +338,13 @@ replaces the wheel with an editable build of the checkout. That build has no Clo
 an example that starts CloudXR stops with ``The CloudXR service exited during startup`` and the
 service log reads ``CloudXR SDK missing native/libcloudxr.so``. After a rebuild, run
 ``cmake --install build`` so ``./install/wheels/`` holds the new wheel, then rerun the wheel install
-above; the example does not need reinstalling.
+above. The example does not need reinstalling.
 
 Alternative: install directly from source with pip
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The repository also ships a root :code-file:`pyproject.toml` using the
-`scikit-build-core <https://scikit-build-core.readthedocs.io/>`_ backend, which
-drives the same top-level ``CMakeLists.txt``. This lets you build and install
-with standard Python tooling, without running the ``cmake -B build`` steps
-yourself; the classic flow above (which CI uses to produce ``install/wheels/`` and
-the released wheels) is unchanged, so the two coexist.
+To build and install with standard Python tooling without running the CMake
+steps yourself, use pip in an activated virtual environment:
 
 .. code-block:: bash
 
@@ -430,57 +357,20 @@ the released wheels) is unchanged, so the two coexist.
    ``python -m isaaccapture.cloudxr.service`` and every example that starts CloudXR fail under
    this path. Use the wheel from step 4 for those.
 
-.. note::
+To enforce formatting, pass ``-Ccmake.define.ENABLE_CLANG_FORMAT_CHECK=ON``
+to ``pip install``.
 
-   The CMake build tree is kept under ``build-wheel/<cache-tag>/`` (e.g.
-   ``build-wheel/cpython-311/``) — one per Python version, so different
-   interpreters never share a configured CMake cache — instead of a temporary
-   directory. Re-installs are therefore incremental. It sits outside ``build/``, so
-   it never collides with a classic ``cmake -B build`` tree. Both are gitignored.
+With an editable install, restart the interpreter to pick up pure-Python edits.
+Imports never recompile extensions. After C++ changes, run ``cmake --build`` or
+rerun ``pip install -e .``.
 
-What this path does and how it differs from the classic flow:
+The :code-file:`pip build guide <src/core/python/pip-build.md>` compares the
+build targets, formatting check, installed executables, ABI, type stubs and
+versioning with the classic build and explains editable installs. The
+:code-file:`build directory layout <cmake/README.md>` explains how pip keeps
+incremental builds separate by interpreter.
 
-- **Full build.** ``BUILD_EXAMPLES``, ``BUILD_TESTING``, and ``BUILD_PLUGINS`` stay
-  at their CMake defaults: a ``pip install`` builds the full default target — extensions,
-  examples, C++ tests, and plugins (a plugin without its SDK skips gracefully). It
-  installs only the ``isaacteleop_wheel`` and ``isaacteleop_binaries`` components,
-  so C++ library/header install rules do not leak into the wheel.
-- **clang-format is optional.** Wheel builds disable the formatting gate, so
-  ``pip install`` does not require ``clang-format-14``. To enforce formatting,
-  pass ``-Ccmake.define.ENABLE_CLANG_FORMAT_CHECK=ON`` to ``pip install``.
-- **All executables on PATH.** Every executable built from ``src/`` and
-  ``examples/`` — example programs, C++ test binaries, plugin tools
-  (``oxr_simple_api_demo``, ``se3_printer``, ``schema_tests``, …) — is installed
-  into the venv's ``bin/`` (the wheel's scripts scheme; see the executable-install
-  loop in the root ``CMakeLists.txt``), so they are on ``PATH`` once the venv is
-  active. They statically link the teleop core libraries, so they are
-  self-contained. Shared libraries (Python extension modules, plugin ``.so``) are
-  not executables and are **not** placed in ``bin/``.
-- **ABI.** Extensions are compiled against the interpreter that runs the build
-  (so the wheel's ABI tag matches) and against NumPy 2.x, so a single wheel works
-  with both NumPy 1.x and 2.x at runtime.
-- **No type stubs.** The pip-built wheel omits the ``.pyi`` stubs that the classic
-  and released wheels ship (stub generation shells out to ``uv``, which is not
-  guaranteed inside pip's build isolation). Imports and runtime behavior are
-  unaffected.
-- **Version.** The pip-facing version is derived from the ``VERSION`` file as
-  ``MAJOR.MINOR+local`` — the same value the classic flow produces for a
-  non-CI/local build. The pip path is a from-source/dev build, so it is always
-  tagged ``+local``; the git-aware release versioning (tags, ``a1`` / ``rc1`` /
-  ``.devN`` labels) stays with the classic flow via
-  :code-file:`cmake/IsaacTeleopVersion.cmake`.
-
-.. admonition:: Editable installs and iterating on pure-Python subpackages
-
-   An editable install (``pip install -e .``) never recompiles on import. Pure-Python
-   subpackages resolve straight to ``src/python/isaaccapture/``, so edits **take effect
-   live** — a fresh interpreter is enough.
-
-   Compiled extensions are the exception: ``.so``/``.pyd`` still come from the CMake
-   build tree, so C++ changes need a ``cmake --build`` (or a re-run of
-   ``pip install -e .``) first.
-
-See :doc:`/references/build` for the full build-system reference.
+See :doc:`/references/build` for installation and troubleshooting.
 
 .. toctree::
    :hidden:

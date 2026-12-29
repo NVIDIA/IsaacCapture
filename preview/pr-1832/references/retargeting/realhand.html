@@ -401,9 +401,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../device_provider_monitoring.html">Device provider monitoring</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../televiz.html">Televiz</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../camera_streaming.html">Camera Streaming</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../human1m_user_guide.html">Writing a Human-1M dataset in Python</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../human1m_validation.html">Human-1M writer validation</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../human1m_writer.html">Human-1M shard writer</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../human1m.html">Human-1M</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../pose_provider.html">Pose Provider</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../mcap_record_replay.html">MCAP Recording &amp; Replay</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../cloudxr.html">CloudXR Service</a></li>
@@ -466,10 +464,9 @@
                   
   <section id="realhand-l6-o6-l20-hands">
 <h1>RealHand L6 / O6 / L20 Hands<a class="headerlink" href="#realhand-l6-o6-l20-hands" title="Link to this heading">#</a></h1>
-<p>L6, O6, and L20 use the official <code class="docutils literal notranslate"><span class="pre">DexHandRetargeter</span></code> with packaged left/right
-URDF kinematics and vector-retargeting YAML. No particular arm or glove is
-required. Standard OpenXR hand input can come from optical tracking or any
-compatible device plugin.</p>
+<p>Use this example to produce left and right finger joint targets for RealHand
+L6, O6 or L20 hands from OpenXR hand tracking or controller triggers.
+No particular arm or glove is required.</p>
 <section id="install">
 <h2>Install<a class="headerlink" href="#install" title="Link to this heading">#</a></h2>
 <p>Follow <a class="reference internal" href="../../development/build_from_source/index.html#build-from-source-install-package"><span class="std std-ref">4. Install the isaaccapture pip package</span></a> to install the built Isaac
@@ -478,8 +475,7 @@ Capture package, then install the example:</p>
 </pre></div>
 </div>
 <p>In-tree installation and tests are opt-in with
-<code class="docutils literal notranslate"><span class="pre">-DBUILD_EXAMPLE_REALHAND_HANDS=ON</span></code>. Robot model files are installed in this
-example’s wheel, not the core Isaac Capture package.</p>
+<code class="docutils literal notranslate"><span class="pre">-DBUILD_EXAMPLE_REALHAND_HANDS=ON</span></code>.</p>
 </section>
 <section id="run">
 <h2>Run<a class="headerlink" href="#run" title="Link to this heading">#</a></h2>
@@ -488,30 +484,20 @@ example’s wheel, not the core Isaac Capture package.</p>
 <span class="gp">$ </span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.realhand_hands.hand_example<span class="w"> </span>--hand-model<span class="w"> </span>l20
 </pre></div>
 </div>
-<p>The default <code class="docutils literal notranslate"><span class="pre">--input-mode</span> <span class="pre">handtracking</span></code> reads <code class="docutils literal notranslate"><span class="pre">HandsSource</span></code>. Start and
-calibrate a glove plugin using its own device instructions; this example does
-not open glove ports or fit glove calibration. <code class="docutils literal notranslate"><span class="pre">--input-mode</span> <span class="pre">controller</span></code>
-linearly scales each controller’s trigger to that side’s closed posture.</p>
-<p>The CLI launches CloudXR and prints targets, not a simulator or hardware
-controller. Use <code class="docutils literal notranslate"><span class="pre">--dry-run</span></code> to validate the graph without OpenXR.</p>
-</section>
-<section id="robot-data-and-outputs">
-<h2>Robot Data and Outputs<a class="headerlink" href="#robot-data-and-outputs" title="Link to this heading">#</a></h2>
-<p><code class="docutils literal notranslate"><span class="pre">hand_config.get_hand_config(model,</span> <span class="pre">side)</span></code> returns a public
-<code class="docutils literal notranslate"><span class="pre">DexHandRetargeterConfig</span></code>. The solver uses relative bone and fingertip
-vectors, with no gesture classification or runtime contact snapping.</p>
-<p><code class="docutils literal notranslate"><span class="pre">hand_example.build_pipeline(mode,</span> <span class="pre">model)</span></code> returns named <code class="docutils literal notranslate"><span class="pre">left_hand</span></code> and
-<code class="docutils literal notranslate"><span class="pre">right_hand</span></code> joint outputs through official <code class="docutils literal notranslate"><span class="pre">JointRateLimiter</span></code> nodes.
-In controller mode each output is absent until the first valid trigger sample
-after startup or reset. Missing or non-finite trigger samples then hold the
-last emitted posture for that hand. Check <code class="docutils literal notranslate"><span class="pre">group.is_none</span></code> before reading.
-Joint order and limits come from the packaged YAML and URDF. Bind these joint
-names to the host robot; neither an arm nor a particular glove is assumed.</p>
-<p>The mesh-free URDFs are retargeting kinematics, not visual/collision assets.
-Self-collision, physics, and actuator control belong to the consuming environment.
-The optional complete simulation application and robot assets are available in
-<a class="reference external" href="https://huggingface.co/realhandinc/realhand-teleop" rel="noopener noreferrer" target="_blank">RealHand Teleop on Hugging Face</a>.
-They are not required to run the packaged retargeting models.</p>
+<p>The default <code class="docutils literal notranslate"><span class="pre">--input-mode</span> <span class="pre">handtracking</span></code> reads optical tracking or a
+compatible device plugin. Start and calibrate a glove plugin using its own
+device instructions. The example does not open glove ports or fit calibration.
+With <code class="docutils literal notranslate"><span class="pre">--input-mode</span> <span class="pre">controller</span></code>, each trigger scales that hand’s posture
+linearly toward closed.</p>
+<p>The CLI launches CloudXR and prints targets without starting a simulator or
+commanding hardware. Use <code class="docutils literal notranslate"><span class="pre">--dry-run</span></code> to validate the graph without OpenXR.</p>
+<p id="robot-data-and-outputs">In controller mode, check <code class="docutils literal notranslate"><span class="pre">group.is_none</span></code> before reading each hand’s output.
+It is absent until the first valid trigger sample after startup or reset.
+Later missing or non-finite samples hold that hand’s last emitted posture.</p>
+<p>The host handles self-collision, physics and actuator control.</p>
+<p>The <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/realhand_hands/README.md" rel="noopener noreferrer" target="_blank">RealHand hands README</a>
+covers installation, input modes, packaged robot models, joint order and
+limits, rate limiting and optional simulation assets.</p>
 </section>
 </section>
 
@@ -566,7 +552,6 @@ They are not required to run the packaged retargeting models.</p>
     <ul class="pst-show_toc_level nav section-nav flex-column">
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#install">Install</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#run">Run</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#robot-data-and-outputs">Robot Data and Outputs</a></li>
 </ul>
   </nav></div>
 
@@ -649,7 +634,7 @@ They are not required to run the packaged retargeting models.</p>
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 22, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 29, 2026.
       <br/>
     
   </p>

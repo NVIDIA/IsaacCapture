@@ -392,9 +392,7 @@
 <li class="toctree-l1"><a class="reference internal" href="device_provider_monitoring.html">Device provider monitoring</a></li>
 <li class="toctree-l1"><a class="reference internal" href="televiz.html">Televiz</a></li>
 <li class="toctree-l1"><a class="reference internal" href="camera_streaming.html">Camera Streaming</a></li>
-<li class="toctree-l1"><a class="reference internal" href="human1m_user_guide.html">Writing a Human-1M dataset in Python</a></li>
-<li class="toctree-l1"><a class="reference internal" href="human1m_validation.html">Human-1M writer validation</a></li>
-<li class="toctree-l1"><a class="reference internal" href="human1m_writer.html">Human-1M shard writer</a></li>
+<li class="toctree-l1"><a class="reference internal" href="human1m.html">Human-1M</a></li>
 <li class="toctree-l1"><a class="reference internal" href="pose_provider.html">Pose Provider</a></li>
 <li class="toctree-l1"><a class="reference internal" href="mcap_record_replay.html">MCAP Recording &amp; Replay</a></li>
 <li class="toctree-l1"><a class="reference internal" href="cloudxr.html">CloudXR Service</a></li>
@@ -454,155 +452,76 @@
                   
   <section id="build-system">
 <h1>Build System<a class="headerlink" href="#build-system" title="Link to this heading">#</a></h1>
-<section id="project-structure">
-<h2>Project structure<a class="headerlink" href="#project-structure" title="Link to this heading">#</a></h2>
-<p>The layout below reflects the actual <code class="docutils literal notranslate"><span class="pre">CMakeLists.txt</span></code> hierarchy (root <code class="docutils literal notranslate"><span class="pre">CMakeLists.txt</span></code> and <code class="docutils literal notranslate"><span class="pre">src/core/CMakeLists.txt</span></code>):</p>
-<div class="code-100col highlight-text notranslate"><div class="highlight"><pre><span></span>IsaacCapture/
-├── CMakeLists.txt              # Top-level: deps, core, examples, plugins, etc.
-├── cmake/
-│   ├── DepthAIVcpkgManifest.cmake  # OAK/DepthAI vcpkg manifest (pre-project)
-│   ├── SetupPython.cmake       # BUILD_PYTHON_BINDINGS, uv-managed Python
-│   ├── ClangFormat.cmake       # clang_format_check / clang_format_fix
-│   └── ...
-├── deps/
-│   ├── CMakeLists.txt          # Adds third_party
-│   ├── third_party/CMakeLists.txt  # FetchContent: OpenXR, yaml-cpp, pybind11, etc.
-│   └── cloudxr/                # CloudXR (CI / optional)
-├── src/core/
-│   ├── CMakeLists.txt          # Core options, subdirs in dependency order
-│   ├── schema/                 # FlatBuffer schemas and generated code
-│   ├── oxr_utils/              # Header-only OpenXR utilities
-│   ├── plugin_manager/         # Plugin manager (C++ and Python)
-│   ├── oxr/                    # OpenXR session management (C++ and Python)
-│   ├── pusherio/               # PusherIO (depends on oxr)
-│   ├── deviceio/               # Device I/O library (C++ and Python)
-│   ├── mcap/                   # MCAP recording (depends on deviceio)
-│   ├── retargeting_engine/     # Retargeting (Python)
-│   ├── retargeting_engine_ui/  # Retargeting UI (Python)
-│   ├── teleop_session_manager/ # Teleop session manager (Python)
-│   ├── cloudxr/                # CloudXR runtime helper (Python)
-│   └── python/                 # Python wheel packaging (when BUILD_PYTHON_BINDINGS=ON)
-├── src/python/isaaccapture/
-│   └── ovxr_session_manager/   # OVXR session ownership and presentation
-├── src/plugins/                # Built when BUILD_PLUGINS=ON
-│   ├── plugin_utils/
-│   ├── controller_synthetic_hands/
-│   ├── generic_3axis_pedal/
-│   ├── manus/
-│   ├── oak/                    # When BUILD_PLUGIN_OAK_CAMERA=ON
-|   └── haptikos/
-├── tests/python/core/
-│   └── ovxr_session_manager/   # OVXR session and presentation tests
-└── examples/
-    ├── oxr/                    # OpenXR examples (C++ and Python)
-    ├── retargeting/
-    ├── teleop_session_manager/
-    ├── integrations/
-    │   └── teleop_ros2/
-    ├── schemaio/
-    └── native_openxr/
-</pre></div>
-</div>
-</section>
-<section id="cmake-integration">
-<h2>CMake integration<a class="headerlink" href="#cmake-integration" title="Link to this heading">#</a></h2>
-<p>The project uses a modern CMake target-based approach. Libraries export namespaced alias targets (e.g. <code class="docutils literal notranslate"><span class="pre">oxr::oxr_core</span></code>, <code class="docutils literal notranslate"><span class="pre">deviceio::deviceio_session</span></code>, <code class="docutils literal notranslate"><span class="pre">isaacteleop_schema</span></code>); include directories are propagated. These targets exist only in the build tree: <code class="docutils literal notranslate"><span class="pre">cmake</span> <span class="pre">--install</span></code> installs no Isaac Capture headers or CMake package config files. See the respective <code class="docutils literal notranslate"><span class="pre">CMakeLists.txt</span></code> in <code class="docutils literal notranslate"><span class="pre">src/core</span></code> and under <code class="docutils literal notranslate"><span class="pre">examples/</span></code> for target names and usage.</p>
-</section>
+<p>Use <a class="reference internal" href="../development/build_from_source/index.html"><span class="doc">Build from Source</span></a> to configure, build and test
+Isaac Capture. Choose the local wheel if you need CloudXR, or install directly
+from source with pip for an editable install.</p>
+<p id="cmake-integration"><span id="project-structure"></span>The <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/cmake/README.md" rel="noopener noreferrer" target="_blank">CMake reference</a> maps the project directories
+to their components and describes build options, targets and include directories.
+The targets exist only in the build tree. <code class="docutils literal notranslate"><span class="pre">cmake</span> <span class="pre">--install</span></code> installs no Isaac
+Capture headers or CMake package config files.</p>
 <section id="using-the-python-wheel">
 <h2>Using the Python wheel<a class="headerlink" href="#using-the-python-wheel" title="Link to this heading">#</a></h2>
-<p>After building, activate a virtual environment with the build’s Python version
-(<a class="reference internal" href="../development/build_from_source/index.html#build-from-source-install-package"><span class="std std-ref">step 4 of Build from source</span></a> shows how), then install the wheels with <code class="docutils literal notranslate"><span class="pre">uv</span></code> or
-<code class="docutils literal notranslate"><span class="pre">pip</span></code>, pinning the local build’s version <code class="docutils literal notranslate"><span class="pre">X.Y+local</span></code> (<code class="docutils literal notranslate"><span class="pre">X.Y</span></code> from the repository’s <code class="docutils literal notranslate"><span class="pre">VERSION</span></code>
-file):</p>
+<p>Activate a virtual environment with the build’s Python version
+(<a class="reference internal" href="../development/build_from_source/index.html#build-from-source-install-package"><span class="std std-ref">step 4 of Build from source</span></a>).
+Install with <code class="docutils literal notranslate"><span class="pre">uv</span></code> or <code class="docutils literal notranslate"><span class="pre">pip</span></code>, pinning the local build’s version <code class="docutils literal notranslate"><span class="pre">X.Y+local</span></code>
+(<code class="docutils literal notranslate"><span class="pre">X.Y</span></code> from the repository’s <code class="docutils literal notranslate"><span class="pre">VERSION</span></code> file). Use <code class="docutils literal notranslate"><span class="pre">--find-links</span></code> to supply
+the local wheel and the reinstall option to replace an installed copy:</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="c1"># The pin keeps a newer release on the index from winning over the local build.</span>
 uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span><span class="s2">"isaaccapture==X.Y+local"</span><span class="w"> </span>--find-links<span class="o">=</span>./install/wheels/<span class="w"> </span>--reinstall-package<span class="w"> </span>isaaccapture
 
-<span class="c1"># or</span>
+<span class="c1"># Or use pip.</span>
 pip<span class="w"> </span>install<span class="w"> </span><span class="s2">"isaaccapture==X.Y+local"</span><span class="w"> </span>--find-links<span class="o">=</span>./install/wheels/<span class="w"> </span>--force-reinstall
 </pre></div>
 </div>
 </section>
 <section id="installing-from-source-with-pip-scikit-build-core">
 <h2>Installing from source with pip (scikit-build-core)<a class="headerlink" href="#installing-from-source-with-pip-scikit-build-core" title="Link to this heading">#</a></h2>
-<p>In addition to the classic CMake flow above (which stages the package
-and produces a wheel under <code class="docutils literal notranslate"><span class="pre">install/wheels/</span></code>), the repository ships a root
-<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/pyproject.toml" rel="noopener noreferrer" target="_blank">pyproject.toml</a> that exposes <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code> through the
-<a class="reference external" href="https://scikit-build-core.readthedocs.io/" rel="noopener noreferrer" target="_blank">scikit-build-core</a> build backend,
-driving the <em>same</em> top-level <code class="docutils literal notranslate"><span class="pre">CMakeLists.txt</span></code> (so the two paths coexist). Run it inside an
-activated virtual environment as well:</p>
+<p>Run pip in an activated virtual environment. The scikit-build-core backend builds
+the package from source:</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>pip<span class="w"> </span>install<span class="w"> </span>.<span class="w">            </span><span class="c1"># build + install the compiled wheel from source</span>
 pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span>.<span class="w">         </span><span class="c1"># editable / developer install</span>
 </pre></div>
 </div>
-<p>This path installs no CloudXR runtime, so nothing that starts CloudXR runs under it.
-For the walkthrough — how this scoped build differs from the classic flow (ABI,
-omitted type stubs, versioning) and the caveat on iterating on pure-Python
-subpackages under an editable install — see
-<a class="reference internal" href="../development/build_from_source/index.html"><span class="doc">Build from Source</span></a>.</p>
+<p>This path installs no CloudXR runtime, so use the wheel above for anything
+that starts CloudXR. See <a class="reference internal" href="../development/build_from_source/index.html"><span class="doc">Build from Source</span></a> for how
+to apply edits, and the <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/core/python/pip-build.md" rel="noopener noreferrer" target="_blank">pip build guide</a>
+for the build and install components, ABI, omitted type stubs, versioning and
+editable installs.</p>
 </section>
 <section id="build-directory-layout-and-per-python-version-builds">
 <h2>Build directory layout and per-Python-version builds<a class="headerlink" href="#build-directory-layout-and-per-python-version-builds" title="Link to this heading">#</a></h2>
-<p>A CMake binary directory holds exactly one configured Python version — the
-interpreter and ABI are baked into <code class="docutils literal notranslate"><span class="pre">CMakeCache.txt</span></code> and into the build venv. The
-two build paths therefore never share a directory:</p>
-<ul>
-<li><p><strong>classic CMake</strong> → whatever you pass to <code class="docutils literal notranslate"><span class="pre">-B</span></code>, <code class="docutils literal notranslate"><span class="pre">build/</span></code> by convention.
-<code class="docutils literal notranslate"><span class="pre">ISAAC_</span><wbr><span class="pre">TELEOP_</span><wbr><span class="pre">PYTHON_</span><wbr><span class="pre">VERSION</span></code> selects the interpreter (default <code class="docutils literal notranslate"><span class="pre">3.11</span></code>), and
-changing it on an existing tree is rejected with an error rather than silently
-reusing the old one — delete the tree to switch versions.</p>
+<p>Each CMake build directory holds one Python version. Choose it on the first
+configure. Pip keeps a separate build directory for each interpreter.</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>cmake<span class="w"> </span>-B<span class="w"> </span>build<span class="w">                                            </span><span class="c1"># default 3.11</span>
 cmake<span class="w"> </span>--build<span class="w"> </span>build<span class="w"> </span>--parallel
 cmake<span class="w"> </span>--install<span class="w"> </span>build
-
-cmake<span class="w"> </span>-B<span class="w"> </span>build<span class="w"> </span>-DISAAC_TELEOP_PYTHON_VERSION<span class="o">=</span><span class="m">3</span>.12<span class="w">         </span><span class="c1"># after rm -rf build</span>
 </pre></div>
 </div>
-</li>
-<li><p><strong>pip / scikit-build-core</strong> → <code class="docutils literal notranslate"><span class="pre">build-wheel/&lt;cache-tag&gt;/</span></code> (e.g.
-<code class="docutils literal notranslate"><span class="pre">build-wheel/cpython-312/</span></code>), set by <code class="docutils literal notranslate"><span class="pre">build-dir</span></code> in
-<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/pyproject.toml" rel="noopener noreferrer" target="_blank">pyproject.toml</a> and chosen automatically per interpreter, keyed off
-<code class="docutils literal notranslate"><span class="pre">sys.</span><wbr><span class="pre">implementation.</span><wbr><span class="pre">cache_</span><wbr><span class="pre">tag</span></code>. It lives outside <code class="docutils literal notranslate"><span class="pre">build/</span></code> so <code class="docutils literal notranslate"><span class="pre">pip</span> <span class="pre">install</span></code>
-and a classic <code class="docutils literal notranslate"><span class="pre">cmake</span> <span class="pre">-B</span> <span class="pre">build</span></code> never collide, and <code class="docutils literal notranslate"><span class="pre">rm</span> <span class="pre">-rf</span> <span class="pre">build</span></code> leaves the
-incremental wheel tree intact.</p></li>
-</ul>
-<p><code class="docutils literal notranslate"><span class="pre">build/</span></code> and <code class="docutils literal notranslate"><span class="pre">build-wheel/</span></code> are gitignored.</p>
-</section>
-<section id="output-locations">
-<h2>Output locations<a class="headerlink" href="#output-locations" title="Link to this heading">#</a></h2>
-<p>After a successful build and install, relative to your build directory:</p>
-<ul class="simple">
-<li><p><strong>C++ libraries:</strong> <code class="docutils literal notranslate"><span class="pre">src/core/</span></code> (and under each module)</p></li>
-<li><p><strong>Examples (binaries):</strong> under <code class="docutils literal notranslate"><span class="pre">examples/</span></code> (e.g. <code class="docutils literal notranslate"><span class="pre">examples/oxr/cpp/</span></code>)</p></li>
-<li><p><strong>Installed files:</strong> <code class="docutils literal notranslate"><span class="pre">install/</span></code> (or your <code class="docutils literal notranslate"><span class="pre">CMAKE_INSTALL_PREFIX</span></code>)</p>
-<ul>
-<li><p>Wheels: <code class="docutils literal notranslate"><span class="pre">install/wheels/</span></code></p></li>
-<li><p>Plugins: <code class="docutils literal notranslate"><span class="pre">install/plugins/</span></code></p></li>
-<li><p>Examples: <code class="docutils literal notranslate"><span class="pre">install/examples/</span></code></p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">install/lib/</span></code>, <code class="docutils literal notranslate"><span class="pre">install/include/</span></code>, and <code class="docutils literal notranslate"><span class="pre">install/share/</span></code> hold fetched third-party
-dependencies, such as the OpenXR loader and MuJoCo (<code class="docutils literal notranslate"><span class="pre">libisaacteleop_</span><wbr><span class="pre">mujoco.</span><wbr><span class="pre">so</span></code>). When the
-MANUS or Haptikos plugin is built, <code class="docutils literal notranslate"><span class="pre">install/lib/</span></code> also holds its vendor SDK libraries and
-the MANUS plugin’s <code class="docutils literal notranslate"><span class="pre">libIsaacTeleopPluginsManus.</span><wbr><span class="pre">so</span></code>, and <code class="docutils literal notranslate"><span class="pre">install/bin/</span></code> holds
-<code class="docutils literal notranslate"><span class="pre">manus_</span><wbr><span class="pre">hand_</span><wbr><span class="pre">tracker_</span><wbr><span class="pre">printer</span></code>.</p></li>
-</ul>
-</li>
-</ul>
+<p>Changing <code class="docutils literal notranslate"><span class="pre">ISAAC_</span><wbr><span class="pre">TELEOP_</span><wbr><span class="pre">PYTHON_</span><wbr><span class="pre">VERSION</span></code>, which selects the interpreter, fails
+on an existing tree. Delete the tree before switching versions:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>cmake<span class="w"> </span>-B<span class="w"> </span>build<span class="w"> </span>-DISAAC_TELEOP_PYTHON_VERSION<span class="o">=</span><span class="m">3</span>.12<span class="w">         </span><span class="c1"># after rm -rf build</span>
+</pre></div>
+</div>
+<p id="output-locations">The <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/cmake/README.md" rel="noopener noreferrer" target="_blank">CMake reference</a> explains how CMake and pip
+keep build directories separate by Python version and where to find libraries,
+examples, wheels, plugins and installed dependencies.</p>
 </section>
 <section id="troubleshooting">
 <h2>Troubleshooting<a class="headerlink" href="#troubleshooting" title="Link to this heading">#</a></h2>
 <section id="dependencies-fail-to-download">
 <h3>Dependencies fail to download<a class="headerlink" href="#dependencies-fail-to-download" title="Link to this heading">#</a></h3>
-<p>FetchContent in <code class="docutils literal notranslate"><span class="pre">deps/third_party/CMakeLists.txt</span></code> requires network access. If downloads fail, check connectivity. Key repositories:</p>
+<p>Check network connectivity and inspect <code class="docutils literal notranslate"><span class="pre">_deps</span></code> in the build tree for fetch logs.
+CMake uses FetchContent to download dependencies from these repositories:</p>
 <ul class="simple">
 <li><p>OpenXR SDK: <a class="github reference external" href="https://github.com/KhronosGroup/OpenXR-SDK.git" rel="noopener noreferrer" target="_blank">KhronosGroup/OpenXR-SDK.git</a></p></li>
 <li><p>pybind11: <a class="github reference external" href="https://github.com/pybind/pybind11.git" rel="noopener noreferrer" target="_blank">pybind/pybind11.git</a></p></li>
 <li><p>yaml-cpp: <a class="github reference external" href="https://github.com/jbeder/yaml-cpp.git" rel="noopener noreferrer" target="_blank">jbeder/yaml-cpp.git</a></p></li>
-<li><p>FlatBuffers, Catch2, MCAP: see <code class="docutils literal notranslate"><span class="pre">deps/third_party/CMakeLists.txt</span></code> for URLs and tags.</p></li>
+<li><p>FlatBuffers, Catch2, MCAP: see <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/deps/third_party/CMakeLists.txt" rel="noopener noreferrer" target="_blank">deps/third_party/CMakeLists.txt</a> for URLs and tags.</p></li>
 </ul>
-<p>You can inspect the <code class="docutils literal notranslate"><span class="pre">_deps</span></code> directory in your build tree for fetch logs.</p>
 </section>
 <section id="cmake-can-t-find-openxr">
 <h3>CMake can’t find OpenXR<a class="headerlink" href="#cmake-can-t-find-openxr" title="Link to this heading">#</a></h3>
-<p>OpenXR is fetched automatically; it is not a system package. If configuration fails, try a clean configure
+<p>CMake fetches OpenXR automatically. It is not a system package. If configuration fails, try a clean configure
 (<code class="docutils literal notranslate"><span class="pre">--fresh</span></code> wipes the CMake cache and reconfigures):</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>cmake<span class="w"> </span>-B<span class="w"> </span>build<span class="w"> </span>--fresh
 </pre></div>
@@ -616,21 +535,16 @@ the MANUS plugin’s <code class="docutils literal notranslate"><span class="pre
 </section>
 <section id="uv-or-python-version">
 <h3>uv or Python version<a class="headerlink" href="#uv-or-python-version" title="Link to this heading">#</a></h3>
-<p><code class="docutils literal notranslate"><span class="pre">cmake/SetupPython.cmake</span></code> requires <strong>uv</strong> and uses <code class="docutils literal notranslate"><span class="pre">ISAAC_</span><wbr><span class="pre">TELEOP_</span><wbr><span class="pre">PYTHON_</span><wbr><span class="pre">VERSION</span></code>. Install uv as
-in <a class="reference internal" href="../development/build_from_source/index.html#one-time-setup"><span class="std std-ref">One time setup</span></a> and pass <code class="docutils literal notranslate"><span class="pre">-DISAAC_TELEOP_PYTHON_VERSION=3.12</span></code> (or 3.11,
-3.13) if you need a specific version.</p>
+<p>Install uv as in <a class="reference internal" href="../development/build_from_source/index.html#one-time-setup"><span class="std std-ref">One time setup</span></a>.
+<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/cmake/SetupPython.cmake" rel="noopener noreferrer" target="_blank">cmake/SetupPython.cmake</a> requires uv and uses the Python version
+you select with <code class="docutils literal notranslate"><span class="pre">-DISAAC_TELEOP_PYTHON_VERSION=3.12</span></code> (or 3.11, 3.13).</p>
 </section>
 </section>
 <section id="reference">
 <h2>Reference<a class="headerlink" href="#reference" title="Link to this heading">#</a></h2>
-<ul class="simple">
-<li><p>Root build and options: <code class="docutils literal notranslate"><span class="pre">CMakeLists.txt</span></code></p></li>
-<li><p>Core modules and options: <code class="docutils literal notranslate"><span class="pre">src/core/CMakeLists.txt</span></code></p></li>
-<li><p>Dependencies: <code class="docutils literal notranslate"><span class="pre">deps/third_party/CMakeLists.txt</span></code></p></li>
-<li><p>Python and uv: <code class="docutils literal notranslate"><span class="pre">cmake/SetupPython.cmake</span></code></p></li>
-<li><p>OAK/DepthAI vcpkg manifest: <code class="docutils literal notranslate"><span class="pre">cmake/DepthAIVcpkgManifest.cmake</span></code></p></li>
-<li><p>CI (Ubuntu, matrix build_type/python_version/arch): <code class="docutils literal notranslate"><span class="pre">.github/workflows/build-ubuntu.yml</span></code></p></li>
-</ul>
+<p>The <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/cmake/README.md" rel="noopener noreferrer" target="_blank">CMake reference</a> links to the build files for
+core modules, dependencies, Python and the OAK camera toolchain, and to the
+Ubuntu CI build matrix.</p>
 </section>
 </section>
 
@@ -683,12 +597,9 @@ in <a class="reference internal" href="../development/build_from_source/index.ht
   </div>
   <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
     <ul class="pst-show_toc_level nav section-nav flex-column">
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#project-structure">Project structure</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#cmake-integration">CMake integration</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#using-the-python-wheel">Using the Python wheel</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#installing-from-source-with-pip-scikit-build-core">Installing from source with pip (scikit-build-core)</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#build-directory-layout-and-per-python-version-builds">Build directory layout and per-Python-version builds</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#output-locations">Output locations</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#troubleshooting">Troubleshooting</a><ul class="nav section-nav flex-column">
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#dependencies-fail-to-download">Dependencies fail to download</a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#cmake-can-t-find-openxr">CMake can’t find OpenXR</a></li>
@@ -779,7 +690,7 @@ in <a class="reference internal" href="../development/build_from_source/index.ht
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 22, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 29, 2026.
       <br/>
     
   </p>
