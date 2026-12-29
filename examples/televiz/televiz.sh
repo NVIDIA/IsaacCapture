@@ -276,7 +276,9 @@ _loopback_cleanup() {
     local pid="${_LOOPBACK_SENDER_PID:-}"
     if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
         log_info "stopping camera_streamer (pid $pid)"
-        kill -INT "$pid" 2>/dev/null || true
+        # Not SIGINT: bash starts a background job with it ignored, so it is lost
+        # until camera_streamer has installed its handlers.
+        kill -TERM "$pid" 2>/dev/null || true
         wait "$pid" 2>/dev/null || true
     fi
     local cfg="${_LOOPBACK_RECV_CONFIG:-}"

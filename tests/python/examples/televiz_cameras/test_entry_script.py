@@ -6,6 +6,7 @@
 import os
 import shutil
 import subprocess
+import sys
 
 import pytest
 from repo_paths import repo_root
@@ -21,6 +22,11 @@ if [[ "$1" == -c ]]; then
     exit 0
 fi
 [[ "$1" == - ]] && exit 0
+if [[ "$2" == *.camera_streamer && -n "${SENDER:-}" ]]; then
+    # Off the output pipe: the test then reads the record when the launcher
+    # exits, not when the last holder of the pipe does.
+    exec "$SENDER_PYTHON" "$SENDER" "$@" > /dev/null 2>&1
+fi
 echo "$*" >> "$STARTED"
 # The launcher stops the sender when the viewer exits, so this viewer stays up
 # until the sender is recorded. The limit is below the timeout of the run.
@@ -28,7 +34,30 @@ if [[ "$2" == isaaccapture_examples.televiz && -n "${WAIT_FOR_SENDER:-}" ]]; the
     until grep -qF "televiz_cameras.camera_streamer " "$STARTED" || ((SECONDS >= 20)); do
         sleep 0.01
     done
+    exit "${VIEWER_EXIT:-0}"
 fi
+"""
+
+# A sender that stays up. It records its start once its signals are set up:
+# "importing" has no handlers yet, "running" has them and takes a moment to stop.
+SENDER = """
+import os, signal, sys, time
+
+def record(line):
+    with open(os.environ["STARTED"], "a") as f:
+        f.write(line + "\\n")
+
+def stop(signum, frame):
+    time.sleep(0.5)
+    record("sender cleaned up")
+    sys.exit(0)
+
+if os.environ["SENDER_PHASE"] == "running":
+    signal.signal(signal.SIGINT, stop)
+    signal.signal(signal.SIGTERM, stop)
+record(" ".join(sys.argv[1:]))
+time.sleep(10)
+record("sender not stopped")
 """
 
 
@@ -49,6 +78,11 @@ def cameras_sh(tmp_path, monkeypatch):
     monkeypatch.delenv("NO_VIEWER", raising=False)
     monkeypatch.delenv("NO_RTP", raising=False)
     monkeypatch.delenv("WAIT_FOR_SENDER", raising=False)
+    monkeypatch.delenv("SENDER", raising=False)
+    monkeypatch.delenv("VIEWER_EXIT", raising=False)
+    temporary = tmp_path / "tmp"
+    temporary.mkdir()
+    monkeypatch.setenv("TMPDIR", str(temporary))
     config = tmp_path / "list.yaml"
     config.write_text("cameras: []\n")
 
@@ -66,6 +100,7 @@ def cameras_sh(tmp_path, monkeypatch):
         return result.returncode, result.stdout, started.read_text().splitlines()
 
     run.config = str(config)
+    run.temporary = temporary
     return run
 
 
@@ -101,6 +136,30 @@ def test_loopback_starts_the_sender_and_then_televiz(cameras_sh, monkeypatch):
     assert sender in started
     (viewer,) = [line for line in started if line != sender]
     assert viewer.startswith("-m isaaccapture_examples.televiz /")
+
+
+@pytest.mark.parametrize(
+    ("phase", "stopped"),
+    [("importing", []), ("running", ["sender cleaned up"])],
+    ids=["importing", "running"],
+)
+def test_loopback_stops_the_sender_before_it_exits(
+    cameras_sh, tmp_path, monkeypatch, phase, stopped
+):
+    """The viewer can fail at any time, also before the sender has handlers."""
+    sender = tmp_path / "sender.py"
+    sender.write_text(SENDER)
+    monkeypatch.setenv("SENDER", str(sender))
+    monkeypatch.setenv("SENDER_PYTHON", sys.executable)
+    monkeypatch.setenv("SENDER_PHASE", phase)
+    monkeypatch.setenv("WAIT_FOR_SENDER", "1")
+    monkeypatch.setenv("VIEWER_EXIT", "3")
+    code, output, started = cameras_sh("loopback", cameras_sh.config)
+    assert code == 3, output
+    assert "stopping camera_streamer" in output
+    # The first two are the starts of the sender and the viewer.
+    assert started[2:] == stopped
+    assert list(cameras_sh.temporary.iterdir()) == []
 
 
 def test_a_path_that_names_no_config_gets_the_folders_of_that_file_name(
