@@ -14,8 +14,9 @@ At a glance
 For two hands, ``SharpaBiManualRetargeter`` interleaves the left and right
 angles in your target joint order.
 
-An absent hand produces zeros. A frame with any invalid input joint zeros
-the output and clears the previous frame's solution used to start the next solve.
+An absent hand produces zeros. If any of the 21 joints the retargeter uses is
+invalid, the frame zeros the output and clears the previous frame's solution
+used to start the next solve.
 
 .. _public-v2d-source-and-the-grounding-extra:
 

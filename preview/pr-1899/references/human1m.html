@@ -391,7 +391,6 @@
 <li class="toctree-l1 current active has-children"><a class="current reference internal" href="#">Human-1M</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
 <li class="toctree-l2"><a class="reference internal" href="human1m_reader.html">Reader</a></li>
 <li class="toctree-l2"><a class="reference internal" href="human1m_writer.html">Writer</a></li>
-<li class="toctree-l2"><a class="reference internal" href="human1m_converter.html">Converter</a></li>
 </ul>
 </details></li>
 <li class="toctree-l1"><a class="reference internal" href="pose_provider.html">Pose Provider</a></li>
@@ -453,10 +452,12 @@
                   
   <section id="human-1m">
 <h1>Human-1M<a class="headerlink" href="#human-1m" title="Link to this heading">#</a></h1>
-<p>Human-1M is a shard format for egocentric human recordings: Human-1M v1.7.1 on LeRobot v3.0, with
-observations in Parquet tables and one MP4 per camera. <code class="docutils literal notranslate"><span class="pre">data_</span><wbr><span class="pre">quality_</span><wbr><span class="pre">toolkit.</span><wbr><span class="pre">human1m</span></code> writes and reads
-shards, and <code class="docutils literal notranslate"><span class="pre">egocap-to-human1m</span></code> converts native EgoCap recordings into them.</p>
-<p>The format itself is described on the <a class="reference external" href="https://nvidia-physicalai-human-1m-explorer.static.hf.space/index.html" rel="noopener noreferrer" target="_blank">Human-1M page</a>.</p>
+<p>Human-1M is a dataset format for egocentric human recordings: what a person sees and does, captured from
+their point of view. A dataset is stored as one or more <strong>shards</strong>. A shard is a folder that holds a set of
+episodes (one continuous recording each), with the observations (camera and hand poses, hand confidence and so
+on) in Parquet tables and one MP4 video per camera. The layout is Human-1M v1.7.1 on LeRobot v3.0.</p>
+<p>The <code class="docutils literal notranslate"><span class="pre">data_</span><wbr><span class="pre">quality_</span><wbr><span class="pre">toolkit.</span><wbr><span class="pre">human1m</span></code> package writes shards from your own recording application and reads them
+back. The format itself is described on the <a class="reference external" href="https://nvidia-physicalai-human-1m-explorer.static.hf.space/index.html" rel="noopener noreferrer" target="_blank">Human-1M page</a>.</p>
 <div class="pst-scrollable-table-container"><table class="table">
 <colgroup>
 <col style="width: 22.0%" />
@@ -469,14 +470,11 @@ shards, and <code class="docutils literal notranslate"><span class="pre">egocap-
 </thead>
 <tbody>
 <tr class="row-even"><td><p><a class="reference internal" href="human1m_reader.html"><span class="doc">Reader</span></a></p></td>
-<td><p>Open shards, list episodes and fields, and read observations with NumPy and Arrow.</p></td>
+<td><p>Open a shard, list its episodes and fields, and read observations with NumPy and Arrow.</p></td>
 </tr>
 <tr class="row-odd"><td><p><a class="reference internal" href="human1m_writer.html"><span class="doc">Writer</span></a></p></td>
 <td><p>Record a shard from your own application: the recording guide, the API reference and
 <a class="reference internal" href="human1m_validation.html"><span class="doc">validation</span></a> of what you submit.</p></td>
-</tr>
-<tr class="row-even"><td><p><a class="reference internal" href="human1m_converter.html"><span class="doc">Converter</span></a></p></td>
-<td><p>Convert finalized native EgoCap takes to a Human-1M delivery.</p></td>
 </tr>
 </tbody>
 </table>
@@ -601,7 +599,7 @@ shards, and <code class="docutils literal notranslate"><span class="pre">egocap-
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 28, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 29, 2026.
       <br/>
     
   </p>

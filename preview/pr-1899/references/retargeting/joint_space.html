@@ -475,9 +475,12 @@ and follower share the same kinematics. This needs no extra dependencies.</p>
 <p id="ee-pose-mode">Use <code class="docutils literal notranslate"><span class="pre">--mode</span> <span class="pre">ee</span></code> for a robot with different kinematics. The example generates
 and prints end-effector targets and gripper commands. This mode computes the
 pose from joint positions and a URDF, ignoring any pose supplied by the device.</p>
-<p>The optional clutch captures an origin on the first running frame to avoid
-a jump on engagement. If you provide the robot’s live end-effector transform,
-the clutch uses the current end-effector as home.</p>
+<p>The optional clutch rebases position around an origin captured on the first
+running frame with a joint sample. If that frame also carries the robot’s live
+end-effector transform, position starts from the robot’s current end-effector
+without a jump. Otherwise the clutch leaves the computed position unchanged,
+so it can jump. Orientation is not rebased. It always comes from the computed
+pose and can jump on engagement in either case.</p>
 </section>
 <section id="run-the-example">
 <h2>Run the example<a class="headerlink" href="#run-the-example" title="Link to this heading">#</a></h2>
@@ -646,7 +649,7 @@ the SO-101 plugin, and MCAP record/replay.</p>
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 28, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 29, 2026.
       <br/>
     
   </p>

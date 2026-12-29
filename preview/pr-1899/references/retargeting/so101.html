@@ -487,9 +487,10 @@ for a valid pose and permission to engage again.</p>
 engage again. The task should return the arm to that same home. The clutch can
 engage on the reset frame. If it uses a measured position before the arm moves
 home, that position still belongs to the previous episode.</p>
-<p>If you connect <code class="docutils literal notranslate"><span class="pre">MEASURED_</span><wbr><span class="pre">BASE_</span><wbr><span class="pre">T_</span><wbr><span class="pre">EE_</span><wbr><span class="pre">INPUT</span></code>, it supplies only the arm’s measured
-position when the clutch engages. The clutch ignores the measured orientation
-and always uses the last commanded rotation as the home orientation.</p>
+<p>When the clutch engages, it uses the measured position if
+<code class="docutils literal notranslate"><span class="pre">MEASURED_</span><wbr><span class="pre">BASE_</span><wbr><span class="pre">T_</span><wbr><span class="pre">EE_</span><wbr><span class="pre">INPUT</span></code> supplies a pose on that frame. Otherwise it uses
+the last commanded position. The home orientation always comes from the last
+commanded rotation.</p>
 <p>If your application leaves the arm in place on reset, keep the configured home
 up to date with <code class="docutils literal notranslate"><span class="pre">set_home_base_T_ee</span></code> or skip sending <code class="docutils literal notranslate"><span class="pre">reset</span></code>.</p>
 <p class="rubric">Setup and reference</p>
@@ -640,7 +641,7 @@ includes the outputs at a glance, the Python pipeline with <code class="docutils
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 28, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 29, 2026.
       <br/>
     
   </p>
