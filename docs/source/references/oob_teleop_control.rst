@@ -147,12 +147,12 @@ host's LAN IP (``<HOST_IP>``) and ``port`` to the proxy port. All three are
 required. Without the address or port, streaming still works but the client
 silently skips hub registration and metrics.
 
-URL parameters such as ``serverIP``, ``port``, ``codec`` and ``panelHiddenAtStart``
-override their corresponding form fields and ``localStorage`` values when the
-page loads. The entries with an ``elementId`` in
-:code-file:`params.ts <deps/cloudxr/webxr_client/src/config/params.ts>` are the
-full list. A value that fails its parameter's validation there is ignored and
-does not override the saved setting.
+On page load, URL parameters such as ``serverIP``, ``port``, ``codec`` and
+``panelHiddenAtStart`` can override settings restored from ``localStorage``. The
+client applies these values to the form without saving them. For the full list of
+form overrides, see the entries with an ``elementId`` in
+:code-file:`params.ts <deps/cloudxr/webxr_client/src/config/params.ts>`. The
+client skips values rejected by a parameter's validator.
 
 When no URL override is present, form fields restore from ``localStorage``, with one
 exception: a saved device profile other than ``Custom`` is re-applied from the current
