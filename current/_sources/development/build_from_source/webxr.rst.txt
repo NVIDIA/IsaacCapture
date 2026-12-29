@@ -9,11 +9,9 @@ Build WebXR Client
    A prebuilt CloudXR web client is available at |web_client_url|.
    You only need to build from source if you want to customize the client.
 
-The Isaac Teleop WebXR client is built with React, Three.js, and WebXR. It streams VR/AR content
-from a CloudXR Runtime server to the browser.  For more details about CloudXR.js SDK and its advanced features, see the
-`CloudXR.js documentation`_.
-
-The source is located at :code-dir:`deps/cloudxr/webxr_client/`.
+The Isaac Teleop WebXR client streams VR/AR content from a CloudXR Runtime server
+to the browser. See the `CloudXR.js documentation`_ for advanced SDK features.
+The source is in :code-dir:`deps/cloudxr/webxr_client/`.
 
 .. contents:: Steps
    :local:
@@ -29,15 +27,15 @@ Prerequisites
 1. Download CloudXR.js SDK
 --------------------------
 
-From the project root:
+From the project root, set up the CloudXR environment and download the SDK:
 
 .. code-block:: bash
 
    source scripts/setup_cloudxr_env.sh
    scripts/download_cloudxr_sdk.sh
 
-This will automatically download the CloudXR.js SDK and place it in ``deps/cloudxr/``. The
-`package.json` is configured to install the SDK from the downloaded local package.
+The :code-file:`WebXR client README <deps/cloudxr/webxr_client/README.md>`
+explains where the SDK is downloaded and how the client installs the local package.
 
 2. Install dependencies
 -----------------------
@@ -60,18 +58,14 @@ From ``deps/cloudxr/webxr_client/``:
 
    npm run build
 
-Output in ``build/``:
-
-- ``index.html`` — entry page
-- ``bundle.js`` — main application (in-VR panel and its font, icons; loaded on first paint)
-- ``bundle.emulator.js`` — desktop XR / IWER stack (DevUI, synthetic environments,
-  and related deps); loaded only when emulation is used
-
+The :code-file:`WebXR client README <deps/cloudxr/webxr_client/README.md>`
+lists the production and development output directories and identifies the
+entry page, the main application and the bundle loaded only for desktop emulation.
 
 Development build (one-shot)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Outputs to ``./build/`` with source maps for debugging:
+Build once with source maps for debugging:
 
 .. code-block:: bash
 
