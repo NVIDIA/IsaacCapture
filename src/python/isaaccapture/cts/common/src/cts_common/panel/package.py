@@ -54,8 +54,7 @@ def main(description: str | None, build: Build, argv: list[str] | None = None) -
     output_dir = args.output_dir or recording.parent
     output_dir.mkdir(parents=True, exist_ok=True)
     output = output_dir / name
-    with output.open("xb") as destination:
-        destination.write(data)
+    _publish(output, data)
     print(
         json.dumps(
             {
@@ -68,6 +67,21 @@ def main(description: str | None, build: Build, argv: list[str] | None = None) -
             indent=2,
         )
     )
+
+
+def _publish(output: Path, data: bytes) -> None:
+    """Write ``data`` to ``output``, whole or not at all; never replaces a file."""
+    with tempfile.TemporaryDirectory(prefix=".cts-package-", dir=output.parent) as d:
+        staged = Path(d, output.name)
+        staged.write_bytes(data)
+        # Claim the name, then rename over the claim: a rename alone would overwrite, and
+        # a hard link, the other exclusive publish, is missing on some filesystems.
+        output.touch(exist_ok=False)
+        try:
+            staged.replace(output)
+        except BaseException:
+            output.unlink()
+            raise
 
 
 def _verified_manifest(
