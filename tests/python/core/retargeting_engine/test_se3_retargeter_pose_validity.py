@@ -11,6 +11,10 @@ zero-norm quaternion. Regression: Se3AbsRetargeter/Se3RelRetargeter used to
 feed that quaternion to ``Rotation.from_quat``, raising
 ``ValueError: Found zero norm quaternions in `quat`.`` and killing the
 retargeting pipeline.
+
+An active hand can likewise carry invalid joints: the HandInput group is
+present but ``joint_valid`` is False for a joint whose orientation is a
+zero-norm quaternion. Se3RelRetargeter read those joints without checking.
 """
 
 import numpy as np
@@ -272,3 +276,175 @@ class TestSe3RelRetargeterPoseValidity:
 
         delta = np.from_dlpack(outputs["ee_delta"][0])
         npt.assert_array_almost_equal(delta, np.zeros(6))
+
+
+class TestSe3RelRetargeterHandJointValidity:
+    @pytest.fixture()
+    def retargeter(self):
+        cfg = Se3RetargeterConfig(input_device=_HAND_DEVICE)
+        return Se3RelRetargeter(cfg, name="se3rel_hand")
+
+    def test_invalid_wrist_emits_zero_delta(self, retargeter):
+        """An active hand with an invalid wrist must not raise and must emit a zero delta."""
+        inputs, outputs = _build_io(retargeter)
+
+        _fill_hand(inputs[_HAND_DEVICE])
+        retargeter.compute(inputs, outputs, _make_context())
+
+        _fill_hand(inputs[_HAND_DEVICE], invalid_joints=[HandJointIndex.WRIST])
+        retargeter.compute(inputs, outputs, _make_context())
+
+        delta = np.from_dlpack(outputs["ee_delta"][0])
+        npt.assert_array_almost_equal(delta, np.zeros(6))
+
+    def test_wrist_recovery_rebaselines_without_jump(self, retargeter):
+        """The first valid frame after an invalid wrist must not emit a jump."""
+        inputs, outputs = _build_io(retargeter)
+
+        _fill_hand(inputs[_HAND_DEVICE])
+        retargeter.compute(inputs, outputs, _make_context())
+
+        _fill_hand(inputs[_HAND_DEVICE], invalid_joints=[HandJointIndex.WRIST])
+        retargeter.compute(inputs, outputs, _make_context())
+
+        # Hand re-tracks far from the pre-loss baseline.
+        _fill_hand(inputs[_HAND_DEVICE], position=(1.0, 1.0, 1.0))
+        retargeter.compute(inputs, outputs, _make_context())
+
+        delta = np.from_dlpack(outputs["ee_delta"][0])
+        npt.assert_array_almost_equal(delta, np.zeros(6))
+
+    @pytest.mark.parametrize(
+        "invalid_joints",
+        [
+            [HandJointIndex.THUMB_TIP],
+            [HandJointIndex.INDEX_TIP],
+            [HandJointIndex.THUMB_TIP, HandJointIndex.INDEX_TIP],
+        ],
+    )
+    def test_invalid_fingertip_falls_back_to_wrist(self, invalid_joints):
+        """An invalid fingertip must not raise; the delta comes from the wrist."""
+        cfg = Se3RetargeterConfig(
+            input_device=_HAND_DEVICE,
+            use_wrist_position=False,
+            use_wrist_rotation=False,
+        )
+        retargeter = Se3RelRetargeter(cfg, name="se3rel_hand_tips")
+        inputs, outputs = _build_io(retargeter)
+
+        _fill_hand(inputs[_HAND_DEVICE])
+        retargeter.compute(inputs, outputs, _make_context())
+
+        _fill_hand(
+            inputs[_HAND_DEVICE],
+            invalid_joints=invalid_joints,
+            position=(0.1, 0.0, 0.0),
+        )
+        retargeter.compute(inputs, outputs, _make_context())
+
+        # The wrist moved 0.1 m along x and did not rotate.
+        expected = cfg.alpha_pos * 0.1 * cfg.delta_pos_scale_factor
+        delta = np.from_dlpack(outputs["ee_delta"][0])
+        npt.assert_array_almost_equal(delta, [expected, 0.0, 0.0, 0.0, 0.0, 0.0])
+
+    def test_invalid_wrist_on_the_first_frame_waits_for_a_baseline(self, retargeter):
+        """A hand that starts with an invalid wrist must not raise or jump once it is located."""
+        cfg = retargeter._config
+        inputs, outputs = _build_io(retargeter)
+
+        _fill_hand(inputs[_HAND_DEVICE], invalid_joints=[HandJointIndex.WRIST])
+        retargeter.compute(inputs, outputs, _make_context())
+        delta = np.from_dlpack(outputs["ee_delta"][0])
+        npt.assert_array_almost_equal(delta, np.zeros(6))
+
+        # The first located wrist has no previous sample to move from.
+        _fill_hand(inputs[_HAND_DEVICE], position=(1.0, 1.0, 1.0))
+        retargeter.compute(inputs, outputs, _make_context())
+        delta = np.from_dlpack(outputs["ee_delta"][0])
+        npt.assert_array_almost_equal(delta, np.zeros(6))
+
+        _fill_hand(inputs[_HAND_DEVICE], position=(1.1, 1.0, 1.0))
+        retargeter.compute(inputs, outputs, _make_context())
+        expected = cfg.alpha_pos * 0.1 * cfg.delta_pos_scale_factor
+        delta = np.from_dlpack(outputs["ee_delta"][0])
+        npt.assert_array_almost_equal(delta, [expected, 0.0, 0.0, 0.0, 0.0, 0.0])
+
+
+class TestSe3RelRetargeterFingertipOnlyWristValidity:
+    """Fingertip-only tracking, as ``run_rel_example()`` configures it, does not use the wrist."""
+
+    @pytest.fixture()
+    def cfg(self):
+        return Se3RetargeterConfig(
+            input_device=_HAND_DEVICE,
+            use_wrist_position=False,
+            use_wrist_rotation=False,
+        )
+
+    @pytest.fixture()
+    def retargeter(self, cfg):
+        return Se3RelRetargeter(cfg, name="se3rel_hand_tips")
+
+    def test_invalid_wrist_does_not_interrupt_fingertip_tracking(self, cfg, retargeter):
+        """Neither the invalid-wrist frame nor the recovery frame may lose the fingertip motion."""
+        inputs, outputs = _build_io(retargeter)
+
+        _fill_hand(inputs[_HAND_DEVICE])
+        retargeter.compute(inputs, outputs, _make_context())
+
+        # Both fingertips move 0.1 m along x while the wrist is not located.
+        _fill_hand(
+            inputs[_HAND_DEVICE],
+            invalid_joints=[HandJointIndex.WRIST],
+            position=(0.1, 0.0, 0.0),
+        )
+        retargeter.compute(inputs, outputs, _make_context())
+        smoothed = cfg.alpha_pos * 0.1
+        delta = np.from_dlpack(outputs["ee_delta"][0])
+        npt.assert_array_almost_equal(
+            delta, [smoothed * cfg.delta_pos_scale_factor, 0.0, 0.0, 0.0, 0.0, 0.0]
+        )
+
+        # The wrist is back and the fingertips move another 0.1 m.
+        _fill_hand(inputs[_HAND_DEVICE], position=(0.2, 0.0, 0.0))
+        retargeter.compute(inputs, outputs, _make_context())
+        smoothed = cfg.alpha_pos * 0.1 + (1 - cfg.alpha_pos) * smoothed
+        delta = np.from_dlpack(outputs["ee_delta"][0])
+        npt.assert_array_almost_equal(
+            delta, [smoothed * cfg.delta_pos_scale_factor, 0.0, 0.0, 0.0, 0.0, 0.0]
+        )
+
+    def test_wrist_fallback_needs_two_consecutive_valid_wrist_samples(
+        self, cfg, retargeter
+    ):
+        """A fingertip lost right after the wrist was invalid has no wrist delta to fall back to."""
+        inputs, outputs = _build_io(retargeter)
+
+        _fill_hand(inputs[_HAND_DEVICE])
+        retargeter.compute(inputs, outputs, _make_context())
+
+        _fill_hand(inputs[_HAND_DEVICE], invalid_joints=[HandJointIndex.WRIST])
+        retargeter.compute(inputs, outputs, _make_context())
+
+        # The thumb tip drops out as the wrist returns far from where it was
+        # last located. The wrist was invalid in the previous frame, so there
+        # is nothing to measure its motion against.
+        _fill_hand(
+            inputs[_HAND_DEVICE],
+            invalid_joints=[HandJointIndex.THUMB_TIP],
+            position=(1.0, 1.0, 1.0),
+        )
+        retargeter.compute(inputs, outputs, _make_context())
+        delta = np.from_dlpack(outputs["ee_delta"][0])
+        npt.assert_array_almost_equal(delta, np.zeros(6))
+
+        # With two valid wrist samples the fallback applies again.
+        _fill_hand(
+            inputs[_HAND_DEVICE],
+            invalid_joints=[HandJointIndex.THUMB_TIP],
+            position=(1.1, 1.0, 1.0),
+        )
+        retargeter.compute(inputs, outputs, _make_context())
+        expected = cfg.alpha_pos * 0.1 * cfg.delta_pos_scale_factor
+        delta = np.from_dlpack(outputs["ee_delta"][0])
+        npt.assert_array_almost_equal(delta, [expected, 0.0, 0.0, 0.0, 0.0, 0.0])
