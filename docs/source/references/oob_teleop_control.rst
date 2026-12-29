@@ -148,8 +148,11 @@ required. Without the address or port, streaming still works but the client
 silently skips hub registration and metrics.
 
 URL parameters such as ``serverIP``, ``port``, ``codec`` and ``panelHiddenAtStart``
-override their corresponding form fields and ``localStorage`` values, so
-bookmarked links always take priority over previously saved settings.
+override their corresponding form fields and ``localStorage`` values when the
+page loads. The entries with an ``elementId`` in
+:code-file:`params.ts <deps/cloudxr/webxr_client/src/config/params.ts>` are the
+full list. A value that fails its parameter's validation there is ignored and
+does not override the saved setting.
 
 When no URL override is present, form fields restore from ``localStorage``, with one
 exception: a saved device profile other than ``Custom`` is re-applied from the current
