@@ -182,6 +182,13 @@ posture checks go unanswered, and a `retake` can read `pass`. One missing step c
 same with no note in the report, so before trusting a `pass`, see that the
 `segmentation.label_windows_wellformed` line says 10 windows. With fewer, record again.
 
+**With a suit, ten windows are not enough.** The capture reads at most 60 times a second.
+When a suit sends faster than that, the windows land too early in the recording, every
+capture row can still say `ok`, and the verdict can be wrong either way, a `pass` included.
+The capture stops about 2 s after the last window, so read the tail on the
+`segmentation.label_alignment` line. If it is not close to 2 s, do not trust the verdict:
+report it with the take's `.log`. A tail close to 2 s does not prove that the windows fit.
+
 ## Check, view and send the take
 
 From the repository root:

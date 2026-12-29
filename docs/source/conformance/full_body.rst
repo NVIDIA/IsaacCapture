@@ -156,7 +156,9 @@ Record and check
    address to open on this workstation. Wait while I press Start recording and perform.
    Then run the checker, explain each failed check, and package the take. If the report's
    segmentation.label_windows_wellformed line does not say 10 windows, tell me which steps
-   have no label: a pass then does not count.
+   have no label: a pass then does not count. With a suit, also read the tail on the
+   segmentation.label_alignment line: if it is not close to 2 s, tell me that the step
+   windows may be misplaced and the verdict cannot be trusted.
    Do not change tracked files under src/python/isaaccapture/cts/, and never edit,
    rename or delete a take. Report the verdict as printed. Do not upload the archive or post anything.
    Finish with the archive's location and, if I have a pull request, a "Device conformance"

@@ -84,7 +84,8 @@ The report then has a missing-label note. `--labels` names the file directly.
 Labels are optional. Without them the posture window measurements report that they could not
 be answered, and the envelope and geometry checks still run. A labels file that lacks only
 some steps gets no note, and those steps are not checked: before trusting a `pass`, see that
-the `segmentation.label_windows_wellformed` line says 10 windows.
+the `segmentation.label_windows_wellformed` line says 10 windows. With a suit, also read the
+tail on the `segmentation.label_alignment` line: [the windows can be misplaced](../README.md#what-you-get).
 
 ## Read the report
 
