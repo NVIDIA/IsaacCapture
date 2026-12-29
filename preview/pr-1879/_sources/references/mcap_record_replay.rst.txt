@@ -13,8 +13,10 @@ Recording a Live Session
 
 Keep the default live mode. To enable recording, set the session's
 ``mcap_config`` to ``McapRecordingConfig`` with the output filename.
-Each call to ``session.step()`` records tracker state. Leaving the session
-context finalizes and closes the file.
+In the default synchronous mode, each call to ``session.step()`` records tracker
+state. In pipelined mode, a newer request can replace one that has not started,
+so some calls record nothing. Leaving the session context finalizes and closes
+the file.
 
 The :code-file:`live recording example <src/python/isaaccapture/teleop_session_manager/mcap_record_replay.md>`
 shows how to configure the output file and run the recording loop.

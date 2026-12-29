@@ -54,32 +54,14 @@ Start here
 Which view a config runs
 ------------------------
 
-One command runs both views, and the config file decides which:
+One command runs both views. Choose a camera list for the fixed view or a stereo
+camera config for the stabilized view. With cuVSLAM installed to track the camera,
+a list with one local stereo camera on a flat plane can also
+:ref:`run stabilized <televiz-stabilize-a-list>`.
 
-.. list-table::
-   :header-rows: 1
-   :widths: 22 39 39
-
-   * -
-     - Fixed view
-     - Stabilized view
-   * - Config
-     - A camera list, in :code-dir:`examples/televiz/configs/fixed/
-       <examples/televiz/configs/fixed>`
-     - :code-dir:`examples/televiz/configs/stabilized/ <examples/televiz/configs/stabilized>`
-   * - Holds
-     - Any number of cameras under ``cameras``
-     - One stereo camera under ``source.camera``
-   * - Needs cuVSLAM
-     - No
-     - Yes
-   * - Guide
-     - :doc:`televiz/fixed_view`
-     - :doc:`televiz/stabilized_view`
-
-One exception: a camera list that holds exactly one stereo camera is stabilized when cuVSLAM
-is installed, unless the file sets ``pose: {type: none}``
-(:ref:`details <televiz-stabilize-a-list>`). ``--check`` says which view a file runs, and why.
+Use ``--check`` to see which view will run and why. The :code-file:`Televiz README
+<examples/televiz/README.md>` compares the two config forms and shows how to keep
+a stereo camera list fixed.
 
 The example lives at :code-dir:`examples/televiz/ <examples/televiz>` and draws with the
 :doc:`visualization module </development/visualization>`. It does not send robot commands or
@@ -95,45 +77,10 @@ record demonstrations; see `Next steps`_ for those.
 
 .. _televiz-how-it-works:
 
-.. dropdown:: How it works
-
-   A stabilized run is a pipeline of stages, each on its own thread, that hand each other the newest
-   result: ``camera -> tracker -> view``. A camera list is run by the camera package's viewer.
-
-   .. code-block:: text
-      :class: code-100col
-
-      examples/televiz/
-      ├── configs/
-      │   ├── fixed/             — the camera lists, one YAML per source kind
-      │   └── stabilized/        — one YAML per camera, and an example calibration
-      ├── python/isaaccapture_examples/televiz/
-      │   ├── app.py             — command line, CloudXR runtime, session, shutdown
-      │   ├── fetch_cuvslam.py   — downloads, builds and installs cuVSLAM
-      │   ├── pipeline/          — config, stage base, mailboxes, statistics
-      │   ├── sources/           — the camera stage and its rectification
-      │   ├── stages/            — the tracker stage and the corrections to its pose
-      │   └── render/            — the plane, its placement and controls, recenter, the window
-      ├── televiz.sh             — setup / loopback / deploy / service-*
-      └── cameras/               — the camera package
-          └── python/isaaccapture_examples/televiz_cameras/
-              ├── viewer.py          — the viewer of a camera list
-              ├── camera_streamer.py — robot-side RTP sender
-              ├── sources/           — V4L2 / OAK-D / ZED / Argus / video / synthetic / RTP
-              ├── transports/        — RTP sender and receiver
-              ├── placements/        — the lock modes
-              └── controls/          — controller bindings, shapes, the in-headset panel
-
-   - **The camera stage** opens ``source.camera`` through ``build_stereo_camera`` of the camera
-     package and rectifies, on the camera's GPU, images that the camera does not.
-   - **The tracker stage** runs cuVSLAM on the gray pair, downsampled to near VGA. The picture
-     keeps its resolution.
-   - **The view stage** joins each image to the pose of the same timestamp and places one flat
-     plane: a native OpenXR quad layer on a ``VizSession`` in the headset, drawn by the example in
-     the window.
-   - **The viewer** adds one layer per enabled camera to a ``VizSession`` and submits each frame
-     to it. Placement is application policy: the visualization module renders a layer at
-     whatever pose the application sets.
+The fixed view shows one surface per camera. The stabilized view matches each
+image to the camera's orientation at the same time. See **How it works** in the
+:code-file:`Televiz README <examples/televiz/README.md>` for the source tree,
+the camera, tracker and view stages, and the camera list viewer.
 
 Next steps
 ----------

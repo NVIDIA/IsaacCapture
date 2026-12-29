@@ -60,7 +60,7 @@
     <link rel="index" title="Index" href="../genindex.html" />
     <link rel="search" title="Search" href="../search.html" />
     <link rel="next" title="Human-1M writer validation" href="human1m_validation.html" />
-    <link rel="prev" title="Camera Streaming" href="camera_streaming.html" />
+    <link rel="prev" title="Human-1M shard writer" href="human1m_writer.html" />
 
 
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
@@ -392,9 +392,16 @@
 <li class="toctree-l1"><a class="reference internal" href="device_provider_monitoring.html">Device provider monitoring</a></li>
 <li class="toctree-l1"><a class="reference internal" href="televiz.html">Televiz</a></li>
 <li class="toctree-l1"><a class="reference internal" href="camera_streaming.html">Camera Streaming</a></li>
-<li class="toctree-l1 current active"><a class="current reference internal" href="#">Writing a Human-1M dataset in Python</a></li>
-<li class="toctree-l1"><a class="reference internal" href="human1m_validation.html">Human-1M writer validation</a></li>
-<li class="toctree-l1"><a class="reference internal" href="human1m_writer.html">Human-1M shard writer</a></li>
+<li class="toctree-l1 current active has-children"><a class="reference internal" href="human1m.html">Human-1M</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="human1m_reader.html">Reader</a></li>
+<li class="toctree-l2 current active has-children"><a class="reference internal" href="human1m_writer.html">Writer</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul class="current">
+<li class="toctree-l3 current active"><a class="current reference internal" href="#">Recording guide</a></li>
+<li class="toctree-l3"><a class="reference internal" href="human1m_validation.html">Validation</a></li>
+</ul>
+</details></li>
+<li class="toctree-l2"><a class="reference internal" href="human1m_converter.html">Converter</a></li>
+</ul>
+</details></li>
 <li class="toctree-l1"><a class="reference internal" href="pose_provider.html">Pose Provider</a></li>
 <li class="toctree-l1"><a class="reference internal" href="mcap_record_replay.html">MCAP Recording &amp; Replay</a></li>
 <li class="toctree-l1"><a class="reference internal" href="cloudxr.html">CloudXR Service</a></li>
@@ -435,6 +442,12 @@
         <i class="fa-solid fa-home"></i>
       </a>
     </li>
+    
+    <li class="breadcrumb-item"><a href="human1m.html" class="nav-link">Human-1M</a></li>
+    
+    
+    <li class="breadcrumb-item"><a href="human1m_writer.html" class="nav-link">Human-1M shard writer</a></li>
+    
     <li class="breadcrumb-item active" aria-current="page"><span class="ellipsis">Writing a Human-1M dataset in Python</span></li>
   </ul>
 </nav>
@@ -596,7 +609,7 @@ SPDX-License-Identifier: Apache-2.0
 </section>
 <section id="choose-how-much-to-validate">
 <h2>Choose how much to validate<a class="headerlink" href="#choose-how-much-to-validate" title="Link to this heading">#</a></h2>
-<p>By default the writer checks what you hand it and what it publishes. To add recording-health warnings while you record, or readback of the stored tables for delivery, open the shard with <code class="docutils literal notranslate"><span class="pre">validation_level=&quot;capture&quot;</span></code> or <code class="docutils literal notranslate"><span class="pre">&quot;audit&quot;</span></code>. The levels, the finding fields, the thread guarantees and the optional timing arguments are in the validation API guide (<code class="docutils literal notranslate"><span class="pre">writer/validator/README.md</span></code>), published on the Human-1M validation page. Every rule, with its level, thresholds and example evidence, is in the rule reference (<code class="docutils literal notranslate"><span class="pre">writer/validator/checks.md</span></code>), published on the same page.</p>
+<p>By default the writer checks what you hand it and what it publishes. To add recording-health warnings while you record, or readback of the stored tables for delivery, open the shard with <code class="docutils literal notranslate"><span class="pre">validation_level=&quot;capture&quot;</span></code> or <code class="docutils literal notranslate"><span class="pre">&quot;audit&quot;</span></code>. The levels, the finding fields, the thread guarantees and the optional timing arguments are in the <a class="reference external" href="https://nvidia.github.io/IsaacCapture/main/references/human1m_validation.html" rel="noopener noreferrer" target="_blank">validation guide</a>, which also has the rule reference generated from the registry, with each rule’s level, thresholds and example evidence.</p>
 <p>Some findings say what to do:</p>
 <ul class="simple">
 <li><p><code class="docutils literal notranslate"><span class="pre">calibration.</span><wbr><span class="pre">inconsistent</span></code> (every level): a repeated parameter name or a zero or negative pinhole <code class="docutils literal notranslate"><span class="pre">fx</span></code> or <code class="docutils literal notranslate"><span class="pre">fy</span></code> is refused, so <code class="docutils literal notranslate"><span class="pre">begin_episode</span></code> returns <code class="docutils literal notranslate"><span class="pre">None</span></code> and delivers the finding. Correct the intrinsics and call <code class="docutils literal notranslate"><span class="pre">begin_episode</span></code> again; nothing was written.</p></li>
@@ -653,12 +666,12 @@ SPDX-License-Identifier: Apache-2.0
                   
 <div class="prev-next-area">
     <a class="left-prev"
-       href="camera_streaming.html"
+       href="human1m_writer.html"
        title="previous page">
       <i class="fa-solid fa-angle-left"></i>
       <div class="prev-next-info">
         <p class="prev-next-subtitle">previous</p>
-        <p class="prev-next-title">Camera Streaming</p>
+        <p class="prev-next-title">Human-1M shard writer</p>
       </div>
     </a>
     <a class="right-next"
@@ -781,7 +794,7 @@ SPDX-License-Identifier: Apache-2.0
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 27, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 29, 2026.
       <br/>
     
   </p>
