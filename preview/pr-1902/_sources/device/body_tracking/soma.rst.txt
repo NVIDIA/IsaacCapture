@@ -113,6 +113,11 @@ Start the viewer first. It launches the CloudXR runtime and prints the viewer
 URL. Open that URL before starting the publisher. On a remote host, replace
 ``localhost`` in the URL with the host name or IP address.
 
+.. warning::
+
+   ``--accept-eula`` accepts the :code-file:`CloudXR EULA <deps/cloudxr/CLOUDXR_LICENSE>`.
+   That decision is yours: read the EULA first, and do not leave it to an agent.
+
 .. code-block:: bash
 
    uv run --no-sync python -m isaaccapture_examples.deviceio_live_view \
@@ -136,6 +141,11 @@ Run the hand example
 --------------------
 
 Start the viewer with SOMA hands:
+
+.. warning::
+
+   ``--accept-eula`` accepts the :code-file:`CloudXR EULA <deps/cloudxr/CLOUDXR_LICENSE>`.
+   That decision is yours: read the EULA first, and do not leave it to an agent.
 
 .. code-block:: bash
 

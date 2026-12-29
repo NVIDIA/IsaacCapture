@@ -591,6 +591,11 @@ use the session’s monotonic clock for both timestamps.</p>
 <p>Start the viewer first. It launches the CloudXR runtime and prints the viewer
 URL. Open that URL before starting the publisher. On a remote host, replace
 <code class="docutils literal notranslate"><span class="pre">localhost</span></code> in the URL with the host name or IP address.</p>
+<div class="admonition warning">
+<p class="admonition-title">Warning</p>
+<p><code class="docutils literal notranslate"><span class="pre">--accept-eula</span></code> accepts the <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/deps/cloudxr/CLOUDXR_LICENSE" rel="noopener noreferrer" target="_blank">CloudXR EULA</a>.
+That decision is yours: read the EULA first, and do not leave it to an agent.</p>
+</div>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>uv<span class="w"> </span>run<span class="w"> </span>--no-sync<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.deviceio_live_view<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--accept-eula<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--body-schema<span class="w"> </span>soma
@@ -610,6 +615,11 @@ uv<span class="w"> </span>run<span class="w"> </span>--no-sync<span class="w"> <
 <section id="run-the-hand-example">
 <h2><a class="toc-backref" href="#id5" role="doc-backlink">Run the hand example</a><a class="headerlink" href="#run-the-hand-example" title="Link to this heading">#</a></h2>
 <p>Start the viewer with SOMA hands:</p>
+<div class="admonition warning">
+<p class="admonition-title">Warning</p>
+<p><code class="docutils literal notranslate"><span class="pre">--accept-eula</span></code> accepts the <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/deps/cloudxr/CLOUDXR_LICENSE" rel="noopener noreferrer" target="_blank">CloudXR EULA</a>.
+That decision is yours: read the EULA first, and do not leave it to an agent.</p>
+</div>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>uv<span class="w"> </span>run<span class="w"> </span>--no-sync<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.deviceio_live_view<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--accept-eula<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--hand-schema<span class="w"> </span>soma
