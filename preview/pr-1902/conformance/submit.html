@@ -504,8 +504,10 @@ form only, never in the pull request.</p>
 </colgroup>
 <tbody>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">pass</span></code></p></td>
-<td><p>Nothing in the take argues against the integration. Submit it, unless the report says <code class="docutils literal notranslate"><span class="pre">no</span>
-<span class="pre">motion-step</span> <span class="pre">labels</span> <span class="pre">beside</span> <span class="pre">the</span> <span class="pre">recording</span></code>: then the pose checks did not run.</p></td>
+<td><p>Nothing in the take argues against the integration. Before you submit it, read the
+<code class="docutils literal notranslate"><span class="pre">segmentation.</span><wbr><span class="pre">label_</span><wbr><span class="pre">windows_</span><wbr><span class="pre">wellformed</span></code> line of the report: it must say 11 windows for hand
+or 10 for full body. With fewer, or no labels at all, some poses were not checked and the
+<code class="docutils literal notranslate"><span class="pre">pass</span></code> does not count.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">fail</span></code></p></td>
 <td><p>The checker puts a failure down to the device or its plugin. Read the failed checks first: a
