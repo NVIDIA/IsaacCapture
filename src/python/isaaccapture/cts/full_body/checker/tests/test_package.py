@@ -15,6 +15,9 @@ import pytest
 import synth
 
 from full_body_cts import package
+from full_body_cts.labels import StepTimeline
+from full_body_cts.mcap_source import McapFrameSource
+from full_body_cts.report import run
 
 
 @pytest.fixture
@@ -76,33 +79,55 @@ def test_headless_packaging_rejects_a_concurrent_input_change(take, monkeypatch)
     assert not list(take.parent.glob("*.zip"))
 
 
-@pytest.mark.parametrize("during_scoring", [None, '{"steps": [{}]}'])
+@pytest.mark.parametrize("during_read", [None, '{"steps": []}'])
 def test_headless_packaging_scores_the_files_it_packs(
-    take, tmp_path, monkeypatch, capsys, during_scoring
+    tmp_path, monkeypatch, capsys, during_read
 ):
-    """Labels that vanish or change while the checks run, then come back."""
-    labels = take.with_suffix(".labels.json")
-    original = labels.read_bytes()
-    score = package.run
+    """Labels that vanish or change while they are read, then come back.
 
-    def labels_change_and_return(*args, **kwargs):
+    With its labels the take is a retake (the leg never rises); without them it passes.
+    """
+    frames = synth.arms_down_frames()
+    recording = synth.write_recording(tmp_path / "take-body.mcap", frames)
+    times = [f.sample_time_ns for f in frames]
+    step = {"index": 0, "label": "left_leg_raise"}
+    step |= {"start_ns": min(times), "end_ns": max(times) + 1}
+    original = json.dumps({"steps": [step]})
+    labels = recording.with_suffix(".labels.json")
+    recording.with_suffix(".json").write_text("{}")
+    recording.with_suffix(".log").write_text("capture log\n")
+    assert _verdict(recording) == "pass"
+    labels.write_text(original)
+    assert _verdict(recording) == "retake"
+    beside = package.StepTimeline.beside
+
+    def labels_change_and_return(path):
         labels.unlink()
-        if during_scoring is not None:
-            labels.write_text(during_scoring)
+        if during_read is not None:
+            labels.write_text(during_read)
         try:
-            return score(*args, **kwargs)
+            return beside(path)
         finally:
-            labels.write_bytes(original)
+            labels.write_text(original)
 
-    monkeypatch.setattr(package, "run", labels_change_and_return)
-    package.main([str(take), "--output-dir", str(tmp_path / "output")])
+    with monkeypatch.context() as patched:
+        patched.setattr(package.StepTimeline, "beside", labels_change_and_return)
+        package.main([str(recording), "--output-dir", str(tmp_path / "output")])
     archive = Path(json.loads(capsys.readouterr().out)["archive"])
     with zipfile.ZipFile(archive) as bundle:
-        report = json.loads(bundle.read(f"{archive.stem}/report.json"))
-        assert bundle.read(f"{archive.stem}/{labels.name}") == original
-    assert report["source"] == str(take)
+        bundle.extractall(tmp_path / "replay")
+    replay = tmp_path / "replay" / archive.stem
+    report = json.loads((replay / "report.json").read_text())
+    assert (replay / labels.name).read_text() == original
+    assert report["verdict"] == _verdict(replay / recording.name) == "retake"
+    assert report["source"] == str(recording)
     assert report["inputs"]["missing"] == []
     assert report["inputs"]["labels"]["present"] is True
+
+
+def _verdict(recording: Path) -> str:
+    timeline = StepTimeline.beside(recording)
+    return str(run(McapFrameSource(recording), timeline=timeline).verdict)
 
 
 def test_headless_packaging_rejects_an_archive_short_of_a_file(take, monkeypatch):
