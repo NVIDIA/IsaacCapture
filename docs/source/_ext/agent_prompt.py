@@ -41,7 +41,8 @@ SITE_UNKNOWN = (
 TEMPLATE = """\
 Help me {task}.
 {read}
-When a choice is mine, ask one question at a time and list the options you found.
+When a choice is mine, ask one question at a time and list the options you found. Wait
+for my answer before any action that depends on it. A skipped question is not a yes.
 Answer documentation questions without accessing my machine. Before acting, check
 relevant versions, host and container details where possible.
 Stay within my request. Flag applicable warnings first.
