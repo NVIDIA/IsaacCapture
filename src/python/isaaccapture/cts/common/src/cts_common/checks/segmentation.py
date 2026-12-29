@@ -56,8 +56,7 @@ class LabelWindowsWellformed(LabelCheck):
         if not defects and unlabelled:
             return Outcome(
                 Status.INSUFFICIENT_DATA,
-                f"the labels file has no window for {', '.join(unlabelled)}, so nothing "
-                f"judged those steps; record again",
+                f"the labels file has no window for {', '.join(unlabelled)}; record again",
                 measurements,
             )
         if not defects:
