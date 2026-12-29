@@ -104,7 +104,9 @@ How the verdict follows from the marks:
 
 The window checks and `consistency.position_orientation_same_frame` are not required: a
 take without labels is judged on the rest. Its report carries `no motion-step labels
-beside the recording`, which is the sign to check the path before trusting a `pass`.
+beside the recording`, which is the sign to check the path before trusting a `pass`. A
+labels file that lacks only some steps gets no note: `segmentation.label_windows_wellformed`
+must say 11 windows.
 
 Tolerances are provisional and deliberately loose. A `pass` says nothing in the take
 argued against the integration, not that the integration is good.

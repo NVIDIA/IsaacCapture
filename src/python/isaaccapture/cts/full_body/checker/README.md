@@ -82,7 +82,9 @@ The report then has a missing-label note. `--labels` names the file directly.
 | `--list-checks` | Print the check names with their group, severity and a one-line summary. The one option that needs no recording, so it answers *what does this thing look for* before a take exists. |
 
 Labels are optional. Without them the posture window measurements report that they could not
-be answered, and the envelope and geometry checks still run.
+be answered, and the envelope and geometry checks still run. A labels file that lacks only
+some steps gets no note, and those steps are not checked: before trusting a `pass`, see that
+the `segmentation.label_windows_wellformed` line says 10 windows.
 
 ## Read the report
 

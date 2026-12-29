@@ -159,7 +159,7 @@ What to do with the verdict:
 
 | Verdict | What to do |
 |---|---|
-| `pass` | Submit the take, unless the report says `no motion-step labels beside the recording`: then the pose checks did not run. |
+| `pass` | Check that every step was labelled, then submit the take. The report's `segmentation.label_windows_wellformed` line must say 11 windows for hand or 10 for full body. With fewer, or no labels at all, some poses were not checked and the `pass` does not count: see that the labels file is beside the recording, or record again. |
 | `fail` | The checker puts a failure down to the device or its plugin. Read the checks that decided it, and check the labels file, which can also cause one. Fix it, push and record again, or submit with an explanation. |
 | `retake` | A step was not performed as asked. Record again. |
 | `insufficient_data` | The take cannot answer the question. Check that the device streamed for the whole take, then record again. |

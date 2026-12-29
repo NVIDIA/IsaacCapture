@@ -200,9 +200,11 @@ one line per check. The exit status is the verdict: 0 `pass`, 1 `fail`, 2 `retak
 3 `insufficient_data`, or 4 when the check could not run.
 [What to do with each verdict](../README.md#record-and-check) is in the shared guide.
 
-**A take with no labels beside it gets a note and a verdict from the other checks only.**
-If the report says `no motion-step labels beside the recording`, the sidecar was not
-found: check the path and the file name before trusting a `pass`.
+**A step with no label is not checked, and the verdict comes from the other checks only.**
+Before trusting a `pass`, see that the `segmentation.label_windows_wellformed` line says
+11 windows. With fewer, the labels file lacks a step: record again. If the report says
+`no motion-step labels beside the recording`, the sidecar was not found: check the path
+and the file name.
 
 [`checker/README.md`](checker/README.md) explains the verdicts, the marks in the report
 and what each step is judged on. Add `--list-checks` instead of a recording to print

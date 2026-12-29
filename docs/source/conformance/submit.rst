@@ -59,8 +59,10 @@ You can submit any verdict.
    :widths: 20 80
 
    * - ``pass``
-     - Nothing in the take argues against the integration. Submit it, unless the report says ``no
-       motion-step labels beside the recording``: then the pose checks did not run.
+     - Nothing in the take argues against the integration. Before you submit it, read the
+       ``segmentation.label_windows_wellformed`` line of the report: it must say 11 windows for hand
+       or 10 for full body. With fewer, or no labels at all, some poses were not checked and the
+       ``pass`` does not count.
    * - ``fail``
      - The checker puts a failure down to the device or its plugin. Read the failed checks first: a
        damaged labels file can also cause one. Fix the cause and record again, or submit with an

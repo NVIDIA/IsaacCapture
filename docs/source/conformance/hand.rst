@@ -154,8 +154,9 @@ Record and check
    and connect the headset myself: give me the addresses to open in it, in order, and never
    pass --accept-eula. Start the capture only when I say that I am ready, and give me the
    address to open on this workstation. Wait while I press Start recording and perform.
-   Then run the checker, explain each failed check, and package the take. If the report has
-   no motion-step labels, tell me: a pass then does not count.
+   Then run the checker, explain each failed check, and package the take. If the report's
+   segmentation.label_windows_wellformed line does not say 11 windows, tell me which steps
+   have no label: a pass then does not count.
    Do not change tracked files under src/python/isaaccapture/cts/, and never edit,
    rename or delete a take. Report the verdict as printed. Do not upload the archive or post anything.
    Finish with the archive's location and, if I have a pull request, a "Device conformance"

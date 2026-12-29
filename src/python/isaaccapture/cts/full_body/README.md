@@ -178,7 +178,9 @@ is out of there. The labels **cannot** be regenerated afterwards.
 
 Open the original `.mcap`, not a symlink to it or a lone copy. The checker looks for the
 labels at `<recording>.labels.json` **as you spelled the recording**. Without them the
-posture checks go unanswered, and a `retake` can read `pass`.
+posture checks go unanswered, and a `retake` can read `pass`. One missing step can do the
+same with no note in the report, so before trusting a `pass`, see that the
+`segmentation.label_windows_wellformed` line says 10 windows. With fewer, record again.
 
 ## Check, view and send the take
 
