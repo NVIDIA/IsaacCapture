@@ -314,8 +314,8 @@ def _crop_frames_gpu_chunked(
     stream,
     chunk_frames: int,
 ) -> tuple[list[dict[str, Any]], list[np.ndarray], int]:
-    """Run ``fisheye_crop_cuda.crop_chunk_gpu`` over in-memory frames in bounded chunks."""
-    from inference.camera.fisheye_crop_cuda import crop_chunk_gpu
+    """Run ``perspective_crop_cuda.crop_chunk_gpu`` over in-memory frames in bounded chunks."""
+    from inference.camera.perspective_crop_cuda import crop_chunk_gpu
     from inference.preprocessing.crop import IMG_SIZE
     from .crop_stream import GPU_PERSPECTIVE_CROP_MAX_SOURCE_BYTES
 
@@ -421,7 +421,7 @@ class PrepareStage:
             return False
         if not self.cuda:
             return False
-        from inference.camera.fisheye_crop_cuda import supports_gpu_perspective_crop
+        from inference.camera.perspective_crop_cuda import supports_gpu_perspective_crop
 
         return supports_gpu_perspective_crop(getattr(camera, "model_name", None))
 

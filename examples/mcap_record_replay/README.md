@@ -45,6 +45,35 @@ finger joints. Pass `--controllers` to include controller recording, or
 `--no-controllers` to disable it for FullBodyPose. Standalone hand streams use
 the separate hand commands; they are not extracted from or fused with the body.
 
+## Pipelines and channels
+
+The [Python example](python/isaaccapture_examples/mcap_record_replay/) uses
+[`common.py`](python/isaaccapture_examples/mcap_record_replay/common.py) for
+the pipeline builders (`build_hand_pipeline()`, `build_controller_pipeline()`,
+`build_full_body_pipeline()`), the `HandJoints` retargeter and the bone tables
+used by the replay visualizers.
+
+- `record_hand.py` / `replay_hand.py` record the `hands` channel from a live
+  OpenXR session and replay it with a [viser](https://viser.studio/) visualization
+  of both hand skeletons (joint cloud + skeleton).
+- `record_controller.py` / `replay_controller.py` record the `controllers` channel
+  and replay it in viser, including a per-controller HUD (thumbstick, trigger,
+  squeeze, button states).
+- `live_full_body.py` previews the full-body skeleton in viser from an active
+  OpenXR session.
+- `record_full_body.py` / `replay_full_body.py` record the `full_body` and
+  `controllers` channels and replay the body skeleton in viser.
+
+Each pipeline wires only the `Source` nodes it needs, so the resulting MCAP
+contains exactly the matching channels. To capture more data, add additional
+source nodes (`HeadSource`, `ControllersSource`, …) in `common.py`.
+
+The [C++ recorder](cpp/record_full_body.cpp) records the `full_body` channel
+by passing a `core::McapRecordingConfig` to `DeviceIOSession::run()`. It uses
+the same channel base name as `FullBodySource`, so the resulting file replays
+with `replay_full_body`. See the [runnable example](https://nvidia.github.io/IsaacCapture/main/references/mcap_record_replay.html#runnable-example)
+for the runtime and recording commands.
+
 ## SOMA body
 
 Install the consumer and the existing demo publisher into your configured
@@ -90,21 +119,25 @@ uv run --no-sync python -m isaaccapture_examples.mcap_record_replay.replay_full_
 For evaluated joint poses, use `--soma-body-representation joint-poses` on
 the viewer, recorder, and replay commands, and `--body-representation joint-poses`
 on the publisher. Use a separate output file, such as
-`recordings/soma_body_joint-poses_demo.mcap`. Both paths render
-SOMA's native 77-joint topology, including available finger joints. Unavailable
-joints and their connecting bones are hidden.
+`recordings/soma_body_joint-poses_demo.mcap`. Both `SomaBodyJointRotations`
+and `SomaBodyJointPoses` render SOMA's native 77-joint topology, including
+available finger joints, without converting to `FullBodyPose`. Unavailable
+joints and their connecting bones are hidden. See the
+[SOMA transport contract](https://nvidia.github.io/IsaacCapture/main/device/soma.html).
 
-Recording stores the received schema unchanged. Joint rotations use the
-existing `SomaBodySource` FK helper with a prepared neutral model when viewing;
-joint poses map directly without loading a model or running FK.
+Recording stores the received SOMA payloads unchanged, without FK. Viewing
+joint rotations uses the existing `SomaBodySource` FK helper with a prepared
+neutral model. Joint poses map directly without loading SOMA-X assets or
+running FK.
 
 `--soma-body-collection-id` selects the input collection and MCAP channel base.
 It defaults to `soma_body_demo`, matching the publisher's `--collection-id`.
 Recordings contain
 `<collection>/soma_body_joint_rotations` and its `_tracked` channel, or the
-corresponding `soma_body_joint_poses` pair. Replay consumes the tracked channel.
-Without a file argument, replay selects the newest recording matching its
-representation under `./recordings/`.
+corresponding `soma_body_joint_poses` pair. Replay reads
+`<collection>/soma_body_joint_rotations_tracked` or
+`<collection>/soma_body_joint_poses_tracked`. Without a file argument, replay
+selects the newest `soma_body_<representation>_*.mcap` under `./recordings/`.
 
 Replay advances one tracked sample per update. Viewer pacing defaults to the
 selected channel's average capture rate; `--rate` overrides it (`0` is unpaced).
@@ -150,10 +183,13 @@ uv run --no-sync python -m isaaccapture_examples.mcap_record_replay.replay_hand 
 
 For evaluated poses, use `--soma-hand-representation joint-poses` on the
 viewer, recorder, and replay commands, and `--hand-representation joint-poses`
-on the publisher. Use a separate output file. The viewer renders each hand's
-native 25-joint Wrist/finger skeleton, with left green and right blue. Joint rotations
-use `SomaHandSource` FK against prepared neutral models; joint poses map directly
-without loading models. Recording does not run FK in either mode.
+on the publisher. Use a separate output file. For both `SomaHandJointRotations` and
+`SomaHandJointPoses`, the viewer renders each hand's native 25-joint Wrist/finger
+skeleton, with left green and right blue. It hides unavailable joints and bones.
+
+Viewing rotations uses `SomaHandSource` FK against prepared neutral models.
+Joint poses map directly without loading models. Recording preserves received
+payloads without FK in either mode.
 
 `--soma-left-hand-collection-id` and `--soma-right-hand-collection-id` default to
 `soma_hand_left_demo` and `soma_hand_right_demo`, matching the publisher's
@@ -165,9 +201,6 @@ Without a file argument, it selects the newest
 
 Left and right trackers advance independently once per replay update, following
 the existing native behavior. Viewer pacing defaults to the busier selected
-hand's average capture rate; `--rate` overrides it. Missing or exhausted hands
-are hidden, and each pass ends when the longer channel finishes. No timestamp
+hand's average capture rate. Use `--rate` to override it. Missing or exhausted hands
+are hidden, and playback repeats after the longer channel finishes. No timestamp
 synchronization, resampling, or body/hand fusion is performed.
-
-A C++ recorder lives in `cpp/`. Docs:
-`docs/source/references/mcap_record_replay.rst`.

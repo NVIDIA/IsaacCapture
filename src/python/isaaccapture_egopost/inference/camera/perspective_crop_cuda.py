@@ -1,14 +1,15 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: LicenseRef-OpenMDW-1.1
 
-"""Bit-exact GPU/CPU perspective cropping for FISHEYE624, KB4, and PINHOLE cameras.
+"""Bit-exact GPU/CPU perspective cropping for FISHEYE624, KB4, PINHOLE, and RATIONAL_POLYNOMIAL cameras.
 
-Provides batched FP64 inverse distortion (``fisheye_unproject_torch``), batched
-virtual-camera geometry computation (``compute_perspective_crop_params_batch``),
-a fused Warp kernel (``_fisheye_perspective_crop_u8_kernel``) plus pure-PyTorch
-fallback implementing exact OpenCV 5-bit fixed-point bilinear interpolation with
-fused BGR-to-RGB conversion and fused right-hand horizontal flip, and a chunked
-high-level entry point (``crop_chunk_gpu``).
+Provides batched FP64 inverse distortion (``fisheye_unproject_torch``,
+``rational_unproject_torch``), batched virtual-camera geometry computation
+(``compute_perspective_crop_params_batch``), fused Warp kernels
+(``_fisheye_perspective_crop_u8_kernel``, ``_rational_perspective_crop_u8_kernel``)
+plus pure-PyTorch fallbacks implementing exact OpenCV 5-bit fixed-point bilinear
+interpolation with fused BGR-to-RGB conversion and fused right-hand horizontal
+flip, and a chunked high-level entry point (``crop_chunk_gpu``).
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ from __future__ import annotations
 import logging
 import math
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, NamedTuple
 
 import cv2
 import numpy as np
@@ -45,17 +46,23 @@ log = logging.getLogger(__name__)
 _CAMERA_MODEL_PINHOLE = 0
 _CAMERA_MODEL_KB4 = 1
 _CAMERA_MODEL_FISHEYE624 = 2
+_CAMERA_MODEL_RATIONAL_POLYNOMIAL = 3
 
 _FAST_CAMERA_MODEL_IDS = {
     "PINHOLE": _CAMERA_MODEL_PINHOLE,
     "KB4": _CAMERA_MODEL_KB4,
     "FISHEYE624": _CAMERA_MODEL_FISHEYE624,
+    "RATIONAL_POLYNOMIAL": _CAMERA_MODEL_RATIONAL_POLYNOMIAL,
 }
 
 # Tighter internal Newton step thresholds than CPU tolerances so both solvers
 # reach machine-precision roots (< 1e-12 agreement with scipy.optimize.newton).
 _TANGENTIAL_STEP_EPS = 1e-12
 _RADIAL_STEP_EPS = 1e-13
+_RATIONAL_ACCEPT_TOL_PX = 1e-6
+_RATIONAL_TIGHT_TOL_PX = 1e-12
+_RATIONAL_LINESEARCH_ITERS = 20
+_F64_EPS = float(np.finfo(np.float64).eps)
 
 # Cap per-batch tensor memory in the pure-PyTorch fallback.
 _TORCH_CROP_SUBBATCH = 64
@@ -63,6 +70,513 @@ _TORCH_CROP_SUBBATCH = 64
 
 if wp is not None:
     _WP_CAMERA_MODEL_PINHOLE = wp.constant(_CAMERA_MODEL_PINHOLE)
+    _WP_MAX_INVERSE_ITERATIONS = wp.constant(_MAX_INVERSE_ITERATIONS)
+    _WP_RATIONAL_LINESEARCH_ITERS = wp.constant(_RATIONAL_LINESEARCH_ITERS)
+    _WP_RATIONAL_ACCEPT_TOL = wp.constant(wp.float64(_RATIONAL_ACCEPT_TOL_PX))
+    _WP_RATIONAL_TIGHT_TOL = wp.constant(wp.float64(_RATIONAL_TIGHT_TOL_PX))
+    _WP_F64_EPS = wp.constant(wp.float64(_F64_EPS))
+    _WP_RATIONAL_DISK_SHRINK = wp.constant(wp.float64(0.9))
+    _WP_TILT_EPS = wp.constant(wp.float64(1e-12))
+
+    @wp.func
+    def _perspective_crop_ray(
+        rotations: wp.array3d(dtype=wp.float64),
+        focal_lengths: wp.array(dtype=wp.float64),
+        flip_x: wp.array(dtype=wp.int32),
+        job_idx: wp.int32,
+        out_y: wp.int32,
+        out_x: wp.int32,
+        side: wp.int32,
+    ) -> wp.vec3d:
+        """Compute rotated source-camera ray for one crop pixel with optional horizontal flip."""
+        gx = out_x
+        if flip_x[job_idx] != 0:
+            gx = side - 1 - out_x
+        center = wp.float64(side - 1) / wp.float64(2.0)
+        focal_length = focal_lengths[job_idx]
+        cx = (wp.float64(gx) - center) / focal_length
+        cy = (wp.float64(out_y) - center) / focal_length
+        rx = (
+            cx * rotations[job_idx, 0, 0]
+            + cy * rotations[job_idx, 0, 1]
+            + rotations[job_idx, 0, 2]
+        )
+        ry = (
+            cx * rotations[job_idx, 1, 0]
+            + cy * rotations[job_idx, 1, 1]
+            + rotations[job_idx, 1, 2]
+        )
+        rz = (
+            cx * rotations[job_idx, 2, 0]
+            + cy * rotations[job_idx, 2, 1]
+            + rotations[job_idx, 2, 2]
+        )
+        return wp.vec3d(rx, ry, rz)
+
+    @wp.func
+    def _sample_bgr_to_rgb_q5(
+        src_images: wp.array4d(dtype=wp.uint8),
+        frame_idx: wp.int32,
+        src_h: wp.int32,
+        src_w: wp.int32,
+        u: wp.float64,
+        v: wp.float64,
+    ) -> wp.vec3i:
+        """Clean-room Q.5 fixed-point bilinear BGR->RGB sample matching cv2.remap(INTER_LINEAR)."""
+        # Match create_perspective_remap's float32 cast before OpenCV remap.
+        uf = wp.float32(u)
+        vf = wp.float32(v)
+        if (
+            not wp.isfinite(uf)
+            or not wp.isfinite(vf)
+            or uf < wp.float32(-2.0)
+            or uf > wp.float32(src_w + 2)
+            or vf < wp.float32(-2.0)
+            or vf > wp.float32(src_h + 2)
+        ):
+            return wp.vec3i(0, 0, 0)
+
+        iu = wp.int32(wp.rint(uf * wp.float32(32.0)))
+        iv = wp.int32(wp.rint(vf * wp.float32(32.0)))
+        x0 = iu >> 5
+        y0 = iv >> 5
+        fx_i = iu & 31
+        fy_i = iv & 31
+        x1 = x0 + 1
+        y1 = y0 + 1
+
+        w00 = (32 - fx_i) * (32 - fy_i)
+        w01 = fx_i * (32 - fy_i)
+        w10 = (32 - fx_i) * fy_i
+        w11 = fx_i * fy_i
+
+        in_x0 = x0 >= 0 and x0 < src_w
+        in_x1 = x1 >= 0 and x1 < src_w
+        in_y0 = y0 >= 0 and y0 < src_h
+        in_y1 = y1 >= 0 and y1 < src_h
+
+        r00 = wp.int32(0)
+        g00 = wp.int32(0)
+        b00 = wp.int32(0)
+        if in_y0 and in_x0:
+            b00 = wp.int32(src_images[frame_idx, y0, x0, 0])
+            g00 = wp.int32(src_images[frame_idx, y0, x0, 1])
+            r00 = wp.int32(src_images[frame_idx, y0, x0, 2])
+
+        r01 = wp.int32(0)
+        g01 = wp.int32(0)
+        b01 = wp.int32(0)
+        if in_y0 and in_x1:
+            b01 = wp.int32(src_images[frame_idx, y0, x1, 0])
+            g01 = wp.int32(src_images[frame_idx, y0, x1, 1])
+            r01 = wp.int32(src_images[frame_idx, y0, x1, 2])
+
+        r10 = wp.int32(0)
+        g10 = wp.int32(0)
+        b10 = wp.int32(0)
+        if in_y1 and in_x0:
+            b10 = wp.int32(src_images[frame_idx, y1, x0, 0])
+            g10 = wp.int32(src_images[frame_idx, y1, x0, 1])
+            r10 = wp.int32(src_images[frame_idx, y1, x0, 2])
+
+        r11 = wp.int32(0)
+        g11 = wp.int32(0)
+        b11 = wp.int32(0)
+        if in_y1 and in_x1:
+            b11 = wp.int32(src_images[frame_idx, y1, x1, 0])
+            g11 = wp.int32(src_images[frame_idx, y1, x1, 1])
+            r11 = wp.int32(src_images[frame_idx, y1, x1, 2])
+
+        out_r = (r00 * w00 + r01 * w01 + r10 * w10 + r11 * w11 + 512) >> 10
+        out_g = (g00 * w00 + g01 * w01 + g10 * w10 + g11 * w11 + 512) >> 10
+        out_b = (b00 * w00 + b01 * w01 + b10 * w10 + b11 * w11 + 512) >> 10
+        return wp.vec3i(out_r, out_g, out_b)
+
+    @wp.func
+    def _rational_distort_xy(
+        x: wp.float64,
+        y: wp.float64,
+        c0: wp.vec4d,
+        c1: wp.vec4d,
+        c2: wp.vec4d,
+    ) -> wp.vec4d:
+        """Compute OpenCV rational+tangential+prism (xd, yd, radial, radial_derivative)."""
+        one = wp.float64(1.0)
+        two = wp.float64(2.0)
+        three = wp.float64(3.0)
+        r2 = x * x + y * y
+        r4 = r2 * r2
+        r6 = r2 * r2 * r2
+        k1, k2, p1, p2 = c0[0], c0[1], c0[2], c0[3]
+        k3, k4, k5, k6 = c1[0], c1[1], c1[2], c1[3]
+        s1, s2, s3, s4 = c2[0], c2[1], c2[2], c2[3]
+        numerator = one + k1 * r2 + k2 * r4 + k3 * r6
+        denominator = one + k4 * r2 + k5 * r4 + k6 * r6
+        if denominator == wp.float64(0.0) or not wp.isfinite(denominator):
+            nan64 = wp.float64(wp.nan)
+            return wp.vec4d(nan64, nan64, nan64, nan64)
+        radial = numerator / denominator
+        radial_derivative = (
+            (k1 + two * k2 * r2 + three * k3 * r4) * denominator
+            - numerator * (k4 + two * k5 * r2 + three * k6 * r4)
+        ) / (denominator * denominator)
+        xd = x * radial + two * p1 * x * y + p2 * (r2 + two * x * x) + s1 * r2 + s2 * r4
+        yd = y * radial + p1 * (r2 + two * y * y) + two * p2 * x * y + s3 * r2 + s4 * r4
+        return wp.vec4d(xd, yd, radial, radial_derivative)
+
+    @wp.func
+    def _rational_distort_jacobian(
+        x: wp.float64,
+        y: wp.float64,
+        r2: wp.float64,
+        radial: wp.float64,
+        radial_derivative: wp.float64,
+        c0: wp.vec4d,
+        c2: wp.vec4d,
+    ) -> wp.vec4d:
+        """Compute analytic 2x2 distortion Jacobian (jxx, jxy, jyx, jyy)."""
+        two = wp.float64(2.0)
+        four = wp.float64(4.0)
+        six = wp.float64(6.0)
+        p1, p2 = c0[2], c0[3]
+        s1, s2, s3, s4 = c2[0], c2[1], c2[2], c2[3]
+        cross = two * x * y * radial_derivative + two * p1 * x + two * p2 * y
+        prism_x = two * s1 + four * s2 * r2
+        prism_y = two * s3 + four * s4 * r2
+        jxx = (
+            radial
+            + two * x * x * radial_derivative
+            + two * p1 * y
+            + six * p2 * x
+            + prism_x * x
+        )
+        jxy = cross + prism_x * y
+        jyx = cross + prism_y * x
+        jyy = (
+            radial
+            + two * y * y * radial_derivative
+            + six * p1 * y
+            + two * p2 * x
+            + prism_y * y
+        )
+        return wp.vec4d(jxx, jxy, jyx, jyy)
+
+    @wp.func
+    def _project_rational_ray_vec(
+        ray_x: wp.float64,
+        ray_y: wp.float64,
+        z: wp.float64,
+        intrinsics: wp.vec4d,
+        c0: wp.vec4d,
+        c1: wp.vec4d,
+        c2: wp.vec4d,
+        tilt: wp.vec4d,
+        max_radius_squared: wp.float64,
+    ) -> wp.vec2d:
+        """Project one ray through OpenCV's 14-term rational model, matching camera_models._project_rational_ray."""
+        zero = wp.float64(0.0)
+        invalid = wp.vec2d(wp.float64(wp.nan), wp.float64(wp.nan))
+        if (
+            not wp.isfinite(ray_x)
+            or not wp.isfinite(ray_y)
+            or not wp.isfinite(z)
+            or z <= zero
+        ):
+            return invalid
+        x = ray_x / z
+        y = ray_y / z
+        r2 = x * x + y * y
+        if wp.isfinite(max_radius_squared) and not (r2 < max_radius_squared):
+            return invalid
+        dist = _rational_distort_xy(x, y, c0, c1, c2)
+        xd, yd, radial, radial_derivative = dist[0], dist[1], dist[2], dist[3]
+        if not wp.isfinite(xd) or not wp.isfinite(yd):
+            return invalid
+        jac = _rational_distort_jacobian(x, y, r2, radial, radial_derivative, c0, c2)
+        jxx, jxy, jyx, jyy = jac[0], jac[1], jac[2], jac[3]
+        sin_x, sin_y, cos_x, cos_y = tilt[0], tilt[1], tilt[2], tilt[3]
+        fx, fy, cx, cy = intrinsics[0], intrinsics[1], intrinsics[2], intrinsics[3]
+        tilt_z = sin_y * xd - cos_y * sin_x * yd + cos_y * cos_x
+        if tilt_z == zero:
+            return invalid
+        u = (cos_x * xd / tilt_z) * fx + cx
+        v = ((cos_y * yd - sin_x * sin_y * xd) / tilt_z) * fy + cy
+        determinant = (
+            (jxx * jyy - jxy * jyx)
+            * ((cos_x * cos_y) * (cos_x * cos_y))
+            / (tilt_z * tilt_z * tilt_z)
+            * (fx / z)
+            * (fy / z)
+        )
+        if (
+            not wp.isfinite(determinant)
+            or determinant <= zero
+            or not wp.isfinite(u)
+            or not wp.isfinite(v)
+        ):
+            return invalid
+        return wp.vec2d(u, v)
+
+    @wp.func
+    def _rational_newton_attempt(
+        x_init: wp.float64,
+        y_init: wp.float64,
+        target_u: wp.float64,
+        target_v: wp.float64,
+        intrinsics: wp.vec4d,
+        c0: wp.vec4d,
+        c1: wp.vec4d,
+        c2: wp.vec4d,
+        tilt: wp.vec4d,
+        max_radius_squared: wp.float64,
+    ) -> wp.vec3d:
+        """Damped 2x2 Newton solver for rational unprojection; returns (x, y, err)."""
+        zero = wp.float64(0.0)
+        one = wp.float64(1.0)
+        half = wp.float64(0.5)
+        sin_x, sin_y, cos_x, cos_y = tilt[0], tilt[1], tilt[2], tilt[3]
+        fx, fy, cx, cy = intrinsics[0], intrinsics[1], intrinsics[2], intrinsics[3]
+
+        x = x_init
+        y = y_init
+
+        for _ in range(_WP_MAX_INVERSE_ITERATIONS):
+            r2 = x * x + y * y
+            if not wp.isfinite(r2) or (
+                wp.isfinite(max_radius_squared) and not (r2 < max_radius_squared)
+            ):
+                break
+            dist = _rational_distort_xy(x, y, c0, c1, c2)
+            xd, yd, radial, radial_derivative = dist[0], dist[1], dist[2], dist[3]
+            if not wp.isfinite(xd) or not wp.isfinite(yd):
+                break
+            tilt_z = sin_y * xd - cos_y * sin_x * yd + cos_y * cos_x
+            if tilt_z == zero or not wp.isfinite(tilt_z):
+                break
+            tx = cos_x * xd / tilt_z
+            ty = (cos_y * yd - sin_x * sin_y * xd) / tilt_z
+            u = tx * fx + cx
+            v = ty * fy + cy
+            res_u = u - target_u
+            res_v = v - target_v
+            if not wp.isfinite(res_u) or not wp.isfinite(res_v):
+                break
+            err = wp.max(wp.abs(res_u), wp.abs(res_v))
+            if err <= _WP_RATIONAL_TIGHT_TOL:
+                break
+
+            jac = _rational_distort_jacobian(
+                x, y, r2, radial, radial_derivative, c0, c2
+            )
+            jxx, jxy, jyx, jyy = jac[0], jac[1], jac[2], jac[3]
+            t_xx = (cos_x - tx * sin_y) / tilt_z
+            t_xy = (tx * cos_y * sin_x) / tilt_z
+            t_yx = (-sin_x * sin_y - ty * sin_y) / tilt_z
+            t_yy = (cos_y + ty * cos_y * sin_x) / tilt_z
+            ju_x = fx * (t_xx * jxx + t_xy * jyx)
+            ju_y = fx * (t_xx * jxy + t_xy * jyy)
+            jv_x = fy * (t_yx * jxx + t_yy * jyx)
+            jv_y = fy * (t_yx * jxy + t_yy * jyy)
+            det = ju_x * jv_y - ju_y * jv_x
+            if not wp.isfinite(det) or det <= _WP_F64_EPS:
+                break
+
+            step_x = (jv_y * res_u - ju_y * res_v) / det
+            step_y = (ju_x * res_v - jv_x * res_u) / det
+            if not wp.isfinite(step_x) or not wp.isfinite(step_y):
+                break
+
+            scale = one
+            improved = wp.int32(0)
+            for _ in range(_WP_RATIONAL_LINESEARCH_ITERS):
+                cand_x = x - step_x * scale
+                cand_y = y - step_y * scale
+                trial = _project_rational_ray_vec(
+                    cand_x,
+                    cand_y,
+                    one,
+                    intrinsics,
+                    c0,
+                    c1,
+                    c2,
+                    tilt,
+                    max_radius_squared,
+                )
+                if wp.isfinite(trial[0]) and wp.isfinite(trial[1]):
+                    trial_err = wp.max(
+                        wp.abs(trial[0] - target_u), wp.abs(trial[1] - target_v)
+                    )
+                    if trial_err < err:
+                        x = cand_x
+                        y = cand_y
+                        improved = wp.int32(1)
+                        break
+                scale = scale * half
+
+            if improved == wp.int32(0):
+                break
+
+        # Validate the final point through _project_rational_ray_vec so a folded
+        # branch (det <= 0) or out-of-domain ray never suppresses Attempt 2.
+        chk = _project_rational_ray_vec(
+            x, y, one, intrinsics, c0, c1, c2, tilt, max_radius_squared
+        )
+        if not wp.isfinite(chk[0]) or not wp.isfinite(chk[1]):
+            return wp.vec3d(x, y, wp.float64(wp.nan))
+        final_err = wp.max(wp.abs(chk[0] - target_u), wp.abs(chk[1] - target_v))
+        return wp.vec3d(x, y, final_err)
+
+    @wp.kernel(enable_backward=False)
+    def _rational_unproject_kernel(
+        pixels: wp.array2d(dtype=wp.float64),
+        intrinsics: wp.vec4d,
+        c0: wp.vec4d,
+        c1: wp.vec4d,
+        c2: wp.vec4d,
+        tilt: wp.vec4d,
+        max_radius_squared: wp.float64,
+        max_inverse_radius: wp.float64,
+        out_rays: wp.array2d(dtype=wp.float64),
+    ):
+        """Batched FP64 inverse rational projection matching _PerspectiveCamera.unproject."""
+        i = wp.tid()
+        nan64 = wp.float64(wp.nan)
+        one = wp.float64(1.0)
+        zero = wp.float64(0.0)
+
+        u = pixels[i, 0]
+        v = pixels[i, 1]
+        if not wp.isfinite(u) or not wp.isfinite(v):
+            out_rays[i, 0] = nan64
+            out_rays[i, 1] = nan64
+            out_rays[i, 2] = nan64
+            return
+
+        fx, fy, cx, cy = intrinsics[0], intrinsics[1], intrinsics[2], intrinsics[3]
+        tx = (u - cx) / fx
+        ty = (v - cy) / fy
+        norm_r = wp.sqrt(tx * tx + ty * ty)
+        if not wp.isfinite(norm_r) or (
+            wp.isfinite(max_inverse_radius) and norm_r > max_inverse_radius
+        ):
+            out_rays[i, 0] = nan64
+            out_rays[i, 1] = nan64
+            out_rays[i, 2] = nan64
+            return
+
+        # Attempt 1: closed-form tilt-inverted pinhole start clamped inside physical disk.
+        # Because w_inv * tilt_z = cos_x * cos_y and valid rays require tilt_z > 0,
+        # w_inv must match sign(cos_x * cos_y).
+        sin_x, sin_y, cos_x, cos_y = tilt[0], tilt[1], tilt[2], tilt[3]
+        cos_xy = cos_x * cos_y
+        w_inv = -cos_x * sin_y * tx + sin_x * ty + one
+        if (
+            wp.isfinite(w_inv)
+            and wp.abs(w_inv) > _WP_TILT_EPS
+            and (w_inv * cos_xy) > zero
+        ):
+            x0 = (cos_y * tx) / w_inv
+            y0 = (sin_x * sin_y * tx + cos_x * ty) / w_inv
+        else:
+            x0 = tx
+            y0 = ty
+        r2_0 = x0 * x0 + y0 * y0
+        if not wp.isfinite(r2_0):
+            x0 = zero
+            y0 = zero
+        elif wp.isfinite(max_radius_squared) and r2_0 >= max_radius_squared:
+            shrink = wp.sqrt(_WP_RATIONAL_DISK_SHRINK * max_radius_squared / r2_0)
+            x0 = x0 * shrink
+            y0 = y0 * shrink
+
+        sol = _rational_newton_attempt(
+            x0, y0, u, v, intrinsics, c0, c1, c2, tilt, max_radius_squared
+        )
+        x = sol[0]
+        y = sol[1]
+        err = sol[2]
+
+        # Attempt 2: restart from (0, 0) when cos_x * cos_y > 0 (where tilt_z > 0
+        # and det > 0), or disk-clamped pinhole (tx, ty) otherwise.
+        if not wp.isfinite(err) or err > _WP_RATIONAL_ACCEPT_TOL:
+            if cos_xy > zero:
+                x_alt = zero
+                y_alt = zero
+            else:
+                x_alt = tx
+                y_alt = ty
+                r2_alt = x_alt * x_alt + y_alt * y_alt
+                if not wp.isfinite(r2_alt):
+                    x_alt = zero
+                    y_alt = zero
+                elif wp.isfinite(max_radius_squared) and r2_alt >= max_radius_squared:
+                    shrink_alt = wp.sqrt(
+                        _WP_RATIONAL_DISK_SHRINK * max_radius_squared / r2_alt
+                    )
+                    x_alt = x_alt * shrink_alt
+                    y_alt = y_alt * shrink_alt
+            sol2 = _rational_newton_attempt(
+                x_alt, y_alt, u, v, intrinsics, c0, c1, c2, tilt, max_radius_squared
+            )
+            if wp.isfinite(sol2[2]) and (not wp.isfinite(err) or sol2[2] < err):
+                x = sol2[0]
+                y = sol2[1]
+                err = sol2[2]
+
+        if not wp.isfinite(err) or err > _WP_RATIONAL_ACCEPT_TOL:
+            out_rays[i, 0] = nan64
+            out_rays[i, 1] = nan64
+            out_rays[i, 2] = nan64
+            return
+
+        max_abs = wp.max(wp.max(wp.abs(x), wp.abs(y)), one)
+        sx = x / max_abs
+        sy = y / max_abs
+        sz = one / max_abs
+        norm = wp.sqrt(sx * sx + sy * sy + sz * sz)
+        out_rays[i, 0] = sx / norm
+        out_rays[i, 1] = sy / norm
+        out_rays[i, 2] = sz / norm
+
+    @wp.kernel(enable_backward=False)
+    def _rational_perspective_crop_u8_kernel(
+        src_images: wp.array4d(dtype=wp.uint8),
+        frame_indices: wp.array(dtype=wp.int32),
+        rotations: wp.array3d(dtype=wp.float64),
+        focal_lengths: wp.array(dtype=wp.float64),
+        flip_x: wp.array(dtype=wp.int32),
+        side: wp.int32,
+        src_h: wp.int32,
+        src_w: wp.int32,
+        intrinsics: wp.vec4d,
+        c0: wp.vec4d,
+        c1: wp.vec4d,
+        c2: wp.vec4d,
+        tilt: wp.vec4d,
+        max_radius_squared: wp.float64,
+        out_crops: wp.array4d(dtype=wp.uint8),
+    ):
+        """Fused perspective ray generation, FP64 rational projection, right-hand
+        horizontal flip, OpenCV 5-bit fixed-point bilinear remap, and BGR-to-RGB swap.
+        """
+        job_idx, out_y, out_x = wp.tid()
+        ray = _perspective_crop_ray(
+            rotations, focal_lengths, flip_x, job_idx, out_y, out_x, side
+        )
+        projected = _project_rational_ray_vec(
+            ray[0], ray[1], ray[2], intrinsics, c0, c1, c2, tilt, max_radius_squared
+        )
+        rgb = _sample_bgr_to_rgb_q5(
+            src_images,
+            frame_indices[job_idx],
+            src_h,
+            src_w,
+            projected[0],
+            projected[1],
+        )
+        out_crops[job_idx, out_y, out_x, 0] = wp.uint8(rgb[0])
+        out_crops[job_idx, out_y, out_x, 1] = wp.uint8(rgb[1])
+        out_crops[job_idx, out_y, out_x, 2] = wp.uint8(rgb[2])
 
     @wp.kernel(enable_backward=False)
     def _fisheye_perspective_crop_u8_kernel(
@@ -94,30 +608,10 @@ if wp is not None:
         two = wp.float64(2.0)
         three = wp.float64(3.0)
 
-        gx = out_x
-        if flip_x[job_idx] != 0:
-            gx = side - 1 - out_x
-
-        center = wp.float64(side - 1) / two
-        focal_length = focal_lengths[job_idx]
-        cx = (wp.float64(gx) - center) / focal_length
-        cy = (wp.float64(out_y) - center) / focal_length
-
-        rx = (
-            cx * rotations[job_idx, 0, 0]
-            + cy * rotations[job_idx, 0, 1]
-            + rotations[job_idx, 0, 2]
+        ray = _perspective_crop_ray(
+            rotations, focal_lengths, flip_x, job_idx, out_y, out_x, side
         )
-        ry = (
-            cx * rotations[job_idx, 1, 0]
-            + cy * rotations[job_idx, 1, 1]
-            + rotations[job_idx, 1, 2]
-        )
-        rz = (
-            cx * rotations[job_idx, 2, 0]
-            + cy * rotations[job_idx, 2, 1]
-            + rotations[job_idx, 2, 2]
-        )
+        rx, ry, rz = ray[0], ray[1], ray[2]
 
         if (
             not wp.isfinite(rx)
@@ -186,84 +680,17 @@ if wp is not None:
             u = xd * fx + k_cx
             v = yd * fy + k_cy
 
-        # Match create_perspective_remap's float32 cast before OpenCV remap.
-        uf = wp.float32(u)
-        vf = wp.float32(v)
-        if (
-            not wp.isfinite(uf)
-            or not wp.isfinite(vf)
-            or uf < wp.float32(-2.0)
-            or uf > wp.float32(src_w + 2)
-            or vf < wp.float32(-2.0)
-            or vf > wp.float32(src_h + 2)
-        ):
-            out_crops[job_idx, out_y, out_x, 0] = wp.uint8(0)
-            out_crops[job_idx, out_y, out_x, 1] = wp.uint8(0)
-            out_crops[job_idx, out_y, out_x, 2] = wp.uint8(0)
-            return
-
-        # Independent clean-room Q.5 fixed-point bilinear formula matching
-        # cv2.remap(INTER_LINEAR) 5-bit subpixel precision.
-        iu = wp.int32(wp.rint(uf * wp.float32(32.0)))
-        iv = wp.int32(wp.rint(vf * wp.float32(32.0)))
-        x0 = iu >> 5
-        y0 = iv >> 5
-        fx_i = iu & 31
-        fy_i = iv & 31
-        x1 = x0 + 1
-        y1 = y0 + 1
-
-        w00 = (32 - fx_i) * (32 - fy_i)
-        w01 = fx_i * (32 - fy_i)
-        w10 = (32 - fx_i) * fy_i
-        w11 = fx_i * fy_i
-
-        in_x0 = x0 >= 0 and x0 < src_w
-        in_x1 = x1 >= 0 and x1 < src_w
-        in_y0 = y0 >= 0 and y0 < src_h
-        in_y1 = y1 >= 0 and y1 < src_h
-
-        frame_idx = frame_indices[job_idx]
-
-        r00 = wp.int32(0)
-        g00 = wp.int32(0)
-        b00 = wp.int32(0)
-        if in_y0 and in_x0:
-            b00 = wp.int32(src_images[frame_idx, y0, x0, 0])
-            g00 = wp.int32(src_images[frame_idx, y0, x0, 1])
-            r00 = wp.int32(src_images[frame_idx, y0, x0, 2])
-
-        r01 = wp.int32(0)
-        g01 = wp.int32(0)
-        b01 = wp.int32(0)
-        if in_y0 and in_x1:
-            b01 = wp.int32(src_images[frame_idx, y0, x1, 0])
-            g01 = wp.int32(src_images[frame_idx, y0, x1, 1])
-            r01 = wp.int32(src_images[frame_idx, y0, x1, 2])
-
-        r10 = wp.int32(0)
-        g10 = wp.int32(0)
-        b10 = wp.int32(0)
-        if in_y1 and in_x0:
-            b10 = wp.int32(src_images[frame_idx, y1, x0, 0])
-            g10 = wp.int32(src_images[frame_idx, y1, x0, 1])
-            r10 = wp.int32(src_images[frame_idx, y1, x0, 2])
-
-        r11 = wp.int32(0)
-        g11 = wp.int32(0)
-        b11 = wp.int32(0)
-        if in_y1 and in_x1:
-            b11 = wp.int32(src_images[frame_idx, y1, x1, 0])
-            g11 = wp.int32(src_images[frame_idx, y1, x1, 1])
-            r11 = wp.int32(src_images[frame_idx, y1, x1, 2])
-
-        out_r = (r00 * w00 + r01 * w01 + r10 * w10 + r11 * w11 + 512) >> 10
-        out_g = (g00 * w00 + g01 * w01 + g10 * w10 + g11 * w11 + 512) >> 10
-        out_b = (b00 * w00 + b01 * w01 + b10 * w10 + b11 * w11 + 512) >> 10
-
-        out_crops[job_idx, out_y, out_x, 0] = wp.uint8(out_r)
-        out_crops[job_idx, out_y, out_x, 1] = wp.uint8(out_g)
-        out_crops[job_idx, out_y, out_x, 2] = wp.uint8(out_b)
+        rgb = _sample_bgr_to_rgb_q5(
+            src_images,
+            frame_indices[job_idx],
+            src_h,
+            src_w,
+            u,
+            v,
+        )
+        out_crops[job_idx, out_y, out_x, 0] = wp.uint8(rgb[0])
+        out_crops[job_idx, out_y, out_x, 1] = wp.uint8(rgb[1])
+        out_crops[job_idx, out_y, out_x, 2] = wp.uint8(rgb[2])
 
     # Preserve strict IEEE float64 operation order without fast-math or FMA fusion.
     wp.set_module_options({"fast_math": False, "fuse_fp": False})
@@ -476,6 +903,454 @@ def fisheye_unproject_torch(
     return rays.reshape(*orig_shape, 3)
 
 
+class _RationalParams(NamedTuple):
+    """Unpacked scalar calibration for a distorted ``RATIONAL_POLYNOMIAL`` camera."""
+
+    fx: float
+    fy: float
+    cx: float
+    cy: float
+    k1: float
+    k2: float
+    p1: float
+    p2: float
+    k3: float
+    k4: float
+    k5: float
+    k6: float
+    s1: float
+    s2: float
+    s3: float
+    s4: float
+    sin_x: float
+    sin_y: float
+    cos_x: float
+    cos_y: float
+    max_r2: float
+    max_inv_r: float
+
+
+def _is_distorted_rational(camera: CameraModel) -> bool:
+    """Return True when ``camera`` is a distorted ``RATIONAL_POLYNOMIAL`` camera."""
+    return (
+        isinstance(camera, _PerspectiveCamera)
+        and camera._projection_parameters is not None
+    )
+
+
+def _unpack_rational_params(camera: _PerspectiveCamera) -> _RationalParams:
+    """Unpack ``_PerspectiveCamera`` scalars once per batch call."""
+    K = camera.K
+    d = [float(v) for v in camera.distortion_coefficients]
+    return _RationalParams(
+        fx=float(K[0, 0]),
+        fy=float(K[1, 1]),
+        cx=float(K[0, 2]),
+        cy=float(K[1, 2]),
+        k1=d[0],
+        k2=d[1],
+        p1=d[2],
+        p2=d[3],
+        k3=d[4],
+        k4=d[5],
+        k5=d[6],
+        k6=d[7],
+        s1=d[8],
+        s2=d[9],
+        s3=d[10],
+        s4=d[11],
+        sin_x=math.sin(d[12]),
+        sin_y=math.sin(d[13]),
+        cos_x=math.cos(d[12]),
+        cos_y=math.cos(d[13]),
+        max_r2=float(camera._max_radius_squared),
+        max_inv_r=float(camera._max_inverse_radius),
+    )
+
+
+def _warp_device_and_stream(device: torch.device):
+    """Resolve matching Warp device and stream for a Torch device."""
+    if device.type == "cuda":
+        return (
+            wp.device_from_torch(device),
+            wp.stream_from_torch(torch.cuda.current_stream(device)),
+        )
+    return "cpu", None
+
+
+def _extract_rational_kernel_args(camera: _PerspectiveCamera):
+    """Pack distorted ``RATIONAL_POLYNOMIAL`` calibration into Warp scalar vector args."""
+    p = _unpack_rational_params(camera)
+    return (
+        wp.vec4d(p.fx, p.fy, p.cx, p.cy),
+        wp.vec4d(p.k1, p.k2, p.p1, p.p2),
+        wp.vec4d(p.k3, p.k4, p.k5, p.k6),
+        wp.vec4d(p.s1, p.s2, p.s3, p.s4),
+        wp.vec4d(p.sin_x, p.sin_y, p.cos_x, p.cos_y),
+        wp.float64(p.max_r2),
+    )
+
+
+def _rational_distort_xy_torch(
+    x: torch.Tensor,
+    y: torch.Tensor,
+    r2: torch.Tensor,
+    p: _RationalParams,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Compute rational+tangential+prism distortion and denominator validity in FP64."""
+    r4 = r2 * r2
+    r6 = r2 * r2 * r2
+    num = 1.0 + p.k1 * r2 + p.k2 * r4 + p.k3 * r6
+    den = 1.0 + p.k4 * r2 + p.k5 * r4 + p.k6 * r6
+    den_ok = torch.isfinite(den) & (den != 0.0)
+    safe_den = torch.where(den_ok, den, torch.ones_like(den))
+    radial = num / safe_den
+    radial_deriv = (
+        (p.k1 + 2.0 * p.k2 * r2 + 3.0 * p.k3 * r4) * safe_den
+        - num * (p.k4 + 2.0 * p.k5 * r2 + 3.0 * p.k6 * r4)
+    ) / (safe_den * safe_den)
+    xd = (
+        x * radial
+        + 2.0 * p.p1 * x * y
+        + p.p2 * (r2 + 2.0 * x * x)
+        + p.s1 * r2
+        + p.s2 * r4
+    )
+    yd = (
+        y * radial
+        + p.p1 * (r2 + 2.0 * y * y)
+        + 2.0 * p.p2 * x * y
+        + p.s3 * r2
+        + p.s4 * r4
+    )
+    return xd, yd, radial, radial_deriv, den_ok
+
+
+def _rational_distort_jacobian_torch(
+    x: torch.Tensor,
+    y: torch.Tensor,
+    r2: torch.Tensor,
+    radial: torch.Tensor,
+    radial_deriv: torch.Tensor,
+    p: _RationalParams,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Compute analytic 2x2 distortion Jacobian ``(jxx, jxy, jyx, jyy)`` in FP64."""
+    cross = 2.0 * x * y * radial_deriv + 2.0 * p.p1 * x + 2.0 * p.p2 * y
+    prism_x = 2.0 * p.s1 + 4.0 * p.s2 * r2
+    prism_y = 2.0 * p.s3 + 4.0 * p.s4 * r2
+    jxx = (
+        radial
+        + 2.0 * x * x * radial_deriv
+        + 2.0 * p.p1 * y
+        + 6.0 * p.p2 * x
+        + prism_x * x
+    )
+    jxy = cross + prism_x * y
+    jyx = cross + prism_y * x
+    jyy = (
+        radial
+        + 2.0 * y * y * radial_deriv
+        + 6.0 * p.p1 * y
+        + 2.0 * p.p2 * x
+        + prism_y * y
+    )
+    return jxx, jxy, jyx, jyy
+
+
+def _project_rational_rays_torch(
+    rx: torch.Tensor,
+    ry: torch.Tensor,
+    rz: torch.Tensor,
+    params: _RationalParams,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Project rays through OpenCV's 14-term rational model in pure PyTorch FP64."""
+    valid = torch.isfinite(rx) & torch.isfinite(ry) & torch.isfinite(rz) & (rz > 0.0)
+    ones = torch.ones_like(rz)
+    zeros = torch.zeros_like(rz)
+    safe_z = torch.where(valid, rz, ones)
+    x = torch.where(valid, rx / safe_z, zeros)
+    y = torch.where(valid, ry / safe_z, zeros)
+    r2 = x * x + y * y
+    if math.isfinite(params.max_r2):
+        valid = valid & (r2 < params.max_r2)
+    x = torch.where(valid, x, zeros)
+    y = torch.where(valid, y, zeros)
+    r2 = torch.where(valid, r2, zeros)
+
+    xd, yd, radial, radial_deriv, den_ok = _rational_distort_xy_torch(x, y, r2, params)
+    valid = valid & den_ok
+    jxx, jxy, jyx, jyy = _rational_distort_jacobian_torch(
+        x, y, r2, radial, radial_deriv, params
+    )
+
+    tilt_z = (
+        params.sin_y * xd
+        - params.cos_y * params.sin_x * yd
+        + params.cos_y * params.cos_x
+    )
+    valid = valid & torch.isfinite(tilt_z) & (tilt_z != 0.0)
+    safe_tz = torch.where(valid, tilt_z, ones)
+    u = (params.cos_x * xd / safe_tz) * params.fx + params.cx
+    v = (
+        (params.cos_y * yd - params.sin_x * params.sin_y * xd) / safe_tz
+    ) * params.fy + params.cy
+    cos_xy = params.cos_x * params.cos_y
+    det = (
+        (jxx * jyy - jxy * jyx)
+        * (cos_xy * cos_xy)
+        / (safe_tz * safe_tz * safe_tz)
+        * (params.fx / safe_z)
+        * (params.fy / safe_z)
+    )
+    valid = (
+        valid
+        & torch.isfinite(det)
+        & (det > 0.0)
+        & torch.isfinite(u)
+        & torch.isfinite(v)
+    )
+    nan_t = torch.full_like(u, float("nan"))
+    return torch.where(valid, u, nan_t), torch.where(valid, v, nan_t), valid
+
+
+def _rational_newton_attempt_torch(
+    x_init: torch.Tensor,
+    y_init: torch.Tensor,
+    target_u: torch.Tensor,
+    target_v: torch.Tensor,
+    active_mask: torch.Tensor,
+    params: _RationalParams,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Pure-PyTorch damped 2x2 Newton attempt for rational unprojection."""
+    x = x_init.clone()
+    y = y_init.clone()
+    ones = torch.ones_like(x)
+    zeros = torch.zeros_like(x)
+    inf_t = torch.full_like(x, float("inf"))
+    active = active_mask.clone()
+
+    for _ in range(_MAX_INVERSE_ITERATIONS):
+        r2 = x * x + y * y
+        in_dom = active & torch.isfinite(r2)
+        if math.isfinite(params.max_r2):
+            in_dom = in_dom & (r2 < params.max_r2)
+        sx = torch.where(in_dom, x, zeros)
+        sy = torch.where(in_dom, y, zeros)
+        sr2 = torch.where(in_dom, r2, zeros)
+        xd, yd, rad, rad_d, den_ok = _rational_distort_xy_torch(sx, sy, sr2, params)
+        in_dom = in_dom & den_ok
+        tz = (
+            params.sin_y * xd
+            - params.cos_y * params.sin_x * yd
+            + params.cos_y * params.cos_x
+        )
+        in_dom = in_dom & torch.isfinite(tz) & (tz != 0.0)
+        safe_tz = torch.where(in_dom, tz, ones)
+        tx = params.cos_x * xd / safe_tz
+        ty = (params.cos_y * yd - params.sin_x * params.sin_y * xd) / safe_tz
+        res_u = (tx * params.fx + params.cx) - target_u
+        res_v = (ty * params.fy + params.cy) - target_v
+        err = torch.maximum(res_u.abs(), res_v.abs())
+        in_dom = in_dom & torch.isfinite(err)
+
+        need_step = in_dom & (err > _RATIONAL_TIGHT_TOL_PX)
+        if not bool(need_step.any()):
+            break
+
+        jxx, jxy, jyx, jyy = _rational_distort_jacobian_torch(
+            sx, sy, sr2, rad, rad_d, params
+        )
+        t_xx = (params.cos_x - tx * params.sin_y) / safe_tz
+        t_xy = (tx * params.cos_y * params.sin_x) / safe_tz
+        t_yx = (-params.sin_x * params.sin_y - ty * params.sin_y) / safe_tz
+        t_yy = (params.cos_y + ty * params.cos_y * params.sin_x) / safe_tz
+        ju_x = params.fx * (t_xx * jxx + t_xy * jyx)
+        ju_y = params.fx * (t_xx * jxy + t_xy * jyy)
+        jv_x = params.fy * (t_yx * jxx + t_yy * jyx)
+        jv_y = params.fy * (t_yx * jxy + t_yy * jyy)
+        det = ju_x * jv_y - ju_y * jv_x
+
+        solvable = need_step & torch.isfinite(det) & (det > _F64_EPS)
+        safe_det = torch.where(solvable, det, ones)
+        step_x = torch.where(solvable, (jv_y * res_u - ju_y * res_v) / safe_det, zeros)
+        step_y = torch.where(solvable, (ju_x * res_v - jv_x * res_u) / safe_det, zeros)
+        solvable = solvable & torch.isfinite(step_x) & torch.isfinite(step_y)
+        if not bool(solvable.any()):
+            break
+
+        # Compact backtracking line search only on the active subset.
+        idx = torch.nonzero(solvable, as_tuple=False).squeeze(-1)
+        sub_x = x[idx]
+        sub_y = y[idx]
+        sub_sx = step_x[idx]
+        sub_sy = step_y[idx]
+        sub_tu = target_u[idx]
+        sub_tv = target_v[idx]
+        sub_err = err[idx]
+        sub_ones = torch.ones_like(sub_x)
+        sub_scale = torch.ones_like(sub_x)
+        sub_imp = torch.zeros(idx.shape[0], dtype=torch.bool, device=x.device)
+        best_x = sub_x.clone()
+        best_y = sub_y.clone()
+        for _ in range(_RATIONAL_LINESEARCH_ITERS):
+            cand_x = sub_x - sub_sx * sub_scale
+            cand_y = sub_y - sub_sy * sub_scale
+            tu, tv, tv_ok = _project_rational_rays_torch(
+                cand_x, cand_y, sub_ones, params
+            )
+            t_err = torch.where(
+                tv_ok,
+                torch.maximum((tu - sub_tu).abs(), (tv - sub_tv).abs()),
+                torch.full_like(sub_err, float("inf")),
+            )
+            newly_imp = (~sub_imp) & tv_ok & (t_err < sub_err)
+            best_x = torch.where(newly_imp, cand_x, best_x)
+            best_y = torch.where(newly_imp, cand_y, best_y)
+            sub_imp = sub_imp | newly_imp
+            if bool(sub_imp.all()):
+                break
+            sub_scale = torch.where(sub_imp, sub_scale, sub_scale * 0.5)
+
+        x[idx] = best_x
+        y[idx] = best_y
+        active = torch.zeros_like(active)
+        active[idx[sub_imp]] = True
+        if not bool(active.any()):
+            break
+
+    u_chk, v_chk, ok_chk = _project_rational_rays_torch(x, y, ones, params)
+    final_err = torch.where(
+        ok_chk,
+        torch.maximum((u_chk - target_u).abs(), (v_chk - target_v).abs()),
+        inf_t,
+    )
+    return x, y, final_err
+
+
+@torch.no_grad()
+def rational_unproject_torch(
+    pixels: torch.Tensor,
+    camera: _PerspectiveCamera,
+    *,
+    use_warp: bool | None = None,
+) -> torch.Tensor:
+    """Batched FP64 inverse matching ``_PerspectiveCamera.unproject`` for ``RATIONAL_POLYNOMIAL``.
+
+    Args:
+        pixels: Source image coordinates shaped ``(..., 2)`` on CPU or CUDA.
+        camera: A ``_PerspectiveCamera`` (``RATIONAL_POLYNOMIAL`` or ``PINHOLE``).
+        use_warp: Override backend selection (``None`` uses Warp on CUDA when
+            installed and pure-PyTorch on CPU).
+
+    Returns:
+        Unit forward rays shaped ``(..., 3)`` in ``torch.float64`` on
+        ``pixels.device``, with ``NaN`` for invalid inversions.
+    """
+    if not isinstance(camera, _PerspectiveCamera):
+        raise TypeError(
+            f"rational_unproject_torch requires a _PerspectiveCamera, "
+            f"got {type(camera).__name__} ({getattr(camera, 'model_name', 'unknown')})"
+        )
+    if pixels.ndim == 0 or pixels.shape[-1] != 2:
+        raise ValueError(f"pixels must have shape (..., 2), got {tuple(pixels.shape)}")
+    if camera._projection_parameters is None:
+        return _pinhole_unproject_torch(pixels, camera)
+
+    orig_shape = pixels.shape[:-1]
+    device = pixels.device
+    flat = pixels.detach().to(dtype=torch.float64).reshape(-1, 2).contiguous()
+    n_pts = flat.shape[0]
+    if n_pts == 0:
+        return torch.empty((*orig_shape, 3), dtype=torch.float64, device=device)
+
+    should_use_warp = (
+        (device.type == "cuda" and wp is not None)
+        if use_warp is None
+        else bool(use_warp)
+    )
+    if should_use_warp:
+        if wp is None:
+            raise RuntimeError("use_warp=True requested, but warp is not installed")
+        wp.init()
+        out_rays = torch.empty((n_pts, 3), dtype=torch.float64, device=device)
+        wp_device, wp_stream = _warp_device_and_stream(device)
+        rat_args = _extract_rational_kernel_args(camera)
+        wp.launch(
+            _rational_unproject_kernel,
+            dim=n_pts,
+            inputs=[
+                wp.from_torch(flat, dtype=wp.float64, requires_grad=False),
+                *rat_args,
+                wp.float64(float(camera._max_inverse_radius)),
+            ],
+            outputs=[wp.from_torch(out_rays, dtype=wp.float64, requires_grad=False)],
+            device=wp_device,
+            stream=wp_stream,
+            record_tape=False,
+        )
+        return out_rays.reshape(*orig_shape, 3)
+
+    # Pure-PyTorch FP64 path.
+    p = _unpack_rational_params(camera)
+    u = flat[:, 0]
+    v = flat[:, 1]
+    valid = torch.isfinite(u) & torch.isfinite(v)
+    zeros = torch.zeros_like(u)
+    safe_u = torch.where(valid, u, torch.full_like(u, p.cx))
+    safe_v = torch.where(valid, v, torch.full_like(v, p.cy))
+    tx = (safe_u - p.cx) / p.fx
+    ty = (safe_v - p.cy) / p.fy
+    norm_r = torch.hypot(tx, ty)
+    valid = valid & torch.isfinite(norm_r)
+    if math.isfinite(p.max_inv_r):
+        valid = valid & (norm_r <= p.max_inv_r)
+
+    def _clamp_disk(
+        cand_x: torch.Tensor, cand_y: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        r2_c = cand_x * cand_x + cand_y * cand_y
+        fin = torch.isfinite(r2_c)
+        cx_out = torch.where(fin, cand_x, zeros)
+        cy_out = torch.where(fin, cand_y, zeros)
+        if math.isfinite(p.max_r2):
+            r2_safe = torch.where(fin, r2_c, zeros)
+            outside = r2_safe >= p.max_r2
+            denom = torch.where(outside, r2_safe, torch.ones_like(r2_safe))
+            shrink = torch.sqrt(0.9 * p.max_r2 / denom)
+            cx_out = torch.where(outside, cx_out * shrink, cx_out)
+            cy_out = torch.where(outside, cy_out * shrink, cy_out)
+        return cx_out, cy_out
+
+    cos_xy = p.cos_x * p.cos_y
+    w_inv = -p.cos_x * p.sin_y * tx + p.sin_x * ty + 1.0
+    tilt_ok = torch.isfinite(w_inv) & (w_inv.abs() > 1e-12) & ((w_inv * cos_xy) > 0.0)
+    safe_w = torch.where(tilt_ok, w_inv, torch.ones_like(w_inv))
+    x0 = torch.where(tilt_ok, (p.cos_y * tx) / safe_w, tx)
+    y0 = torch.where(tilt_ok, (p.sin_x * p.sin_y * tx + p.cos_x * ty) / safe_w, ty)
+    x0, y0 = _clamp_disk(x0, y0)
+
+    x, y, err = _rational_newton_attempt_torch(x0, y0, safe_u, safe_v, valid, p)
+    retry = valid & (~torch.isfinite(err) | (err > _RATIONAL_ACCEPT_TOL_PX))
+    if bool(retry.any()):
+        x_alt, y_alt = (zeros, zeros) if cos_xy > 0.0 else _clamp_disk(tx, ty)
+        x2, y2, err2 = _rational_newton_attempt_torch(
+            x_alt, y_alt, safe_u, safe_v, retry, p
+        )
+        take2 = retry & torch.isfinite(err2) & ((~torch.isfinite(err)) | (err2 < err))
+        x = torch.where(take2, x2, x)
+        y = torch.where(take2, y2, y)
+        err = torch.where(take2, err2, err)
+
+    ok = valid & torch.isfinite(err) & (err <= _RATIONAL_ACCEPT_TOL_PX)
+    forward = torch.stack((x, y, torch.ones_like(x)), dim=1)
+    max_abs = forward.abs().amax(dim=1, keepdim=True).clamp(min=1e-30)
+    forward = forward / max_abs
+    forward = forward / torch.linalg.norm(forward, dim=1, keepdim=True)
+    ok = ok & torch.isfinite(forward).all(dim=1)
+    rays = torch.where(ok[:, None], forward, torch.full_like(forward, float("nan")))
+    return rays.reshape(*orig_shape, 3)
+
+
 def _pinhole_unproject_torch(
     pixels: torch.Tensor,
     camera: CameraModel,
@@ -602,6 +1477,8 @@ def compute_perspective_crop_params_batch(
     camera: CameraModel,
     crop_side_pixels: int,
     device: str | torch.device = "cpu",
+    *,
+    use_warp: bool | None = None,
 ) -> tuple[
     list[dict[str, Any] | None],
     np.ndarray,
@@ -612,9 +1489,9 @@ def compute_perspective_crop_params_batch(
     """Compute batched virtual-camera parameters for perspective hand crops.
 
     Generates the exact ``4 * crop_side_pixels + 1`` samples along each bbox
-    edge plus the bbox center, runs batched unprojection (FP64 PyTorch on
-    ``device`` for ``FISHEYE624``/``KB4``, closed-form FP64 for ``PINHOLE``,
-    and CPU fallback for ``RATIONAL_POLYNOMIAL``/other models), computes the
+    edge plus the bbox center, runs batched unprojection (FP64 on ``device``
+    for ``FISHEYE624``, ``KB4``, ``PINHOLE``, and ``RATIONAL_POLYNOMIAL``, and
+    CPU fallback for custom models), computes the
     exact shortest-arc ``crop_to_source_rotation``, applies the identical ROI
     failure checks as :func:`inference.camera.perspective_crop.perspective_crop`,
     and mirrors right-hand virtual cameras via
@@ -626,6 +1503,8 @@ def compute_perspective_crop_params_batch(
         camera: Source ``CameraModel``.
         crop_side_pixels: Side length of the square crop in pixels.
         device: Torch device used for batched FP64 unprojection and geometry.
+        use_warp: Optional backend override passed to ``rational_unproject_torch``
+            (``None`` uses Warp on CUDA when installed and pure-PyTorch on CPU).
 
     Returns:
         Five-tuple ``(params_list, valid_indices, rotations, focal_lengths, flip_x)``:
@@ -670,12 +1549,14 @@ def compute_perspective_crop_params_batch(
 
     if isinstance(camera, _FisheyeCamera):
         sample_rays = fisheye_unproject_torch(sample_pixels, camera)
+    elif _is_distorted_rational(camera):
+        sample_rays = rational_unproject_torch(sample_pixels, camera, use_warp=use_warp)
     elif (
         isinstance(camera, _PerspectiveCamera) and camera._projection_parameters is None
     ) or getattr(camera, "model_name", None) == "PINHOLE":
         sample_rays = _pinhole_unproject_torch(sample_pixels, camera)
     else:
-        # CPU fallback for RATIONAL_POLYNOMIAL and any custom CameraModel.
+        # CPU fallback for any custom CameraModel wrapper.
         sample_rays_np = camera.unproject(sample_pixels.detach().cpu().numpy())
         sample_rays = torch.from_numpy(np.ascontiguousarray(sample_rays_np)).to(
             device=torch_device, dtype=torch.float64
@@ -784,8 +1665,13 @@ def compute_perspective_crop_params_batch(
 
 
 def _extract_camera_kernel_args(camera: CameraModel):
-    """Pack PINHOLE / KB4 / FISHEYE624 calibration into Warp scalar vector args."""
-    model_id = _FAST_CAMERA_MODEL_IDS[camera.model_name]
+    """Pack PINHOLE (including zero-distortion RATIONAL_POLYNOMIAL) / KB4 / FISHEYE624 args."""
+    model_id = (
+        _CAMERA_MODEL_PINHOLE
+        if isinstance(camera, _PerspectiveCamera)
+        and camera._projection_parameters is None
+        else _FAST_CAMERA_MODEL_IDS[camera.model_name]
+    )
     K = camera.K
     intrinsics = wp.vec4d(
         float(K[0, 0]), float(K[1, 1]), float(K[0, 2]), float(K[1, 2])
@@ -819,7 +1705,7 @@ def _launch_warp_perspective_crop(
     camera: CameraModel,
     crop_side_pixels: int,
 ) -> torch.Tensor:
-    """Launch ``_fisheye_perspective_crop_u8_kernel`` on CPU or CUDA."""
+    """Launch the Warp perspective-crop kernel (fisheye/pinhole or rational) on CPU or CUDA."""
     if wp is None:
         raise RuntimeError("warp is not installed")
     wp.init()
@@ -829,41 +1715,44 @@ def _launch_warp_perspective_crop(
     src_h = int(src_images.shape[1])
     src_w = int(src_images.shape[2])
 
-    src_images_c = src_images.contiguous()
-    frame_indices_c = frame_indices.to(device=device, dtype=torch.int32).contiguous()
-    rotations_c = rotations.to(device=device, dtype=torch.float64).contiguous()
-    focal_lengths_c = focal_lengths.to(device=device, dtype=torch.float64).contiguous()
-    flip_x_c = flip_x.to(device=device, dtype=torch.int32).contiguous()
+    src_images_c = src_images.detach().contiguous()
+    frame_indices_c = (
+        frame_indices.detach().to(device=device, dtype=torch.int32).contiguous()
+    )
+    rotations_c = rotations.detach().to(device=device, dtype=torch.float64).contiguous()
+    focal_lengths_c = (
+        focal_lengths.detach().to(device=device, dtype=torch.float64).contiguous()
+    )
+    flip_x_c = flip_x.detach().to(device=device, dtype=torch.int32).contiguous()
 
     out_crops = torch.empty(
         (m_jobs, crop_side_pixels, crop_side_pixels, 3),
         dtype=torch.uint8,
         device=device,
     )
-
-    if device.type == "cuda":
-        wp_device = wp.device_from_torch(device)
-        wp_stream = wp.stream_from_torch(torch.cuda.current_stream(device))
+    wp_device, wp_stream = _warp_device_and_stream(device)
+    if _is_distorted_rational(camera):
+        kernel = _rational_perspective_crop_u8_kernel
+        cam_args = _extract_rational_kernel_args(camera)
     else:
-        wp_device = "cpu"
-        wp_stream = None
+        kernel = _fisheye_perspective_crop_u8_kernel
+        cam_args = _extract_camera_kernel_args(camera)
 
-    cam_args = _extract_camera_kernel_args(camera)
     wp.launch(
-        _fisheye_perspective_crop_u8_kernel,
+        kernel,
         dim=(m_jobs, crop_side_pixels, crop_side_pixels),
         inputs=[
-            wp.from_torch(src_images_c, dtype=wp.uint8),
-            wp.from_torch(frame_indices_c, dtype=wp.int32),
-            wp.from_torch(rotations_c, dtype=wp.float64),
-            wp.from_torch(focal_lengths_c, dtype=wp.float64),
-            wp.from_torch(flip_x_c, dtype=wp.int32),
+            wp.from_torch(src_images_c, dtype=wp.uint8, requires_grad=False),
+            wp.from_torch(frame_indices_c, dtype=wp.int32, requires_grad=False),
+            wp.from_torch(rotations_c, dtype=wp.float64, requires_grad=False),
+            wp.from_torch(focal_lengths_c, dtype=wp.float64, requires_grad=False),
+            wp.from_torch(flip_x_c, dtype=wp.int32, requires_grad=False),
             wp.int32(crop_side_pixels),
             wp.int32(src_h),
             wp.int32(src_w),
             *cam_args,
         ],
-        outputs=[wp.from_torch(out_crops, dtype=wp.uint8)],
+        outputs=[wp.from_torch(out_crops, dtype=wp.uint8, requires_grad=False)],
         device=wp_device,
         stream=wp_stream,
         record_tape=False,
@@ -872,7 +1761,7 @@ def _launch_warp_perspective_crop(
 
 
 @torch.no_grad()
-def _fisheye_perspective_crop_u8_torch(
+def _perspective_crop_u8_torch(
     src_images: torch.Tensor,
     frame_indices: torch.Tensor,
     rotations: torch.Tensor,
@@ -881,7 +1770,7 @@ def _fisheye_perspective_crop_u8_torch(
     camera: CameraModel,
     crop_side_pixels: int,
 ) -> torch.Tensor:
-    """Pure-PyTorch fallback matching ``_fisheye_perspective_crop_u8_kernel`` bit-for-bit."""
+    """Pure-PyTorch fallback matching the Warp perspective-crop kernels bit-for-bit."""
     device = src_images.device
     m_jobs = int(frame_indices.shape[0])
     src_h = int(src_images.shape[1])
@@ -900,6 +1789,9 @@ def _fisheye_perspective_crop_u8_torch(
     fy = float(camera.K[1, 1])
     k_cx = float(camera.K[0, 2])
     k_cy = float(camera.K[1, 2])
+    rational_params = (
+        _unpack_rational_params(camera) if _is_distorted_rational(camera) else None
+    )
     tp_coeffs: tuple[float, float, float, float, float, float] | None = None
     if isinstance(camera, _FisheyeCamera):
         radial_poly = [float(c) for c in camera._radial_polynomial]
@@ -954,7 +1846,13 @@ def _fisheye_perspective_crop_u8_torch(
             torch.isfinite(rx) & torch.isfinite(ry) & torch.isfinite(rz) & (rz > 0.0)
         )
 
-        if model_id == _CAMERA_MODEL_PINHOLE:
+        if rational_params is not None:
+            u, v, rat_valid = _project_rational_rays_torch(rx, ry, rz, rational_params)
+            valid_ray = valid_ray & rat_valid
+        elif (
+            model_id == _CAMERA_MODEL_PINHOLE
+            or model_id == _CAMERA_MODEL_RATIONAL_POLYNOMIAL
+        ):
             safe_rz = torch.where(valid_ray, rz, torch.ones_like(rz))
             u = (rx / safe_rz) * fx + k_cx
             v = (ry / safe_rz) * fy + k_cy
@@ -1064,7 +1962,7 @@ def _crop_fallback_opencv(
     camera: CameraModel,
     crop_side_pixels: int,
 ) -> list[np.ndarray]:
-    """CPU OpenCV fallback for non-fast camera models (e.g., RATIONAL_POLYNOMIAL)."""
+    """CPU OpenCV fallback for custom CameraModel wrappers and non-fast camera models."""
     crops: list[np.ndarray] = []
     for job_i in valid_indices:
         params = params_list[int(job_i)]
@@ -1140,7 +2038,7 @@ def crop_chunk_gpu(
     Args:
         images_bgr_chunk: Sequence (or mapping) of ``(H, W, 3)`` uint8 BGR
             frames for the chunk. May be ``None`` when ``images_bgr_gpu`` is
-            supplied and ``camera`` is PINHOLE, KB4, or FISHEYE624.
+            supplied and ``camera`` is PINHOLE, KB4, FISHEYE624, or RATIONAL_POLYNOMIAL.
         crop_jobs_in_chunk: Sequence of ``(frame_idx, image_id, hand, bbox)``
             tuples (or dicts with those keys) in model job order.
         camera: Source ``CameraModel`` shared across the chunk.
@@ -1200,7 +2098,7 @@ def crop_chunk_gpu(
         valid_focals,
         flip_x_np,
     ) = compute_perspective_crop_params_batch(
-        bboxes_arr, hands, camera, crop_side_pixels, torch_device
+        bboxes_arr, hands, camera, crop_side_pixels, torch_device, use_warp=use_warp
     )
 
     m_valid = len(valid_indices)
@@ -1333,7 +2231,7 @@ def crop_chunk_gpu(
             crop_side_pixels,
         )
     else:
-        crops_tensor = _fisheye_perspective_crop_u8_torch(
+        crops_tensor = _perspective_crop_u8_torch(
             src_images_t,
             frame_indices_t,
             rotations_t,
@@ -1360,5 +2258,6 @@ __all__ = [
     "compute_perspective_crop_params_batch",
     "crop_chunk_gpu",
     "fisheye_unproject_torch",
+    "rational_unproject_torch",
     "supports_gpu_perspective_crop",
 ]

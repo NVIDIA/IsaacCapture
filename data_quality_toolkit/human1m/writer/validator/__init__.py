@@ -4,7 +4,7 @@
 """Validation levels and the rules that run above ``integrity``.
 
 The writer owns the callback, buffering and publication; this package owns rule evaluation and its per-shard
-state. See ``README.md`` for the API and ``checks.md`` for every rule.
+state. See ``README.md`` for the API; the documentation site lists every rule.
 """
 
 from __future__ import annotations

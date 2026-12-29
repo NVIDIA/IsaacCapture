@@ -12,7 +12,7 @@ import shutil
 
 import pytest
 import yaml
-from _app import EXAMPLE_DIR, ZED_SOURCE, guide_text
+from _app import CONFIG_REFERENCE, EXAMPLE_DIR, ZED_SOURCE
 
 from isaaccapture_examples.televiz import app as televiz
 from isaaccapture_examples.televiz.pipeline import config as config_module
@@ -220,14 +220,11 @@ def test_a_quoted_flag_is_refused_and_not_read_as_true(tmp_path):
 
 
 def test_the_guide_lists_every_key_with_its_default():
-    text = guide_text()
-    # The block under the guide's Configuration heading, wherever the page
-    # puts it and however far it is indented there.
-    start = text.index("display:\n", text.index(".. _televiz-configuration:"))
+    text = CONFIG_REFERENCE.read_text(encoding="utf-8")
+    # The YAML block under the reference's Configuration heading.
+    start = text.index("display:\n", text.index("\n## Configuration\n"))
     start = text.rindex("\n", 0, start) + 1
-    block = textwrap.dedent(
-        text[start : text.index("A camera that is shown as", start)]
-    )
+    block = textwrap.dedent(text[start : text.index("```", start)])
     listed = yaml.safe_load(block.replace("{...}", "null"))
     defaults = {
         section.name: dataclasses.asdict(getattr(AppConfig(), section.name))
