@@ -23,8 +23,8 @@ address for each plane.
 
 .. agent-prompt:: set up a Jetson camera
 
-   First ask me which camera I have and which driver its vendor ships for my board. Then
-   recommend camera_argus or camera_sipl, say why, and let me choose.
+   First ask me which camera I have. Then ask which driver its vendor ships for my board.
+   Then recommend camera_argus or camera_sipl, say why, and let me choose.
 
 Pick your plugin
 ----------------
