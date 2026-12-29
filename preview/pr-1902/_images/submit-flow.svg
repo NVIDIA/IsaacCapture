@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 236" role="img" aria-labelledby="title desc">
 <title id="title">From plugin to submitted take</title>
-<desc id="desc">Build the plugin, open a pull request, test conformance, then submit the take. If the test fails, fix the plugin, push and test again. The pull request link goes into the submission form.</desc>
+<desc id="desc">Build the plugin, open a pull request, test conformance, then submit the take. If the verdict is fail, find the cause, fix it, push and test again. The pull request link goes into the submission form.</desc>
 <defs>
 <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#5a6270"/></marker>
 </defs>
@@ -28,6 +28,6 @@
 <path d="M323 58V30H760V56" fill="none" stroke="#76b900" stroke-width="2" marker-end="url(#arrow)"/>
 <text x="541" y="21" font-size="14" font-weight="600" fill="#3f6600" text-anchor="middle">the pull request link goes into the form</text>
 <path d="M543 154V190H103V156" fill="none" stroke="#5a6270" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
-<text x="323" y="212" font-size="14" fill="#5a6270" text-anchor="middle">if the verdict is fail: fix the plugin, push, test again</text>
+<text x="323" y="212" font-size="14" fill="#5a6270" text-anchor="middle">if the verdict is fail: find the cause, fix it, push, test again</text>
 </g>
 </svg>

@@ -463,7 +463,7 @@
 <p>For devices that provide hand or full-body poses. Send us the take you recorded, together with the
 pull request it belongs to.</p>
 <figure class="align-default">
-<a class="reference internal image-reference" href="../_images/submit-flow.svg"><img alt="Build the plugin, open a pull request, test conformance, then submit the take. The pull request link goes into the form. If the verdict is fail, fix the plugin, push and test again." src="../_images/submit-flow.svg" style="width: 100%;" />
+<a class="reference internal image-reference" href="../_images/submit-flow.svg"><img alt="Build the plugin, open a pull request, test conformance, then submit the take. The pull request link goes into the form. If the verdict is fail, find the cause, fix it, push and test again." src="../_images/submit-flow.svg" style="width: 100%;" />
 </a>
 </figure>
 <section id="before-you-submit">
@@ -472,9 +472,10 @@ pull request it belongs to.</p>
 <li><p>Your plugin is in an open pull request (<a class="reference internal" href="../development/contributing.html"><span class="doc">Contributing</span></a>).</p></li>
 <li><p>You recorded the take from a commit you pushed to it: <a class="reference internal" href="overview.html"><span class="doc">Test Conformance</span></a>.</p></li>
 <li><p>You have the archive, <code class="docutils literal notranslate"><span class="pre">&lt;take&gt;-hand.&lt;verdict&gt;.zip</span></code> or <code class="docutils literal notranslate"><span class="pre">&lt;take&gt;-body.&lt;verdict&gt;.zip</span></code>. The agent
-packages it for you.</p></li>
+packages it for you. To do it by hand, follow “Submit” in <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/python/isaaccapture/cts/README.md" rel="noopener noreferrer" target="_blank">the guide</a>.</p></li>
 </ul>
-<p>If you tested a headset’s own tracking and have no pull request, there is nothing to submit.</p>
+<p>The form is for integration pull requests. If you tested a headset’s own tracking without one, keep
+the take for your own review.</p>
 </section>
 <section id="submit">
 <h2>Submit<a class="headerlink" href="#submit" title="Link to this heading">#</a></h2>
@@ -503,10 +504,12 @@ form only, never in the pull request.</p>
 </colgroup>
 <tbody>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">pass</span></code></p></td>
-<td><p>Nothing in the take argues against the integration. Submit it.</p></td>
+<td><p>Nothing in the take argues against the integration. Submit it, unless the report says <code class="docutils literal notranslate"><span class="pre">no</span>
+<span class="pre">motion-step</span> <span class="pre">labels</span> <span class="pre">beside</span> <span class="pre">the</span> <span class="pre">recording</span></code>: then the pose checks did not run.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">fail</span></code></p></td>
-<td><p>The device or its plugin caused a failure. Fix it and record again, or submit with an
+<td><p>The checker puts a failure down to the device or its plugin. Read the failed checks first: a
+damaged labels file can also cause one. Fix the cause and record again, or submit with an
 explanation.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">retake</span></code></p></td>

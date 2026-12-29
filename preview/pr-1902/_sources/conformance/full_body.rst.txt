@@ -86,7 +86,7 @@ The figures face you, so their left arm is on your right.
 
       To about hip height. The other foot stays put.
       +++
-      Tests: only that leg moves
+      Measures: how far the other hip moves
 
    .. grid-item-card:: 7 · Right knee up
       :img-top: /_static/cts/full_body/07-right_leg_raise.gif
@@ -96,7 +96,7 @@ The figures face you, so their left arm is on your right.
 
       To about hip height. The other foot stays put.
       +++
-      Tests: only that leg moves
+      Measures: how far the other hip moves
 
    .. grid-item-card:: 8 · Squat twice
       :img-top: /_static/cts/full_body/08-squat_x2.gif
@@ -128,8 +128,9 @@ The figures face you, so their left arm is on your right.
 
 .. _cts-full-body-rehearse:
 
-Walk through the cards once before you record. With a suit, a second person presses space. Takes are
-never overwritten, so record as many as you like.
+Clear enough space to raise both arms overhead, squat and march, then walk through the cards once
+before you record. With a suit, a second person presses space. Every take is kept, so record as many
+as you like, but never start two in the same second.
 
 .. _cts-full-body-record:
 .. _cts-full-body-check:
@@ -149,14 +150,17 @@ Record and check
    If the setup is incomplete, tell me what is missing and ask before you build or install.
    Before recording, check that no tracked file under src/python/isaaccapture/cts/ is
    changed and, for a plugin, that my commit is pushed to its pull request.
-   Start CloudXR and the capture. Give me the addresses to open in the headset, in order,
-   and the one to open on this workstation. Wait while I press Start recording and perform.
-   Then run the checker, explain each failed check, and package the take.
+   Use the CloudXR service that is running, or start one. I will accept the CloudXR licence
+   and connect the headset myself: give me the addresses to open in it, in order, and never
+   pass --accept-eula. Start the capture only when I say that I am ready, and give me the
+   address to open on this workstation. Wait while I press Start recording and perform.
+   Then run the checker, explain each failed check, and package the take. If the report has
+   no motion-step labels, tell me: a pass then does not count.
    Do not change tracked files under src/python/isaaccapture/cts/, and never edit,
    rename or delete a take. Report the verdict as printed. Do not upload the archive or post anything.
-   Finish with the archive's location and a "Device conformance" text for my pull request:
-   suite, take, verdict, archive name with the first 12 characters of its SHA-256, and notes
-   on any failed check.
+   Finish with the archive's location and, if I have a pull request, a "Device conformance"
+   text for it: suite, take, verdict, archive name with the first 12 characters of its
+   SHA-256, and notes on any failed check.
 
 To do it by hand, or when something goes wrong, use
 :code-file:`the same guide <src/python/isaaccapture/cts/full_body/README.md>`.
