@@ -6,7 +6,7 @@ SPDX-License-Identifier: Apache-2.0
 # Full-body device CTS checker
 
 Decides whether a third-party full-body motion-capture integration works, from one MCAP
-recording of a prescribed motion script and nothing else. It runs 38 checks over the
+recording of a prescribed motion script and its label sidecar. It runs 38 checks over the
 recording and returns one verdict:
 
 | Verdict | Exit status | Meaning |
@@ -41,10 +41,11 @@ directory.
 
 ## Record a take
 
-[`../README.md`](../README.md) is the step-by-step: the setup, the headset, the ten
-steps, the four files a take leaves behind, and what to do when it goes wrong. Recording
-is **Linux only** — it drives the device through Isaac Capture — while everything above
-and below this section runs on macOS too.
+The setup and the headset connection are in [`../../README.md`](../../README.md#set-up).
+[`../README.md`](../README.md) is the step-by-step recording: the ten steps, the four
+files a take leaves behind, and what to do when it goes wrong. Recording is **Linux only**
+— it drives the device through Isaac Capture — while everything above and below this
+section runs on macOS too.
 
 The label sidecar (`<recording>.labels.json`) carries the motion windows the posture
 checks read. The capture panel writes it once the file is closed: each window is resolved
@@ -54,7 +55,7 @@ trigger or the keyboard opened it. The labels are a separate file, not a channel
 the MCAP.
 
 The trigger and the keyboard are equivalent: with two people the one at the screen does
-the pressing, and a mocap suit has no controllers at all.
+the pressing.
 
 If the headset sends no body tracking, every joint arrives invalid and only the container
 and envelope checks can run; see
@@ -67,9 +68,11 @@ and envelope checks can run; see
     ~/isaaccapture-cts/<take>/<take>-body.mcap
 ```
 
-Spell the recording out. Do not use a symlink or a copy of the `.mcap` elsewhere: it has
-no `.labels.json` beside *it*, so every posture check goes unanswered and the verdict can read
-`pass` instead of `retake`.
+Open the original `.mcap`, with its labels beside it. The checker looks for
+`<recording>.labels.json` at the path as you wrote it, so a lone copy, or a symlink
+with no labels beside it, hides them: every check on a labelled step goes unanswered and a
+`retake` can read `pass`.
+The report then has a missing-label note. `--labels` names the file directly.
 
 | Option | Effect |
 |---|---|
@@ -79,7 +82,10 @@ no `.labels.json` beside *it*, so every posture check goes unanswered and the ve
 | `--list-checks` | Print the check names with their group, severity and a one-line summary. The one option that needs no recording, so it answers *what does this thing look for* before a take exists. |
 
 Labels are optional. Without them the posture window measurements report that they could not
-be answered, and the envelope and geometry checks still run.
+be answered, and the envelope and geometry checks still run. A labels file that lacks only
+some steps gets no note, and those steps are not checked: before trusting a `pass`, see that
+the `segmentation.label_windows_wellformed` line says 10 windows. With a suit, also read the
+tail on the `segmentation.label_alignment` line: [the windows can be misplaced](../README.md#what-you-get).
 
 ## Read the report
 
@@ -108,7 +114,10 @@ verdict  RETAKE
     ~/isaaccapture-cts/<take>/<take>-body.mcap
 ```
 
-Prints the same report, then serves a panel on `http://127.0.0.1:8080`. It takes
+![The full-body checker's viewer](../../../../../../docs/source/_static/cts/full-body-checker-panel.png)
+
+Prints the same report, then serves a panel on port 8080, or the next free one; open the
+address it prints. It takes
 `--labels`, and `--host` / `--port` for reaching it from another machine. It shows the
 things a list of 38 lines cannot:
 
@@ -131,7 +140,9 @@ checker runs on `mcap` and `flatbuffers` alone.
 
 **`package for submission`** in the panel builds one archive and downloads it through the
 browser — so it lands on the machine you will send it from, even when the panel is being
-viewed over `--host`. Right-click the link it offers for *Save as…* to choose where.
+viewed over `--host`. Right-click the link it offers for *Save as…* to choose where. The
+[packaging command](#package-without-the-viewer) builds an archive with the same layout.
+[Submit](../../README.md#submit) says where the archive goes.
 
 ```text
 mydevice_2026-03-04_101530-body.retake.zip           the take and the verdict, so a mailbox
@@ -154,12 +165,24 @@ only that member. Each check in it carries its **`mark`** and its group, so noth
 reading the file has to reimplement how a result is displayed or how the verdict is
 reached.
 
-The recording and its sidecars are the evidence; the packed report is a convenience. The
-checker is deterministic, so re-running it on the archive reproduces the verdict exactly
-— at the same commit, which is why `tool.commit` is in there. **The labels sidecar cannot
-be regenerated** from the recording: without it every posture check reports unanswered and the
-verdict changes, which is why the archive holds more than one file. A companion that was
-never there is not an error; `inputs.missing` names it.
+The recording and its sidecars are the evidence; the packed report is a convenience. To
+check an archive again, extract it, keep its files together and run the checker at the
+report's `tool.commit`. **The labels sidecar cannot be regenerated** from the recording:
+without it every check on a labelled step goes unanswered and a `retake` can read `pass`.
+The panel packs a take with a companion missing and names it in `inputs.missing`; the
+command below refuses it.
+
+### Package without the viewer
+
+```bash
+.venv/bin/python -m full_body_cts.package /path/to/take-body.mcap --output-dir /path/to/output
+```
+
+This uses the viewer's bundle builder: it reruns all checks on a private copy of the
+take's four files, packs that same copy, and prints the archive's verdict and SHA-256.
+It writes no archive when a file is missing, or when the originals no longer match the
+copy at the end. It does not require the optional panel dependencies.
+Existing archives are never overwritten.
 
 ## Check groups
 
@@ -170,6 +193,41 @@ Every check carries a group, which `--json` reports and `--list-checks` prints.
 | `signal` | Schema and envelope conformance — the right schema and channel, timestamps, finite values, unit quaternions, a pose on every record — and signal quality: frame rate and jitter, dropouts, validity trend, plausible joint speed. |
 | `geometry` | Skeleton geometry — up axis, metres, handedness, bone-length constancy, human proportions, left/right labelling, joint indexing, quaternion component order, position/orientation agreement. |
 | `posture` | Posture semantics over the motion windows — was each step performed, in order, and does each joint angle read what the pose implies. |
+
+### What each step is judged on
+
+The last column is what a miss contributes. A device failure (`fail`) outweighs a
+performance one (`retake`), and a failed check can leave the checks that build on it
+unanswered. Checks marked *measured* have no limit and never change the verdict.
+
+| Step | Check | Limit | Verdict |
+|---|---|---|---|
+| 1 `a_pose_still` | none of its own | the `signal` and `geometry` checks cover the whole take | — |
+| 2 `t_pose_hold_open` | `posture.tpose_arm_droop`, `posture.tpose_left_right_asymmetry` | measured | — |
+| 3 `neutral_stance` | `posture.contralateral_crosstalk_single_leg_raise` | measured: the rest angles that steps 6 and 7 are compared with | — |
+| 4, 5 arm raises | `posture.arm_raise_range_of_motion` | in each raise, the shoulder-to-hand line reaches 60° or more above horizontal | `retake`; unanswered when neither raise is measurable |
+| | `performance.arm_raise_torso_stability` | the pelvis tilts sideways 6° at most | `retake` |
+| 6, 7 knee raises | `posture.contralateral_crosstalk_single_leg_raise` | measured: how much the still hip moves | — |
+| 8 `squat_x2` | `performance.squat_depth_sufficient` | the deepest rep reaches 20° or more of hip flexion, averaged over both sides | `retake`; unanswered when no rep is found |
+| | `posture.squat_rep_repeatability` | the second rep's peak hip flexion is within 20% of the first's | `fail`; unanswered with fewer than two reps |
+| | `posture.squat_knee_symmetry` | at the bottom of each rep the knees agree within 10° | `fail`; `retake` when the hips or ankles also differ by more than 5°; unanswered below 20° of hip flexion |
+| 9 `march_in_place` | `posture.march_ankle_antiphase` | the left and right hip angles do not rise together: correlation 0 or less | `fail`; unanswered below 30 usable frames |
+| | `performance.march_cadence_steady` | the times between left-leg lifts have a standard deviation of 25% of their mean or less | `retake`; unanswered below three lifts |
+| 10 `t_pose_hold_close` | `posture.cumulative_drift_between_tpose_windows` | measured: how far the pose moved since step 2 | — |
+
+Two more checks cover steps 4–9, and a miss on either contributes a `retake`.
+`segmentation.labelled_step_actually_performed` asks that each step's main joint, when
+measurable, swings 15° or more from peak to peak: the raised shoulder or hip in steps 4–7,
+the left hip in steps 8 and 9. `segmentation.step_order_matches_labels` asks, for steps
+4–7, that no other arm or leg swings over 10° more than the one the label names.
+
+Each label window needs a frame, and at least 98% of it inside the recorded span. A
+labels file that misses this, has no windows, or has them empty, overlapping, duplicated or
+out of order, gives a `fail`
+(`segmentation.label_windows_wellformed`, `segmentation.label_alignment`). Without labels
+the window checks go unanswered.
+
+The T-poses and the neutral stance are measured over the last 60% of their window.
 
 Not checked from a recording: plugin build and skip behaviour, replay through
 retargeting, and human review of the session video.

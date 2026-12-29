@@ -3,98 +3,92 @@
 
 .. _cts-submit:
 
-Submit Your Results
-===================
+Submit the Take
+===============
 
-This page shows how to package a checked take and send it through the submission form for your
-integration pull request. You can submit any verdict, as long as its report goes with it.
+For devices that provide hand or full-body poses. Send us the take you recorded, together with the
+pull request it belongs to.
 
-.. contents:: Steps
-   :local:
-   :depth: 1
-   :backlinks: none
+.. figure:: /_static/cts/submit-flow.svg
+   :alt: Build the plugin, open a pull request, test conformance, then submit the take. The pull
+         request link goes into the form. If the verdict is fail, find the cause, fix it, push and test
+         again.
+   :width: 100%
 
-1. Open your integration pull request
--------------------------------------
+Before you submit
+-----------------
 
-Open the pull request that adds your device (:doc:`/device/add_device`,
-:doc:`/development/contributing`). Each form submission refers to that pull request.
+- Your plugin is in an open pull request (:doc:`/development/contributing`).
+- You recorded the take from a commit you pushed to it: :doc:`overview`.
+- You have the archive, ``<take>-hand.<verdict>.zip`` or ``<take>-body.<verdict>.zip``. The agent
+  packages it for you. To do it by hand, follow "Submit" in :code-file:`the guide
+  <src/python/isaaccapture/cts/README.md>`.
 
-2. Record and check one take per suite
---------------------------------------
+The form is for integration pull requests. If you tested a headset's own tracking without one, keep
+the take for your own review.
 
-Record and check one take for each suite your device supports: :doc:`hand`, :doc:`full_body`, or
-both. Takes are never overwritten, so submit the one you want reviewed. Record from a commit you
-have pushed to the pull request, with nothing under ``src/python/isaaccapture/cts/`` changed. The
-take records the commit it was recorded at, and the report whether the checker's code was
-modified; we re-run the checker at that commit.
+Submit
+------
 
-3. Package the take
--------------------
+#. Open the form, sign in with a Google account, paste the link to your pull request and upload the
+   archive. Send one form per archive.
 
-Keep the four files of the take together and never rename them. Open the take in the viewer of
-its suite:
+   .. button-link:: https://forms.gle/hLqAhNkae4bhAUX79
+      :color: primary
 
-.. code-block:: bash
+      Open the submission form
 
-   # Hand
-   src/python/isaaccapture/cts/hand/checker/.venv/bin/python -m hand_cts.panel \
-       ~/isaaccapture-cts/<take>/<take>-hand.mcap
-   # Full body
-   src/python/isaaccapture/cts/full_body/checker/.venv/bin/python -m full_body_cts.panel \
-       ~/isaaccapture-cts/<take>/<take>-body.mcap
+#. Add the "Device conformance" text that the agent gives you to your pull request description, so
+   the pull request names the take.
 
-The viewer serves port 8080, or the next free port; open the address it prints and press
-**package for submission** in the **Submission** folder. When the archive is ready, a
-notification in the viewer offers ``<take>-hand.<verdict>.zip`` or ``<take>-body.<verdict>.zip``
-with its size. Click it to save the archive on the computer running the browser, or right-click it
-and choose **Save link as** to pick where. Under the button, the viewer shows the archive's name,
-size and the first 12 characters of its SHA-256; you quote them in step 5.
-
-.. code-block:: text
-
-   glovex_2026-03-04_101530-hand.pass.zip
-   └── glovex_2026-03-04_101530-hand.pass/
-       ├── report.json                                verdict, checks, hashes, commit
-       ├── report.txt                                 the same report as text
-       ├── glovex_2026-03-04_101530-hand.mcap          the recording
-       ├── glovex_2026-03-04_101530-hand.labels.json   the step windows
-       ├── glovex_2026-03-04_101530-hand.json          capture provenance
-       └── glovex_2026-03-04_101530-hand.log           recorder log
-
-4. Submit the form
-------------------
-
-Fill in the submission form with the link to your pull request and upload the archive from step 3.
-Submit the form once for each archive. The form asks you to sign in with a Google account.
-
-.. button-link:: https://forms.gle/hLqAhNkae4bhAUX79
-   :color: primary
-
-   Open the submission form
-
-5. Describe the take in your pull request
------------------------------------------
-
-Add one block per suite to the pull request description:
-
-.. code-block:: text
-
-   Device conformance
-   Suite:    hand
-   Take:     glovex_2026-03-04_101530
-   Verdict:  pass
-   Archive:  glovex_2026-03-04_101530-hand.pass.zip, sha256 <the 12 characters the viewer shows>
-   Notes:    <for fail, retake or insufficient_data: which checks failed, and why>
-
-6. What happens next
---------------------
-
-We re-run the checker on your take at the commit recorded with it, review the replay in the
-viewer, and reply on your pull request.
+We re-run the checker on your take and reply on the pull request.
 
 .. note::
 
-   The archive holds the performer's recorded motion and the recorder log, which shows file paths
-   and other details of your workstation. The form sends it to us only; keep it out of the pull
-   request.
+   The archive holds recorded human motion and details of your workstation. Send it through the
+   form only, never in the pull request.
+
+.. _cts-overview-verdicts:
+
+What your verdict means
+-----------------------
+
+You can submit any verdict.
+
+.. list-table::
+   :widths: 20 80
+
+   * - ``pass``
+     - Nothing in the take argues against the integration. Before you submit it, read the
+       ``segmentation.label_windows_wellformed`` line of the report: it must say 11 windows for hand
+       or 10 for full body. With fewer, or no labels at all, some poses were not checked and the
+       ``pass`` does not count. For a full-body take with a suit, the tail on the
+       ``segmentation.label_alignment`` line must also be close to 2 s.
+   * - ``fail``
+     - The checker puts a failure down to the device or its plugin. Read the failed checks first: a
+       damaged labels file can also cause one. Fix the cause and record again, or submit with an
+       explanation.
+   * - ``retake``
+     - A step was not performed as asked. The device is not blamed. Record again.
+   * - ``insufficient_data``
+     - The take cannot answer the question. Check that the device streamed, then record again.
+
+.. raw:: html
+
+   <script>
+   (function () {
+     var moved = {
+       "submit-your-results": "#cts-submit",
+       "open-your-integration-pull-request": "#before-you-submit",
+       "record-and-check-one-take-per-suite": "#before-you-submit",
+       "package-the-take": "#before-you-submit",
+       "submit-the-form": "#submit",
+       "describe-the-take-in-your-pull-request": "#submit",
+       "what-happens-next": "#submit"
+     };
+     var section = window.location.hash.slice(1);
+     if (Object.prototype.hasOwnProperty.call(moved, section)) {
+       window.location.replace(moved[section]);
+     }
+   })();
+   </script>

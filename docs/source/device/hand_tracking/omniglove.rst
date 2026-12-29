@@ -161,7 +161,7 @@ reports a degraded hand. A transient rejected sample retains the last usable
 pose until it becomes stale. Stream configuration or startup failures and
 incompatible SDK sample contracts stop the plugin with an error.
 
-Follow :doc:`/conformance/setup`, :doc:`/conformance/hand` and
+Follow :ref:`cts-setup`, :doc:`/conformance/hand` and
 :doc:`/conformance/submit` for recording, review and submission.
 
 Troubleshooting
