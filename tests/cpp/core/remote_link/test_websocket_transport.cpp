@@ -94,6 +94,16 @@ const std::string kSampleUpgrade =
     "GET /chat HTTP/1.1\r\nHost: server.example.com\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
     "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nOrigin: http://example.com\r\nSec-WebSocket-Version: 13\r\n\r\n";
 
+//! Have a second socket pair answer the client's random key so tests can split or edit the response.
+std::string upgrade_response(RawSocket& peer)
+{
+    auto [relay, server_end] = socket_pair();
+    WebSocketTransport server(std::move(server_end), Role::Server);
+    raw_send(relay, raw_recv_head(peer));
+    REQUIRE(server.wait_ready(kWait) == ReceiveResult::Ok);
+    return raw_recv_head(relay);
+}
+
 //! A server transport upgraded by a raw client using the RFC sample key.
 std::unique_ptr<WebSocketTransport> upgraded_server(RawSocket server_end, RawSocket& raw_client)
 {
@@ -490,6 +500,83 @@ TEST_CASE("RemoteLink: WebSocket rejects bad handshakes", "[remote_link][unit]")
     {
         raw_send(peer, message_of_size(kHeaderSize, 11));
         REQUIRE_THROWS_AS(WebSocketTransport(std::move(own_end), Role::Client, "h:1", "/"), std::runtime_error);
+    }
+}
+
+TEST_CASE("RemoteLink: WebSocket checks upgrade tokens on both sides", "[remote_link][unit]")
+{
+    const auto role = GENERATE(Role::Client, Role::Server);
+    const auto [header, replacement, expected] = GENERATE(table<std::string, std::string, ReceiveResult>({
+        { "Upgrade: websocket", "Upgrade: notwebsocket", ReceiveResult::Malformed },
+        { "Connection: Upgrade", "Connection: Upgraded", ReceiveResult::Malformed },
+        { "Connection: Upgrade", "Connection: keep-alive, \tUPGRADE , close", ReceiveResult::Ok },
+        { "Connection: Upgrade", "Connection: Upgrade\r\nConnection: keep-alive", ReceiveResult::Ok },
+        { "Upgrade: websocket", "Upgrade: WebSocket\r\nUpgrade: h2c", ReceiveResult::Ok },
+        { "Upgrade: websocket\r\n", "", ReceiveResult::Malformed },
+        { "Connection: Upgrade\r\n", "", ReceiveResult::Malformed },
+    }));
+    CAPTURE(role, header, replacement);
+    auto [peer, own_end] = socket_pair();
+    auto transport = role == Role::Client ?
+                         WebSocketTransport::start_client(std::move(own_end), parse_remote("ws://h:1")) :
+                         std::make_unique<WebSocketTransport>(std::move(own_end), Role::Server);
+    auto text = role == Role::Client ? upgrade_response(peer) : kSampleUpgrade;
+    text.replace(text.find(header), header.size(), replacement);
+    raw_send(peer, text);
+    REQUIRE(transport->wait_ready(kWait) == expected);
+}
+
+TEST_CASE("RemoteLink: WebSocket client requires exactly status 101 and a single accept key", "[remote_link][unit]")
+{
+    auto [peer, own_end] = socket_pair();
+    auto client = WebSocketTransport::start_client(std::move(own_end), parse_remote("ws://h:1"));
+    auto response = upgrade_response(peer);
+    SECTION("longer status")
+    {
+        response.replace(response.find("101"), 3, "1010");
+    }
+    SECTION("duplicate accept key")
+    {
+        response.insert(response.find("Sec-WebSocket-Accept:"), "Sec-WebSocket-Accept: wrong\r\n");
+    }
+    raw_send(peer, response);
+    REQUIRE(client->wait_ready(kWait) == ReceiveResult::Malformed);
+}
+
+TEST_CASE("RemoteLink: WebSocket client preserves a partial upgrade across bounded polls", "[remote_link][unit]")
+{
+    auto [peer, own_end] = socket_pair();
+    auto client = WebSocketTransport::start_client(std::move(own_end), parse_remote("ws://h:1"));
+    const auto response = upgrade_response(peer);
+    const auto start = std::chrono::steady_clock::now();
+    raw_send(peer, response.substr(0, 9));
+    REQUIRE_FALSE(client->wait_upgraded(std::chrono::milliseconds{ 20 }));
+    raw_send(peer, response.substr(9, response.size() - 10));
+    REQUIRE(client->wait_ready(std::chrono::milliseconds{ 20 }) == ReceiveResult::Timeout);
+    CHECK(std::chrono::steady_clock::now() - start < std::chrono::milliseconds{ 500 });
+
+    SECTION("the last byte and first frame arrive together")
+    {
+        raw_send(peer, response.substr(response.size() - 1));
+        const auto sent = message_of_size(kHeaderSize);
+        raw_send(peer, raw_frame(0x2, true, sent, false));
+        REQUIRE(client->wait_upgraded(std::chrono::milliseconds{ 0 }));
+        std::vector<uint8_t> message;
+        REQUIRE(client->receive(message, kWait) == ReceiveResult::Ok);
+        CHECK(message == sent);
+    }
+    SECTION("a new poll cannot extend the stall window")
+    {
+        REQUIRE_FALSE(client->wait_upgraded(kMidReadStall / 2));
+        CHECK(client->wait_ready(kMidReadStall) == ReceiveResult::Malformed);
+        const auto elapsed = std::chrono::steady_clock::now() - start;
+        CHECK(elapsed >= kMidReadStall - std::chrono::milliseconds{ 100 });
+        CHECK(elapsed < kMidReadStall + std::chrono::milliseconds{ 500 });
+    }
+    SECTION("EOF after a partial answer is malformed")
+    {
+        peer.close();
+        CHECK(client->wait_ready(kWait) == ReceiveResult::Malformed);
     }
 }
 

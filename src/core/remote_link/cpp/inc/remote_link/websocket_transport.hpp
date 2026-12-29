@@ -66,10 +66,9 @@ public:
     //! upgrade. Throws PeerClosedError when the request cannot be sent.
     static std::unique_ptr<WebSocketTransport> start_client(TcpSocket socket, const RemoteAddress& remote);
 
-    //! Client: reads the server's answer to the upgrade request. True once upgraded; false when no answer started
-    //! within `timeout` (negative: no limit), and a later call may wait again. Throws PeerClosedError when the
-    //! server closed or reset the connection before any byte of its answer, std::runtime_error when it refused the
-    //! upgrade or answered badly.
+    //! Client: true once upgraded. On timeout (negative: no limit), returns false and keeps a partial response
+    //! for the next call. Throws PeerClosedError on closure before the first byte, std::runtime_error on a
+    //! refusal, malformed response or stall after the first byte.
     bool wait_upgraded(std::chrono::milliseconds timeout);
 
     //! False until the upgrade completed.
@@ -93,6 +92,7 @@ private:
 
     void send_upgrade_request(const std::string& host, const std::string& path);
     bool send_frame(uint8_t opcode, const uint8_t* data, size_t size);
+    ReceiveResult read_http_head(std::chrono::milliseconds timeout);
     ReceiveResult accept_upgrade(std::chrono::milliseconds timeout);
 
     std::unique_ptr<BackpressureTcpSocket> m_socket;
@@ -101,6 +101,8 @@ private:
     std::mutex m_send_mutex; // receive() answers PING and CLOSE concurrently with send()
     std::vector<uint8_t> m_send_buffer;
     std::mt19937 m_mask_rng;
+    std::string m_upgrade_head;
+    std::chrono::steady_clock::time_point m_upgrade_deadline;
     std::string m_upgrade_where; //!< client: "WebSocket upgrade to <host><path>", which starts every upgrade error
     std::string m_upgrade_accept; //!< client: the Sec-WebSocket-Accept the server must answer with
 };

@@ -11,6 +11,7 @@
 #include <array>
 #include <cctype>
 #include <map>
+#include <sstream>
 #include <stdexcept>
 #include <string_view>
 #include <utility>
@@ -42,51 +43,21 @@ std::string lower(std::string text)
     return text;
 }
 
+std::string_view trim(std::string_view text)
+{
+    const size_t first = text.find_first_not_of(" \t");
+    return first == std::string_view::npos ? std::string_view{} :
+                                             text.substr(first, text.find_last_not_of(" \t") - first + 1);
+}
+
 struct HttpHead
 {
     std::string start_line;
-    std::map<std::string, std::string> headers; //!< lowercase names, trimmed values
-    bool started = false; //!< a byte of the head arrived
+    std::multimap<std::string, std::string> headers; //!< lowercase names, trimmed values
 };
 
-/*!
- * Reads up to the blank line one byte at a time so no WebSocket bytes that follow are consumed. `timeout` bounds
- * the wait for the first byte and kStall the rest of the head. First bytes other than `start` are Malformed at once:
- * a tcp:// robot's heartbeats would otherwise keep the read going.
- */
-ReceiveResult read_http_head(TcpSocket& socket, std::chrono::milliseconds timeout, std::string_view start, HttpHead& head)
+bool parse_http_head(const std::string& text, HttpHead& head)
 {
-    std::string text;
-    std::chrono::steady_clock::time_point head_deadline;
-    while (text.size() < 4 || text.compare(text.size() - 4, 4, "\r\n\r\n") != 0)
-    {
-        if (text.size() >= kMaxHttpHead)
-        {
-            return ReceiveResult::Malformed;
-        }
-        std::chrono::milliseconds wait = timeout;
-        if (!text.empty())
-        {
-            wait = std::max(std::chrono::milliseconds{ 0 }, std::chrono::ceil<std::chrono::milliseconds>(
-                                                                head_deadline - std::chrono::steady_clock::now()));
-        }
-        uint8_t byte = 0;
-        const RecvResult result = socket.recv_all(&byte, 1, wait);
-        if (result != RecvResult::Ok)
-        {
-            return result == RecvResult::Timeout && text.empty() ? ReceiveResult::Timeout : ReceiveResult::Closed;
-        }
-        if (text.empty())
-        {
-            head_deadline = std::chrono::steady_clock::now() + kStall;
-            head.started = true;
-        }
-        text.push_back(static_cast<char>(byte));
-        if (text.size() <= start.size() && start.compare(0, text.size(), text) != 0)
-        {
-            return ReceiveResult::Malformed;
-        }
-    }
     size_t begin = text.find("\r\n");
     head.start_line = text.substr(0, begin);
     for (begin += 2; begin < text.size() - 2;)
@@ -97,19 +68,39 @@ ReceiveResult read_http_head(TcpSocket& socket, std::chrono::milliseconds timeou
         const size_t colon = line.find(':');
         if (colon == std::string::npos)
         {
-            return ReceiveResult::Malformed;
+            return false;
         }
-        const size_t value = line.find_first_not_of(" \t", colon + 1);
-        head.headers[lower(line.substr(0, colon))] =
-            value == std::string::npos ? "" : line.substr(value, line.find_last_not_of(" \t") + 1 - value);
+        head.headers.emplace(lower(line.substr(0, colon)), trim(std::string_view(line).substr(colon + 1)));
     }
-    return ReceiveResult::Ok;
+    return true;
 }
 
+// Sec-WebSocket-Key, Sec-WebSocket-Accept and the requested version must each occur exactly once.
 std::string header_value(const HttpHead& head, const std::string& name)
 {
-    const auto it = head.headers.find(name);
-    return it == head.headers.end() ? "" : it->second;
+    return head.headers.count(name) == 1 ? head.headers.find(name)->second : "";
+}
+
+bool has_token(const HttpHead& head, const std::string& name, std::string_view token)
+{
+    const auto [first, last] = head.headers.equal_range(name);
+    for (auto it = first; it != last; ++it)
+    {
+        std::istringstream values(lower(it->second));
+        for (std::string value; std::getline(values, value, ',');)
+        {
+            if (trim(value) == token)
+            {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+bool has_upgrade_headers(const HttpHead& head)
+{
+    return has_token(head, "upgrade", "websocket") && has_token(head, "connection", "upgrade");
 }
 
 bool send_text(TcpSocket& socket, const std::string& text)
@@ -238,6 +229,56 @@ void WebSocketTransport::send_upgrade_request(const std::string& host, const std
     }
 }
 
+// Stop at the blank line so any buffered WebSocket frames remain on the socket.
+ReceiveResult WebSocketTransport::read_http_head(std::chrono::milliseconds timeout)
+{
+    using Clock = std::chrono::steady_clock;
+    const std::string_view prefix = m_role == Role::Client ? "HTTP/" : "GET ";
+    // Only clients poll across a partial upgrade. A server finishes the request in the first read.
+    const auto poll_deadline =
+        m_role == Role::Client && timeout.count() >= 0 ? Clock::now() + timeout : Clock::time_point::max();
+    while (!m_upgrade_head.ends_with("\r\n\r\n"))
+    {
+        if (m_upgrade_head.size() >= kMaxHttpHead)
+        {
+            return ReceiveResult::Malformed;
+        }
+        auto wait = timeout;
+        if (!m_upgrade_head.empty())
+        {
+            const auto now = Clock::now();
+            if (now >= m_upgrade_deadline)
+            {
+                return ReceiveResult::Closed;
+            }
+            // A zero timeout still checks buffered bytes. A positive poll must yield even if bytes keep coming.
+            if (timeout.count() > 0 && now >= poll_deadline)
+            {
+                return ReceiveResult::Timeout;
+            }
+            wait = std::max(std::chrono::milliseconds{ 0 }, std::chrono::ceil<std::chrono::milliseconds>(
+                                                                std::min(poll_deadline, m_upgrade_deadline) - now));
+        }
+        uint8_t byte = 0;
+        const RecvResult result = m_socket->recv_all(&byte, 1, wait);
+        if (result != RecvResult::Ok)
+        {
+            const bool poll_expired = m_upgrade_head.empty() || poll_deadline < m_upgrade_deadline;
+            return result == RecvResult::Timeout && poll_expired ? ReceiveResult::Timeout : ReceiveResult::Closed;
+        }
+        if (m_upgrade_head.empty())
+        {
+            m_upgrade_deadline = Clock::now() + kStall;
+        }
+        m_upgrade_head.push_back(static_cast<char>(byte));
+        if (m_upgrade_head.size() <= prefix.size() && !prefix.starts_with(m_upgrade_head))
+        {
+            return ReceiveResult::Malformed;
+        }
+    }
+    return ReceiveResult::Ok;
+}
+
 bool WebSocketTransport::wait_upgraded(std::chrono::milliseconds timeout)
 {
     if (m_role != Role::Client)
@@ -249,23 +290,26 @@ bool WebSocketTransport::wait_upgraded(std::chrono::milliseconds timeout)
         return true;
     }
     HttpHead response;
-    // Timeout means no byte of the answer was read, so the next call starts the answer afresh.
-    const ReceiveResult result = read_http_head(*m_socket, timeout, "HTTP/", response);
+    const ReceiveResult result = read_http_head(timeout);
     if (result == ReceiveResult::Timeout)
     {
         return false;
     }
-    if (result == ReceiveResult::Closed && !response.started)
+    if (result == ReceiveResult::Closed && m_upgrade_head.empty())
     {
         throw PeerClosedError(m_upgrade_where + ": connection closed before the answer");
     }
-    if (result != ReceiveResult::Ok)
+    if (result != ReceiveResult::Ok || !parse_http_head(m_upgrade_head, response))
     {
         throw std::runtime_error(m_upgrade_where + ": no valid HTTP response");
     }
-    if (!starts_with(response.start_line, "HTTP/1.1 101"))
+    if (!starts_with(response.start_line, "HTTP/1.1 101 "))
     {
         throw std::runtime_error(m_upgrade_where + " refused: " + response.start_line);
+    }
+    if (!has_upgrade_headers(response))
+    {
+        throw std::runtime_error(m_upgrade_where + ": invalid Upgrade or Connection header");
     }
     if (header_value(response, "sec-websocket-accept") != m_upgrade_accept)
     {
@@ -278,16 +322,13 @@ bool WebSocketTransport::wait_upgraded(std::chrono::milliseconds timeout)
 ReceiveResult WebSocketTransport::accept_upgrade(std::chrono::milliseconds timeout)
 {
     HttpHead request;
-    const ReceiveResult result = read_http_head(*m_socket, timeout, "GET ", request);
+    const ReceiveResult result = read_http_head(timeout);
     if (result == ReceiveResult::Timeout || result == ReceiveResult::Closed)
     {
         return result;
     }
-    const std::string key = header_value(request, "sec-websocket-key");
-    if (result != ReceiveResult::Ok || !starts_with(request.start_line, "GET ") ||
-        lower(header_value(request, "upgrade")).find("websocket") == std::string::npos ||
-        lower(header_value(request, "connection")).find("upgrade") == std::string::npos ||
-        header_value(request, "sec-websocket-version") != "13" || key.empty())
+    if (result != ReceiveResult::Ok || !parse_http_head(m_upgrade_head, request) || !has_upgrade_headers(request) ||
+        header_value(request, "sec-websocket-version") != "13" || header_value(request, "sec-websocket-key").empty())
     {
         send_text(*m_socket, "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
         m_socket->shutdown();
@@ -295,7 +336,7 @@ ReceiveResult WebSocketTransport::accept_upgrade(std::chrono::milliseconds timeo
     }
     const std::string response =
         "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " +
-        websocket_accept_key(key) + "\r\n\r\n";
+        websocket_accept_key(header_value(request, "sec-websocket-key")) + "\r\n\r\n";
     if (!send_text(*m_socket, response))
     {
         return ReceiveResult::Closed;
