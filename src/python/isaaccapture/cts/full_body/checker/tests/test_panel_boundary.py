@@ -33,6 +33,7 @@ def test_the_checker_and_the_panel_arithmetic_import_without_viser():
     probe = (
         "import sys; sys.modules['viser'] = None;"
         "import full_body_cts.cli;"
+        "import full_body_cts.package;"
         "import full_body_cts.panel.track;"
         "import full_body_cts.panel.status;"
         "import full_body_cts.panel.render"

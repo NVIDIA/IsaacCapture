@@ -27,8 +27,12 @@ status-list HTML and submission archive.
   package for `tool`. The archive carries the inputs that cannot be regenerated, above
   all the labels sidecar. Keep `inputs` (file hashes, labels, `tool.commit`) apart from
   outputs; the packed report is a cache and the recording wins. A missing companion goes
-  in `inputs.missing`, not an error. It is a zip so `report.json` reads without
-  decompressing the recording.
+  in `inputs.missing`, not an error; only the packaging command (`panel/package.py`)
+  refuses an incomplete take. It is a zip so `report.json` reads without decompressing
+  the recording.
+- **Score the bytes you pack.** The packaging command reads the take once, into a private
+  copy, and scores and packs that copy; reading the original twice lets the verdict and
+  the packed files disagree.
 - **After moving code in or out of here, run pre-commit, not only the tests.** Under
   `from __future__ import annotations` a name used only in a type hint is never
   evaluated, so a dropped import passes every test and fails ruff (F821).

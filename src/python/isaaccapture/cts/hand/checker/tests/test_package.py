@@ -73,3 +73,45 @@ def test_headless_packaging_rejects_a_concurrent_input_change(take, monkeypatch)
     with pytest.raises(RuntimeError, match="take changed during packaging"):
         package.main([str(take)])
     assert not list(take.parent.glob("*.zip"))
+
+
+@pytest.mark.parametrize("during_scoring", [None, '{"steps": [{}]}'])
+def test_headless_packaging_scores_the_files_it_packs(
+    take, tmp_path, monkeypatch, capsys, during_scoring
+):
+    """Labels that vanish or change while the checks run, then come back."""
+    labels = take.with_suffix(".labels.json")
+    original = labels.read_bytes()
+    score = package.run
+
+    def labels_change_and_return(*args, **kwargs):
+        labels.unlink()
+        if during_scoring is not None:
+            labels.write_text(during_scoring)
+        try:
+            return score(*args, **kwargs)
+        finally:
+            labels.write_bytes(original)
+
+    monkeypatch.setattr(package, "run", labels_change_and_return)
+    package.main([str(take), "--output-dir", str(tmp_path / "output")])
+    archive = Path(json.loads(capsys.readouterr().out)["archive"])
+    with zipfile.ZipFile(archive) as bundle:
+        report = json.loads(bundle.read(f"{archive.stem}/report.json"))
+        assert bundle.read(f"{archive.stem}/{labels.name}") == original
+    assert report["source"] == str(take)
+    assert report["inputs"]["missing"] == []
+    assert report["inputs"]["labels"]["present"] is True
+
+
+def test_headless_packaging_rejects_an_archive_short_of_a_file(take, monkeypatch):
+    original = package.bundle.build
+
+    def without_labels(report, tracks, recording, timeline):
+        recording.with_suffix(".labels.json").unlink()
+        return original(report, tracks, recording, timeline)
+
+    monkeypatch.setattr(package.bundle, "build", without_labels)
+    with pytest.raises(RuntimeError, match="does not hold the complete take"):
+        package.main([str(take)])
+    assert not list(take.parent.glob("*.zip"))
