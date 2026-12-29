@@ -1,0 +1,1025 @@
+
+
+<!DOCTYPE html>
+
+
+<html lang="en" data-content_root="../" >
+
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <title>Robot State &#8212; Isaac Capture Documentation</title>
+  
+  
+  
+  <script data-cfasync="false">
+    document.documentElement.dataset.mode = localStorage.getItem("mode") || "";
+    document.documentElement.dataset.theme = localStorage.getItem("theme") || "";
+  </script>
+  <!--
+    this give us a css class that will be invisible only if js is disabled
+  -->
+  <noscript>
+    <style>
+      .pst-js-only { display: none !important; }
+
+    </style>
+  </noscript>
+  
+  <!-- Loaded before other Sphinx assets -->
+  <link href="../_static/styles/theme.css?digest=a95f357e85573c9b56d5" rel="stylesheet" />
+<link href="../_static/styles/pydata-sphinx-theme.css?digest=a95f357e85573c9b56d5" rel="stylesheet" />
+
+    <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=8f2a1f02" />
+    <link rel="stylesheet" type="text/css" href="../_static/styles/nvidia-sphinx-theme.css?v=933278ad" />
+    <link rel="stylesheet" type="text/css" href="../_static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../_static/sphinx-design.min.css?v=95c83b7e" />
+    <link rel="stylesheet" type="text/css" href="../_static/css/custom.css?v=36007acf" />
+    <link rel="stylesheet" type="text/css" href="../_static/css/ecosystem.css?v=9c450ab6" />
+  
+  <!-- So that users can add custom icons -->
+  <script defer src="../_static/scripts/fontawesome.js?digest=a95f357e85573c9b56d5"></script>
+  <!-- Pre-loaded scripts that we'll load fully later -->
+  <link rel="preload" as="script" href="../_static/scripts/bootstrap.js?digest=a95f357e85573c9b56d5" />
+<link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=a95f357e85573c9b56d5" />
+
+
+
+    <script src="../_static/documentation_options.js?v=20b08e1d"></script>
+    <script src="../_static/doctools.js?v=9bcbadda"></script>
+    <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/clipboard.min.js?v=a7894cd8"></script>
+    <script src="../_static/copybutton.js?v=2c21a7a3"></script>
+    <script src="../_static/design-tabs.js?v=f930bc37"></script>
+    <script>DOCUMENTATION_OPTIONS.pagename = 'teleop/robot_state';</script>
+    <script>DOCUMENTATION_OPTIONS.search_as_you_type = false;</script>
+
+    <link rel="icon" href="../_static/favicon.ico"/>
+
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="Teleop Control State Machine" href="control_state_machine.html" />
+    <link rel="prev" title="Teleop Session" href="teleop_session.html" />
+
+
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <meta name="docsearch:language" content="en"/>
+  <meta name="docsearch:version" content="1.9.x" />
+  
+    
+    <script src="../_static/searchtools.js"></script>
+    <script src="../_static/language_data.js"></script>
+    <script src="../searchindex.js"></script>
+  
+
+
+  </head>
+
+  <body data-default-mode="">
+
+
+  
+  
+  <div id="pst-skip-link" class="skip-link d-print-none"><a href="#main-content">Skip to main content</a></div>
+
+  
+  <div id="pst-scroll-pixel-helper"></div>
+  
+  <button type="button" class="btn rounded-pill" id="pst-back-to-top">
+    <i class="fa-solid fa-arrow-up"></i>Back to top</button>
+  
+  
+  
+  
+  <dialog id="pst-search-dialog">
+    
+<form class="bd-search d-flex align-items-center"
+      action="../search.html"
+      method="get">
+  <i class="fa-solid fa-magnifying-glass"></i>
+  <input type="search"
+         class="form-control"
+         name="q"
+         placeholder="Search..."
+         aria-label="Search..."
+         autocomplete="off"
+         autocorrect="off"
+         autocapitalize="off"
+         spellcheck="false"/>
+  <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd>K</kbd></span>
+</form>
+  </dialog>
+
+  <div class="pst-async-banner-revealer d-none">
+  <aside id="bd-header-version-warning" class="d-none d-print-none" aria-label="Version warning"></aside>
+</div>
+
+  
+    <header id="pst-header" class="bd-header navbar navbar-expand-lg bd-navbar d-print-none">
+<div class="bd-header__inner bd-page-width">
+  <button class="pst-navbar-icon sidebar-toggle primary-toggle" aria-label="Site navigation">
+    <span class="fa-solid fa-bars"></span>
+  </button>
+  
+  
+  <div class="col-lg-3 navbar-header-items__start">
+    
+      <div class="navbar-item">
+
+  
+    
+  
+
+<a class="navbar-brand logo" href="../index.html">
+  
+  
+  
+  
+  
+    
+    
+      
+    
+    
+    <img src="../_static/nvidia-logo-horiz-rgb-blk-for-screen.svg" class="logo__image only-light" alt="Isaac Capture Documentation - Home"/>
+    <img src="../_static/nvidia-logo-horiz-rgb-wht-for-screen.svg" class="logo__image only-dark pst-js-only" alt="Isaac Capture Documentation - Home"/>
+  
+  
+    <p class="title logo__title">Isaac Capture Documentation</p>
+  
+</a></div>
+    
+  </div>
+  
+  <div class="col-lg-9 navbar-header-items">
+    
+    
+    <div class="navbar-header-items__end">
+      
+        <div class="navbar-item navbar-persistent--container">
+          
+
+<button class="btn btn-sm pst-navbar-icon search-button search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="fa-solid fa-magnifying-glass fa-lg"></i>
+</button>
+        </div>
+      
+      
+        <div class="navbar-item"><!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+</div>
+      
+        <div class="navbar-item">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button></div>
+      
+        <div class="navbar-item">
+
+<div class="theme-switch-container dropdown pst-js-only" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Color mode">
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button dropdown-toggle" aria-label="Color mode" data-bs-toggle="dropdown">
+    <i class="theme-switch fa-solid fa-sun fa-lg fa-fw" data-mode="light" title="Light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg fa-fw" data-mode="dark" title="Dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg fa-fw" data-mode="auto" title="System Settings"></i>
+  </button>
+  <ul class="dropdown-menu dropdown-menu-end">
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="auto"><i class="fa-solid fa-circle-half-stroke fa-lg fa-fw me-1"></i>System Settings</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="light"><i class="fa-solid fa-sun fa-lg fa-fw me-1"></i>Light</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="dark"><i class="fa-solid fa-moon fa-lg fa-fw me-1"></i>Dark</button></li>
+  </ul>
+</div></div>
+      
+    </div>
+    
+  </div>
+  
+  
+    <div class="navbar-persistent--mobile">
+
+<button class="btn btn-sm pst-navbar-icon search-button search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="fa-solid fa-magnifying-glass fa-lg"></i>
+</button>
+    </div>
+  
+
+  
+    <button class="pst-navbar-icon sidebar-toggle secondary-toggle" aria-label="On this page">
+      <span class="fa-solid fa-outdent"></span>
+    </button>
+  
+</div>
+
+    </header>
+  
+
+  <div class="bd-container">
+    <div class="bd-container__inner bd-page-width">
+      
+      
+      
+      <dialog id="pst-primary-sidebar-modal"></dialog>
+      <div id="pst-primary-sidebar" class="bd-sidebar-primary bd-sidebar">
+        
+
+
+
+  
+    
+  
+
+<a class="navbar-brand logo" href="../index.html">
+  
+  
+  
+  
+  
+    
+    
+      
+    
+    
+    <img src="../_static/nvidia-logo-horiz-rgb-blk-for-screen.svg" class="logo__image only-light" alt="Isaac Capture Documentation - Home"/>
+    <img src="../_static/nvidia-logo-horiz-rgb-wht-for-screen.svg" class="logo__image only-dark pst-js-only" alt="Isaac Capture Documentation - Home"/>
+  
+  
+    <p class="title logo__title">Isaac Capture Documentation</p>
+  
+</a>
+
+
+  
+  <div class="sidebar-header-items sidebar-primary__section">
+    
+    
+    
+    
+      <div class="sidebar-header-items__end">
+        
+          <div class="navbar-item"><!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+</div>
+        
+          <div class="navbar-item">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button></div>
+        
+          <div class="navbar-item">
+
+<div class="theme-switch-container dropdown pst-js-only" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Color mode">
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button dropdown-toggle" aria-label="Color mode" data-bs-toggle="dropdown">
+    <i class="theme-switch fa-solid fa-sun fa-lg fa-fw" data-mode="light" title="Light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg fa-fw" data-mode="dark" title="Dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg fa-fw" data-mode="auto" title="System Settings"></i>
+  </button>
+  <ul class="dropdown-menu dropdown-menu-end">
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="auto"><i class="fa-solid fa-circle-half-stroke fa-lg fa-fw me-1"></i>System Settings</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="light"><i class="fa-solid fa-sun fa-lg fa-fw me-1"></i>Light</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="dark"><i class="fa-solid fa-moon fa-lg fa-fw me-1"></i>Dark</button></li>
+  </ul>
+</div></div>
+        
+      </div>
+    
+  </div>
+  
+    <div class="sidebar-primary-items__start sidebar-primary__section">
+        <div class="sidebar-primary-item"><ul class="navbar-icon-links"
+    aria-label="Icon Links">
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://github.com/NVIDIA/IsaacCapture" title="GitHub" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><i class="fa-brands fa-square-github fa-lg" aria-hidden="true"></i><span class="visually-hidden">GitHub</span></a>
+        </li>
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://docs.nvidia.com/cloudxr-sdk" title="CloudXR" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><img src="https://img.shields.io/badge/CloudXR-6-green.svg" class="icon-link-image" alt="CloudXR"/></a>
+        </li>
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://isaac-sim.github.io/IsaacLab" title="Isaac Lab" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><img src="https://img.shields.io/badge/IsaacLab-3.0-silver.svg" class="icon-link-image" alt="Isaac Lab"/></a>
+        </li>
+</ul></div>
+        <div class="sidebar-primary-item">
+
+
+
+<nav class="bd-docs-nav bd-links"
+     aria-label="Table of Contents">
+  <p class="bd-links__title" role="heading" aria-level="1">Table of Contents</p>
+  <div class="bd-toc-item navbar-nav"><p aria-level="2" class="caption" role="heading"><span class="caption-text">Overview</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../overview/architecture.html">Architecture</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../overview/isaac_teleop.html">Isaac Teleop</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../overview/ecosystem.html">Ecosystem</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Isaac Teleop</span></p>
+<ul class="current nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="quick_start.html">Quick Start</a></li>
+<li class="toctree-l1"><a class="reference internal" href="synthetic_xr.html">Synthetic XR Teleoperation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../getting_started/ovxr.html">OVXR installation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="teleop_session.html">Teleop Session</a></li>
+<li class="toctree-l1 current active"><a class="current reference internal" href="#">Robot State</a></li>
+<li class="toctree-l1"><a class="reference internal" href="control_state_machine.html">Teleop Control State Machine</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Ego Post Processing</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../ego_post_processing/egohand.html">EgoHand</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Development</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../development/build_from_source/index.html">Build from Source</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../development/visualization.html">Visualization Module</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../development/migration.html">Migrating to <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code></a></li>
+<li class="toctree-l1"><a class="reference internal" href="../development/contributing.html">Contributing</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../development/license.html">License</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Integrations</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../integrations/isaac_lab_sim.html">Isaac Lab &amp; Sim</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../integrations/isaac_ros.html">Isaac ROS</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../integrations/lerobot/index.html">LeRobot and SO-101</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Devices</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../device/xr/index.html">XR headsets</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/hand_tracking/index.html">Hand tracking</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/body_tracking/index.html">Body tracking</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/cameras/index.html">Cameras</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/joint_space/index.html">Joint-space devices</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/tactile/index.html">Tactile devices</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/spatial_controllers/index.html">Spatial controllers</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/gamepads/index.html">Gamepads</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/trackers/index.html">Spatial trackers</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../device/add_device.html">Add a New Device</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../conformance/overview.html">Device Conformance</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">References</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../references/requirements.html">System Requirements</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../references/build.html">Build System</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../references/sbom.html">Wheel contents SBOM and license evidence</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../references/generated_trackers.html">Generated Tracker Code</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../references/retargeting/index.html">Retargeting Interface</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../references/device_provider_monitoring.html">Device provider monitoring</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../references/televiz.html">Televiz</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../references/camera_streaming.html">Camera Streaming</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../references/human1m.html">Human-1M</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../references/pose_provider.html">Pose Provider</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../references/mcap_record_replay.html">MCAP Recording &amp; Replay</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../references/cloudxr.html">CloudXR Service</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../references/oob_teleop_control.html">Out-of-Band Teleop Control</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../references/haptic_feedback.html">Haptic Feedback</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../references/remote_device_bridge.html">Remote Device Bridge</a></li>
+</ul>
+</div>
+</nav></div>
+    </div>
+  
+  
+  <div class="sidebar-primary-items__end sidebar-primary__section">
+  </div>
+
+
+
+      </div>
+      
+      <main id="main-content" class="bd-main" role="main">
+        
+        
+          <div class="bd-content">
+            <div class="bd-article-container">
+              
+              <div class="bd-header-article d-print-none">
+<div class="header-article-items header-article__inner">
+  
+    <div class="header-article-items__start">
+      
+        <div class="header-article-item">
+
+<nav aria-label="Breadcrumb" class="d-print-none">
+  <ul class="bd-breadcrumbs">
+    
+    <li class="breadcrumb-item breadcrumb-home">
+      <a href="../index.html" class="nav-link" aria-label="Home">
+        <i class="fa-solid fa-home"></i>
+      </a>
+    </li>
+    <li class="breadcrumb-item active" aria-current="page"><span class="ellipsis">Robot State</span></li>
+  </ul>
+</nav>
+</div>
+      
+    </div>
+  
+  
+</div>
+</div>
+              
+              
+              
+                
+<div id="searchbox"></div>
+                <article class="bd-article">
+                  
+  <section id="robot-state">
+<span id="id1"></span><h1>Robot State<a class="headerlink" href="#robot-state" title="Link to this heading">#</a></h1>
+<p>Isaac Capture keeps the latest measurements reported by a robot, including
+joint positions, gripper openings, status readings, and faults. A robot
+state reader uses <code class="docutils literal notranslate"><span class="pre">isaaccapture.</span><wbr><span class="pre">robot_</span><wbr><span class="pre">state</span></code> to look up measurements by
+name and check how old they are.</p>
+<p>Use a <code class="docutils literal notranslate"><span class="pre">RobotStateStore</span></code> in the robot application to keep the latest record
+of each series. A reader in the same process can read the store directly.
+To share the store with other processes on the same machine, use
+<code class="docutils literal notranslate"><span class="pre">RobotStateLocalService</span></code> and a local Unix socket. The examples below
+work without a robot, a headset, or an OpenXR runtime.</p>
+<section id="describe-the-robot">
+<h2>Describe the Robot<a class="headerlink" href="#describe-the-robot" title="Link to this heading">#</a></h2>
+<p>A robot description is a <a class="reference external" href="https://toml.io" rel="noopener noreferrer" target="_blank">TOML</a> file. Each <strong>series</strong> has
+a name and a <strong>shape</strong> that specifies the fields in one reading. For example,
+<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/robot_state/python/isaaccapture_examples/robot_state/descriptions/six_joint_arm.toml" rel="noopener noreferrer" target="_blank">six_joint_arm.toml</a>
+defines two series. A reading of <code class="docutils literal notranslate"><span class="pre">arm</span></code> contains six joint angles and a
+gripper position. A reading of <code class="docutils literal notranslate"><span class="pre">status</span></code> contains two values and any faults
+present at the time of the reading.</p>
+<div class="highlight-toml notranslate"><div class="highlight"><pre><span></span><span class="n">robot</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"rebot_b601"</span>
+
+<span class="k">[series.arm]</span>
+<span class="n">shape</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"joints"</span>
+<span class="n">rate_hz</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">20.0</span>
+<span class="n">joints</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span>
+<span class="w">  </span><span class="p">{</span><span class="w"> </span><span class="n">name</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"joint1"</span><span class="p">,</span><span class="w">  </span><span class="n">kind</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"revolute"</span><span class="p">,</span><span class="w"> </span><span class="n">min</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="mf">-2.8</span><span class="p">,</span><span class="w">  </span><span class="n">max</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="mf">2.8</span><span class="w"> </span><span class="p">},</span>
+<span class="w">  </span><span class="p">{</span><span class="w"> </span><span class="n">name</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"joint2"</span><span class="p">,</span><span class="w">  </span><span class="n">kind</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"revolute"</span><span class="p">,</span><span class="w"> </span><span class="n">min</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="mf">-0.05</span><span class="p">,</span><span class="w"> </span><span class="n">max</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="mf">3.14</span><span class="w"> </span><span class="p">},</span>
+<span class="w">  </span><span class="p">{</span><span class="w"> </span><span class="n">name</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"joint3"</span><span class="p">,</span><span class="w">  </span><span class="n">kind</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"revolute"</span><span class="p">,</span><span class="w"> </span><span class="n">min</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="mf">-0.05</span><span class="p">,</span><span class="w"> </span><span class="n">max</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="mf">3.14</span><span class="w"> </span><span class="p">},</span>
+<span class="w">  </span><span class="p">{</span><span class="w"> </span><span class="n">name</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"joint4"</span><span class="p">,</span><span class="w">  </span><span class="n">kind</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"revolute"</span><span class="p">,</span><span class="w"> </span><span class="n">min</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="mf">-1.69</span><span class="p">,</span><span class="w"> </span><span class="n">max</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="mf">1.79</span><span class="w"> </span><span class="p">},</span>
+<span class="w">  </span><span class="p">{</span><span class="w"> </span><span class="n">name</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"joint5"</span><span class="p">,</span><span class="w">  </span><span class="n">kind</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"revolute"</span><span class="p">,</span><span class="w"> </span><span class="n">min</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="mf">-1.57</span><span class="p">,</span><span class="w"> </span><span class="n">max</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="mf">1.57</span><span class="w"> </span><span class="p">},</span>
+<span class="w">  </span><span class="p">{</span><span class="w"> </span><span class="n">name</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"joint6"</span><span class="p">,</span><span class="w">  </span><span class="n">kind</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"revolute"</span><span class="p">,</span><span class="w"> </span><span class="n">min</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="mf">-3.14</span><span class="p">,</span><span class="w"> </span><span class="n">max</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="mf">3.14</span><span class="w"> </span><span class="p">},</span>
+<span class="w">  </span><span class="p">{</span><span class="w"> </span><span class="n">name</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"gripper"</span><span class="p">,</span><span class="w"> </span><span class="n">kind</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"gripper"</span><span class="p">,</span><span class="w">  </span><span class="n">min</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="mf">0.0</span><span class="p">,</span><span class="w">   </span><span class="n">max</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="mf">1.0</span><span class="w"> </span><span class="p">},</span>
+<span class="p">]</span>
+
+<span class="k">[series.status]</span>
+<span class="n">shape</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"status"</span>
+<span class="n">readings</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"motors_on"</span><span class="p">,</span><span class="w"> </span><span class="s2">"fault"</span><span class="p">]</span>
+</pre></div>
+</div>
+<p>Use <code class="docutils literal notranslate"><span class="pre">load_robot_description()</span></code> to validate a file before starting the
+robot application. Run the following from the Isaac Capture repository root
+in a Python environment with <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code> installed.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">isaaccapture.robot_state</span><span class="w"> </span><span class="kn">import</span> <span class="n">load_robot_description</span>
+
+<span class="n">directory</span> <span class="o">=</span> <span class="n">Path</span><span class="p">(</span>
+    <span class="s2">"examples/robot_state/python/isaaccapture_examples/robot_state/descriptions"</span>
+<span class="p">)</span>
+<span class="n">description</span> <span class="o">=</span> <span class="n">load_robot_description</span><span class="p">(</span><span class="n">directory</span> <span class="o">/</span> <span class="s2">"six_joint_arm.toml"</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">description</span><span class="o">.</span><span class="n">robot</span><span class="p">)</span>                    <span class="c1"># rebot_b601</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">description</span><span class="o">.</span><span class="n">series</span><span class="p">[</span><span class="s2">"arm"</span><span class="p">]</span><span class="o">.</span><span class="n">joint_names</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>To load TOML from a string, use <code class="docutils literal notranslate"><span class="pre">parse_robot_description(text)</span></code> from the
+same module. Invalid TOML and invalid descriptions raise
+<code class="docutils literal notranslate"><span class="pre">RobotDescriptionError</span></code>, a subclass of <code class="docutils literal notranslate"><span class="pre">ValueError</span></code>. An unreadable file
+raises <code class="docutils literal notranslate"><span class="pre">OSError</span></code>.</p>
+<section id="series-and-shapes">
+<h3>Series and Shapes<a class="headerlink" href="#series-and-shapes" title="Link to this heading">#</a></h3>
+<p>The built-in shapes are <code class="docutils literal notranslate"><span class="pre">joints</span></code> and <code class="docutils literal notranslate"><span class="pre">status</span></code>. For other measurements,
+define a shape once and reuse it across series. For example,
+<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/robot_state/python/isaaccapture_examples/robot_state/descriptions/two_arm_robot.toml" rel="noopener noreferrer" target="_blank">two_arm_robot.toml</a>
+describes a single robot with two arms, a waist, and a force sensor on
+each wrist. Both sensors use the same six fields.</p>
+<div class="highlight-toml notranslate"><div class="highlight"><pre><span></span><span class="k">[shapes.force]</span>
+<span class="n">fields</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span>
+<span class="w">  </span><span class="p">{</span><span class="w"> </span><span class="n">name</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"fx"</span><span class="p">,</span><span class="w"> </span><span class="n">unit</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"N"</span><span class="w"> </span><span class="p">},</span>
+<span class="w">  </span><span class="p">{</span><span class="w"> </span><span class="n">name</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"fy"</span><span class="p">,</span><span class="w"> </span><span class="n">unit</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"N"</span><span class="w"> </span><span class="p">},</span>
+<span class="w">  </span><span class="p">{</span><span class="w"> </span><span class="n">name</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"fz"</span><span class="p">,</span><span class="w"> </span><span class="n">unit</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"N"</span><span class="w"> </span><span class="p">},</span>
+<span class="w">  </span><span class="p">{</span><span class="w"> </span><span class="n">name</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"tx"</span><span class="p">,</span><span class="w"> </span><span class="n">unit</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"N*m"</span><span class="w"> </span><span class="p">},</span>
+<span class="w">  </span><span class="p">{</span><span class="w"> </span><span class="n">name</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"ty"</span><span class="p">,</span><span class="w"> </span><span class="n">unit</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"N*m"</span><span class="w"> </span><span class="p">},</span>
+<span class="w">  </span><span class="p">{</span><span class="w"> </span><span class="n">name</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"tz"</span><span class="p">,</span><span class="w"> </span><span class="n">unit</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"N*m"</span><span class="w"> </span><span class="p">},</span>
+<span class="p">]</span>
+
+<span class="k">[series.left_wrist_force]</span>
+<span class="n">shape</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"force"</span>
+<span class="n">rate_hz</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">50.0</span>
+<span class="n">attributes</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">at</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"l_wrist"</span><span class="w"> </span><span class="p">}</span>
+
+<span class="k">[series.right_wrist_force]</span>
+<span class="n">shape</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"force"</span>
+<span class="n">rate_hz</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">50.0</span>
+<span class="n">attributes</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">at</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"r_wrist"</span><span class="w"> </span><span class="p">}</span>
+</pre></div>
+</div>
+<p>The order of joints, readings, or fields in each series determines the order
+of values in a record. Use the following keys in the description.</p>
+<div class="pst-scrollable-table-container"><table class="table">
+<colgroup>
+<col style="width: 23.0%" />
+<col style="width: 24.0%" />
+<col style="width: 53.0%" />
+</colgroup>
+<thead>
+<tr class="row-odd"><th class="head"><p>Table</p></th>
+<th class="head"><p>Key</p></th>
+<th class="head"><p>Description</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>Top level</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">robot</span></code></p></td>
+<td><p>Required. A name of 1 to 64 ASCII letters, digits, underscores,
+periods, or hyphens. Start with a letter or digit.</p></td>
+</tr>
+<tr class="row-odd"><td><p>Top level or <code class="docutils literal notranslate"><span class="pre">[series.NAME]</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">attributes</span></code></p></td>
+<td><p>Optional table of string values. Each value can contain up to
+256 characters.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">[series.NAME]</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">shape</span></code></p></td>
+<td><p>Required. Use <code class="docutils literal notranslate"><span class="pre">&quot;joints&quot;</span></code>, <code class="docutils literal notranslate"><span class="pre">&quot;status&quot;</span></code>, or a shape declared under
+<code class="docutils literal notranslate"><span class="pre">[shapes]</span></code>.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">[series.NAME]</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">rate_hz</span></code></p></td>
+<td><p>Optional positive number of readings per second. This describes
+the expected rate. The robot application schedules the readings.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">[series.NAME]</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">stale_after_s</span></code></p></td>
+<td><p>Maximum age in seconds for a fresh reading. Defaults to 0.5.
+Set to 0 to disable the age limit. A positive limit must round
+to at least one nanosecond and fit in a signed 64-bit integer.</p></td>
+</tr>
+<tr class="row-odd"><td><p>A <code class="docutils literal notranslate"><span class="pre">joints</span></code> series</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">joints</span></code></p></td>
+<td><p>Required list of joint definitions. Each specifies a <code class="docutils literal notranslate"><span class="pre">name</span></code>,
+a <code class="docutils literal notranslate"><span class="pre">kind</span></code> (default <code class="docutils literal notranslate"><span class="pre">&quot;revolute&quot;</span></code>), and any applicable limits.</p></td>
+</tr>
+<tr class="row-even"><td><p>A <code class="docutils literal notranslate"><span class="pre">joints</span></code> series</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">has_velocity</span></code>, <code class="docutils literal notranslate"><span class="pre">has_effort</span></code></p></td>
+<td><p>Set either flag to <code class="docutils literal notranslate"><span class="pre">true</span></code> to require that value for every joint
+in each record. Both default to <code class="docutils literal notranslate"><span class="pre">false</span></code>.</p></td>
+</tr>
+<tr class="row-odd"><td><p>A <code class="docutils literal notranslate"><span class="pre">status</span></code> series</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">readings</span></code></p></td>
+<td><p>Required list of names or tables with <code class="docutils literal notranslate"><span class="pre">name</span></code>, optional <code class="docutils literal notranslate"><span class="pre">kind</span></code>,
+and optional <code class="docutils literal notranslate"><span class="pre">unit</span></code>. The kinds are <code class="docutils literal notranslate"><span class="pre">any</span></code> (default), <code class="docutils literal notranslate"><span class="pre">number</span></code>,
+<code class="docutils literal notranslate"><span class="pre">flag</span></code>, and <code class="docutils literal notranslate"><span class="pre">text</span></code>.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">[shapes.NAME]</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">fields</span></code></p></td>
+<td><p>Required list of names or tables with <code class="docutils literal notranslate"><span class="pre">name</span></code>, optional <code class="docutils literal notranslate"><span class="pre">kind</span></code>,
+and optional <code class="docutils literal notranslate"><span class="pre">unit</span></code>. The kinds are <code class="docutils literal notranslate"><span class="pre">number</span></code> (default), <code class="docutils literal notranslate"><span class="pre">flag</span></code>,
+<code class="docutils literal notranslate"><span class="pre">text</span></code>, <code class="docutils literal notranslate"><span class="pre">numbers</span></code> (an array of numbers), and <code class="docutils literal notranslate"><span class="pre">any</span></code>.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">[grippers.NAME]</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">series</span></code>, <code class="docutils literal notranslate"><span class="pre">joints</span></code>, <code class="docutils literal notranslate"><span class="pre">open</span></code>, <code class="docutils literal notranslate"><span class="pre">closed</span></code></p></td>
+<td><p>All required. List the joint names in one <code class="docutils literal notranslate"><span class="pre">joints</span></code> series.
+The first joint measures the opening.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Declare 1 to 64 series. Each list of joints, readings, or fields must
+contain 1 to 256 entries. Names of series, shapes, joints, readings,
+fields, and grippers start with an ASCII letter and contain up to 64 ASCII
+letters, digits, or underscores. The series name <code class="docutils literal notranslate"><span class="pre">robot_description</span></code>
+and the shape names <code class="docutils literal notranslate"><span class="pre">joints</span></code> and <code class="docutils literal notranslate"><span class="pre">status</span></code> are reserved.</p>
+</section>
+<section id="joints-and-grippers">
+<h3>Joints and Grippers<a class="headerlink" href="#joints-and-grippers" title="Link to this heading">#</a></h3>
+<ul class="simple">
+<li><p>Use <code class="docutils literal notranslate"><span class="pre">revolute</span></code> or <code class="docutils literal notranslate"><span class="pre">continuous</span></code> for angles in radians and
+<code class="docutils literal notranslate"><span class="pre">prismatic</span></code> for positions in meters. Set <code class="docutils literal notranslate"><span class="pre">unit</span></code> to specify another
+unit. Joint names must be unique within a series.</p></li>
+<li><p>Set <code class="docutils literal notranslate"><span class="pre">min</span></code> and <code class="docutils literal notranslate"><span class="pre">max</span></code> for <code class="docutils literal notranslate"><span class="pre">revolute</span></code>, <code class="docutils literal notranslate"><span class="pre">prismatic</span></code>, and
+<code class="docutils literal notranslate"><span class="pre">gripper</span></code> joints, with <code class="docutils literal notranslate"><span class="pre">min</span></code> less than <code class="docutils literal notranslate"><span class="pre">max</span></code>. Omit both limits
+for <code class="docutils literal notranslate"><span class="pre">continuous</span></code> joints. The optional <code class="docutils literal notranslate"><span class="pre">max_velocity</span></code> and
+<code class="docutils literal notranslate"><span class="pre">max_effort</span></code> must be positive.</p></li>
+<li><p>A joint of kind <code class="docutils literal notranslate"><span class="pre">gripper</span></code> defines a gripper with the same name.
+Specify <code class="docutils literal notranslate"><span class="pre">unit</span></code> if the position has a physical unit. By default
+<code class="docutils literal notranslate"><span class="pre">closed</span></code> equals <code class="docutils literal notranslate"><span class="pre">min</span></code> and <code class="docutils literal notranslate"><span class="pre">open</span></code> equals <code class="docutils literal notranslate"><span class="pre">max</span></code>. Override these
+positions if needed, for example when the reading decreases as the
+gripper opens.</p></li>
+<li><p>Use <code class="docutils literal notranslate"><span class="pre">[grippers.NAME]</span></code> for a gripper with multiple joints. Gripper
+names must be unique across the robot. The <code class="docutils literal notranslate"><span class="pre">open</span></code> and <code class="docutils literal notranslate"><span class="pre">closed</span></code>
+positions must differ.</p></li>
+</ul>
+</section>
+</section>
+<section id="read-from-a-store">
+<h2>Read from a Store<a class="headerlink" href="#read-from-a-store" title="Link to this heading">#</a></h2>
+<p>To try the reader in one process, use the <code class="docutils literal notranslate"><span class="pre">description</span></code> loaded above.
+Declare the series, write the description, and add one sample for the arm.
+The last value is the gripper position.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">time</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">dataclasses</span><span class="w"> </span><span class="kn">import</span> <span class="n">asdict</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">isaaccapture.robot_state</span><span class="w"> </span><span class="kn">import</span> <span class="n">RobotState</span><span class="p">,</span> <span class="n">RobotStateStore</span><span class="p">,</span> <span class="n">records</span>
+
+<span class="n">store</span> <span class="o">=</span> <span class="n">RobotStateStore</span><span class="p">()</span>
+<span class="n">store</span><span class="o">.</span><span class="n">begin_session</span><span class="p">()</span>
+<span class="k">for</span> <span class="n">series</span> <span class="ow">in</span> <span class="n">records</span><span class="o">.</span><span class="n">declarations</span><span class="p">(</span><span class="n">description</span><span class="p">):</span>
+    <span class="n">store</span><span class="o">.</span><span class="n">declare_series</span><span class="p">(</span><span class="o">**</span><span class="n">asdict</span><span class="p">(</span><span class="n">series</span><span class="p">))</span>
+
+<span class="n">now</span> <span class="o">=</span> <span class="n">time</span><span class="o">.</span><span class="n">monotonic_ns</span><span class="p">()</span>
+<span class="n">store</span><span class="o">.</span><span class="n">put_record</span><span class="p">(</span>
+    <span class="n">records</span><span class="o">.</span><span class="n">DESCRIPTION_TOPIC</span><span class="p">,</span> <span class="n">records</span><span class="o">.</span><span class="n">encode_description</span><span class="p">(</span><span class="n">description</span><span class="p">,</span> <span class="n">now</span><span class="p">),</span> <span class="n">now</span>
+<span class="p">)</span>
+<span class="n">positions</span> <span class="o">=</span> <span class="p">[</span><span class="mf">0.0</span><span class="p">,</span> <span class="mf">1.2</span><span class="p">,</span> <span class="mf">0.4</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.75</span><span class="p">]</span>
+<span class="n">sample</span> <span class="o">=</span> <span class="n">records</span><span class="o">.</span><span class="n">encode_reading</span><span class="p">(</span><span class="n">description</span><span class="p">,</span> <span class="s2">"arm"</span><span class="p">,</span> <span class="n">positions</span><span class="p">,</span> <span class="n">time_ns</span><span class="o">=</span><span class="n">now</span><span class="p">)</span>
+<span class="n">store</span><span class="o">.</span><span class="n">put_record</span><span class="p">(</span><span class="s2">"arm"</span><span class="p">,</span> <span class="n">sample</span><span class="p">,</span> <span class="n">now</span><span class="p">)</span>
+
+<span class="n">reader</span> <span class="o">=</span> <span class="n">RobotState</span><span class="o">.</span><span class="n">from_store</span><span class="p">(</span><span class="n">store</span><span class="p">)</span>
+<span class="n">arm</span> <span class="o">=</span> <span class="n">reader</span><span class="o">.</span><span class="n">joints</span><span class="p">(</span><span class="s2">"arm"</span><span class="p">)</span>
+<span class="k">if</span> <span class="n">arm</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">arm</span><span class="p">[</span><span class="s2">"joint2"</span><span class="p">]</span><span class="o">.</span><span class="n">valid</span><span class="p">:</span>
+    <span class="nb">print</span><span class="p">(</span><span class="n">arm</span><span class="p">[</span><span class="s2">"joint2"</span><span class="p">]</span><span class="o">.</span><span class="n">position</span><span class="p">)</span>
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">RobotState.from_store()</span></code> reads the live store on every call. Call
+<code class="docutils literal notranslate"><span class="pre">store.end_session()</span></code> when the robot application stops publishing.
+The store retains the last records until the next <code class="docutils literal notranslate"><span class="pre">begin_session()</span></code>.
+A store populated without a clock estimate, as in this example, uses the
+time since receipt to determine freshness.</p>
+<p>Use <code class="docutils literal notranslate"><span class="pre">records.encode_reading()</span></code> with values in description order or
+a mapping by name. An unknown series or incorrectly shaped reading
+raises <code class="docutils literal notranslate"><span class="pre">ValueError</span></code>. A record can contain up to 1 MiB of encoded data.</p>
+<p>To make the same store available to other programs, create a
+<code class="docutils literal notranslate"><span class="pre">RobotStateLocalService(store)</span></code> from <code class="docutils literal notranslate"><span class="pre">isaaccapture.</span><wbr><span class="pre">robot_</span><wbr><span class="pre">state</span></code>.
+Call <code class="docutils literal notranslate"><span class="pre">start()</span></code> before serving readers and <code class="docutils literal notranslate"><span class="pre">close()</span></code> when finished.
+The service runs in a separate thread. An unavailable socket raises
+<code class="docutils literal notranslate"><span class="pre">OSError</span></code> at startup. See <a class="reference internal" href="#robot-state-socket"><span class="std std-ref">Reader Socket</span></a>.</p>
+</section>
+<section id="read-robot-state">
+<span id="robot-state-reader"></span><h2>Read Robot State<a class="headerlink" href="#read-robot-state" title="Link to this heading">#</a></h2>
+<p>Run the robot state reader on the machine that hosts the
+<a class="reference internal" href="#robot-state-socket"><span class="std std-ref">reader socket</span></a>, under the same user account as
+the process that serves it. The reader can start before the robot
+application. This example reads one snapshot for the six-joint arm.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">isaaccapture.robot_state</span><span class="w"> </span><span class="kn">import</span> <span class="n">RobotState</span>
+
+<span class="k">with</span> <span class="n">RobotState</span><span class="o">.</span><span class="n">connect</span><span class="p">(</span><span class="n">robot</span><span class="o">=</span><span class="s2">"rebot_b601"</span><span class="p">,</span> <span class="n">auto_refresh</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span> <span class="k">as</span> <span class="n">robot</span><span class="p">:</span>
+    <span class="n">current</span> <span class="o">=</span> <span class="n">robot</span><span class="o">.</span><span class="n">description</span><span class="p">()</span>
+    <span class="k">if</span> <span class="n">current</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="nb">print</span><span class="p">(</span><span class="n">current</span><span class="o">.</span><span class="n">robot</span><span class="p">,</span> <span class="nb">list</span><span class="p">(</span><span class="n">current</span><span class="o">.</span><span class="n">series</span><span class="p">))</span>
+        <span class="nb">print</span><span class="p">(</span><span class="n">current</span><span class="o">.</span><span class="n">series</span><span class="p">[</span><span class="s2">"arm"</span><span class="p">]</span><span class="o">.</span><span class="n">limits</span><span class="p">[</span><span class="s2">"joint2"</span><span class="p">])</span>
+
+    <span class="n">arm</span> <span class="o">=</span> <span class="n">robot</span><span class="o">.</span><span class="n">joints</span><span class="p">(</span><span class="s2">"arm"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">arm</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">arm</span><span class="p">[</span><span class="s2">"joint2"</span><span class="p">]</span><span class="o">.</span><span class="n">valid</span><span class="p">:</span>
+        <span class="nb">print</span><span class="p">(</span><span class="n">arm</span><span class="p">[</span><span class="s2">"joint2"</span><span class="p">]</span><span class="o">.</span><span class="n">position</span><span class="p">,</span> <span class="n">arm</span><span class="o">.</span><span class="n">age_s</span><span class="p">)</span>
+
+    <span class="n">gripper</span> <span class="o">=</span> <span class="n">robot</span><span class="o">.</span><span class="n">gripper</span><span class="p">(</span><span class="s2">"gripper"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">gripper</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">gripper</span><span class="o">.</span><span class="n">valid</span><span class="p">:</span>
+        <span class="nb">print</span><span class="p">(</span><span class="n">gripper</span><span class="o">.</span><span class="n">opening</span><span class="p">)</span>
+
+    <span class="n">status</span> <span class="o">=</span> <span class="n">robot</span><span class="o">.</span><span class="n">status</span><span class="p">()</span>
+    <span class="k">if</span> <span class="n">status</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="nb">print</span><span class="p">(</span><span class="n">status</span><span class="p">[</span><span class="s2">"fault"</span><span class="p">],</span> <span class="n">status</span><span class="o">.</span><span class="n">faults</span><span class="p">)</span>
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">RobotState.connect(socket_path=None,</span> <span class="pre">*,</span> <span class="pre">robot=None,</span> <span class="pre">timeout_s=1.0,</span>
+<span class="pre">auto_refresh=True)</span></code> creates a reader and attempts an initial refresh. If
+no process answers, the reader remains available. The next refresh tries
+again. Use a context manager or call <code class="docutils literal notranslate"><span class="pre">robot.close()</span></code> to close the socket.</p>
+<ul class="simple">
+<li><p>Set <code class="docutils literal notranslate"><span class="pre">robot</span></code> to the name in the description to select the expected robot.
+If the name differs, <code class="docutils literal notranslate"><span class="pre">server_reachable</span></code> can be <code class="docutils literal notranslate"><span class="pre">True</span></code> while
+<code class="docutils literal notranslate"><span class="pre">connected</span></code> is <code class="docutils literal notranslate"><span class="pre">False</span></code>. The reader returns no description or readings,
+even with <code class="docutils literal notranslate"><span class="pre">allow_stale=True</span></code>. Omit <code class="docutils literal notranslate"><span class="pre">robot</span></code> to read any robot served
+at that path.</p></li>
+<li><p>By default each read fetches a new snapshot. For multiple reads in one
+loop iteration, set <code class="docutils literal notranslate"><span class="pre">auto_refresh=False</span></code> and call <code class="docutils literal notranslate"><span class="pre">robot.refresh()</span></code>
+once per iteration. The records in a snapshot can have different sample
+times. Ages and freshness are evaluated when you read each record.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">timeout_s</span></code> sets the socket timeout in seconds. A failed refresh
+returns <code class="docutils literal notranslate"><span class="pre">False</span></code> and clears the previous snapshot. You can share one
+reader across threads.</p></li>
+</ul>
+<section id="reader-api">
+<h3>Reader API<a class="headerlink" href="#reader-api" title="Link to this heading">#</a></h3>
+<div class="pst-scrollable-table-container"><table class="table">
+<colgroup>
+<col style="width: 36.0%" />
+<col style="width: 64.0%" />
+</colgroup>
+<thead>
+<tr class="row-odd"><th class="head"><p>Call or property</p></th>
+<th class="head"><p>Result</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">robot.server_reachable</span></code></p></td>
+<td><p>Whether the service answered the last refresh.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">robot.connected</span></code></p></td>
+<td><p>Whether the robot application is connected. If you specified
+<code class="docutils literal notranslate"><span class="pre">robot</span></code>, the reader also requires a matching description.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">robot.description()</span></code></p></td>
+<td><p>A <code class="docutils literal notranslate"><span class="pre">RobotDescription</span></code> with <code class="docutils literal notranslate"><span class="pre">robot</span></code>, <code class="docutils literal notranslate"><span class="pre">series</span></code>, <code class="docutils literal notranslate"><span class="pre">grippers</span></code>,
+and <code class="docutils literal notranslate"><span class="pre">attributes</span></code>, or <code class="docutils literal notranslate"><span class="pre">None</span></code> if unavailable.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">robot.series()</span></code></p></td>
+<td><p>A dictionary of <code class="docutils literal notranslate"><span class="pre">SeriesDescription</span></code> objects keyed by name in
+description order. Empty until a description is available.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">robot.joints(series)</span></code></p></td>
+<td><p>A mapping from joint names to readings with <code class="docutils literal notranslate"><span class="pre">position</span></code>,
+<code class="docutils literal notranslate"><span class="pre">velocity</span></code>, <code class="docutils literal notranslate"><span class="pre">effort</span></code>, and <code class="docutils literal notranslate"><span class="pre">valid</span></code>. The result also provides
+<code class="docutils literal notranslate"><span class="pre">names</span></code> and <code class="docutils literal notranslate"><span class="pre">positions</span></code> in description order. Undeclared
+velocities and efforts are <code class="docutils literal notranslate"><span class="pre">None</span></code>.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">robot.gripper(name)</span></code></p></td>
+<td><p>A gripper’s <code class="docutils literal notranslate"><span class="pre">position</span></code>, <code class="docutils literal notranslate"><span class="pre">valid</span></code>, and <code class="docutils literal notranslate"><span class="pre">opening</span></code>. The opening
+ranges from 0 (closed) to 1 (open).</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">robot.status(series=&quot;status&quot;)</span></code></p></td>
+<td><p>A mapping from reading names to values, plus a <code class="docutils literal notranslate"><span class="pre">faults</span></code> tuple
+of <code class="docutils literal notranslate"><span class="pre">Fault(code,</span> <span class="pre">text,</span> <span class="pre">source,</span> <span class="pre">severity)</span></code> objects. An unavailable
+status value is <code class="docutils literal notranslate"><span class="pre">None</span></code>.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">robot.record(series)</span></code></p></td>
+<td><p>The same reading as <code class="docutils literal notranslate"><span class="pre">joints()</span></code> or <code class="docutils literal notranslate"><span class="pre">status()</span></code> for those shapes.
+For custom shapes, <code class="docutils literal notranslate"><span class="pre">values</span></code> contains the decoded JSON fields
+or <code class="docutils literal notranslate"><span class="pre">None</span></code> if decoding fails. The raw bytes are in <code class="docutils literal notranslate"><span class="pre">data</span></code>.</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">joints()</span></code>, <code class="docutils literal notranslate"><span class="pre">gripper()</span></code>, <code class="docutils literal notranslate"><span class="pre">status()</span></code>, and <code class="docutils literal notranslate"><span class="pre">record()</span></code> return <code class="docutils literal notranslate"><span class="pre">None</span></code>
+when there is no fresh reading or the robot application has disconnected.
+Pass <code class="docutils literal notranslate"><span class="pre">allow_stale=True</span></code> to inspect the last available reading. Check
+<code class="docutils literal notranslate"><span class="pre">fresh</span></code> and <code class="docutils literal notranslate"><span class="pre">age_s</span></code> before using it. A fresh record can contain invalid
+joints. Check <code class="docutils literal notranslate"><span class="pre">valid</span></code> on each joint or gripper before using its values.
+Invalid measurements are <code class="docutils literal notranslate"><span class="pre">NaN</span></code>.</p>
+<p>Once the description is available, an unknown series or gripper name
+raises <code class="docutils literal notranslate"><span class="pre">KeyError</span></code>. Requesting a series with the wrong shape, such as
+<code class="docutils literal notranslate"><span class="pre">robot.joints(&quot;status&quot;)</span></code>, raises <code class="docutils literal notranslate"><span class="pre">ValueError</span></code>.</p>
+</section>
+<section id="discover-series">
+<h3>Discover Series<a class="headerlink" href="#discover-series" title="Link to this heading">#</a></h3>
+<p>Each series has a <code class="docutils literal notranslate"><span class="pre">shape</span></code> of <code class="docutils literal notranslate"><span class="pre">&quot;joints&quot;</span></code>, <code class="docutils literal notranslate"><span class="pre">&quot;status&quot;</span></code>, or <code class="docutils literal notranslate"><span class="pre">&quot;custom&quot;</span></code>.
+For a custom shape, <code class="docutils literal notranslate"><span class="pre">shape_name</span></code> gives the name from the TOML file, such
+as <code class="docutils literal notranslate"><span class="pre">&quot;force&quot;</span></code>. Use <code class="docutils literal notranslate"><span class="pre">joints</span></code>, <code class="docutils literal notranslate"><span class="pre">joint_names</span></code>, <code class="docutils literal notranslate"><span class="pre">limits</span></code>, <code class="docutils literal notranslate"><span class="pre">has_velocity</span></code>,
+and <code class="docutils literal notranslate"><span class="pre">has_effort</span></code> to inspect joint definitions. Use <code class="docutils literal notranslate"><span class="pre">values</span></code> and
+<code class="docutils literal notranslate"><span class="pre">value_names</span></code> for status and custom fields. All series expose <code class="docutils literal notranslate"><span class="pre">rate_hz</span></code>,
+<code class="docutils literal notranslate"><span class="pre">stale_after_s</span></code>, and <code class="docutils literal notranslate"><span class="pre">attributes</span></code>.</p>
+<p>A reader can list the valid joints of any robot without hard-coding names.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">isaaccapture.robot_state</span><span class="w"> </span><span class="kn">import</span> <span class="n">RobotState</span>
+
+<span class="k">with</span> <span class="n">RobotState</span><span class="o">.</span><span class="n">connect</span><span class="p">(</span><span class="n">auto_refresh</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span> <span class="k">as</span> <span class="n">robot</span><span class="p">:</span>
+    <span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">series</span> <span class="ow">in</span> <span class="n">robot</span><span class="o">.</span><span class="n">series</span><span class="p">()</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
+        <span class="k">if</span> <span class="n">series</span><span class="o">.</span><span class="n">shape</span> <span class="o">==</span> <span class="s2">"joints"</span><span class="p">:</span>
+            <span class="n">arm</span> <span class="o">=</span> <span class="n">robot</span><span class="o">.</span><span class="n">joints</span><span class="p">(</span><span class="n">name</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">arm</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+                <span class="k">for</span> <span class="n">joint</span> <span class="ow">in</span> <span class="n">arm</span><span class="o">.</span><span class="n">values</span><span class="p">():</span>
+                    <span class="k">if</span> <span class="n">joint</span><span class="o">.</span><span class="n">valid</span><span class="p">:</span>
+                        <span class="nb">print</span><span class="p">(</span><span class="n">name</span><span class="p">,</span> <span class="n">joint</span><span class="o">.</span><span class="n">name</span><span class="p">,</span> <span class="n">joint</span><span class="o">.</span><span class="n">position</span><span class="p">)</span>
+</pre></div>
+</div>
+</section>
+<section id="timestamps-and-freshness">
+<h3>Timestamps and Freshness<a class="headerlink" href="#timestamps-and-freshness" title="Link to this heading">#</a></h3>
+<p>Each reading includes its <code class="docutils literal notranslate"><span class="pre">series</span></code> name and a <code class="docutils literal notranslate"><span class="pre">sequence</span></code> number that
+counts records accepted by the store for that series in this session.
+The three timestamps use monotonic clocks.</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">sample_time_ns</span></code> is the time of the measurement on the robot machine.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">publish_time_ns</span></code> is the time the robot application published the
+measurement, on the same clock.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">receive_time_ns</span></code> is the time the store received the measurement, on
+the reader’s machine.</p></li>
+</ul>
+<p>Avoid comparing timestamps from different machines directly. Use <code class="docutils literal notranslate"><span class="pre">age_s</span></code>
+to estimate the number of seconds since the measurement. <code class="docutils literal notranslate"><span class="pre">receive_age_s</span></code>
+measures the time since receipt and excludes network delay. The estimated
+age is at least <code class="docutils literal notranslate"><span class="pre">receive_age_s</span></code>. If the record has no clock estimate,
+<code class="docutils literal notranslate"><span class="pre">age_s</span></code> is <code class="docutils literal notranslate"><span class="pre">None</span></code> and the store uses <code class="docutils literal notranslate"><span class="pre">receive_age_s</span></code> for freshness.</p>
+<p>A reading is <code class="docutils literal notranslate"><span class="pre">fresh</span></code> while the robot application is connected and the
+age is within the series’ <code class="docutils literal notranslate"><span class="pre">stale_after_s</span></code> limit. A zero limit keeps the
+reading fresh until the application disconnects.</p>
+<p>The <code class="docutils literal notranslate"><span class="pre">clock_two_way</span></code> flag indicates whether a two-way clock estimate was
+available for the reading.</p>
+</section>
+</section>
+<section id="reader-socket">
+<span id="robot-state-socket"></span><h2>Reader Socket<a class="headerlink" href="#reader-socket" title="Link to this heading">#</a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">RobotState.connect()</span></code> uses a Unix domain socket on the reader’s machine.
+Call <code class="docutils literal notranslate"><span class="pre">isaaccapture.robot_state.default_socket_path()</span></code> to check the path.</p>
+<ul class="simple">
+<li><p>If <code class="docutils literal notranslate"><span class="pre">XDG_RUNTIME_DIR</span></code> points to an existing directory, the default is
+<code class="docutils literal notranslate"><span class="pre">$XDG_RUNTIME_DIR/isaaccapture/robot_state.sock</span></code>.</p></li>
+<li><p>Otherwise the default is <code class="docutils literal notranslate"><span class="pre">/tmp/isaaccapture-&lt;uid&gt;/robot_state.sock</span></code>.</p></li>
+</ul>
+<p>The path can be up to 103 bytes long. The socket directory must belong to
+the user running the service and have no group or other permissions.
+Only one process can serve a given path. A lock file named
+<code class="docutils literal notranslate"><span class="pre">&lt;socket</span> <span class="pre">path&gt;.lock</span></code> can remain after the process exits. Leave it in
+place while the service runs.</p>
+<p>A service accepts up to 16 simultaneous reader connections and limits a
+snapshot to 32 MiB. Additional readers can retry after a connection closes.
+Use the same Isaac Capture version for all processes. The socket protocol
+is private and can change between versions.</p>
+<p>To use another path, pass <code class="docutils literal notranslate"><span class="pre">socket_path=path</span></code> to both
+<code class="docutils literal notranslate"><span class="pre">RobotStateLocalService</span></code> and <code class="docutils literal notranslate"><span class="pre">RobotState.connect()</span></code>.</p>
+</section>
+<section id="security">
+<span id="robot-state-security"></span><h2>Security<a class="headerlink" href="#security" title="Link to this heading">#</a></h2>
+<p>On Linux, the service and the reader check the user ID of the process
+at the other end of the socket. On systems without <code class="docutils literal notranslate"><span class="pre">SO_PEERCRED</span></code>, use
+a private socket directory that you own.</p>
+<p>Any program running as the same user can read the socket or serve the path
+first. The <code class="docutils literal notranslate"><span class="pre">robot</span></code> argument filters by name only. Give simulated and
+physical robots different names. Keep authorization and motion control in
+the robot application.</p>
+</section>
+</section>
+
+
+                </article>
+              
+              
+              
+              
+              
+                <footer class="prev-next-footer d-print-none">
+                  
+<div class="prev-next-area">
+    <a class="left-prev"
+       href="teleop_session.html"
+       title="previous page">
+      <i class="fa-solid fa-angle-left"></i>
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">previous</p>
+        <p class="prev-next-title">Teleop Session</p>
+      </div>
+    </a>
+    <a class="right-next"
+       href="control_state_machine.html"
+       title="next page">
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">next</p>
+        <p class="prev-next-title">Teleop Control State Machine</p>
+      </div>
+      <i class="fa-solid fa-angle-right"></i>
+    </a>
+</div>
+                </footer>
+              
+            </div>
+            
+            
+
+
+              
+                <dialog id="pst-secondary-sidebar-modal"></dialog>
+                <div id="pst-secondary-sidebar" class="bd-sidebar-secondary bd-toc"><div class="sidebar-secondary-items sidebar-secondary__inner">
+
+
+  <div class="sidebar-secondary-item">
+<div
+    id="pst-page-navigation-heading-2"
+    class="page-toc tocsection onthispage">
+    <i class="fa-solid fa-list"></i> On this page
+  </div>
+  <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
+    <ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#describe-the-robot">Describe the Robot</a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#series-and-shapes">Series and Shapes</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#joints-and-grippers">Joints and Grippers</a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#read-from-a-store">Read from a Store</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#read-robot-state">Read Robot State</a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#reader-api">Reader API</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#discover-series">Discover Series</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#timestamps-and-freshness">Timestamps and Freshness</a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#reader-socket">Reader Socket</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#security">Security</a></li>
+</ul>
+  </nav></div>
+
+</div></div>
+              
+            
+
+          </div>
+          <footer class="bd-footer-content">
+            
+          </footer>
+        
+      </main>
+    </div>
+  </div>
+  
+
+  <!-- Scripts loaded after <body> so the DOM is not blocked -->
+  <script defer src="../_static/scripts/bootstrap.js?digest=a95f357e85573c9b56d5"></script>
+<script defer src="../_static/scripts/pydata-sphinx-theme.js?digest=a95f357e85573c9b56d5"></script>
+
+
+  <footer class="bd-footer">
+<div class="bd-footer__inner bd-page-width">
+  
+    <div class="footer-items__start">
+      
+        <div class="footer-item">
+<a class="footer-brand logo" href="https://www.nvidia.com">
+  <img src="../_static/nvidia-logo-horiz-rgb-1c-blk-for-screen.svg" class="logo__image only-light" alt="NVIDIA"/>
+  <img src="../_static/nvidia-logo-horiz-rgb-1c-wht-for-screen.svg" class="logo__image only-dark" alt="NVIDIA"/>
+</a></div>
+      
+        <div class="footer-item">
+
+<div class="footer-links">
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/privacy-policy/">Privacy Policy</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/privacy-center/">Your Privacy Choices</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/terms-of-service/">Terms of Service</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/accessibility/">Accessibility</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/about-nvidia/company-policies/">Corporate Policies</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/product-security/">Product Security</a>
+   | 
+  
+  
+  
+  <a class="external" href="https://www.nvidia.com/en-us/contact/">Contact</a>
+  
+  
+  
+</div>
+</div>
+      
+        <div class="footer-item">
+
+
+
+
+  <p class="copyright">
+    
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 29, 2026.
+      <br/>
+    
+  </p>
+</div>
+      
+    </div>
+  
+  
+  
+</div>
+
+  </footer>
+  </body>
+</html>
