@@ -22,8 +22,9 @@ Not generated here, so update them by hand:
 - `hand-checker-panel.png`, `full-body-checker-panel.png`: screenshots (1400×910) of each
   checker viewer on its oracle's golden take. Retake one
   when that viewer's sidebar changes.
-- `hand-pacing.svg`, `full-body-pacing.svg`, `verdicts.svg`: hand-drawn. Edit them when
-  `STEPS` durations, the pacing or the verdict rules change.
+- `hand-pacing.svg`, `full-body-pacing.svg`: hand-drawn. Edit them when `STEPS` durations or
+  the pacing change.
+- `submit-flow.svg`: hand-drawn. Edit it when the submission steps change.
 
 ## Prerequisites
 

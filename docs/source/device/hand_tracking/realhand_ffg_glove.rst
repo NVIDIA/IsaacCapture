@@ -182,7 +182,7 @@ Hand CTS recording
 After completing calibration, use the unmodified in-tree recorder from a commit
 pushed to the integration pull request. Build and install the plugin and wheel
 from that same checkout. Prepare the checker and recording environments as
-specified in :doc:`/conformance/hand`.
+described in :ref:`cts-setup`.
 
 The recorder launches plugins without command-line arguments. Set the plugin's
 environment defaults in the shell that starts the recorder:

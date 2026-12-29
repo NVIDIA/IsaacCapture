@@ -111,6 +111,8 @@ verdict  RETAKE
     ~/isaaccapture-cts/<take>/<take>-body.mcap
 ```
 
+![The full-body checker's viewer](../../../../../../docs/source/_static/cts/full-body-checker-panel.png)
+
 Prints the same report, then serves a panel on port 8080, or the next free one; open the
 address it prints. It takes
 `--labels`, and `--host` / `--port` for reaching it from another machine. It shows the

@@ -116,6 +116,8 @@ argued against the integration, not that the integration is good.
 .venv/bin/python -m hand_cts.panel ~/isaaccapture-cts/<take>/<take>-hand.mcap
 ```
 
+![The hand checker's viewer](../../../../../../docs/source/_static/cts/hand-checker-panel.png)
+
 Prints the same report, then serves a viewer on port 8080, or the next free one; open the address it
 prints. Options:
 `--labels SIDECAR`, `--host` (`0.0.0.0` to reach it from another machine) and `--port`.

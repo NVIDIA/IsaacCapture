@@ -81,8 +81,8 @@ ties an open disclosure to its panel. Two rules generalize from that. An afforda
 would need a script does not go on the page. And where the CSS feature behind one is not
 universal, the fallback reveals content rather than hiding it.
 
-One exception: the page that keeps the URL of a guide split into several pages may carry an
-inline script that sends a link to a section of the old page on to that section's new page,
+One exception: the page that keeps the URL of a guide that was split or shortened may carry an
+inline script that sends a link to a section of the old page on to where that topic is now,
 and does nothing else. `references/televiz.rst` has one.
 
 When docutils has no node for an element you need, give `eco_block` an `html_tag` and
@@ -129,6 +129,14 @@ or product appears in prose, cards, commands, take names or plugin names, becaus
 example reads as an endorsement. Use a fictional device (Glove X with `glove_x_plugin`,
 Suit X with `body.suit-x`) and say it is a placeholder. Headsets (PICO, Quest) are the
 exception: every take runs on one.
+
+## Conformance pages show the test, the READMEs run it
+
+A suite page keeps what the test looks for, every step's picture, any rehearsal audio and
+one agent prompt at the step it runs. Commands, recovery and packaging live in the
+READMEs under `src/python/isaaccapture/cts/`: the prompts and links send people and agents to
+that one text. This is an exception to keeping procedures on the site, so do not copy
+them back. The setup prompt names a README section, "Set up"; rename both together.
 
 ## Removing cache overrides
 
