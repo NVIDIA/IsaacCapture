@@ -513,153 +513,62 @@ files and replaying them offline through the same retargeting pipeline — no
 headset or OpenXR runtime required during replay.</p>
 <section id="recording-a-live-session">
 <h2>Recording a Live Session<a class="headerlink" href="#recording-a-live-session" title="Link to this heading">#</a></h2>
-<p>Pass an <code class="docutils literal notranslate"><span class="pre">McapRecordingConfig</span></code> in the <code class="docutils literal notranslate"><span class="pre">mcap_config</span></code> field while keeping the
-default <code class="docutils literal notranslate"><span class="pre">SessionMode.LIVE</span></code>.  <code class="docutils literal notranslate"><span class="pre">TeleopSession</span></code> automatically discovers
-trackers from the pipeline, so you only need to provide the output filename:</p>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">isaaccapture.teleop_session_manager</span><span class="w"> </span><span class="kn">import</span> <span class="n">TeleopSession</span><span class="p">,</span> <span class="n">TeleopSessionConfig</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">isaaccapture.deviceio</span><span class="w"> </span><span class="kn">import</span> <span class="n">McapRecordingConfig</span>
-
-<span class="n">config</span> <span class="o">=</span> <span class="n">TeleopSessionConfig</span><span class="p">(</span>
-    <span class="n">app_name</span><span class="o">=</span><span class="s2">"MyApp"</span><span class="p">,</span>
-    <span class="n">pipeline</span><span class="o">=</span><span class="n">pipeline</span><span class="p">,</span>
-    <span class="n">mcap_config</span><span class="o">=</span><span class="n">McapRecordingConfig</span><span class="p">(</span><span class="s2">"recording.mcap"</span><span class="p">),</span>
-<span class="p">)</span>
-
-<span class="k">with</span> <span class="n">TeleopSession</span><span class="p">(</span><span class="n">config</span><span class="p">)</span> <span class="k">as</span> <span class="n">session</span><span class="p">:</span>
-    <span class="k">while</span> <span class="kc">True</span><span class="p">:</span>
-        <span class="n">result</span> <span class="o">=</span> <span class="n">session</span><span class="o">.</span><span class="n">step</span><span class="p">()</span> <span class="c1"># The tracker state is recorded to the MCAP file</span>
-</pre></div>
-</div>
-<p>When the context manager exits, the MCAP file is finalized and closed.</p>
+<p>Keep the default live mode. To enable recording, set the session’s
+<code class="docutils literal notranslate"><span class="pre">mcap_config</span></code> to <code class="docutils literal notranslate"><span class="pre">McapRecordingConfig</span></code> with the output filename.
+In the default synchronous mode, each call to <code class="docutils literal notranslate"><span class="pre">session.step()</span></code> records tracker
+state. In pipelined mode, a newer request can replace one that has not started,
+so some calls record nothing. Leaving the session context finalizes and closes
+the file.</p>
+<p>The <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/python/isaaccapture/teleop_session_manager/mcap_record_replay.md" rel="noopener noreferrer" target="_blank">live recording example</a>
+shows how to configure the output file and run the recording loop.</p>
 <section id="auto-population-and-appending-of-tracker-names">
 <h3>Auto-population and appending of tracker names<a class="headerlink" href="#auto-population-and-appending-of-tracker-names" title="Link to this heading">#</a></h3>
-<p><code class="docutils literal notranslate"><span class="pre">TeleopSession</span></code> always auto-discovers trackers from the pipeline’s DeviceIO
-sources and uses each source’s <code class="docutils literal notranslate"><span class="pre">name</span></code> as the MCAP channel name.  For
-example, a pipeline with <code class="docutils literal notranslate"><span class="pre">HeadSource(name=&quot;head&quot;)</span></code> and
-<code class="docutils literal notranslate"><span class="pre">HandsSource(name=&quot;hands&quot;)</span></code> produces channels <code class="docutils literal notranslate"><span class="pre">&quot;head&quot;</span></code> and <code class="docutils literal notranslate"><span class="pre">&quot;hands&quot;</span></code>.</p>
-<p>Any <code class="docutils literal notranslate"><span class="pre">(tracker,</span> <span class="pre">channel_name)</span></code> pairs you pass explicitly via
-<code class="docutils literal notranslate"><span class="pre">tracker_names</span></code> are <strong>appended</strong> after the auto-discovered sources.  This is
-useful for recording additional trackers that are not part of the pipeline:</p>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">isaaccapture.deviceio</span><span class="w"> </span><span class="kn">import</span> <span class="n">McapRecordingConfig</span>
-
-<span class="n">extra_tracker</span> <span class="o">=</span> <span class="n">deviceio</span><span class="o">.</span><span class="n">HandTracker</span><span class="p">()</span>
-
-<span class="n">mcap_config</span> <span class="o">=</span> <span class="n">McapRecordingConfig</span><span class="p">(</span>
-    <span class="s2">"recording.mcap"</span><span class="p">,</span>
-    <span class="p">[(</span><span class="n">extra_tracker</span><span class="p">,</span> <span class="s2">"extra_hands"</span><span class="p">)],</span>
-<span class="p">)</span>
-
-<span class="c1"># Final tracker list will be:</span>
-<span class="c1">#   [(head_source.tracker, "head"), (hands_source.tracker, "hands"),</span>
-<span class="c1">#    (extra_tracker, "extra_hands")]</span>
-</pre></div>
-</div>
+<p><code class="docutils literal notranslate"><span class="pre">TeleopSession</span></code> discovers trackers from the pipeline and uses the source
+names for MCAP channels. Extra trackers are appended to that list for both
+recording and replay. See <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/python/isaaccapture/teleop_session_manager/mcap_record_replay.md" rel="noopener noreferrer" target="_blank">Tracker names</a>
+for examples of naming channels and including trackers outside the pipeline.</p>
 </section>
 </section>
 <section id="replaying-a-recording">
 <h2>Replaying a Recording<a class="headerlink" href="#replaying-a-recording" title="Link to this heading">#</a></h2>
-<p>Set <code class="docutils literal notranslate"><span class="pre">mode=SessionMode.REPLAY</span></code> and pass an <code class="docutils literal notranslate"><span class="pre">McapReplayConfig</span></code>.  No OpenXR
-session or headset connection is created — data is read directly from the MCAP
-file:</p>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">isaaccapture.teleop_session_manager</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
-    <span class="n">TeleopSession</span><span class="p">,</span>
-    <span class="n">TeleopSessionConfig</span><span class="p">,</span>
-    <span class="n">SessionMode</span><span class="p">,</span>
-<span class="p">)</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">isaaccapture.deviceio</span><span class="w"> </span><span class="kn">import</span> <span class="n">McapReplayConfig</span>
-
-<span class="n">config</span> <span class="o">=</span> <span class="n">TeleopSessionConfig</span><span class="p">(</span>
-    <span class="n">app_name</span><span class="o">=</span><span class="s2">"MyApp"</span><span class="p">,</span>
-    <span class="n">pipeline</span><span class="o">=</span><span class="n">pipeline</span><span class="p">,</span>
-    <span class="n">mode</span><span class="o">=</span><span class="n">SessionMode</span><span class="o">.</span><span class="n">REPLAY</span><span class="p">,</span>
-    <span class="n">mcap_config</span><span class="o">=</span><span class="n">McapReplayConfig</span><span class="p">(</span><span class="s2">"recording.mcap"</span><span class="p">),</span>
-<span class="p">)</span>
-
-<span class="k">with</span> <span class="n">TeleopSession</span><span class="p">(</span><span class="n">config</span><span class="p">)</span> <span class="k">as</span> <span class="n">session</span><span class="p">:</span>
-    <span class="k">while</span> <span class="kc">True</span><span class="p">:</span>
-        <span class="n">result</span> <span class="o">=</span> <span class="n">session</span><span class="o">.</span><span class="n">step</span><span class="p">()</span>
-        <span class="n">action</span> <span class="o">=</span> <span class="n">result</span><span class="p">[</span><span class="s2">"action"</span><span class="p">]</span>
-        <span class="c1"># Process replayed action ...</span>
-</pre></div>
-</div>
-<p>Just like recording, trackers are auto-discovered from the pipeline and any
-explicit <code class="docutils literal notranslate"><span class="pre">tracker_names</span></code> you provide are <strong>appended</strong> after them.  Use this
-to add extra trackers that aren’t part of the pipeline:</p>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">McapReplayConfig</span><span class="p">(</span>
-    <span class="s2">"recording.mcap"</span><span class="p">,</span>
-    <span class="p">[(</span><span class="n">extra_tracker</span><span class="p">,</span> <span class="s2">"extra_hands"</span><span class="p">)],</span>
-<span class="p">)</span>
-</pre></div>
-</div>
-<div class="admonition important">
-<p class="admonition-title">Important</p>
-<p><code class="docutils literal notranslate"><span class="pre">mcap_config</span></code> is <strong>required</strong> when <code class="docutils literal notranslate"><span class="pre">mode</span></code> is <code class="docutils literal notranslate"><span class="pre">SessionMode.REPLAY</span></code>.
-Omitting it raises <code class="docutils literal notranslate"><span class="pre">ValueError</span></code>.</p>
-</div>
+<p>Set <code class="docutils literal notranslate"><span class="pre">mode=SessionMode.REPLAY</span></code> to read from a file. Set <code class="docutils literal notranslate"><span class="pre">mcap_config</span></code> to
+<code class="docutils literal notranslate"><span class="pre">McapReplayConfig</span></code> with the path to the recording. Omitting <code class="docutils literal notranslate"><span class="pre">mcap_config</span></code>
+in replay mode raises <code class="docutils literal notranslate"><span class="pre">ValueError</span></code>.
+The <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/python/isaaccapture/teleop_session_manager/mcap_record_replay.md" rel="noopener noreferrer" target="_blank">replay example</a>
+shows how to open the file and read replayed actions in the session loop.</p>
 <section id="schema-compatibility">
 <h3>Schema compatibility<a class="headerlink" href="#schema-compatibility" title="Link to this heading">#</a></h3>
-<p>Every recording embeds the FlatBuffer schema it was written under. Opening a replay
-session compares every schema the recording carries against the schema the running
-build was compiled from, and raises <code class="docutils literal notranslate"><span class="pre">RuntimeError</span></code> when the recorded bytes would be
-misread — a recording made before a breaking schema change, for instance. The whole
-recording is graded before the first frame is read, so replay never stops part-way
-through for a schema reason.</p>
-<p>That needs the list of schemas up front. It normally comes from the summary section at
-the end of the file; a recording whose writer never got to flush one, which is what a
-run cut short leaves behind, is scanned for its schema records instead. A recording so
-damaged that neither route works is refused.</p>
-<p>A difference that leaves every recorded field readable — a table field appended
-since, or one marked <code class="docutils literal notranslate"><span class="pre">(deprecated)</span></code> — is reported on stderr and replayed instead.
-There is no way to override the raise: a recording the running build would misread
-is not replayable, and reading it anyway would hand back records whose field values
-are quietly wrong. <code class="docutils literal notranslate"><span class="pre">src/core/schema/README.md</span></code> has the evolution rules that keep a
-schema change from getting there.</p>
+<p>Replay checks compatibility before the first frame. A readable schema change
+is reported on stderr and replay continues. If the build would misread
+the data, replay raises <code class="docutils literal notranslate"><span class="pre">RuntimeError</span></code> and there is no override.</p>
+<p>If recording was interrupted, replay scans for schemas when the file summary
+is missing. It refuses the file if neither source yields the schema list.
+See <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/core/mcap/README.md" rel="noopener noreferrer" target="_blank">MCAP schema compatibility</a> for
+the checks, examples of compatible changes and the link to the schema
+evolution rules.</p>
 </section>
 </section>
 <section id="runnable-example">
 <h2>Runnable Example<a class="headerlink" href="#runnable-example" title="Link to this heading">#</a></h2>
-<p>A complete record / replay example lives at
-<code class="docutils literal notranslate"><span class="pre">examples/mcap_record_replay/python/isaaccapture_examples/mcap_record_replay/</span></code>:</p>
-<ul class="simple">
-<li><p><code class="docutils literal notranslate"><span class="pre">common.py</span></code> — pipeline builders (<code class="docutils literal notranslate"><span class="pre">build_hand_pipeline()</span></code>,
-<code class="docutils literal notranslate"><span class="pre">build_controller_pipeline()</span></code>, <code class="docutils literal notranslate"><span class="pre">build_full_body_pipeline()</span></code>) plus the
-<code class="docutils literal notranslate"><span class="pre">HandJoints</span></code> retargeter and the bone tables used by the replay
-visualizers.</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">record_hand.py</span></code> / <code class="docutils literal notranslate"><span class="pre">replay_hand.py</span></code> — records the <code class="docutils literal notranslate"><span class="pre">hands</span></code> channel
-from a live OpenXR session and replays it with a <a class="reference external" href="https://viser.studio/" rel="noopener noreferrer" target="_blank">viser</a> visualization of both hand skeletons (joint cloud
-+ skeleton).</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">record_controller.py</span></code> / <code class="docutils literal notranslate"><span class="pre">replay_controller.py</span></code> — records the
-<code class="docutils literal notranslate"><span class="pre">controllers</span></code> channel and replays it in viser, including a per-controller
-HUD (thumbstick, trigger, squeeze, button states).</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">live_full_body.py</span></code> — live viser preview of the full-body skeleton from
-an active OpenXR session.</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">record_full_body.py</span></code> / <code class="docutils literal notranslate"><span class="pre">replay_full_body.py</span></code> — records the
-<code class="docutils literal notranslate"><span class="pre">full_body</span></code> + <code class="docutils literal notranslate"><span class="pre">controllers</span></code> channels and replays the body skeleton in
-viser.</p></li>
-</ul>
-<p>Each pipeline wires only the <code class="docutils literal notranslate"><span class="pre">Source</span></code> nodes it needs, so the resulting MCAP
-contains exactly the matching channels.  To capture more data, add
-additional source nodes (<code class="docutils literal notranslate"><span class="pre">HeadSource</span></code>, <code class="docutils literal notranslate"><span class="pre">ControllersSource</span></code>, …) in
-<code class="docutils literal notranslate"><span class="pre">common.py</span></code>.</p>
-<p>For a live browser view of <strong>all</strong> human DeviceIO trackers at once (hands, head,
-controllers, and full body), see <code class="docutils literal notranslate"><span class="pre">examples/deviceio_live_view/</span></code> and its
-<code class="docutils literal notranslate"><span class="pre">README.md</span></code>. From the repo root, in a venv set up as in <a class="reference internal" href="../development/build_from_source/index.html#build-from-source-install-package"><span class="std std-ref">step 4 of Build from source</span></a>:</p>
+<p>The Python examples record hands, controllers or full-body tracking and replay
+them in a browser with <a class="reference external" href="https://viser.studio/" rel="noopener noreferrer" target="_blank">viser</a>. The
+<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/mcap_record_replay/README.md" rel="noopener noreferrer" target="_blank">Pipelines and channels section</a>
+lists what each script records and displays, how to add sources and how the
+C++ recorder works with Python replay.</p>
+<p>For a live browser view of <strong>all</strong> human DeviceIO trackers at once (hands,
+head, controllers and full body), follow the <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/deviceio_live_view/README.md" rel="noopener noreferrer" target="_blank">DeviceIO Live View setup and browser instructions</a>.
+From the repo root, in a venv set up as in
+<a class="reference internal" href="../development/build_from_source/index.html#build-from-source-install-package"><span class="std std-ref">step 4 of Build from source</span></a>,
+install and start the viewer. Use <code class="docutils literal notranslate"><span class="pre">--accept-eula</span></code> to accept the CloudXR EULA.</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span>./examples/deviceio_live_view<span class="w"> </span>--no-sources
 python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.deviceio_live_view<span class="w"> </span>--accept-eula
 </pre></div>
 </div>
-<p>A C++ recorder lives at <code class="docutils literal notranslate"><span class="pre">examples/mcap_record_replay/cpp/</span></code>:</p>
-<ul class="simple">
-<li><p><code class="docutils literal notranslate"><span class="pre">record_full_body.cpp</span></code> — records the <code class="docutils literal notranslate"><span class="pre">full_body</span></code> channel by passing a
-<code class="docutils literal notranslate"><span class="pre">core::McapRecordingConfig</span></code> to <code class="docutils literal notranslate"><span class="pre">DeviceIOSession::run()</span></code>. It uses the
-same channel base name as <code class="docutils literal notranslate"><span class="pre">FullBodySource</span></code>, so the resulting file replays
-with <code class="docutils literal notranslate"><span class="pre">replay_full_body</span></code>.</p></li>
-</ul>
-<p>The C++ recorder does not start CloudXR, so start the runtime and source its
-environment first. With no output argument it writes to the current directory;
-pass <code class="docutils literal notranslate"><span class="pre">recordings/</span></code> so <code class="docutils literal notranslate"><span class="pre">replay_full_body</span></code> finds the take. From the repo root,
-after <code class="docutils literal notranslate"><span class="pre">cmake</span> <span class="pre">--install</span></code> and with the example package installed as in
-<a class="reference internal" href="#live-preview">Live preview</a>:</p>
+<p>The C++ full-body recorder does not start CloudXR. Start the runtime and
+source its environment first. With no output argument it writes to the current
+directory. Pass <code class="docutils literal notranslate"><span class="pre">recordings/</span></code> so the full-body replay script finds the take.
+After <code class="docutils literal notranslate"><span class="pre">cmake</span> <span class="pre">--install</span></code> and the example installation in <a class="reference internal" href="#live-preview">Live preview</a>,
+run these commands from the repo root to record five seconds and replay them.</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture.cloudxr.service<span class="w"> </span>start<span class="w"> </span>--accept-eula
 <span class="nb">source</span><span class="w"> </span>~/.cloudxr/run/cloudxr.env
 ./install/examples/mcap_record_replay/cpp/record_full_body<span class="w"> </span><span class="m">5</span><span class="w"> </span>recordings/
@@ -668,19 +577,26 @@ python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.mc
 </div>
 <section id="live-preview">
 <h3>Live preview<a class="headerlink" href="#live-preview" title="Link to this heading">#</a></h3>
-<p>From the repo root, in a venv set up as in <a class="reference internal" href="../development/build_from_source/index.html#build-from-source-install-package"><span class="std std-ref">step 4 of Build from source</span></a>:</p>
+<p>From the repo root, in a venv set up as in
+<a class="reference internal" href="../development/build_from_source/index.html#build-from-source-install-package"><span class="std std-ref">step 4 of Build from source</span></a>,
+install the example and preview the live full-body skeleton. Use the last
+command to choose a different viewer port with <code class="docutils literal notranslate"><span class="pre">--port</span></code>.</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span>./examples/mcap_record_replay<span class="w"> </span>--no-sources
 python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.mcap_record_replay.live_full_body<span class="w"> </span>--accept-eula
 python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.mcap_record_replay.live_full_body<span class="w"> </span>--port<span class="w"> </span><span class="m">8090</span><span class="w"> </span>--accept-eula
 </pre></div>
 </div>
-<p>Open the printed URL (default <code class="docutils literal notranslate"><span class="pre">http://localhost:8080</span></code>) in a browser.  The
-viewers bind every interface, since they run where the headset is and get
-opened from another machine; pass <code class="docutils literal notranslate"><span class="pre">--host</span> <span class="pre">127.0.0.1</span></code> to keep one local.</p>
+<p>Open the printed URL (default <code class="docutils literal notranslate"><span class="pre">http://localhost:8080</span></code>) in a browser.
+The viewers run where the headset is and bind every interface so you can
+open them from another machine. Pass <code class="docutils literal notranslate"><span class="pre">--host</span> <span class="pre">127.0.0.1</span></code> to keep a viewer local.</p>
 </section>
 <section id="recording">
 <h3>Recording<a class="headerlink" href="#recording" title="Link to this heading">#</a></h3>
-<p>From the repo root, in the same venv:</p>
+<p>Connect an active OpenXR runtime and headset for live recording. Recording
+also needs the CloudXR runtime natives. A from-source build bundles them
+only when the CloudXR SDK tarball is available. CMake fetches it automatically
+and warns if the fetch fails. Replay needs neither the headset nor the runtime.</p>
+<p>From the repo root, record hand tracking in the same venv.</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span>./examples/mcap_record_replay<span class="w"> </span>--no-sources
 <span class="nv">R</span><span class="o">=</span><span class="s2">"python -m isaaccapture_examples.mcap_record_replay.record_hand"</span>
 <span class="nv">$R</span><span class="w">              </span><span class="c1"># 5 s → ./recordings/hands_&lt;timestamp&gt;.mcap</span>
@@ -689,22 +605,17 @@ opened from another machine; pass <code class="docutils literal notranslate"><sp
 </pre></div>
 </div>
 <p>Recordings are written to <code class="docutils literal notranslate"><span class="pre">./recordings/</span></code> relative to where you run the
-command, and the replay scripts look there when given no path.</p>
-<p>The example runs against the <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code> wheel installed in step 4, which
-<code class="docutils literal notranslate"><span class="pre">--no-sources</span></code> keeps in place; after a rebuild, rerun that install (see
-<a class="reference internal" href="../development/build_from_source/index.html#build-from-source-editable-examples"><span class="std std-ref">step 4 of Build from source</span></a>).  From
-<code class="docutils literal notranslate"><span class="pre">install/examples/mcap_record_replay</span></code> (after <code class="docutils literal notranslate"><span class="pre">cmake</span>
-<span class="pre">--install</span></code>) it picks up the wheel you just built instead — see
-<a class="reference internal" href="../development/build_from_source/index.html"><span class="doc">Build from Source</span></a>.</p>
-<p>An active OpenXR runtime / headset must be connected, just like any other
-live <code class="docutils literal notranslate"><span class="pre">TeleopSession</span></code>.  Recording also needs the CloudXR runtime natives, which
-a from-source build bundles only when the CloudXR SDK tarball is available —
-CMake fetches it automatically, and warns rather than fails if it cannot.  Replay
-has no such requirement.</p>
+command.</p>
+<p><code class="docutils literal notranslate"><span class="pre">--no-sources</span></code> keeps the <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code> wheel installed in step 4 in place.
+After a rebuild, rerun that install (see
+<a class="reference internal" href="../development/build_from_source/index.html#build-from-source-editable-examples"><span class="std std-ref">step 4 of Build from source</span></a>).
+Running from <code class="docutils literal notranslate"><span class="pre">install/examples/mcap_record_replay</span></code> after <code class="docutils literal notranslate"><span class="pre">cmake</span> <span class="pre">--install</span></code>
+picks up the wheel you just built (see <a class="reference internal" href="../development/build_from_source/index.html"><span class="doc">Build from Source</span></a>).</p>
 </section>
 <section id="replaying">
 <h3>Replaying<a class="headerlink" href="#replaying" title="Link to this heading">#</a></h3>
-<p>Replay repeats until Ctrl+C — no headset required:</p>
+<p>Replay repeats until Ctrl+C. With no path, the replay script looks in
+<code class="docutils literal notranslate"><span class="pre">./recordings/</span></code> for the newest matching file.</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="nv">R</span><span class="o">=</span><span class="s2">"python -m isaaccapture_examples.mcap_record_replay.replay_hand"</span>
 <span class="nv">$R</span><span class="w">                    </span><span class="c1"># newest hands_*.mcap under ./recordings/</span>
 <span class="nv">$R</span><span class="w"> </span>path/to/file.mcap<span class="w">  </span><span class="c1"># explicit file</span>
@@ -713,45 +624,48 @@ has no such requirement.</p>
 </div>
 <p>Open the printed URL (default <code class="docutils literal notranslate"><span class="pre">http://localhost:8080</span></code>) in a browser to see the
 left (green) and right (blue) hand skeletons update each frame.</p>
-<p><code class="docutils literal notranslate"><span class="pre">record_controller</span></code> and <code class="docutils literal notranslate"><span class="pre">record_full_body</span></code> take the same arguments as
-<code class="docutils literal notranslate"><span class="pre">record_hand</span></code> (duration, output path, and the CloudXR launcher flags such as
-<code class="docutils literal notranslate"><span class="pre">--accept-eula</span></code>). <code class="docutils literal notranslate"><span class="pre">replay_controller</span></code> and <code class="docutils literal notranslate"><span class="pre">replay_full_body</span></code> take the
-same arguments as <code class="docutils literal notranslate"><span class="pre">replay_hand</span></code> (MCAP path, <code class="docutils literal notranslate"><span class="pre">--host</span></code>, <code class="docutils literal notranslate"><span class="pre">--port</span></code>) and
-default to the newest <code class="docutils literal notranslate"><span class="pre">controllers_*.mcap</span></code> or <code class="docutils literal notranslate"><span class="pre">full_body_*.mcap</span></code> under
-<code class="docutils literal notranslate"><span class="pre">./recordings/</span></code>. <code class="docutils literal notranslate"><span class="pre">live_full_body</span></code> accepts <code class="docutils literal notranslate"><span class="pre">--host</span></code>, <code class="docutils literal notranslate"><span class="pre">--port</span></code>, and the
-CloudXR launcher flags.</p>
+<ul class="simple">
+<li><p>To record controllers or full-body tracking, use <code class="docutils literal notranslate"><span class="pre">record_controller</span></code> or
+<code class="docutils literal notranslate"><span class="pre">record_full_body</span></code> with the same duration, output path and CloudXR launcher
+flags as <code class="docutils literal notranslate"><span class="pre">record_hand</span></code>.</p></li>
+<li><p>To replay them, use <code class="docutils literal notranslate"><span class="pre">replay_controller</span></code> or <code class="docutils literal notranslate"><span class="pre">replay_full_body</span></code>. Like
+<code class="docutils literal notranslate"><span class="pre">replay_hand</span></code>, they accept an MCAP path, a bind address (<code class="docutils literal notranslate"><span class="pre">--host</span></code>) and a
+viewer port (<code class="docutils literal notranslate"><span class="pre">--port</span></code>). They default to the newest <code class="docutils literal notranslate"><span class="pre">controllers_*.mcap</span></code>
+or <code class="docutils literal notranslate"><span class="pre">full_body_*.mcap</span></code> under <code class="docutils literal notranslate"><span class="pre">./recordings/</span></code>.</p></li>
+<li><p>For a live full-body preview, <code class="docutils literal notranslate"><span class="pre">live_full_body</span></code> accepts the same address
+and port options and the CloudXR launcher flags.</p></li>
+</ul>
 </section>
 <section id="soma-body-workflows">
 <h3>SOMA body workflows<a class="headerlink" href="#soma-body-workflows" title="Link to this heading">#</a></h3>
-<p>The body commands accept <code class="docutils literal notranslate"><span class="pre">--body-schema</span> <span class="pre">full-body-pose</span></code> (default) or
-<code class="docutils literal notranslate"><span class="pre">--body-schema</span> <span class="pre">soma</span></code>. SOMA mode supports both <code class="docutils literal notranslate"><span class="pre">SomaBodyJointRotations</span></code> and
-<code class="docutils literal notranslate"><span class="pre">SomaBodyJointPoses</span></code>. They render the native 77-joint body topology, including
-available finger joints, without converting to <code class="docutils literal notranslate"><span class="pre">FullBodyPose</span></code>. See
-<a class="reference internal" href="../device/soma.html"><span class="doc">SOMA Pose Transport</span></a> for the transport contract.</p>
-<p>FullBodyPose mode includes controllers by default. SOMA mode uses only the
-body stream, including available finger joints. Pass <code class="docutils literal notranslate"><span class="pre">--controllers</span></code> to
-include controller recording, or <code class="docutils literal notranslate"><span class="pre">--no-controllers</span></code> to disable it for
-FullBodyPose. Standalone hands use the separate hand commands; these examples
-do not extract or fuse them with the body.</p>
-<p>Install the example and demo publisher into a configured development checkout:</p>
+<p>Use <code class="docutils literal notranslate"><span class="pre">--body-schema</span> <span class="pre">full-body-pose</span></code> (the default) or <code class="docutils literal notranslate"><span class="pre">--body-schema</span> <span class="pre">soma</span></code>
+to select the body stream. The SOMA viewer shows the native 77-joint body,
+including available fingers, and hides unavailable joints and connecting bones.
+See <a class="reference internal" href="../device/soma.html"><span class="doc">SOMA Pose Transport</span></a> for the transport contract.</p>
+<p>FullBodyPose includes controllers by default. Pass <code class="docutils literal notranslate"><span class="pre">--no-controllers</span></code> to
+exclude them. SOMA records the body alone unless you add <code class="docutils literal notranslate"><span class="pre">--controllers</span></code>
+to record controllers too. Use the hand commands for standalone hands.
+These examples do not extract them from the body or fuse them with it.</p>
+<p>Install the example and demo publisher in a configured development checkout.</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span>./examples/mcap_record_replay
 uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span>./examples/soma_body_publisher
 </pre></div>
 </div>
 <p>Start the live viewer and connect a CloudXR client. Live preview does not read
-or write an MCAP file:</p>
+or write an MCAP file. These commands use joint rotations.</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>uv<span class="w"> </span>run<span class="w"> </span>--no-sync<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.mcap_record_replay.live_full_body<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--accept-eula<span class="w"> </span>--body-schema<span class="w"> </span>soma<span class="w"> </span>--soma-body-representation<span class="w"> </span>joint-rotations
 </pre></div>
 </div>
-<p>In a second terminal, start the existing publisher after the runtime is running:</p>
+<p>Once the runtime is running, start the publisher in a second terminal.
+Use <code class="docutils literal notranslate"><span class="pre">--loop</span></code> to repeat playback.</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="nb">source</span><span class="w"> </span>~/.cloudxr/run/cloudxr.env
 uv<span class="w"> </span>run<span class="w"> </span>--no-sync<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.soma_body_publisher<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--body-representation<span class="w"> </span>joint-rotations<span class="w"> </span>--loop
 </pre></div>
 </div>
 <p>Record in another terminal, then stop the live viewer and publisher before
-replaying on the same Viser port:</p>
+replaying on the same Viser port.</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>uv<span class="w"> </span>run<span class="w"> </span>--no-sync<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.mcap_record_replay.record_full_body<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span><span class="m">10</span><span class="w"> </span>recordings/soma_body_joint-rotations_demo.mcap<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--accept-eula<span class="w"> </span>--body-schema<span class="w"> </span>soma<span class="w"> </span>--soma-body-representation<span class="w"> </span>joint-rotations
@@ -763,48 +677,37 @@ uv<span class="w"> </span>run<span class="w"> </span>--no-sync<span class="w"> <
 </div>
 <p>For evaluated poses, use <code class="docutils literal notranslate"><span class="pre">--soma-body-representation</span> <span class="pre">joint-poses</span></code> on the
 viewer, recorder, and replay commands, and <code class="docutils literal notranslate"><span class="pre">--body-representation</span> <span class="pre">joint-poses</span></code>
-on the publisher. Use a separate output file. Replay works without OpenXR.
-As with the other viewers, <code class="docutils literal notranslate"><span class="pre">--host</span></code> and <code class="docutils literal notranslate"><span class="pre">--port</span></code> control browser access.</p>
-<p>The recorder stores received SOMA payloads unchanged, without FK. Viewing joint
-rotations uses <code class="docutils literal notranslate"><span class="pre">SomaBodySource</span></code> and its existing FK helper against a prepared
-neutral model. Viewing joint poses maps directly without loading SOMA-X assets
-or running FK. Unavailable joints and connecting bones are hidden.</p>
-<p><code class="docutils literal notranslate"><span class="pre">--soma-body-collection-id</span></code> selects the publisher collection and MCAP channel
-base. Its default, <code class="docutils literal notranslate"><span class="pre">soma_body_demo</span></code>, matches the publisher’s <code class="docutils literal notranslate"><span class="pre">--collection-id</span></code>.
-Replay reads
-<code class="docutils literal notranslate"><span class="pre">&lt;collection&gt;/soma_body_joint_rotations_tracked</span></code> or
-<code class="docutils literal notranslate"><span class="pre">&lt;collection&gt;/soma_body_joint_poses_tracked</span></code>. If no file is supplied, it selects
-the newest <code class="docutils literal notranslate"><span class="pre">soma_body_&lt;representation&gt;_*.mcap</span></code> under <code class="docutils literal notranslate"><span class="pre">./recordings/</span></code>.</p>
-<p>Native replay still advances one tracked sample per update. The viewer uses the
-selected channel’s average capture rate for pacing; <code class="docutils literal notranslate"><span class="pre">--rate</span></code> overrides it
-(<code class="docutils literal notranslate"><span class="pre">0</span></code> is unpaced). It does not resample or synchronize streams. FullBodyPose
-and OpenXR hand replay retain their 60 Hz, duration-based playback.</p>
+on the publisher. Use a separate output file. Replay works without OpenXR.</p>
+<p><code class="docutils literal notranslate"><span class="pre">--rate</span></code> overrides the selected channel’s average capture rate for replay
+(0 is unpaced). Replay does not resample or synchronize streams.
+See <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/mcap_record_replay/README.md" rel="noopener noreferrer" target="_blank">SOMA body</a>
+for how the viewer handles rotations and poses, collection and channel names,
+file selection and playback timing.</p>
 </section>
 <section id="soma-hand-workflows">
 <h3>SOMA hand workflows<a class="headerlink" href="#soma-hand-workflows" title="Link to this heading">#</a></h3>
-<p>The hand commands accept <code class="docutils literal notranslate"><span class="pre">--hand-schema</span> <span class="pre">openxr-hand-pose</span></code> (default) or
-<code class="docutils literal notranslate"><span class="pre">--hand-schema</span> <span class="pre">soma</span></code>. SOMA mode supports <code class="docutils literal notranslate"><span class="pre">SomaHandJointRotations</span></code> and
-<code class="docutils literal notranslate"><span class="pre">SomaHandJointPoses</span></code>. Each left/right collection retains its anatomical
-<code class="docutils literal notranslate"><span class="pre">hand_side</span></code> and uses the native 25-joint Wrist/finger layout. These commands
-do not fuse standalone hands with a body stream.</p>
-<p>Install the MCAP example and the existing hand publisher:</p>
+<p>Use <code class="docutils literal notranslate"><span class="pre">--hand-schema</span> <span class="pre">openxr-hand-pose</span></code> (the default) or <code class="docutils literal notranslate"><span class="pre">--hand-schema</span> <span class="pre">soma</span></code>
+to select hand tracking. The SOMA viewer shows each hand’s 25-joint wrist
+and finger skeleton separately from the body. It hides unavailable joints
+and bones.</p>
+<p>Install the MCAP example and the existing hand publisher.</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span>./examples/mcap_record_replay
 uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span>./examples/soma_hand_publisher
 </pre></div>
 </div>
-<p>Start the viewer and connect a CloudXR client:</p>
+<p>Start the viewer with joint rotations and connect a CloudXR client.</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>uv<span class="w"> </span>run<span class="w"> </span>--no-sync<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.mcap_record_replay.live_hand<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--accept-eula<span class="w"> </span>--hand-schema<span class="w"> </span>soma<span class="w"> </span>--soma-hand-representation<span class="w"> </span>joint-rotations
 </pre></div>
 </div>
-<p>After the runtime is running, start the publisher in a second terminal:</p>
+<p>Once the runtime is running, start the publisher in a second terminal.</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="nb">source</span><span class="w"> </span>~/.cloudxr/run/cloudxr.env
 uv<span class="w"> </span>run<span class="w"> </span>--no-sync<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.soma_hand_publisher<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--hand-representation<span class="w"> </span>joint-rotations<span class="w"> </span>--loop
 </pre></div>
 </div>
-<p>Record in another terminal, then stop the viewer and publisher before replaying
-on the same Viser port:</p>
+<p>Record in another terminal, then stop the viewer and publisher before
+replaying on the same Viser port.</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>uv<span class="w"> </span>run<span class="w"> </span>--no-sync<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.mcap_record_replay.record_hand<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span><span class="m">10</span><span class="w"> </span>recordings/soma_hand_joint-rotations_demo.mcap<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--accept-eula<span class="w"> </span>--hand-schema<span class="w"> </span>soma<span class="w"> </span>--soma-hand-representation<span class="w"> </span>joint-rotations
@@ -817,58 +720,43 @@ uv<span class="w"> </span>run<span class="w"> </span>--no-sync<span class="w"> <
 <p>For evaluated poses, use <code class="docutils literal notranslate"><span class="pre">--soma-hand-representation</span> <span class="pre">joint-poses</span></code> on the
 viewer, recorder, and replay commands, and <code class="docutils literal notranslate"><span class="pre">--hand-representation</span> <span class="pre">joint-poses</span></code>
 on the publisher. Use a separate output file. Live preview does not read or
-write MCAP; replay does not require OpenXR. <code class="docutils literal notranslate"><span class="pre">--host</span></code> and <code class="docutils literal notranslate"><span class="pre">--port</span></code> control
-browser access.</p>
-<p>Recording preserves received payloads without FK. Viewing rotations uses
-<code class="docutils literal notranslate"><span class="pre">SomaHandSource</span></code> FK against prepared neutral models. Joint poses map directly
-without loading models. The viewer colors left green and right blue and hides
-unavailable joints and bones.</p>
-<p><code class="docutils literal notranslate"><span class="pre">--soma-left-hand-collection-id</span></code> and <code class="docutils literal notranslate"><span class="pre">--soma-right-hand-collection-id</span></code> default
-to <code class="docutils literal notranslate"><span class="pre">soma_hand_left_demo</span></code> and <code class="docutils literal notranslate"><span class="pre">soma_hand_right_demo</span></code>, matching the publisher’s
-<code class="docutils literal notranslate"><span class="pre">--left-collection-id</span></code> and <code class="docutils literal notranslate"><span class="pre">--right-collection-id</span></code>. Replay reads each
-collection’s <code class="docutils literal notranslate"><span class="pre">soma_</span><wbr><span class="pre">hand_</span><wbr><span class="pre">joint_</span><wbr><span class="pre">rotations_</span><wbr><span class="pre">tracked</span></code> or
-<code class="docutils literal notranslate"><span class="pre">soma_</span><wbr><span class="pre">hand_</span><wbr><span class="pre">joint_</span><wbr><span class="pre">poses_</span><wbr><span class="pre">tracked</span></code> channel. With no file argument, it selects the
-newest <code class="docutils literal notranslate"><span class="pre">soma_hand_&lt;representation&gt;_*.mcap</span></code> under <code class="docutils literal notranslate"><span class="pre">./recordings/</span></code>.</p>
-<p>The trackers retain independent, one-sample-per-update replay. Pacing defaults
-to the busier selected hand’s average capture rate; <code class="docutils literal notranslate"><span class="pre">--rate</span></code> overrides it.
-Missing or exhausted hands are hidden, and playback repeats after the longer
-channel finishes. No timestamp synchronization or resampling is added.</p>
+write MCAP. Replay does not require OpenXR.</p>
+<p>The viewer shows the left hand in green and the right in blue. Replay
+hides missing or exhausted hands and repeats after the longer channel finishes.</p>
+<p>Playback defaults to the busier hand’s average capture rate. Use <code class="docutils literal notranslate"><span class="pre">--rate</span></code>
+to override it. The hands replay independently without timestamp
+synchronization or resampling.</p>
+<p>See <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/mcap_record_replay/README.md" rel="noopener noreferrer" target="_blank">SOMA hands</a>
+for how the viewer handles rotations and poses, left and right collections,
+tracked channels, file selection and replay timing.</p>
 </section>
 </section>
 <section id="api-reference">
 <h2>API Reference<a class="headerlink" href="#api-reference" title="Link to this heading">#</a></h2>
-<section id="sessionmode">
-<h3><code class="docutils literal notranslate"><span class="pre">SessionMode</span></code><a class="headerlink" href="#sessionmode" title="Link to this heading">#</a></h3>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="k">class</span><span class="w"> </span><span class="nc">SessionMode</span><span class="p">(</span><span class="n">Enum</span><span class="p">):</span>
-    <span class="n">LIVE</span> <span class="o">=</span> <span class="s2">"live"</span>
-    <span class="n">REPLAY</span> <span class="o">=</span> <span class="s2">"replay"</span>
-</pre></div>
+<p>The session guide covers the mode choices, configuration fields and Python
+examples for recording and replay.</p>
+<div class="pst-scrollable-table-container"><table class="table">
+<thead>
+<tr class="row-odd"><th class="head"><p>Session setting</p></th>
+<th class="head"><p>Use</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p id="sessionmode"><a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/python/isaaccapture/teleop_session_manager/mcap_record_replay.md" rel="noopener noreferrer" target="_blank">SessionMode</a></p>
+</td>
+<td><p>Choose a live OpenXR session or offline replay.</p></td>
+</tr>
+<tr class="row-odd"><td><p id="mcaprecordingconfig"><a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/python/isaaccapture/teleop_session_manager/mcap_record_replay.md" rel="noopener noreferrer" target="_blank">McapRecordingConfig</a></p>
+</td>
+<td><p>Set the output file and optional extra trackers for live recording.</p></td>
+</tr>
+<tr class="row-even"><td><p id="mcapreplayconfig"><a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/python/isaaccapture/teleop_session_manager/mcap_record_replay.md" rel="noopener noreferrer" target="_blank">McapReplayConfig</a></p>
+</td>
+<td><p>Select the input file and optional extra trackers for replay.</p></td>
+</tr>
+</tbody>
+</table>
 </div>
-<p>Determines whether <code class="docutils literal notranslate"><span class="pre">TeleopSession</span></code> creates a live OpenXR session or replays
-from an MCAP file.</p>
-</section>
-<section id="mcaprecordingconfig">
-<h3><code class="docutils literal notranslate"><span class="pre">McapRecordingConfig</span></code><a class="headerlink" href="#mcaprecordingconfig" title="Link to this heading">#</a></h3>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">McapRecordingConfig</span><span class="p">(</span><span class="n">filename</span><span class="p">,</span> <span class="n">tracker_names</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span>
-</pre></div>
-</div>
-<ul class="simple">
-<li><p><strong>filename</strong> — Path to the output MCAP file.</p></li>
-<li><p><strong>tracker_names</strong> — Optional list of <code class="docutils literal notranslate"><span class="pre">(tracker,</span> <span class="pre">channel_name)</span></code> pairs.
-When empty, <code class="docutils literal notranslate"><span class="pre">TeleopSession</span></code> auto-populates from discovered sources.</p></li>
-</ul>
-</section>
-<section id="mcapreplayconfig">
-<h3><code class="docutils literal notranslate"><span class="pre">McapReplayConfig</span></code><a class="headerlink" href="#mcapreplayconfig" title="Link to this heading">#</a></h3>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">McapReplayConfig</span><span class="p">(</span><span class="n">filename</span><span class="p">,</span> <span class="n">tracker_names</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span>
-</pre></div>
-</div>
-<ul class="simple">
-<li><p><strong>filename</strong> — Path to an existing MCAP file to replay.</p></li>
-<li><p><strong>tracker_names</strong> — Optional list of <code class="docutils literal notranslate"><span class="pre">(tracker,</span> <span class="pre">channel_name)</span></code> pairs.
-When empty, <code class="docutils literal notranslate"><span class="pre">TeleopSession</span></code> auto-populates from discovered sources.</p></li>
-</ul>
-</section>
 </section>
 </section>
 
@@ -937,12 +825,7 @@ When empty, <code class="docutils literal notranslate"><span class="pre">TeleopS
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#soma-hand-workflows">SOMA hand workflows</a></li>
 </ul>
 </li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#api-reference">API Reference</a><ul class="nav section-nav flex-column">
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#sessionmode"><code class="docutils literal notranslate"><span class="pre">SessionMode</span></code></a></li>
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#mcaprecordingconfig"><code class="docutils literal notranslate"><span class="pre">McapRecordingConfig</span></code></a></li>
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#mcapreplayconfig"><code class="docutils literal notranslate"><span class="pre">McapReplayConfig</span></code></a></li>
-</ul>
-</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#api-reference">API Reference</a></li>
 </ul>
   </nav></div>
 
@@ -1025,7 +908,7 @@ When empty, <code class="docutils literal notranslate"><span class="pre">TeleopS
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 28, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 29, 2026.
       <br/>
     
   </p>

@@ -517,26 +517,16 @@ launch as before but are not included in the monitoring inventory.</p>
 session, including after provider failure or shutdown.</p>
 <section id="reading-status">
 <h2>Reading status<a class="headerlink" href="#reading-status" title="Link to this heading">#</a></h2>
-<p>The getters return cached immutable values and perform no device, process, or
-OpenXR I/O. <code class="docutils literal notranslate"><span class="pre">config</span></code> is a <code class="docutils literal notranslate"><span class="pre">TeleopSessionConfig</span></code> as built in
-<a class="reference internal" href="../teleop/teleop_session.html"><span class="doc">Teleop Session</span></a>:</p>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">isaaccapture.teleop_session_manager</span><span class="w"> </span><span class="kn">import</span> <span class="n">DeviceState</span><span class="p">,</span> <span class="n">TeleopSession</span>
-
-<span class="k">with</span> <span class="n">TeleopSession</span><span class="p">(</span><span class="n">config</span><span class="p">)</span> <span class="k">as</span> <span class="n">session</span><span class="p">:</span>
-    <span class="k">while</span> <span class="kc">True</span><span class="p">:</span>
-        <span class="n">session</span><span class="o">.</span><span class="n">step</span><span class="p">()</span>
-        <span class="n">snapshot</span> <span class="o">=</span> <span class="n">session</span><span class="o">.</span><span class="n">get_status</span><span class="p">()</span>
-        <span class="k">for</span> <span class="n">device</span> <span class="ow">in</span> <span class="n">snapshot</span><span class="o">.</span><span class="n">devices</span><span class="p">:</span>
-            <span class="k">if</span> <span class="n">device</span><span class="o">.</span><span class="n">status</span> <span class="ow">not</span> <span class="ow">in</span> <span class="p">(</span><span class="n">DeviceState</span><span class="o">.</span><span class="n">CONNECTED</span><span class="p">,</span> <span class="n">DeviceState</span><span class="o">.</span><span class="n">DISABLED</span><span class="p">):</span>
-                <span class="nb">print</span><span class="p">(</span><span class="n">device</span><span class="o">.</span><span class="n">id</span><span class="p">,</span> <span class="n">device</span><span class="o">.</span><span class="n">status</span><span class="o">.</span><span class="n">value</span><span class="p">,</span> <span class="n">device</span><span class="o">.</span><span class="n">reason</span><span class="o">.</span><span class="n">value</span><span class="p">,</span> <span class="n">device</span><span class="o">.</span><span class="n">error</span><span class="p">)</span>
-
-        <span class="n">provider</span> <span class="o">=</span> <span class="n">session</span><span class="o">.</span><span class="n">get_provider_status</span><span class="p">(</span><span class="s2">"plugin/my_plugin"</span><span class="p">)</span>
-        <span class="n">device</span> <span class="o">=</span> <span class="n">session</span><span class="o">.</span><span class="n">get_device_status</span><span class="p">(</span><span class="s2">"my_plugin/my/device"</span><span class="p">)</span>
-</pre></div>
-</div>
-<p><code class="docutils literal notranslate"><span class="pre">get_provider_status()</span></code> and <code class="docutils literal notranslate"><span class="pre">get_device_status()</span></code> return <code class="docutils literal notranslate"><span class="pre">None</span></code> for an
-unknown ID. <code class="docutils literal notranslate"><span class="pre">StatusSnapshot.</span><wbr><span class="pre">updated_</span><wbr><span class="pre">at_</span><wbr><span class="pre">ns</span></code> is the monotonic time when the
-current snapshot was assembled; it is not an observation-history field.</p>
+<ol class="arabic simple">
+<li><p>Build the session configuration as in <a class="reference internal" href="../teleop/teleop_session.html"><span class="doc">Teleop Session</span></a>.</p></li>
+<li><p>After each session step, call <code class="docutils literal notranslate"><span class="pre">get_status()</span></code> to read the current snapshot.
+Check the device’s state for its condition, its reason for the cause and
+its error for optional detail.</p></li>
+<li><p>To look up one provider or device by ID, use <code class="docutils literal notranslate"><span class="pre">get_provider_status()</span></code> or
+<code class="docutils literal notranslate"><span class="pre">get_device_status()</span></code> respectively. Both return <code class="docutils literal notranslate"><span class="pre">None</span></code> for an unknown ID.</p></li>
+</ol>
+<p>The <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/python/isaaccapture/teleop_session_manager/device_provider_monitoring.md" rel="noopener noreferrer" target="_blank">Reading status example</a>
+shows the Python loop, the cached values it reads and what the snapshot time means.</p>
 </section>
 <section id="identity-and-inventory">
 <h2>Identity and inventory<a class="headerlink" href="#identity-and-inventory" title="Link to this heading">#</a></h2>
@@ -544,112 +534,49 @@ current snapshot was assembled; it is not an observation-history field.</p>
 <li><p>A monitored plugin provider ID is <code class="docutils literal notranslate"><span class="pre">plugin/&lt;plugin_root_id&gt;</span></code>.</p></li>
 <li><p>A monitored plugin device ID is
 <code class="docutils literal notranslate"><span class="pre">&lt;plugin_root_id&gt;&lt;manifest</span> <span class="pre">device</span> <span class="pre">path&gt;</span></code>.</p></li>
-<li><p>The live OpenXR provider is <code class="docutils literal notranslate"><span class="pre">openxr/runtime</span></code> and owns
-<code class="docutils literal notranslate"><span class="pre">openxr/headset</span></code>. When a controller input source is configured, it also
-owns <code class="docutils literal notranslate"><span class="pre">openxr/controller/left</span></code> and <code class="docutils literal notranslate"><span class="pre">openxr/controller/right</span></code>.</p></li>
-<li><p>Replay sessions expose neither a live OpenXR provider nor configured plugin
-providers.</p></li>
 </ul>
 <p>Plugin device descriptors come from <code class="docutils literal notranslate"><span class="pre">PluginInfo.devices</span></code> in <code class="docutils literal notranslate"><span class="pre">plugin.yaml</span></code>.
-Unknown paths in a status report never create devices. The identity rules form
-the integration contract for plugins that support monitoring.</p>
+Unknown paths in a status report never create devices.</p>
+<p>The replay inventory includes neither live OpenXR nor configured plugin providers.
+See <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/python/isaaccapture/teleop_session_manager/device_provider_monitoring.md" rel="noopener noreferrer" target="_blank">Identity and inventory</a>
+for the IDs of the OpenXR provider and its devices.</p>
 </section>
 <section id="provider-states">
 <h2>Provider states<a class="headerlink" href="#provider-states" title="Link to this heading">#</a></h2>
-<dl class="simple">
-<dt><code class="docutils literal notranslate"><span class="pre">INITIALIZING</span></code></dt><dd><p>The plugin is being resolved or launched, or the owned OpenXR session is
-being created. Every owned device is <code class="docutils literal notranslate"><span class="pre">INITIALIZING</span></code>.</p>
-</dd>
-<dt><code class="docutils literal notranslate"><span class="pre">AVAILABLE</span></code></dt><dd><p>The plugin process is running, or the OpenXR runtime and session are
-operational. This does not imply that an owned physical device is connected.</p>
-</dd>
-<dt><code class="docutils literal notranslate"><span class="pre">FAILED</span></code></dt><dd><p>Provider startup failed, a plugin exited or was signaled, process observation
-failed, DeviceIO update failed, or the OpenXR runtime/session was lost.
-Every owned device is <code class="docutils literal notranslate"><span class="pre">UNAVAILABLE</span></code>.</p>
-</dd>
-<dt><code class="docutils literal notranslate"><span class="pre">STOPPED</span></code></dt><dd><p>The provider was intentionally stopped during session teardown. Every owned
-device is <code class="docutils literal notranslate"><span class="pre">UNAVAILABLE</span></code> without treating teardown as a failure.</p>
-</dd>
-</dl>
+<p>An available provider can still have disconnected devices. Provider failure
+or shutdown makes all its devices unavailable, overriding earlier reports.
+<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/python/isaaccapture/teleop_session_manager/device_provider_monitoring.md" rel="noopener noreferrer" target="_blank">Provider states</a>
+distinguishes startup, operation, failure and intentional shutdown.</p>
 </section>
 <section id="device-states">
 <h2>Device states<a class="headerlink" href="#device-states" title="Link to this heading">#</a></h2>
-<dl class="simple">
-<dt><code class="docutils literal notranslate"><span class="pre">INITIALIZING</span></code></dt><dd><p>The provider is still initializing.</p>
-</dd>
-<dt><code class="docutils literal notranslate"><span class="pre">UNKNOWN</span></code></dt><dd><p>The provider is available, but no authoritative current conclusion exists.
-This includes absent, stale, malformed, incomplete, or unsupported reports.</p>
-</dd>
-<dt><code class="docutils literal notranslate"><span class="pre">CONNECTED</span></code> / <code class="docutils literal notranslate"><span class="pre">DISCONNECTED</span></code></dt><dd><p>The available provider explicitly reports that the device is present or
-absent.</p>
-</dd>
-<dt><code class="docutils literal notranslate"><span class="pre">DEGRADED</span></code></dt><dd><p>The device is connected but has a recoverable impairment, partial
-functionality, or active recovery.</p>
-</dd>
-<dt><code class="docutils literal notranslate"><span class="pre">FAILED</span></code></dt><dd><p>The provider remains available but reports a device-specific nonrecoverable
-failure.</p>
-</dd>
-<dt><code class="docutils literal notranslate"><span class="pre">UNAVAILABLE</span></code></dt><dd><p>Provider failure or teardown prevents current device observation. Provider
-precedence overrides any earlier device report.</p>
-</dd>
-<dt><code class="docutils literal notranslate"><span class="pre">DISABLED</span></code></dt><dd><p>The manifest declares the capability, but startup arguments intentionally
-excluded it for this plugin instance.</p>
-</dd>
-</dl>
-<p>Device state records the current condition; its reason records the cause and
-must not restate the state. The error field carries optional human-readable detail
-rather than another reason code.</p>
+<p>A degraded device is still connected and may be recovering. A device-specific
+failure is nonrecoverable even if the provider remains available.
+<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/python/isaaccapture/teleop_session_manager/device_provider_monitoring.md" rel="noopener noreferrer" target="_blank">Device states</a>
+explains each condition and how to interpret its reason and error.</p>
 </section>
 <section id="plugin-status-transport">
 <h2>Plugin status transport<a class="headerlink" href="#plugin-status-transport" title="Link to this heading">#</a></h2>
-<p>A monitored plugin publishes complete <code class="docutils literal notranslate"><span class="pre">PluginDeviceStatusSnapshot</span></code>
-FlatBuffers through a
-<code class="docutils literal notranslate"><span class="pre">PluginDeviceStatusPublisher</span></code> and the existing OpenXR <code class="docutils literal notranslate"><span class="pre">SchemaPusher</span></code>
-transport. The collection ID is derived from launcher-managed metadata as
-<code class="docutils literal notranslate"><span class="pre">&lt;plugin_root_id&gt;/device_status</span></code>. The schema version is 1, unchanged state is
-republished every second, and a report is stale after three seconds.</p>
-<p>Every snapshot must contain each manifest path exactly once. Duplicate,
-unknown, missing, malformed, or unsupported entries make the provider’s
-declared devices <code class="docutils literal notranslate"><span class="pre">UNKNOWN</span></code> until a valid current snapshot arrives.</p>
-<div class="highlight-cpp notranslate"><div class="highlight"><pre><span></span><span class="k">using</span><span class="w"> </span><span class="n">plugin_utils</span><span class="o">::</span><span class="n">PluginDeviceStatusEntry</span><span class="p">;</span>
-<span class="k">using</span><span class="w"> </span><span class="n">plugin_utils</span><span class="o">::</span><span class="n">PluginDeviceStatusPublisher</span><span class="p">;</span>
-
-<span class="k">auto</span><span class="w"> </span><span class="n">extensions</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">PluginDeviceStatusPublisher</span><span class="o">::</span><span class="n">get_required_extensions</span><span class="p">();</span>
-<span class="n">core</span><span class="o">::</span><span class="n">OpenXRSession</span><span class="w"> </span><span class="n">session</span><span class="p">(</span><span class="s">"MyPlugin"</span><span class="p">,</span><span class="w"> </span><span class="n">extensions</span><span class="p">);</span>
-<span class="n">PluginDeviceStatusPublisher</span><span class="w"> </span><span class="nf">status</span><span class="p">(</span><span class="n">session</span><span class="p">.</span><span class="n">get_handles</span><span class="p">(),</span><span class="w"> </span><span class="n">plugin_root_id</span><span class="p">);</span>
-
-<span class="n">status</span><span class="p">.</span><span class="n">publish_if_changed</span><span class="p">(</span>
-<span class="w">    </span><span class="p">{</span><span class="n">PluginDeviceStatusEntry</span><span class="p">{</span>
-<span class="w">        </span><span class="p">.</span><span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s">"/my/device"</span><span class="p">,</span>
-<span class="w">        </span><span class="p">.</span><span class="n">state</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">core</span><span class="o">::</span><span class="n">PluginDeviceState_CONNECTED</span><span class="p">,</span>
-<span class="w">        </span><span class="p">.</span><span class="n">reason</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">core</span><span class="o">::</span><span class="n">PluginDeviceReason_NONE</span><span class="p">,</span>
-<span class="w">    </span><span class="p">}},</span>
-<span class="w">    </span><span class="n">monotonic_time_ns</span><span class="p">);</span>
-</pre></div>
-</div>
-<p>Plugin integrations should follow the same contract: publish from the
-plugin’s normal update thread rather than an SDK callback thread. Status
-transport must not change ordinary data publication, reconnection, or tracker
-behavior.</p>
+<p>A missing, stale or invalid report leaves the status of every device declared
+by that plugin unknown until a valid current snapshot arrives. Monitoring
+must leave data publication, reconnection and tracker behavior unchanged.
+<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/python/isaaccapture/teleop_session_manager/device_provider_monitoring.md" rel="noopener noreferrer" target="_blank">Plugin status transport</a>
+covers report contents, timing, validation and the C++ publisher example.</p>
 </section>
 <section id="openxr-ownership">
 <h2>OpenXR ownership<a class="headerlink" href="#openxr-ownership" title="Link to this heading">#</a></h2>
-<p>For an owned OpenXR session, Isaac Teleop polls lifecycle events before each
-input update. <code class="docutils literal notranslate"><span class="pre">XR_</span><wbr><span class="pre">SESSION_</span><wbr><span class="pre">STATE_</span><wbr><span class="pre">STOPPING</span></code> ends the running session, clears
-current head, hand, controller and body samples, and pauses input queries and
-controller haptics. <code class="docutils literal notranslate"><span class="pre">XR_SESSION_STATE_READY</span></code> begins the same session again
-so input can recover without restarting the application. Startup still requires
-the runtime to make the session ready before the synchronous initial begin.</p>
-<p>Isaac Teleop also polls HMD tracking. Runtime or session loss fails the provider;
-sustained loss of active head tracking disconnects the headset while leaving the
-runtime provider available.</p>
-<p>For externally supplied <code class="docutils literal notranslate"><span class="pre">oxr_handles</span></code>, Isaac Teleop does not consume the
-external owner’s event queue. The provider is available after setup and the
-headset remains <code class="docutils literal notranslate"><span class="pre">UNKNOWN</span></code> unless the owner supplies health through another
-integration.</p>
-<p>Native consumers must rebuild together: <code class="docutils literal notranslate"><span class="pre">OpenXRSessionHandles</span></code> includes optional
-shared lifecycle state. Externally supplied handles without this state keep
-caller-managed lifecycle behavior.</p>
+<p>At startup, the runtime must make the session ready before Isaac Teleop
+can begin it.</p>
+<p>When an owned session stops, Isaac Teleop clears head, hand, controller and
+body samples and pauses input queries and controller haptics. When the runtime
+signals readiness again, the same session resumes and input can recover
+without an application restart.</p>
+<p>Sustained loss of head tracking disconnects the headset but leaves the runtime
+available. Losing the runtime or session fails the provider.</p>
+<p>With externally supplied handles, headset status stays unknown unless the
+owner supplies health information. Native consumers must rebuild together.
+See <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/python/isaaccapture/teleop_session_manager/device_provider_monitoring.md" rel="noopener noreferrer" target="_blank">OpenXR ownership</a>
+for lifecycle events, external handles and shared lifecycle state.</p>
 </section>
 </section>
 
@@ -790,7 +717,7 @@ caller-managed lifecycle behavior.</p>
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 28, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 29, 2026.
       <br/>
     
   </p>
