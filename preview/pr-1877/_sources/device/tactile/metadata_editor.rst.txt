@@ -91,12 +91,12 @@ Author a grid or a single taxel
    rotates each tangent relative to its initial direction. The force frame
    follows the same axis.
 #. Keep the taxel order identical to the force stream. Enter **Metadata Path**
-   and choose **Save** for JSON
-   or **Export TLAY** for validated plugin metadata. Each placement or move
-   supplies the triangle and barycentric coordinates used at export.
+   and choose **Save** to write a JSON draft. Placing or moving a taxel
+   updates its triangle index and barycentric coordinates.
 
-Reopen a layout with ``--metadata right.json`` or ``--metadata right.tlay``.
-Both retain the asset reference and hand side. The open asset determines
+Open a layout with ``--metadata right.json`` or ``--metadata right.tlay``.
+After opening ``right.tlay``, **Save** writes ``right.json`` and leaves the
+binary file unchanged. The open asset determines
 the tracked hand. **Hand Side** selects the side for the next **New**.
 
 Preview SOMA motion and import bindings
@@ -122,7 +122,7 @@ matching ordered bindings and one force per taxel. Colors clear after
 **Apply Taxels** copies reference bindings into **Edit**. **Apply URDF**
 copies preview joint values. **Apply ALL** does both. Disconnecting
 preserves the verified layout for review until the next connection.
-Save or export the Edit layout to keep the bindings. Fitted hand poses
+Save the Edit layout to keep the bindings. Fitted hand poses
 remain local to the session.
 
 Create and bind a hand-skeleton layout

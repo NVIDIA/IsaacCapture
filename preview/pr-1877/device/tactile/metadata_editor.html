@@ -396,9 +396,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../../references/device_provider_monitoring.html">Device provider monitoring</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/televiz.html">Televiz</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/camera_streaming.html">Camera Streaming</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../../references/human1m_user_guide.html">Writing a Human-1M dataset in Python</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../../references/human1m_validation.html">Human-1M writer validation</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../../references/human1m_writer.html">Human-1M shard writer</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/human1m.html">Human-1M</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/pose_provider.html">Pose Provider</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/mcap_record_replay.html">MCAP Recording &amp; Replay</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/cloudxr.html">CloudXR Service</a></li>
@@ -536,12 +534,12 @@ first edge. For a group, only the edited dimension changes and the angle
 rotates each tangent relative to its initial direction. The force frame
 follows the same axis.</p></li>
 <li><p>Keep the taxel order identical to the force stream. Enter <strong>Metadata Path</strong>
-and choose <strong>Save</strong> for JSON
-or <strong>Export TLAY</strong> for validated plugin metadata. Each placement or move
-supplies the triangle and barycentric coordinates used at export.</p></li>
+and choose <strong>Save</strong> to write a JSON draft. Placing or moving a taxel
+updates its triangle index and barycentric coordinates.</p></li>
 </ol>
-<p>Reopen a layout with <code class="docutils literal notranslate"><span class="pre">--metadata</span> <span class="pre">right.json</span></code> or <code class="docutils literal notranslate"><span class="pre">--metadata</span> <span class="pre">right.tlay</span></code>.
-Both retain the asset reference and hand side. The open asset determines
+<p>Open a layout with <code class="docutils literal notranslate"><span class="pre">--metadata</span> <span class="pre">right.json</span></code> or <code class="docutils literal notranslate"><span class="pre">--metadata</span> <span class="pre">right.tlay</span></code>.
+After opening <code class="docutils literal notranslate"><span class="pre">right.tlay</span></code>, <strong>Save</strong> writes <code class="docutils literal notranslate"><span class="pre">right.json</span></code> and leaves the
+binary file unchanged. The open asset determines
 the tracked hand. <strong>Hand Side</strong> selects the side for the next <strong>New</strong>.</p>
 </section>
 <section id="preview-soma-motion-and-import-bindings">
@@ -564,7 +562,7 @@ matching ordered bindings and one force per taxel. Colors clear after
 <p><strong>Apply Taxels</strong> copies reference bindings into <strong>Edit</strong>. <strong>Apply URDF</strong>
 copies preview joint values. <strong>Apply ALL</strong> does both. Disconnecting
 preserves the verified layout for review until the next connection.
-Save or export the Edit layout to keep the bindings. Fitted hand poses
+Save the Edit layout to keep the bindings. Fitted hand poses
 remain local to the session.</p>
 </section>
 </section>
@@ -879,7 +877,7 @@ see the <a class="reference external" href="https://github.com/NVIDIA/IsaacCaptu
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 27, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 29, 2026.
       <br/>
     
   </p>

@@ -397,9 +397,7 @@
 </ul>
 </details></li>
 <li class="toctree-l1"><a class="reference internal" href="../camera_streaming.html">Camera Streaming</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../human1m_user_guide.html">Writing a Human-1M dataset in Python</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../human1m_validation.html">Human-1M writer validation</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../human1m_writer.html">Human-1M shard writer</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../human1m.html">Human-1M</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../pose_provider.html">Pose Provider</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../mcap_record_replay.html">MCAP Recording &amp; Replay</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../cloudxr.html">CloudXR Service</a></li>
@@ -463,7 +461,8 @@
   <section id="setup">
 <h1>Setup<a class="headerlink" href="#setup" title="Link to this heading">#</a></h1>
 <p>One environment runs both views of <a class="reference internal" href="../televiz.html"><span class="doc">Televiz</span></a>. The base install runs
-the <a class="reference internal" href="fixed_view.html"><span class="doc">fixed view</span></a>; the <a class="reference internal" href="stabilized_view.html"><span class="doc">stabilized view</span></a> adds cuVSLAM.</p>
+the <a class="reference internal" href="fixed_view.html"><span class="doc">fixed view</span></a>. The <a class="reference internal" href="stabilized_view.html"><span class="doc">stabilized view</span></a> adds cuVSLAM
+to track the camera.</p>
 <section id="requirements">
 <h2>Requirements<a class="headerlink" href="#requirements" title="Link to this heading">#</a></h2>
 <ul class="simple">
@@ -508,27 +507,28 @@ cmake<span class="w"> </span>--build<span class="w"> </span>build<span class="w"
 </div>
 </li>
 <li><p><strong>The example.</strong> One script builds its environment, in <code class="docutils literal notranslate"><span class="pre">examples/televiz/cameras/.venv</span></code>,
-with the wheel from step 0; <code class="docutils literal notranslate"><span class="pre">--python</span></code> is the Python that wheel was built for. Activate
-the environment in every terminal you run from:</p>
+using <code class="docutils literal notranslate"><span class="pre">--wheel</span></code> to install the wheel from step 0. Set <code class="docutils literal notranslate"><span class="pre">--python</span></code> to the Python version
+that wheel was built for. Activate the environment in every terminal you run from.</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>examples/televiz/televiz.sh<span class="w"> </span>setup<span class="w"> </span>--python<span class="w"> </span><span class="m">3</span>.12<span class="w"> </span>--wheel<span class="w"> </span>install/wheels/isaaccapture-*-cp312-*.whl
 <span class="nb">source</span><span class="w"> </span>examples/televiz/cameras/.venv/bin/activate
 </pre></div>
 </div>
 </li>
-<li><p><strong>Check the install.</strong> The check needs no camera and no headset, and ends with
-<code class="docutils literal notranslate"><span class="pre">check</span> <span class="pre">ok</span></code>:</p>
+<li><p><strong>Check the install.</strong> <code class="docutils literal notranslate"><span class="pre">--check</span></code> prints what would run without opening a camera or
+headset. A successful check ends with <code class="docutils literal notranslate"><span class="pre">check</span> <span class="pre">ok</span></code>.</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.televiz<span class="w"> </span>examples/televiz/configs/fixed/replay.yaml<span class="w"> </span>--mode<span class="w"> </span>window<span class="w"> </span>--check
 </pre></div>
 </div>
 <p>Then do the <a class="reference internal" href="fixed_view.html#recorded-camera-streaming"><span class="std std-ref">first run</span></a> of the fixed view.</p>
 </li>
-<li><p><strong>Your camera.</strong> <a class="reference internal" href="#cameras">Cameras</a> lists what each camera needs and which view shows it.</p></li>
+<li><p><strong>Your camera.</strong> Follow the setup steps for your camera under <a class="reference internal" href="#cameras">Cameras</a>.</p></li>
 </ol>
 </section>
 <section id="add-the-stabilized-view">
 <span id="televiz-cuvslam"></span><span id="televiz-setup-stabilized"></span><h3>Add the stabilized view<a class="headerlink" href="#add-the-stabilized-view" title="Link to this heading">#</a></h3>
 <p>The stabilized view tracks the camera with cuVSLAM, which has its own license: read the terms
-below before you accept them. With the environment of the base install active:</p>
+below before you accept them. With the base environment active, install cuVSLAM and
+check the config with <code class="docutils literal notranslate"><span class="pre">--mode</span> <span class="pre">none</span></code> to select a run without a display.</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.televiz.fetch_cuvslam<span class="w"> </span>--accept-license
 <span class="c1"># Check: needs no camera and no headset, and ends with "check ok"</span>
 python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.televiz<span class="w"> </span>examples/televiz/configs/stabilized/synthetic.yaml<span class="w"> </span>--mode<span class="w"> </span>none<span class="w"> </span>--check
@@ -536,11 +536,10 @@ python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.te
 </div>
 <p>Then do the <a class="reference internal" href="stabilized_view.html#televiz-first-run"><span class="std std-ref">first run</span></a> of the stabilized view.</p>
 <p>The first command installs cuVSLAM
-<a class="reference external" href="https://github.com/nvidia-isaac/cuVSLAM/releases/tag/v17.0.1" rel="noopener noreferrer" target="_blank">17.0.1</a>: its wheel where the
-release has one for your Python and system (today Python 3.12 on Ubuntu 24.04, x86_64 or a
-Jetson Thor), and otherwise a build from its C++ SDK and source. Downloads are kept in
-<code class="docutils literal notranslate"><span class="pre">~/cuvslam</span></code> (<code class="docutils literal notranslate"><span class="pre">--prefix</span></code> names another directory), and <code class="docutils literal notranslate"><span class="pre">--build</span></code> builds where there is a
-wheel too.</p>
+<a class="reference external" href="https://github.com/nvidia-isaac/cuVSLAM/releases/tag/v17.0.1" rel="noopener noreferrer" target="_blank">17.0.1</a> from a wheel
+when available, otherwise from the C++ SDK and source. See <strong>External materials</strong> in the
+<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/televiz/README.md" rel="noopener noreferrer" target="_blank">Televiz README</a> for wheel availability, the
+download directory and how to request a build.</p>
 <p>cuVSLAM is not part of Isaac Capture and is not distributed with it. It is licensed under the
 <a class="reference external" href="https://github.com/nvidia-isaac/cuVSLAM/blob/v17.0.1/LICENSE" rel="noopener noreferrer" target="_blank">NVIDIA Community License</a>,
 dated February 25, 2026, which includes a restriction to NVIDIA Platforms; <code class="docutils literal notranslate"><span class="pre">--accept-license</span></code>
@@ -574,7 +573,7 @@ its Python package into the Televiz environment in place of <code class="docutil
 <section id="on-a-jetson">
 <span id="televiz-jetson"></span><h3>On a Jetson<a class="headerlink" href="#on-a-jetson" title="Link to this heading">#</a></h3>
 <p>The steps are the same on an Orin with JetPack 6 and a Thor with JetPack 7, with <code class="docutils literal notranslate"><span class="pre">--jetson</span></code>
-added (<a class="reference internal" href="#camera-streaming-jetson-cuda"><span class="std std-ref">Jetson CUDA prerequisites</span></a>):</p>
+to find the CUDA libraries (<a class="reference internal" href="#camera-streaming-jetson-cuda"><span class="std std-ref">Jetson CUDA prerequisites</span></a>):</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>examples/televiz/televiz.sh<span class="w"> </span>setup<span class="w"> </span>--jetson<span class="w"> </span>--python<span class="w"> </span><span class="m">3</span>.12<span class="w"> </span>--wheel<span class="w"> </span>install/wheels/isaaccapture-*-cp312-*.whl
 <span class="nb">source</span><span class="w"> </span>examples/televiz/cameras/.venv/bin/activate
 <span class="c1"># For the stabilized view only</span>
@@ -598,64 +597,13 @@ it, and without it the example refuses the headset run and <code class="docutils
 <strong>H.264</strong> as <strong>Video Codec</strong>, or <strong>H.265</strong> if the client then says Running and shows no
 image.</p></li>
 </ul>
-<details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3" id="televiz-cameras-setup">
-<summary class="sd-summary-title sd-card-header">
-<span class="sd-summary-text">All setup flags</span><span class="sd-summary-state-marker sd-summary-chevron-right"><svg version="1.1" width="1.5em" height="1.5em" class="sd-octicon sd-octicon-chevron-right" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.72 18.78a.75.75 0 0 1 0-1.06L14.44 12 8.72 6.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018l6.25 6.25a.75.75 0 0 1 0 1.06l-6.25 6.25a.75.75 0 0 1-1.06 0Z"></path></svg></span></summary><div class="sd-summary-content sd-card-body docutils">
-<p class="sd-card-text">By default <code class="docutils literal notranslate"><span class="pre">setup</span></code> installs support for USB / UVC cameras and the OAK-D. Split mode, Jetson
-Argus and the ZED are opt-in:</p>
-<div class="pst-scrollable-table-container"><table class="table">
-<colgroup>
-<col style="width: 26.0%" />
-<col style="width: 74.0%" />
-</colgroup>
-<thead>
-<tr class="row-odd"><th class="head"><p class="sd-card-text">Flag</p></th>
-<th class="head"><p class="sd-card-text">Effect</p></th>
-</tr>
-</thead>
-<tbody>
-<tr class="row-even"><td><p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">--build-from-source</span></code></p></td>
-<td><p class="sd-card-text">Without <code class="docutils literal notranslate"><span class="pre">--wheel</span></code>: build <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code> from this checkout without asking. That
-build has no CloudXR runtime, so the headset view cannot start with it.</p></td>
-</tr>
-<tr class="row-odd"><td><p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">--wheel</span> <span class="pre">PATH</span></code></p></td>
-<td><p class="sd-card-text">Install an <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code> wheel you built; its <code class="docutils literal notranslate"><span class="pre">cp</span></code> tag must match <code class="docutils literal notranslate"><span class="pre">--python</span></code>.</p></td>
-</tr>
-<tr class="row-even"><td><p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">--python</span> <span class="pre">VERSION</span></code></p></td>
-<td><p class="sd-card-text">Python of the environment that setup creates (default 3.12).</p></td>
-</tr>
-<tr class="row-odd"><td><p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">--venv</span> <span class="pre">PATH</span></code></p></td>
-<td><p class="sd-card-text">Use an environment of your own; see <em>Using your own virtual environment</em> below.</p></td>
-</tr>
-<tr class="row-even"><td><p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">--jetson</span></code></p></td>
-<td><p class="sd-card-text">Find the CUDA libraries of a Jetson.</p></td>
-</tr>
-<tr class="row-odd"><td><p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">--with-zed</span></code></p></td>
-<td><p class="sd-card-text">Install the ZED SDK’s Python API (<code class="docutils literal notranslate"><span class="pre">--zed-sdk</span> <span class="pre">PATH</span></code> for an SDK outside
-<code class="docutils literal notranslate"><span class="pre">/usr/local/zed</span></code>).</p></td>
-</tr>
-<tr class="row-even"><td><p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">--with-argus</span></code></p></td>
-<td><p class="sd-card-text">Build the Jetson Argus source (<code class="docutils literal notranslate"><span class="pre">type:</span> <span class="pre">argus</span></code>).</p></td>
-</tr>
-<tr class="row-odd"><td><p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">--with-rtp</span></code></p></td>
-<td><p class="sd-card-text">Install what split mode and <code class="docutils literal notranslate"><span class="pre">loopback</span></code> need: GStreamer, PyGObject and the native
-codec. On a Jetson the codec cannot be built: setup says so and goes on, and the
-sender uses GStreamer’s encoder.</p></td>
-</tr>
-<tr class="row-even"><td><p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">--sender-only</span></code></p></td>
-<td><p class="sd-card-text">The robot-side install: the sender alone, without <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code> and <code class="docutils literal notranslate"><span class="pre">televiz</span></code>.</p></td>
-</tr>
-<tr class="row-odd"><td><p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">--no-v4l2</span></code>, <code class="docutils literal notranslate"><span class="pre">--no-oakd</span></code></p></td>
-<td><p class="sd-card-text">Leave out USB / UVC or OAK-D support.</p></td>
-</tr>
-</tbody>
-</table>
-</div>
-</div>
-</details><details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3" id="televiz-setup-own-environment">
+<p id="televiz-cameras-setup"><strong>Setup flags.</strong> Setup includes USB / UVC and OAK-D support by default. See
+<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/televiz/commands.md" rel="noopener noreferrer" target="_blank">Televiz commands</a> for wheel and environment
+options, additional cameras, split mode and a sender-only install.</p>
+<details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3" id="televiz-setup-own-environment">
 <span id="camera-streaming-external-venv"></span><summary class="sd-summary-title sd-card-header">
 <span class="sd-summary-text">Using your own virtual environment</span><span class="sd-summary-state-marker sd-summary-chevron-right"><svg version="1.1" width="1.5em" height="1.5em" class="sd-octicon sd-octicon-chevron-right" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.72 18.78a.75.75 0 0 1 0-1.06L14.44 12 8.72 6.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018l6.25 6.25a.75.75 0 0 1 0 1.06l-6.25 6.25a.75.75 0 0 1-1.06 0Z"></path></svg></span></summary><div class="sd-summary-content sd-card-body docutils">
-<p class="sd-card-text">To reuse a Python 3.12 environment, pass it to setup, which installs there and links
+<p class="sd-card-text">To reuse a Python 3.12 environment, pass its path with <code class="docutils literal notranslate"><span class="pre">--venv</span></code>. Setup installs there and links
 <code class="docutils literal notranslate"><span class="pre">examples/televiz/cameras/.venv</span></code> to it:</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>examples/televiz/televiz.sh<span class="w"> </span>setup<span class="w"> </span>--venv<span class="w"> </span>/absolute/path/to/venv
 </pre></div>
@@ -664,7 +612,8 @@ sender uses GStreamer’s encoder.</p></td>
 <summary class="sd-summary-title sd-card-header">
 <span class="sd-summary-text">Without the setup script</span><span class="sd-summary-state-marker sd-summary-chevron-right"><svg version="1.1" width="1.5em" height="1.5em" class="sd-octicon sd-octicon-chevron-right" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.72 18.78a.75.75 0 0 1 0-1.06L14.44 12 8.72 6.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018l6.25 6.25a.75.75 0 0 1 0 1.06l-6.25 6.25a.75.75 0 0 1-1.06 0Z"></path></svg></span></summary><div class="sd-summary-content sd-card-body docutils">
 <p class="sd-card-text">In the environment of a <a class="reference internal" href="../../development/build_from_source/index.html"><span class="doc">source build</span></a> (built
-with <code class="docutils literal notranslate"><span class="pre">BUILD_VIZ:</span> <span class="pre">ON</span></code>, wheel installed), install the camera package first, then the example.
+with visualization enabled by <code class="docutils literal notranslate"><span class="pre">BUILD_VIZ:</span> <span class="pre">ON</span></code> and the wheel installed), install the
+camera package first, then the example.
 <code class="docutils literal notranslate"><span class="pre">--no-sources</span></code> keeps the installed wheel (<a class="reference internal" href="../../development/build_from_source/index.html#build-from-source-editable-examples"><span class="std std-ref">why</span></a>):</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span><span class="s2">"./examples/televiz/cameras[oakd]"</span><span class="w"> </span>--no-sources
 uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span>./examples/televiz<span class="w"> </span>--no-sources
@@ -694,78 +643,18 @@ sudo<span class="w"> </span>apt<span class="w"> </span>install<span class="w"> <
 <section id="cameras">
 <span id="camera-streaming-sources"></span><span id="televiz-cameras"></span><h2>Cameras<a class="headerlink" href="#cameras" title="Link to this heading">#</a></h2>
 <p>Attach the camera to the machine that runs the example. The stabilized view needs both eyes of
-one capture and a stereo calibration, so it takes fewer cameras than the fixed view:</p>
-<div class="pst-scrollable-table-container"><table class="table">
-<colgroup>
-<col style="width: 24.0%" />
-<col style="width: 10.0%" />
-<col style="width: 24.0%" />
-<col style="width: 18.0%" />
-<col style="width: 24.0%" />
-</colgroup>
-<thead>
-<tr class="row-odd"><th class="head"><p>Camera</p></th>
-<th class="head"><p><code class="docutils literal notranslate"><span class="pre">type</span></code></p></th>
-<th class="head"><p>Extra setup</p></th>
-<th class="head"><p>Fixed view</p></th>
-<th class="head"><p>Stabilized view</p></th>
-</tr>
-</thead>
-<tbody>
-<tr class="row-even"><td><p>ZED 2 / Mini / X One</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">zed</span></code></p></td>
-<td><p><a class="reference internal" href="#zed">ZED</a></p></td>
-<td><p>Yes</p></td>
-<td><p>Yes, except the X One: it gives one image</p></td>
-</tr>
-<tr class="row-odd"><td><p>OAK-D</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">oakd</span></code></p></td>
-<td><p><a class="reference internal" href="#oak-d">OAK-D</a></p></td>
-<td><p>Yes</p></td>
-<td><p>Yes</p></td>
-</tr>
-<tr class="row-even"><td><p>USB / UVC camera, such as a RealSense’s colour node</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">v4l2</span></code></p></td>
-<td><p><a class="reference internal" href="#usb-uvc-cameras">USB / UVC cameras</a></p></td>
-<td><p>Yes</p></td>
-<td><p>No: it gives one image</p></td>
-</tr>
-<tr class="row-odd"><td><p>Jetson Argus / GMSL</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">argus</span></code></p></td>
-<td><p><a class="reference internal" href="#jetson-argus-gmsl-cameras">Jetson Argus / GMSL cameras</a></p></td>
-<td><p>Yes</p></td>
-<td><p>Not supported yet</p></td>
-</tr>
-<tr class="row-even"><td><p>Video file</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">video</span></code></p></td>
-<td><p>None</p></td>
-<td><p>Yes, any video</p></td>
-<td><p>A side-by-side stereo recording with its calibration file
-(<a class="reference internal" href="stabilized_view.html#televiz-own-recording"><span class="std std-ref">Your own recording</span></a>)</p></td>
-</tr>
-<tr class="row-odd"><td><p>Drawn test source</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">synthetic</span></code></p></td>
-<td><p>None</p></td>
-<td><p>Yes</p></td>
-<td><p>Yes: the first run</p></td>
-</tr>
-<tr class="row-even"><td><p>Camera streamed from a robot</p></td>
-<td><p>The camera’s own, with <code class="docutils literal notranslate"><span class="pre">source:</span> <span class="pre">rtp</span></code></p></td>
-<td><p><a class="reference internal" href="../camera_streaming.html"><span class="doc">Camera Streaming</span></a></p></td>
-<td><p>Yes</p></td>
-<td><p>Not supported yet</p></td>
-</tr>
-</tbody>
-</table>
-</div>
+one capture and a stereo calibration. Use the fixed view for single-view cameras, Jetson Argus
+or cameras streamed from a robot (<a class="reference internal" href="../camera_streaming.html"><span class="doc">Camera Streaming</span></a>). See <strong>Cameras</strong>
+in the <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/televiz/cameras/README.md" rel="noopener noreferrer" target="_blank">camera package README</a> for
+source types, extra setup and which views support each source.</p>
 <p>Where a camera needs a setup flag, rerun setup with the flags of your first run and that
 flag. Keep <code class="docutils literal notranslate"><span class="pre">--python</span></code> and <code class="docutils literal notranslate"><span class="pre">--wheel</span></code>: without <code class="docutils literal notranslate"><span class="pre">--wheel</span></code> setup looks for a release of
 Isaac Capture, and offers to build it from this checkout when there is none.</p>
 <section id="zed">
 <h3>ZED<a class="headerlink" href="#zed" title="Link to this heading">#</a></h3>
-<p>Install the ZED SDK, then rerun setup with <code class="docutils literal notranslate"><span class="pre">--with-zed</span></code> (and <code class="docutils literal notranslate"><span class="pre">--zed-sdk</span> <span class="pre">PATH</span></code> for an SDK
-outside <code class="docutils literal notranslate"><span class="pre">/usr/local/zed</span></code>). The ZED SDK has its own license. It also gives the stabilized
-view the calibration and the IMU.</p>
+<p>Install the ZED SDK, then rerun setup with <code class="docutils literal notranslate"><span class="pre">--with-zed</span></code> to install its Python API.
+Use <code class="docutils literal notranslate"><span class="pre">--zed-sdk</span> <span class="pre">PATH</span></code> to locate an SDK outside <code class="docutils literal notranslate"><span class="pre">/usr/local/zed</span></code>. The ZED SDK has its own
+license. It also gives the stabilized view the calibration and the IMU.</p>
 </section>
 <section id="oak-d">
 <span id="camera-streaming-oakd-usb"></span><h3>OAK-D<a class="headerlink" href="#oak-d" title="Link to this heading">#</a></h3>
@@ -790,16 +679,16 @@ v4l2-ctl<span class="w"> </span>--device<span class="o">=</span>/dev/videoN<span
 <h3>Jetson Argus / GMSL cameras<a class="headerlink" href="#jetson-argus-gmsl-cameras" title="Link to this heading">#</a></h3>
 <p>Argus support captures on the Jetson itself, from Argus EGLStreams, for the lowest
 camera-to-display latency. Install it, then confirm the sensor indices before editing the
-YAML:</p>
+YAML. The <code class="docutils literal notranslate"><span class="pre">--with-argus</span></code> flag builds the Jetson Argus source.</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>examples/televiz/televiz.sh<span class="w"> </span>setup<span class="w"> </span>--jetson<span class="w"> </span>--python<span class="w"> </span><span class="m">3</span>.12<span class="w"> </span>--wheel<span class="w"> </span>install/wheels/isaaccapture-*-cp312-*.whl<span class="w"> </span>--with-argus
 /usr/sbin/nvargus_nvraw<span class="w"> </span>--lps
 </pre></div>
 </div>
 <p><a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/televiz/configs/fixed/argus_shw5g.yaml" rel="noopener noreferrer" target="_blank">configs/fixed/argus_shw5g.yaml</a> is
-for a SENSING SHW5G stereo pair on a Jetson AGX Thor: independent Argus sessions for sensors
-<code class="docutils literal notranslate"><span class="pre">0</span></code> and <code class="docutils literal notranslate"><span class="pre">1</span></code>, <code class="docutils literal notranslate"><span class="pre">repeat_capture:</span> <span class="pre">true</span></code>, <code class="docutils literal notranslate"><span class="pre">pair_emit_mode:</span> <span class="pre">both</span></code> and <code class="docutils literal notranslate"><span class="pre">swap_uv:</span> <span class="pre">true</span></code>.
-Some SENSING driver stacks also need <code class="docutils literal notranslate"><span class="pre">nvargus-daemon</span></code> run with
-<code class="docutils literal notranslate"><span class="pre">enableCamInfiniteTimeout=1</span></code>.</p>
+for a SENSING SHW5G stereo pair on a Jetson AGX Thor. See <strong>Jetson Argus / GMSL cameras</strong>
+in the <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/televiz/cameras/README.md" rel="noopener noreferrer" target="_blank">camera package README</a> for
+the sensor sessions, capture settings and the Argus daemon setting required by
+some SENSING driver stacks.</p>
 </section>
 </section>
 <section id="command-overview">
@@ -809,106 +698,22 @@ Some SENSING driver stacks also need <code class="docutils literal notranslate">
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.televiz<span class="w"> </span>CONFIG<span class="w"> </span><span class="o">[</span>OPTIONS<span class="o">]</span>
 </pre></div>
 </div>
-<div class="pst-scrollable-table-container"><table class="table">
-<colgroup>
-<col style="width: 34.0%" />
-<col style="width: 66.0%" />
-</colgroup>
-<thead>
-<tr class="row-odd"><th class="head"><p>Option</p></th>
-<th class="head"><p>Effect</p></th>
-</tr>
-</thead>
-<tbody>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--mode</span> <span class="pre">xr|window|none</span></code></p></td>
-<td><p>Where the view goes; see <a class="reference internal" href="#televiz-display-modes"><span class="std std-ref">Display modes</span></a>.</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--check</span></code></p></td>
-<td><p>Check the config and print what would run; for the stabilized view, also that cuVSLAM
-is installed. Opens no camera and no headset.</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--stats</span> <span class="pre">S</span></code></p></td>
-<td><p>Print each stage’s rate and latency every <code class="docutils literal notranslate"><span class="pre">S</span></code> seconds (<a class="reference internal" href="stabilized_view.html#televiz-statistics"><span class="std std-ref">Statistics</span></a>).</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--max-runtime</span> <span class="pre">S</span></code></p></td>
-<td><p>Stop after <code class="docutils literal notranslate"><span class="pre">S</span></code> seconds.</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--xr-wait</span> <span class="pre">S</span></code></p></td>
-<td><p>Give up after <code class="docutils literal notranslate"><span class="pre">S</span></code> seconds without a headset. The default waits.</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--accept-eula</span></code></p></td>
-<td><p>Accept the CloudXR EULA without the prompt (first launch only).</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">--no-launch-cloudxr-runtime</span></code></p></td>
-<td><p>Use the OpenXR runtime already configured in the process.</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">--verbose</span></code></p></td>
-<td><p>Debug logging.</p></td>
-</tr>
-</tbody>
-</table>
-</div>
-<p><code class="docutils literal notranslate"><span class="pre">--help</span></code> lists the rest, and <code class="docutils literal notranslate"><span class="pre">Ctrl+C</span></code> stops the run. The example’s script,
-<code class="docutils literal notranslate"><span class="pre">examples/televiz/televiz.sh</span></code>, sets the example up and manages the robot’s sender:</p>
-<div class="pst-scrollable-table-container"><table class="table">
-<colgroup>
-<col style="width: 45.0%" />
-<col style="width: 55.0%" />
-</colgroup>
-<thead>
-<tr class="row-odd"><th class="head"><p>Command</p></th>
-<th class="head"><p>Purpose</p></th>
-</tr>
-</thead>
-<tbody>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">televiz.sh</span> <span class="pre">setup</span> <span class="pre">[FLAGS]</span></code></p></td>
-<td><p>Build the example’s environment; see <a class="reference internal" href="#televiz-setup"><span class="std std-ref">Install</span></a>.</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">televiz.sh</span> <span class="pre">loopback</span> <span class="pre">CONFIG</span></code></p></td>
-<td><p>Run a local sender and receiver to test RTP. Requires <code class="docutils literal notranslate"><span class="pre">setup</span> <span class="pre">--with-rtp</span></code>.</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">televiz.sh</span> <span class="pre">deploy</span> <span class="pre">CONFIG</span> <span class="pre">[DEPLOY_FLAGS]</span></code></p></td>
-<td><p>Install the sender on a remote Jetson and start its service; see <a class="reference internal" href="../camera_streaming.html#split-mode"><span class="std std-ref">Split mode — robot → workstation over RTP</span></a>.</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">televiz.sh</span> <span class="pre">service-status</span></code> / <code class="docutils literal notranslate"><span class="pre">service-logs</span></code> / <code class="docutils literal notranslate"><span class="pre">service-restart</span></code></p></td>
-<td><p>Inspect, follow or restart the remote sender.</p></td>
-</tr>
-</tbody>
-</table>
-</div>
+<p>Use <code class="docutils literal notranslate"><span class="pre">--check</span></code> to see which view the config runs and why, without opening a camera or
+headset. It also checks for cuVSLAM for the stabilized view. Use <code class="docutils literal notranslate"><span class="pre">--help</span></code> to list
+options and <code class="docutils literal notranslate"><span class="pre">Ctrl+C</span></code> to stop the run.</p>
+<p><a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/televiz/commands.md" rel="noopener noreferrer" target="_blank">Televiz commands</a> covers viewer options and
+the script commands for setup, local streaming tests, deployment and sender service
+management.</p>
 </section>
 <section id="display-modes">
 <span id="televiz-display-modes"></span><h2>Display modes<a class="headerlink" href="#display-modes" title="Link to this heading">#</a></h2>
-<p><code class="docutils literal notranslate"><span class="pre">display.mode</span></code> in the config, or <code class="docutils literal notranslate"><span class="pre">--mode</span></code> on the command line, selects where the view goes:</p>
-<div class="pst-scrollable-table-container"><table class="table">
-<colgroup>
-<col style="width: 14.0%" />
-<col style="width: 86.0%" />
-</colgroup>
-<thead>
-<tr class="row-odd"><th class="head"><p>Mode</p></th>
-<th class="head"><p>Behavior</p></th>
-</tr>
-</thead>
-<tbody>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">xr</span></code></p></td>
-<td><p>The default. The view is shown in the headset through the active OpenXR runtime; a
-stereo camera shows each eye its own image.</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">window</span></code></p></td>
-<td><p>A desktop window, with no headset or runtime. The stabilized view is seen from outside,
-with a marker where the headset would be: left-drag orbits, right-drag pans, scroll
-zooms, <code class="docutils literal notranslate"><span class="pre">R</span></code> resets. In the fixed view a stereo camera shows its
-left eye.</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">none</span></code></p></td>
-<td><p>No display: the camera and the tracker run and print their rates. Stabilized view only.</p></td>
-</tr>
-</tbody>
-</table>
-</div>
-<p><code class="docutils literal notranslate"><span class="pre">--check</span></code> says which view a config runs, and why (<a class="reference internal" href="../televiz.html#televiz-camera-lists"><span class="std std-ref">Which view a config runs</span></a>). The fixed view
-takes <code class="docutils literal notranslate"><span class="pre">--mode</span> <span class="pre">xr</span></code> or <code class="docutils literal notranslate"><span class="pre">window</span></code>; <code class="docutils literal notranslate"><span class="pre">--mode</span> <span class="pre">none</span></code> and <code class="docutils literal notranslate"><span class="pre">--stats</span></code> belong to the stabilized view.</p>
+<p>The default is a headset. Use <code class="docutils literal notranslate"><span class="pre">--mode</span> <span class="pre">window</span></code> for a desktop window without a
+headset. The fixed view shows only the left image of a stereo camera there.
+In the stabilized window, press <code class="docutils literal notranslate"><span class="pre">R</span></code> to reset the view.</p>
+<p>Only the stabilized view can run without a display (<code class="docutils literal notranslate"><span class="pre">--mode</span> <span class="pre">none</span></code>) or print
+per-stage rates and latency (<code class="docutils literal notranslate"><span class="pre">--stats</span></code>). See <strong>Display modes</strong> in
+<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/televiz/commands.md" rel="noopener noreferrer" target="_blank">Televiz commands</a> for the display
+choices and window controls.</p>
 </section>
 <section id="connecting-the-headset">
 <span id="camera-streaming-web-client"></span><h2>Connecting the headset<a class="headerlink" href="#connecting-the-headset" title="Link to this heading">#</a></h2>
@@ -921,38 +726,20 @@ If already connected, leave and re-enter XR to apply it. Use the small <strong>S
 the panel and <strong>Hide</strong> to dismiss it while the camera stream continues.</p>
 <p>Follow the <a class="reference internal" href="../../teleop/quick_start.html#connect-quest-pico"><span class="std std-ref">headset connection steps</span></a> for the server address,
 certificate acceptance, and connection.</p>
-<details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3" id="camera-cloudxr-runtime">
-<summary class="sd-summary-title sd-card-header">
-<span class="sd-summary-text">CloudXR runtime flags and settings</span><span class="sd-summary-state-marker sd-summary-chevron-right"><svg version="1.1" width="1.5em" height="1.5em" class="sd-octicon sd-octicon-chevron-right" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.72 18.78a.75.75 0 0 1 0-1.06L14.44 12 8.72 6.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018l6.25 6.25a.75.75 0 0 1 0 1.06l-6.25 6.25a.75.75 0 0 1-1.06 0Z"></path></svg></span></summary><div class="sd-summary-content sd-card-body docutils">
-<p class="sd-card-text">In XR mode the example attaches to the running CloudXR runtime, or starts one if none is
-serving. Useful flags:</p>
-<ul class="simple">
-<li><p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">--accept-eula</span></code> — accept the CloudXR EULA non-interactively (first run only).</p></li>
-<li><p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">--cloudxr-device-profile</span> <span class="pre">PROFILE</span></code> — <code class="docutils literal notranslate"><span class="pre">NV_DEVICE_PROFILE</span></code> (default <code class="docutils literal notranslate"><span class="pre">Quest3</span></code>).</p></li>
-<li><p class="sd-card-text"><code class="docutils literal notranslate"><span class="pre">--no-host-client</span></code> — do not serve CloudXR.js at <code class="docutils literal notranslate"><span class="pre">https://&lt;host&gt;:48322/client/</span></code>.</p></li>
-</ul>
-<p class="sd-card-text">When the example starts the runtime it prints the <code class="docutils literal notranslate"><span class="pre">/client/</span></code> URL: open it on the headset,
-accept the self-signed certificate, and click <strong>CONNECT</strong>. To inspect or stop a running
-service:</p>
-<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">python</span> <span class="o">-</span><span class="n">m</span> <span class="n">isaaccapture</span><span class="o">.</span><span class="n">cloudxr</span><span class="o">.</span><span class="n">service</span> <span class="n">status</span>
-<span class="n">python</span> <span class="o">-</span><span class="n">m</span> <span class="n">isaaccapture</span><span class="o">.</span><span class="n">cloudxr</span><span class="o">.</span><span class="n">service</span> <span class="n">stop</span>
+<p id="camera-cloudxr-runtime">In XR mode the example attaches to the running CloudXR runtime or starts one.
+When it starts one, open the printed client URL on the headset, accept the self-signed
+certificate and click <strong>CONNECT</strong>. Use these commands to inspect or stop the service.</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture.cloudxr.service<span class="w"> </span>status
+python<span class="w"> </span>-m<span class="w"> </span>isaaccapture.cloudxr.service<span class="w"> </span>stop
 </pre></div>
 </div>
-<p class="sd-card-text">Runtime settings are declared in the config under <code class="docutils literal notranslate"><span class="pre">display.cloudxr</span></code>, in both config forms.
-List only what you want to change:</p>
-<div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="nt">display</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">cloudxr</span><span class="p">:</span>
-<span class="w">    </span><span class="nt">NV_DEVICE_PROFILE</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">apple-vision-pro</span>
-<span class="w">    </span><span class="nt">NV_ENABLE_POSE_WAIT</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">null</span><span class="w">   </span><span class="c1"># null drops a default</span>
-</pre></div>
-</div>
-<p class="sd-card-text">They reach a runtime that this run starts, and outrank variables exported in the shell. A
-runtime that is already serving keeps its own settings, and the launcher lists the ones that
-differ; with <code class="docutils literal notranslate"><span class="pre">--no-launch-cloudxr-runtime</span></code> the key is not applied. To confirm what the
-runtime resolved, read the settings dump at the top of the newest
-<code class="docutils literal notranslate"><span class="pre">~/.cloudxr/logs/cxr_server.*.log</span></code>.</p>
-</div>
-</details></section>
+<p>YAML overrides apply only when Televiz starts the runtime. A running service keeps
+its own settings. The launcher lists differences, and the newest
+<code class="docutils literal notranslate"><span class="pre">~/.cloudxr/logs/cxr_server.*.log</span></code> shows the resolved settings at the top.
+See <strong>CloudXR runtime flags and settings</strong> in
+<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/televiz/commands.md" rel="noopener noreferrer" target="_blank">Televiz commands</a> for the device profile,
+web client, YAML overrides and which settings take precedence.</p>
+</section>
 <section id="troubleshooting">
 <span id="camera-streaming-troubleshooting"></span><span id="televiz-troubleshooting"></span><h2>Troubleshooting<a class="headerlink" href="#troubleshooting" title="Link to this heading">#</a></h2>
 <ul>
@@ -960,8 +747,9 @@ runtime resolved, read the settings dump at the top of the newest
 this environment”</strong> — the environment is not active, or the example is not installed in it.
 Activate it, or rerun step 1 of <a class="reference internal" href="#televiz-setup"><span class="std std-ref">Install</span></a>.</p></li>
 <li><p><strong>“… needs cuVSLAM, and cuVSLAM is not installed”</strong>, or <strong>“pose.type cuvslam needs the
-cuvslam Python package”</strong> — run <code class="docutils literal notranslate"><span class="pre">fetch_cuvslam</span></code>
-(<a class="reference internal" href="#televiz-cuvslam"><span class="std std-ref">Add the stabilized view</span></a>). If the wheel cannot be installed, rerun that command with <code class="docutils literal notranslate"><span class="pre">--build</span></code>.</p></li>
+cuvslam Python package”</strong> — run <code class="docutils literal notranslate"><span class="pre">fetch_cuvslam</span></code> to install the tracker
+(<a class="reference internal" href="#televiz-cuvslam"><span class="std std-ref">Add the stabilized view</span></a>).
+If the wheel cannot be installed, rerun the install command with <code class="docutils literal notranslate"><span class="pre">--build</span></code> to build from source.</p></li>
 <li><p><strong>A source fails asking for CuPy / CUDA</strong>, or <strong>CUDA kernel errors</strong> — check the CUDA
 headers and NVRTC (<a class="reference internal" href="#camera-streaming-jetson-cuda"><span class="std std-ref">Jetson CUDA prerequisites</span></a> on a Jetson), rerun setup, and test
 from <code class="docutils literal notranslate"><span class="pre">examples/televiz/cameras</span></code>; expect <code class="docutils literal notranslate"><span class="pre">CuPy</span> <span class="pre">kernel</span> <span class="pre">check</span> <span class="pre">passed</span></code>:</p>
@@ -976,19 +764,20 @@ with <strong>“CloudXR SDK missing native/libcloudxr.so”</strong> — setup b
 that build has no CloudXR runtime. Do step 0 of <a class="reference internal" href="#televiz-setup"><span class="std std-ref">Install</span></a>, then rerun step 1 with
 the flags of your first setup. cuVSLAM stays installed.</p></li>
 <li><p><strong>The run waits for the headset, or the XR session fails to create</strong> — connect a headset as
-in <a class="reference internal" href="../../teleop/quick_start.html#connect-xr-headset"><span class="std std-ref">5. Connect an XR headset</span></a>; <code class="docutils literal notranslate"><span class="pre">--mode</span> <span class="pre">window</span></code> needs none. The runtime’s logs are in
-<code class="docutils literal notranslate"><span class="pre">~/.cloudxr/logs/</span></code>.</p></li>
+in <a class="reference internal" href="../../teleop/quick_start.html#connect-xr-headset"><span class="std std-ref">5. Connect an XR headset</span></a>. By default Televiz waits for a headset. Use <code class="docutils literal notranslate"><span class="pre">--xr-wait</span> <span class="pre">S</span></code>
+to give up after <code class="docutils literal notranslate"><span class="pre">S</span></code> seconds or <code class="docutils literal notranslate"><span class="pre">--mode</span> <span class="pre">window</span></code> to run without one. The runtime logs
+are in <code class="docutils literal notranslate"><span class="pre">~/.cloudxr/logs/</span></code>.</p></li>
 <li><p><strong>On a Jetson Orin: the plane is black, the runtime exits when the headset connects, or
-there is no video</strong> — set <code class="docutils literal notranslate"><span class="pre">render.composition:</span> <span class="pre">builtin</span></code> (in a camera list <code class="docutils literal notranslate"><span class="pre">compositor:</span>
-<span class="pre">builtin</span></code> under the camera’s <code class="docutils literal notranslate"><span class="pre">display.placements</span></code> entry), and select <strong>H.264</strong> as <strong>Video
-Codec</strong> in the CloudXR web client before you connect. If the client then says Running and
-shows no image, try <strong>H.265</strong> and reconnect. See
+there is no video</strong> — use the built-in compositor. Set <code class="docutils literal notranslate"><span class="pre">render.composition:</span> <span class="pre">builtin</span></code> (in a
+camera list <code class="docutils literal notranslate"><span class="pre">compositor:</span> <span class="pre">builtin</span></code> under the camera’s <code class="docutils literal notranslate"><span class="pre">display.placements</span></code> entry),
+and select <strong>H.264</strong> as <strong>Video Codec</strong> in the CloudXR web client before you connect.
+If the client then says Running and shows no image, try <strong>H.265</strong> and reconnect. See
 <a class="reference internal" href="../../development/visualization.html#orin-openxr-composition"><span class="std std-ref">Jetson Orin, XR</span></a>.</p></li>
 <li><p><strong>“display.mode window needs a desktop session”</strong>, or no window over SSH — <code class="docutils literal notranslate"><span class="pre">--mode</span> <span class="pre">window</span></code>
 needs a local display; run on the machine you are sitting at.</p></li>
 <li><p><strong>“camera … delivered nothing within 15 s of starting”</strong> — the camera did not open; its
 own messages are next to the error. Check the cable and the port (USB 3 for an OAK-D), the
-udev rule for an OAK-D, and <code class="docutils literal notranslate"><span class="pre">setup</span> <span class="pre">--with-zed</span></code> for a ZED.</p></li>
+udev rule for an OAK-D, and <code class="docutils literal notranslate"><span class="pre">setup</span> <span class="pre">--with-zed</span></code> to install the ZED SDK’s Python API.</p></li>
 </ul>
 </section>
 </section>
@@ -1143,7 +932,7 @@ udev rule for an OAK-D, and <code class="docutils literal notranslate"><span cla
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 27, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 29, 2026.
       <br/>
     
   </p>

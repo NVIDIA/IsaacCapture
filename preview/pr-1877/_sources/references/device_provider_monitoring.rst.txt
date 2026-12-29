@@ -16,28 +16,15 @@ session, including after provider failure or shutdown.
 Reading status
 --------------
 
-The getters return cached immutable values and perform no device, process, or
-OpenXR I/O. ``config`` is a ``TeleopSessionConfig`` as built in
-:doc:`/teleop/teleop_session`:
+1. Build the session configuration as in :doc:`/teleop/teleop_session`.
+2. After each session step, call ``get_status()`` to read the current snapshot.
+   Check the device's state for its condition, its reason for the cause and
+   its error for optional detail.
+3. To look up one provider or device by ID, use ``get_provider_status()`` or
+   ``get_device_status()`` respectively. Both return ``None`` for an unknown ID.
 
-.. code-block:: python
-
-   from isaaccapture.teleop_session_manager import DeviceState, TeleopSession
-
-   with TeleopSession(config) as session:
-       while True:
-           session.step()
-           snapshot = session.get_status()
-           for device in snapshot.devices:
-               if device.status not in (DeviceState.CONNECTED, DeviceState.DISABLED):
-                   print(device.id, device.status.value, device.reason.value, device.error)
-
-           provider = session.get_provider_status("plugin/my_plugin")
-           device = session.get_device_status("my_plugin/my/device")
-
-``get_provider_status()`` and ``get_device_status()`` return ``None`` for an
-unknown ID. ``StatusSnapshot.updated_at_ns`` is the monotonic time when the
-current snapshot was assembled; it is not an observation-history field.
+The :code-file:`Reading status example <src/python/isaaccapture/teleop_session_manager/device_provider_monitoring.md>`
+shows the Python loop, the cached values it reads and what the snapshot time means.
 
 Identity and inventory
 ----------------------
@@ -45,125 +32,54 @@ Identity and inventory
 - A monitored plugin provider ID is ``plugin/<plugin_root_id>``.
 - A monitored plugin device ID is
   ``<plugin_root_id><manifest device path>``.
-- The live OpenXR provider is ``openxr/runtime`` and owns
-  ``openxr/headset``. When a controller input source is configured, it also
-  owns ``openxr/controller/left`` and ``openxr/controller/right``.
-- Replay sessions expose neither a live OpenXR provider nor configured plugin
-  providers.
 
 Plugin device descriptors come from ``PluginInfo.devices`` in ``plugin.yaml``.
-Unknown paths in a status report never create devices. The identity rules form
-the integration contract for plugins that support monitoring.
+Unknown paths in a status report never create devices.
+
+The replay inventory includes neither live OpenXR nor configured plugin providers.
+See :code-file:`Identity and inventory <src/python/isaaccapture/teleop_session_manager/device_provider_monitoring.md>`
+for the IDs of the OpenXR provider and its devices.
 
 Provider states
 ---------------
 
-``INITIALIZING``
-   The plugin is being resolved or launched, or the owned OpenXR session is
-   being created. Every owned device is ``INITIALIZING``.
-
-``AVAILABLE``
-   The plugin process is running, or the OpenXR runtime and session are
-   operational. This does not imply that an owned physical device is connected.
-
-``FAILED``
-   Provider startup failed, a plugin exited or was signaled, process observation
-   failed, DeviceIO update failed, or the OpenXR runtime/session was lost.
-   Every owned device is ``UNAVAILABLE``.
-
-``STOPPED``
-   The provider was intentionally stopped during session teardown. Every owned
-   device is ``UNAVAILABLE`` without treating teardown as a failure.
+An available provider can still have disconnected devices. Provider failure
+or shutdown makes all its devices unavailable, overriding earlier reports.
+:code-file:`Provider states <src/python/isaaccapture/teleop_session_manager/device_provider_monitoring.md>`
+distinguishes startup, operation, failure and intentional shutdown.
 
 Device states
 -------------
 
-``INITIALIZING``
-   The provider is still initializing.
-
-``UNKNOWN``
-   The provider is available, but no authoritative current conclusion exists.
-   This includes absent, stale, malformed, incomplete, or unsupported reports.
-
-``CONNECTED`` / ``DISCONNECTED``
-   The available provider explicitly reports that the device is present or
-   absent.
-
-``DEGRADED``
-   The device is connected but has a recoverable impairment, partial
-   functionality, or active recovery.
-
-``FAILED``
-   The provider remains available but reports a device-specific nonrecoverable
-   failure.
-
-``UNAVAILABLE``
-   Provider failure or teardown prevents current device observation. Provider
-   precedence overrides any earlier device report.
-
-``DISABLED``
-   The manifest declares the capability, but startup arguments intentionally
-   excluded it for this plugin instance.
-
-Device state records the current condition; its reason records the cause and
-must not restate the state. The error field carries optional human-readable detail
-rather than another reason code.
+A degraded device is still connected and may be recovering. A device-specific
+failure is nonrecoverable even if the provider remains available.
+:code-file:`Device states <src/python/isaaccapture/teleop_session_manager/device_provider_monitoring.md>`
+explains each condition and how to interpret its reason and error.
 
 Plugin status transport
 -----------------------
 
-A monitored plugin publishes complete ``PluginDeviceStatusSnapshot``
-FlatBuffers through a
-``PluginDeviceStatusPublisher`` and the existing OpenXR ``SchemaPusher``
-transport. The collection ID is derived from launcher-managed metadata as
-``<plugin_root_id>/device_status``. The schema version is 1, unchanged state is
-republished every second, and a report is stale after three seconds.
-
-Every snapshot must contain each manifest path exactly once. Duplicate,
-unknown, missing, malformed, or unsupported entries make the provider's
-declared devices ``UNKNOWN`` until a valid current snapshot arrives.
-
-.. code-block:: cpp
-
-   using plugin_utils::PluginDeviceStatusEntry;
-   using plugin_utils::PluginDeviceStatusPublisher;
-
-   auto extensions = PluginDeviceStatusPublisher::get_required_extensions();
-   core::OpenXRSession session("MyPlugin", extensions);
-   PluginDeviceStatusPublisher status(session.get_handles(), plugin_root_id);
-
-   status.publish_if_changed(
-       {PluginDeviceStatusEntry{
-           .path = "/my/device",
-           .state = core::PluginDeviceState_CONNECTED,
-           .reason = core::PluginDeviceReason_NONE,
-       }},
-       monotonic_time_ns);
-
-Plugin integrations should follow the same contract: publish from the
-plugin's normal update thread rather than an SDK callback thread. Status
-transport must not change ordinary data publication, reconnection, or tracker
-behavior.
+A missing, stale or invalid report leaves the status of every device declared
+by that plugin unknown until a valid current snapshot arrives. Monitoring
+must leave data publication, reconnection and tracker behavior unchanged.
+:code-file:`Plugin status transport <src/python/isaaccapture/teleop_session_manager/device_provider_monitoring.md>`
+covers report contents, timing, validation and the C++ publisher example.
 
 OpenXR ownership
 ----------------
 
-For an owned OpenXR session, Isaac Teleop polls lifecycle events before each
-input update. ``XR_SESSION_STATE_STOPPING`` ends the running session, clears
-current head, hand, controller and body samples, and pauses input queries and
-controller haptics. ``XR_SESSION_STATE_READY`` begins the same session again
-so input can recover without restarting the application. Startup still requires
-the runtime to make the session ready before the synchronous initial begin.
+At startup, the runtime must make the session ready before Isaac Teleop
+can begin it.
 
-Isaac Teleop also polls HMD tracking. Runtime or session loss fails the provider;
-sustained loss of active head tracking disconnects the headset while leaving the
-runtime provider available.
+When an owned session stops, Isaac Teleop clears head, hand, controller and
+body samples and pauses input queries and controller haptics. When the runtime
+signals readiness again, the same session resumes and input can recover
+without an application restart.
 
-For externally supplied ``oxr_handles``, Isaac Teleop does not consume the
-external owner's event queue. The provider is available after setup and the
-headset remains ``UNKNOWN`` unless the owner supplies health through another
-integration.
+Sustained loss of head tracking disconnects the headset but leaves the runtime
+available. Losing the runtime or session fails the provider.
 
-Native consumers must rebuild together: ``OpenXRSessionHandles`` includes optional
-shared lifecycle state. Externally supplied handles without this state keep
-caller-managed lifecycle behavior.
+With externally supplied handles, headset status stays unknown unless the
+owner supplies health information. Native consumers must rebuild together.
+See :code-file:`OpenXR ownership <src/python/isaaccapture/teleop_session_manager/device_provider_monitoring.md>`
+for lifecycle events, external handles and shared lifecycle state.
