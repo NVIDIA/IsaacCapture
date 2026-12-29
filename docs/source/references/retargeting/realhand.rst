@@ -47,6 +47,6 @@ Later missing or non-finite samples hold that hand's last emitted posture.
 
 The host handles self-collision, physics and actuator control.
 
-The :code-file:`RealHand hands README <examples/realhand_hands/README.md>`
+The :code-file:`RealHand hands README <examples/devices/realhand_hands/README.md>`
 covers installation, input modes, packaged robot models, joint order and
 limits, rate limiting and optional simulation assets.
