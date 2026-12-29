@@ -109,8 +109,11 @@ PY=src/python/isaaccapture/cts/hand/capture/.venv/bin/python
 
    The first time, it links to the CloudXR licence and asks you to accept it. Read and
    accept it yourself: any answer but `y` or `yes`, or none, exits. `--accept-eula`
-   accepts without asking, so an agent must not pass it unless you have accepted the
-   licence. By default the answer is kept in `~/.cloudxr/run/eula_accepted`.
+   accepts without asking, so an agent must never pass it. By default the answer
+   is kept in `~/.cloudxr/run/eula_accepted`.
+
+   Once it runs, it prints where the runtime and proxy logs are. If a headset does not
+   connect, look there for the reason.
 2. In a second terminal, print the client address:
 
    ```bash
@@ -156,7 +159,7 @@ What to do with the verdict:
 
 | Verdict | What to do |
 |---|---|
-| `pass` | Submit the take. |
+| `pass` | Submit the take, unless the report says `no motion-step labels beside the recording`: then the pose checks did not run. |
 | `fail` | The checker puts a failure down to the device or its plugin. Read the checks that decided it, and check the labels file, which can also cause one. Fix it, push and record again, or submit with an explanation. |
 | `retake` | A step was not performed as asked. Record again. |
 | `insufficient_data` | The take cannot answer the question. Check that the device streamed for the whole take, then record again. |

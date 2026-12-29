@@ -111,16 +111,19 @@ every time:
    pose still.
 4. A tick closes it, and the next cue follows.
 
+Without speakers, keep the panel in the performer's view or have a helper read each cue
+aloud. The beep is the moment the panel switches to **hold**.
+
 Nothing is pressed at any point: no trigger, no key. A timer paces the script.
 
 | # | Step | The performer | Held for |
 |---|---|---|---|
 | 1 | `flat_on_table_open` | Both hands flat on the table, palms down, fingers together | 4 s |
 | 2 | `fist` | Two tight fists | 4 s |
-| 3 | `pinch_index` | Thumb to index fingertip, both hands | 3 s |
-| 4 | `pinch_middle` | Thumb to middle fingertip | 3 s |
-| 5 | `pinch_ring` | Thumb to ring fingertip | 3 s |
-| 6 | `pinch_little` | Thumb to little fingertip | 3 s |
+| 3 | `pinch_index` | Thumb to index fingertip, pad to pad, the other fingers open, both hands | 3 s |
+| 4 | `pinch_middle` | The same with the middle finger | 3 s |
+| 5 | `pinch_ring` | The same with the ring finger | 3 s |
+| 6 | `pinch_little` | The same with the little finger | 3 s |
 | 7 | `palms_together` | Palms pressed together, fingers up | 4 s |
 | 8 | `tips_together` | Both hands raised, palms facing you, middle fingertips touching | 3 s |
 | 9 | `right_tip_roll` | Fingertips touching. At the beep, turn the right palm out, then back | 6 s |
@@ -293,7 +296,7 @@ Problems with the setup, CloudXR or the headset connection are in
 | `--plugin given but no plugins/ or install/plugins/ in the repo` | Build and install the glove plugin first. |
 | **the session did not open**, on the panel | CloudXR could not start, or a `--plugin` failed to load. The message names the reason. Nothing was recorded; fix it and run `record.sh` again. *Required plugin … was not discovered*: `--plugin` must match the `name:` in the `plugin.yaml` of an installed plugin. |
 | **No hand data after 10 s**, in red | With a plugin: it is not running or exited; the glove is off, unpaired, uncalibrated, or its vendor service is down; or the plugin needs a wrist from the headset or a controller and neither is tracked. Without one: the headset is not streaming, hand tracking is off in the headset, or the hands are out of view. The take is still running and starts on its own once both hands are valid. |
-| One hand shows `inactive`, or `n / 26 valid` in red, in the sidebar | That hand's channel is missing or has invalid joints right now. The sidebar shows it live; the script waits for both hands to have had a valid joint, not for all 26. A 21-joint glove always shows `21 / 26 valid`, which is not a fault. |
+| One hand shows `inactive`, or `n / 26 valid` in red, in the sidebar | That hand's channel is missing or has invalid joints right now. The sidebar shows it live; the script waits for both hands to have had a valid joint, not for all 26. `21 / 26 valid` is normal for a glove that omits only PALM and the four non-thumb metacarpals; the count does not say which joints are missing. |
 | **Spoken cues are off**, on the panel | `aplay` is missing. The take still records, paced the same, with on-screen cues only. To hear the cues, install `alsa-utils` and restart the panel. |
 | The headset's browser cannot load the panel | Use the `[capture] headset:` address the run prints. If that does not load, the port is not reachable from the headset: check the host firewall; the panel listens on every interface. |
 | `BAD` on `segmentation.labelled_step_actually_performed` in the label audit | If its detail names steps that were not performed, record another take. If it says they could not be measured, check the data stream first. |

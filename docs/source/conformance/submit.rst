@@ -11,7 +11,8 @@ pull request it belongs to.
 
 .. figure:: /_static/cts/submit-flow.svg
    :alt: Build the plugin, open a pull request, test conformance, then submit the take. The pull
-         request link goes into the form. If the verdict is fail, fix the plugin, push and test again.
+         request link goes into the form. If the verdict is fail, find the cause, fix it, push and test
+         again.
    :width: 100%
 
 Before you submit
@@ -22,7 +23,8 @@ Before you submit
 - You have the archive, ``<take>-hand.<verdict>.zip`` or ``<take>-body.<verdict>.zip``. The agent
   packages it for you.
 
-If you tested a headset's own tracking and have no pull request, there is nothing to submit.
+The form is for integration pull requests. If you tested a headset's own tracking without one, keep
+the take for your own review.
 
 Submit
 ------
@@ -56,9 +58,11 @@ You can submit any verdict.
    :widths: 20 80
 
    * - ``pass``
-     - Nothing in the take argues against the integration. Submit it.
+     - Nothing in the take argues against the integration. Submit it, unless the report says ``no
+       motion-step labels beside the recording``: then the pose checks did not run.
    * - ``fail``
-     - The device or its plugin caused a failure. Fix it and record again, or submit with an
+     - The checker puts a failure down to the device or its plugin. Read the failed checks first: a
+       damaged labels file can also cause one. Fix the cause and record again, or submit with an
        explanation.
    * - ``retake``
      - A step was not performed as asked. The device is not blamed. Record again.

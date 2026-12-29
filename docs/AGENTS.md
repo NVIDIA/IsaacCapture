@@ -81,9 +81,9 @@ ties an open disclosure to its panel. Two rules generalize from that. An afforda
 would need a script does not go on the page. And where the CSS feature behind one is not
 universal, the fallback reveals content rather than hiding it.
 
-One exception: the page that keeps the URL of a guide that was split or shortened may carry an
-inline script that sends a link to a section of the old page on to where that topic is now,
-and does nothing else. `references/televiz.rst` has one.
+One exception, for old links only: when a guide's published sections move, the page that keeps
+its URL may carry an inline script that sends a link to one of those sections on to where that
+topic is now, and does nothing else. `references/televiz.rst` has one.
 
 When docutils has no node for an element you need, give `eco_block` an `html_tag` and
 `html_attributes` rather than emitting a `nodes.raw` blob, so the contents stay real nodes

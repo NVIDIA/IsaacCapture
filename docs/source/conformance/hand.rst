@@ -29,7 +29,7 @@ What you perform
 ----------------
 
 Both hands perform every step, except the two rolls. Press and touch for real, and keep still during
-each hold. In the pinches, leave the other fingers open.
+each hold. Pinch pad to pad, with the other fingers open.
 
 .. grid:: 1 2 3 3
    :gutter: 3
@@ -48,7 +48,7 @@ each hold. In the pinches, leave the other fingers open.
 
       :bdg-secondary:`hold 4 s` *"Make two tight fists."*
       +++
-      Tests: every finger curled
+      Tests: how far the fingers curl overall
 
    .. grid-item-card:: 3 · Pinch: index
       :img-top: /_static/cts/hand/03-pinch_index.gif
@@ -56,7 +56,7 @@ each hold. In the pinches, leave the other fingers open.
 
       :bdg-secondary:`hold 3 s` *"Thumb to index fingertip."*
       +++
-      Tests: the named finger meets the thumb
+      Tests: which fingertip is nearest the thumb
 
    .. grid-item-card:: 4 · Pinch: middle
       :img-top: /_static/cts/hand/04-pinch_middle.gif
@@ -64,7 +64,7 @@ each hold. In the pinches, leave the other fingers open.
 
       :bdg-secondary:`hold 3 s` *"Thumb to middle fingertip."*
       +++
-      Tests: the named finger meets the thumb
+      Tests: which fingertip is nearest the thumb
 
    .. grid-item-card:: 5 · Pinch: ring
       :img-top: /_static/cts/hand/05-pinch_ring.gif
@@ -72,7 +72,7 @@ each hold. In the pinches, leave the other fingers open.
 
       :bdg-secondary:`hold 3 s` *"Thumb to ring fingertip."*
       +++
-      Tests: the named finger meets the thumb
+      Tests: which fingertip is nearest the thumb
 
    .. grid-item-card:: 6 · Pinch: little
       :img-top: /_static/cts/hand/06-pinch_little.gif
@@ -80,7 +80,7 @@ each hold. In the pinches, leave the other fingers open.
 
       :bdg-secondary:`hold 3 s` *"Thumb to little fingertip."*
       +++
-      Tests: the named finger meets the thumb
+      Tests: which fingertip is nearest the thumb
 
    .. grid-item-card:: 7 · Palms together
       :img-top: /_static/cts/hand/07-palms_together.gif
@@ -88,7 +88,7 @@ each hold. In the pinches, leave the other fingers open.
 
       :bdg-secondary:`hold 4 s` *"Press your palms together, fingers up."*
       +++
-      Tests: matching fingertips meet
+      Tests: the gap between matching fingertips
 
    .. grid-item-card:: 8 · Fingertips together
       :img-top: /_static/cts/hand/08-tips_together.gif
@@ -96,7 +96,7 @@ each hold. In the pinches, leave the other fingers open.
 
       :bdg-secondary:`hold 3 s` *"Raise both hands, palms facing you. Touch middle fingertips."*
       +++
-      Tests: the two middle tips touch
+      Tests: the gap between the middle fingertips
 
    .. grid-item-card:: 9 · Right tip roll
       :img-top: /_static/cts/hand/09-right_tip_roll.gif
@@ -106,7 +106,7 @@ each hold. In the pinches, leave the other fingers open.
 
       Start at the beep and turn at least 90° out. Keep the left hand still.
       +++
-      Tests: the tips stay together
+      Tests: how much the fingertip gap shifts
 
    .. grid-item-card:: 10 · Left tip roll
       :img-top: /_static/cts/hand/10-left_tip_roll.gif
@@ -116,7 +116,7 @@ each hold. In the pinches, leave the other fingers open.
 
       Start at the beep and turn at least 90° out. Keep the right hand still.
       +++
-      Tests: the tips stay together
+      Tests: how much the fingertip gap shifts
 
    .. grid-item-card:: 11 · Flat on the table again
       :img-top: /_static/cts/hand/11-flat_on_table_close.gif
@@ -129,7 +129,8 @@ each hold. In the pinches, leave the other fingers open.
 .. _cts-hand-rehearse:
 
 Practice first with :download:`hand-rehearsal.mp3 <hand-rehearsal.mp3>` (about 2 minutes). You cannot
-pause or skip a step. Takes are never overwritten, so record as many as you like.
+pause or skip a step. Every take is kept, so record as many as you like, but never start two in the
+same second. Without speakers, watch the capture panel, or have a helper read the cues aloud.
 
 .. _cts-hand-record:
 .. _cts-hand-check:
@@ -149,14 +150,17 @@ Record and check
    If the setup is incomplete, tell me what is missing and ask before you build or install.
    Before recording, check that no tracked file under src/python/isaaccapture/cts/ is
    changed and, for a plugin, that my commit is pushed to its pull request.
-   Start CloudXR and the capture. Give me the addresses to open in the headset, in order,
-   and the one to open on this workstation. Wait while I press Start recording and perform.
-   Then run the checker, explain each failed check, and package the take.
+   Use the CloudXR service that is running, or start one. I will accept the CloudXR licence
+   and connect the headset myself: give me the addresses to open in it, in order, and never
+   pass --accept-eula. Start the capture only when I say that I am ready, and give me the
+   address to open on this workstation. Wait while I press Start recording and perform.
+   Then run the checker, explain each failed check, and package the take. If the report has
+   no motion-step labels, tell me: a pass then does not count.
    Do not change tracked files under src/python/isaaccapture/cts/, and never edit,
    rename or delete a take. Report the verdict as printed. Do not upload the archive or post anything.
-   Finish with the archive's location and a "Device conformance" text for my pull request:
-   suite, take, verdict, archive name with the first 12 characters of its SHA-256, and notes
-   on any failed check.
+   Finish with the archive's location and, if I have a pull request, a "Device conformance"
+   text for it: suite, take, verdict, archive name with the first 12 characters of its
+   SHA-256, and notes on any failed check.
 
 To do it by hand, or when something goes wrong, use
 :code-file:`the same guide <src/python/isaaccapture/cts/hand/README.md>`.

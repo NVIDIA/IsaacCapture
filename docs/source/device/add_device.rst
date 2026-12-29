@@ -6,8 +6,8 @@
 Add a New Device
 ================
 
-Connect hardware that Isaac Capture does not support yet: write a plugin for it, test the data it
-delivers, and send us the result.
+Connect hardware that Isaac Capture does not support yet: write a plugin for it and, if it provides
+hand or full-body poses, test the data it delivers and send us the result.
 
 .. grid:: 1 1 3 3
    :gutter: 3

@@ -5,8 +5,9 @@ Build the Plugin
 ================
 
 An Isaac Capture device plugin is a C++ program that reads your hardware and pushes its data through
-OpenXR. The plugins in :code-dir:`src/plugins` are working examples. Once yours runs, update the
-retargeting pipeline config to read from its source node.
+OpenXR. Cameras use another interface: :doc:`/device/cameras/add_camera`. The plugins in
+:code-dir:`src/plugins` are working examples. Once yours runs, update the retargeting pipeline
+config to read from its source node.
 
 For a device that streams typed data over the OpenXR runtime, follow these four steps.
 The reference implementation is the **generic 3-axis foot pedal**:

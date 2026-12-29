@@ -20,8 +20,8 @@ What you need
        test a headset's own tracking you need neither.
    * - **Hardware**
      - Your device, and an XR headset connected through CloudXR even when your device produces the
-       data. A table and chair (hand) or standing room (full body). A second person at the screen
-       helps.
+       data. A table and chair (hand), or clear space to raise both arms overhead, squat and march
+       (full body). A second person at the screen helps.
    * - **System**
      - A Linux workstation that meets the :doc:`CloudXR requirements </references/requirements>`.
        Checking a take also works on macOS.

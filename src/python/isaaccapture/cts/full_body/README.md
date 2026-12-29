@@ -186,7 +186,7 @@ From the repository root:
 
 ```bash
 CHECK_PY=src/python/isaaccapture/cts/full_body/checker/.venv/bin/python
-TAKE=~/isaaccapture-cts/<take>/<take>-body.mcap
+TAKE=~/isaaccapture-cts/pico4u_2026-03-04_101530/pico4u_2026-03-04_101530-body.mcap  # yours
 
 $CHECK_PY -m full_body_cts.cli "$TAKE"       # the verdict and one line per check
 $CHECK_PY -m full_body_cts.panel "$TAKE"     # the viewer; needs setup_env.sh --panel
