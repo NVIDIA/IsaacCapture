@@ -138,6 +138,12 @@ checkout.
 Reuse the README architecture image in the RST overview so both entry points
 share one maintained diagram.
 
+Some tests read documentation text and fail when it moves: the Televiz suite
+checks its configuration reference, install command and cuVSLAM pin against the
+files named in `tests/python/examples/televiz/_app.py`. Before moving text off a
+page, `grep -rn` its path over `tests/` and `scripts/`, and move the test's
+source along with the text.
+
 Group vendor device guides under category toctrees in the Devices navigation;
 folder placement alone does not create sidebar nesting.
 

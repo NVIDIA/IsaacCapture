@@ -70,8 +70,10 @@ carry over. See the
 board revisions silkscreen `CTX`/`CRX` rather than `TX`/`RX`.
 
 `SN65HVD230 → arm`: `CANH→CAN_H`, `CANL→CAN_L`. Termination target **~60 Ω**
-across CANH–CANL (bus off). A second arm needs only a second transceiver on the
-`can1` pins; every command below then uses `can1` in place of `can0`.
+across CANH–CANL (bus off). The `can1` column is for reference. The shipped
+example supports one arm on `can0`. The pinmux script and service configure
+only CAN0. See
+[second-arm requirements](https://nvidia.github.io/IsaacCapture/main/integrations/lerobot/rebot.html#rebot-two-arms).
 
 **Motor power:** the arm needs its own ~24–48 V motor supply. RobStride motors run
 their CAN off this rail — **no motor power ⇒ no CAN replies at all.**

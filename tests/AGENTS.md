@@ -28,8 +28,9 @@ Organize by **product area**, mirroring `src/` and `examples/`:
 | plugins | `tests/cpp/plugins/<plugin>/` | `tests/python/plugins/<plugin>/` (plugin `tools/` scripts) |
 | examples | — | `tests/python/examples/<example>/` |
 
-Shared C++ fixtures (not executables) live under `tests/cpp/viz/support/`
-(`viz::test_support`, `viz::layers_testing`).
+Shared C++ fixtures (not executables) live under `tests/cpp/support/`
+(`test_support::temporary_directory`); visualization-specific helpers remain under
+`tests/cpp/viz/support/` (`viz::test_support`, `viz::layers_testing`).
 
 ## Naming invariants (CI depends on these)
 
@@ -93,3 +94,7 @@ Shared C++ fixtures (not executables) live under `tests/cpp/viz/support/`
   the ones CI runs.
 - ROS2 Docker integration helpers under `examples/teleop_ros2/.../integration_tests/`.
 - `scripts/sbom/tests/` — the SBOM collector's tests, run from its own uv project.
+
+- When migrating codec tests to Catch2, split compound boolean checks into individual assertions so failure diagnostics retain each field.
+
+- Catch2 filters do not remove shared-library dependencies. Keep settings-only tests in a driver-free executable when hosted CI has no CUDA driver; receiver integration tests remain in the GPU executable.

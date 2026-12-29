@@ -10,15 +10,16 @@ For a camera whose SDK has no plugin yet, create a camera plugin (C++ level). Th
 a vendor's, such as the ZED SDK, or a camera framework of the platform, such as Argus or
 SIPL on a Jetson; this page says SDK for both.
 
-A camera plugin is the SDK's capture code, its **backend**, and the camera library, which is
-everything else: the command line, the configuration file, the shared buffers, the readers,
+A camera plugin combines its capture code, the **backend**, with the camera library, which handles
+the command line, the configuration file, the shared buffers, the readers,
 and opening a camera again that went away. Readers work with the new plugin as they are, so
 nothing changes in an application. Existing plugins include ``camera_v4l2``, ``camera_zed``,
 ``camera_oak``, ``camera_argus`` and ``camera_sipl``; see :doc:`index`.
 
-There is one plugin per vendor or SDK: a plugin links exactly one camera SDK. To add a
-camera, follow these five steps. The reference implementation is the **synthetic camera
-plugin**, which needs no hardware:
+Use one plugin per vendor or SDK, with one backend and at most one external camera SDK.
+``camera_v4l2`` uses the Linux kernel interface. The **synthetic camera plugin** generates
+its own images. Neither needs an SDK. Follow these five steps using the synthetic plugin
+as a hardware-free reference.
 
 .. list-table::
    :header-rows: 1
@@ -90,7 +91,7 @@ The manifest, after :code-file:`src/plugins/camera_synthetic/plugin.yaml`:
 Step 2: Implement the backend
 -----------------------------
 
-A backend is one camera SDK as its plugin sees it: one function that returns a ``Backend``
+Provide one function that returns a ``Backend``
 (:code-file:`camera_source.hpp <src/core/camera/cpp/inc/camera/camera_source.hpp>`).
 
 Reference: :code-file:`src/plugins/camera_synthetic/core/synthetic_backend.cpp`

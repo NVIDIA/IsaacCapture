@@ -8,8 +8,6 @@ from __future__ import annotations
 
 import ast
 import re
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -18,7 +16,6 @@ from vsupport import INVENTORY, LEVELS, PLAN_LEVELS
 
 WRITER = Path(rules.__file__).resolve().parents[1]
 VALIDATOR = Path(rules.__file__).resolve().parent
-REPO = Path(rules.__file__).resolve().parents[4]
 CODE = re.compile(r"^(?!observation\.state\.)[a-z_]+(\.[a-z_]+)+$")  # observation.state.* are field names
 #: Call targets whose first or second positional string is a finding code.
 EMITTERS = {
@@ -134,81 +131,86 @@ def test_levels_are_ordered_and_cumulative():
 
 
 # -- the generated reference ---------------------------------------------------------------------------------
-def test_checks_md_equals_the_generated_reference():
-    assert (VALIDATOR / "checks.md").read_text() == rules.render_reference()
+LEVEL_TITLES = [f"{level.capitalize()} rules" for level in LEVELS]
 
 
-def test_the_module_check_form_accepts_the_committed_file():
-    done = subprocess.run(
-        [sys.executable, "-m", "data_quality_toolkit.human1m.writer.validator", "--check"],
-        cwd=REPO,
-        capture_output=True,
-        text=True,
-        env={"PYTHONPATH": str(REPO), "PATH": "/usr/bin:/bin"},
-        check=False,
-    )
-    assert done.returncode == 0, done.stderr
+def _reference() -> str:
+    return rules.render_reference_rst()
 
 
 def _entries(text: str) -> dict[str, tuple[str, str]]:
-    """``{code: (level heading it sits under, its entry text)}`` for every ``####`` entry of the reference."""
+    """``{code: (level section it sits under, its entry text)}`` for every ``^``-underlined entry."""
     out: dict[str, tuple[str, str]] = {}
     level = ""
-    for block in re.split(r"^(?=#{2,4} )", text, flags=re.M):
-        heading = block.split("\n", 1)[0]
-        if heading.startswith("## "):
-            level = heading[3:].strip()
-        elif heading.startswith("#### "):
-            code = heading[5:].strip()
-            assert code not in out, f"{code} is listed twice"
-            out[code] = (level, block)
+    lines = text.splitlines()
+    starts = []
+    for i in range(1, len(lines)):
+        underline = lines[i]
+        if (
+            underline
+            and set(underline) <= {"-", "~", "^"}
+            and len(underline) == len(lines[i - 1])
+            and lines[i - 1]
+        ):
+            starts.append((i - 1, lines[i - 1], underline[0]))
+    for n, (i, title, char) in enumerate(starts):
+        if char == "-":
+            level = title
+        elif char == "^":
+            end = starts[n + 1][0] if n + 1 < len(starts) else len(lines)
+            assert title not in out, f"{title} is listed twice"
+            out[title] = (level, "\n".join(lines[i:end]))
     return out
 
 
-def test_checks_md_lists_every_code_once_under_its_minimum_level():
-    text = (VALIDATOR / "checks.md").read_text()
-    assert re.findall(r"^## (.+)$", text, flags=re.M) == [
-        "Integrity",
-        "Capture",
-        "Audit",
-        "Capture policy thresholds",
+def test_reference_lists_every_code_once_under_its_minimum_level():
+    text = _reference()
+    sections = [
+        lines[i - 1]
+        for lines in [text.splitlines()]
+        for i in range(1, len(lines))
+        if lines[i] and set(lines[i]) == {"-"} and len(lines[i]) == len(lines[i - 1])
     ]
+    assert sections == LEVEL_TITLES
     entries = _entries(text)
-    assert list(entries) == sorted(RULES, key=lambda c: (RULES[c].rank, list(RULES).index(c)))
     assert set(entries) == set(RULES)
+    by_level = {level: [c for c in RULES if RULES[c].level == level] for level in LEVELS}
+    assert list(entries) == [c for level in LEVELS for c in _family_order(by_level[level])]
     for code, (heading, _) in entries.items():
-        assert heading.lower() == RULES[code].level, code  # only under the level that first runs it
+        assert heading == f"{RULES[code].level.capitalize()} rules", (
+            code
+        )  # only under the level that first runs it
 
 
-def test_each_level_heading_is_followed_by_one_sentence_before_its_first_family():
-    text = (VALIDATOR / "checks.md").read_text()
-    for level in ("Integrity", "Capture", "Audit"):
-        body = text.split(f"\n## {level}\n", 1)[1].split("\n### ", 1)[0].strip("\n")
-        assert body, level
-        assert "\n" not in body, f"{level}: intro is not a single paragraph"
-        assert body.endswith("."), level
-        assert "." not in body[:-1], f"{level}: intro is more than one sentence"
+def _family_order(codes: list[str]) -> list[str]:
+    """The renderer groups a level's rules by family (first appearance), keeping RULES order inside each."""
+    families = list(dict.fromkeys(RULES[c].family for c in codes))
+    return [c for f in families for c in codes if RULES[c].family == f]
 
 
-def test_checks_md_has_no_per_level_summary_or_per_rule_level_line():
-    text = (VALIDATOR / "checks.md").read_text()
+def test_each_level_intro_sentence_appears_once():
+    text = _reference()
+    for level in LEVELS:
+        intro = rules.LEVEL_INTRO[level]
+        assert text.count(intro) == 1, level
+        title = f"{level.capitalize()} rules"
+        assert f"{title}\n{'-' * len(title)}\n\n{intro}\n" in text, level
+
+
+def test_reference_has_no_per_rule_level_line():
+    text = _reference()
     assert "Minimum level" not in text
-    assert not re.search(r"^\|\s*Code\s*\|", text, flags=re.M)
-    assert [
-        t for t in re.findall(r"^\|.*\|$", text, flags=re.M) if "`" in t and t.split("|")[1].strip("` ") in RULES
-    ] == []
+    assert not re.search(r"^\|", text, flags=re.M)
+    assert not re.search(r"^- \*\*(Minimum )?[Ll]evel", text, flags=re.M)
 
 
-def test_checks_md_entries_have_the_documented_bullets_in_order():
+def test_reference_entries_have_the_documented_bullets_in_order():
     order = ["Failure condition", "Why it matters", "Inputs", "Policy", "Callback parameters", "Example evidence"]
-    for code, (_, block) in _entries((VALIDATOR / "checks.md").read_text()).items():
+    for code, (_, block) in _entries(_reference()).items():
         bullets = re.findall(r"^- \*\*([^:*]+):\*\*", block, flags=re.M)
-        wanted = [b for b in bullets if b in order]
-        assert wanted == sorted(wanted, key=order.index), code
-        for required in ("Failure condition", "Inputs", "Policy", "Callback parameters", "Example evidence"):
-            assert required in bullets, (code, required)
-        assert ("Why it matters" in bullets) == bool(RULES[code].why), code
-        assert f"`code` `{code}`" in block and f"`rule_version` {RULES[code].version}" in block
+        expected = [b for b in order if b != "Why it matters" or RULES[code].why]
+        assert bullets == expected, code
+        assert f"``code`` ``{code}``" in block and f"``rule_version`` {RULES[code].version}" in block
 
 
 def test_capture_and_audit_rules_with_a_consequence_say_why_it_matters():
@@ -219,27 +221,43 @@ def test_capture_and_audit_rules_with_a_consequence_say_why_it_matters():
 def test_every_family_has_a_gloss_of_at_most_six_words():
     families = {r.family for r in RULES.values()}
     assert families == set(rules.GLOSSARY)
+    text = _reference()
     for family, gloss in rules.GLOSSARY.items():
         assert 0 < len(gloss.split()) <= 6, (family, gloss)
-        assert f"### {family}\n\n*{gloss}.*\n" in (VALIDATOR / "checks.md").read_text()
+        assert f"{family}\n{'~' * len(family)}\n\n*{gloss}.*\n" in text
     for rule in RULES.values():
         assert rule.gloss == rules.GLOSSARY[rule.family]
 
 
-def test_checks_md_ends_with_a_policy_table_naming_every_threshold():
+def test_thresholds_table_names_every_threshold_in_order_with_its_unit():
     import dataclasses
 
     from data_quality_toolkit.human1m.writer.validator import CapturePolicy
 
-    text = (VALIDATOR / "checks.md").read_text()
-    section = text.split("## Capture policy thresholds", 1)[1]
-    assert "## " not in section  # the last section
-    rows = re.findall(r"^\| `(\w+)` \| ([^|]+) \| ([^|]+) \|$", section, flags=re.M)
+    text = rules.render_thresholds_rst()
+    lines = text.splitlines()
+    assert lines[0] == ".. list-table::"
+    assert lines[1].strip() == ":header-rows: 1"
+    assert [ln.strip() for ln in lines if ln.strip() in ("* - Name", "- Default", "- Unit")][:3] == [
+        "* - Name",
+        "- Default",
+        "- Unit",
+    ]
+    assert lines.index("   * - Name") < lines.index("   * - ``" + next(iter(CapturePolicy.units())) + "``")
+    rows = re.findall(r"^   \* - ``(\w+)``\n     - ([^\n]+)\n     - ([^\n]+)$", text, flags=re.M)
     fields = [f.name for f in dataclasses.fields(CapturePolicy)]
     assert [name for name, *_ in rows] == fields
     assert {name: unit.strip() for name, _, unit in rows} == CapturePolicy.units()
-    assert "| Name | Default | Unit |" in section
+    defaults = CapturePolicy()
+    for name, default, _ in rows:
+        assert default.strip() == f"{getattr(defaults, name):g}", name
     assert "freeze_tolerance" in fields
+
+
+def test_reference_and_thresholds_parse_as_restructuredtext_without_errors():
+    docutils_core = pytest.importorskip("docutils.core")
+    for source in (_reference(), rules.render_thresholds_rst()):
+        docutils_core.publish_doctree(source, settings_overrides={"report_level": 2, "halt_level": 2})
 
 
 # -- the plan's table ---------------------------------------------------------------------------------------

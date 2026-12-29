@@ -3,8 +3,8 @@
 
 """The registry of every finding code: its minimum level, severity, outcomes and documentation.
 
-``checks.md`` is generated from this table (``python -m data_quality_toolkit.human1m.writer.validator``)
-and a test keeps the two equal, so the rule reference cannot drift from the code.
+The rule reference on the documentation site is rendered from this table at build time
+(``render_reference_rst``), so it cannot drift from the code.
 """
 
 from __future__ import annotations
@@ -945,66 +945,52 @@ def rule(code: str) -> Rule | None:
     return RULES.get(code)
 
 
-def render_reference() -> str:
-    """The text of ``checks.md``: one section per family, one entry per code."""
-    lines = [
-        "<!--",
-        "SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.",
-        "SPDX-License-Identifier: Apache-2.0",
-        "-->",
-        "",
-        "# Human-1M writer validation rules",
-        "",
-        "Generated from `rules.py` by `python -m data_quality_toolkit.human1m.writer.validator`; do not edit by hand.",
-        "The API guide (`README.md`) covers levels, the callback and guarantees.",
-        "",
-        "Rules are listed once, grouped by the minimum `validation_level` that runs them: Integrity, Capture, Audit.",
-        "The levels are cumulative. `integrity` (the default) runs the Integrity rules; `capture` runs Integrity and Capture;",
-        "`audit` runs all three. Each rule is listed once, under its minimum level, and runs whenever the shard's",
-        "level is at or above it and its evidence is available. Severity and effect belong to the rule and do not",
-        "change with the level.",
-        "",
-        "Phases: `declaration`, `observation`, `video`, `episode_close`, `shard_close`. Effects: `continues` (warn),",
-        "`input_rejected` (reject), `publication_blocked` (block). Every code has `rule_version` 1 unless the entry",
-        "says otherwise.",
-    ]
+def render_reference_rst() -> str:
+    """The rule reference as reStructuredText: one section per level, one subsection per family, one entry per code.
+
+    Titles use three levels (``-``, ``~``, ``^``) that nest below whatever section holds the directive.
+    """
+    lines: list[str] = []
     for level in LEVELS:
         rules = [r for r in RULES.values() if r.level == level]
-        lines += ["", f"## {level.capitalize()}", "", LEVEL_INTRO[level]]
+        title = f"{level.capitalize()} rules"
+        lines += ["", title, "-" * len(title), "", LEVEL_INTRO[level]]
         for family in dict.fromkeys(r.family for r in rules):
             gloss = GLOSSARY.get(family, "")
-            lines += ["", f"### {family}", ""] + ([f"*{gloss}.*"] if gloss else [])
+            lines += ["", family, "~" * len(family), ""] + ([f"*{gloss}.*"] if gloss else [])
             for r in (r for r in rules if r.family == family):
-                lines += ["", f"#### {r.code}", ""]
+                lines += ["", r.code, "^" * len(r.code), ""]
                 lines.append(f"- **Failure condition:** {r.trigger}")
                 if r.why:
                     lines.append(f"- **Why it matters:** {r.why}")
                 lines.append(f"- **Inputs:** {r.inputs or 'The values named in the failure condition.'}")
                 lines.append(f"- **Policy:** {r.threshold or 'None.'}")
-                outcomes = "; ".join(f"`{p}` / `{e}`" for p, e in r.outcomes)
+                outcomes = "; ".join(f"``{p}`` / ``{e}``" for p, e in r.outcomes)
                 lines.append(
-                    f"- **Callback parameters:** `code` `{r.code}`; severity `{r.severity}`; "
-                    f"`rule_version` {r.version}; phase / effect {outcomes}. Location: "
+                    f"- **Callback parameters:** ``code`` ``{r.code}``; severity ``{r.severity}``; "
+                    f"``rule_version`` {r.version}; phase / effect {outcomes}. Location: "
                     f"{r.location or 'Episode and the field the message names.'}"
                 )
                 lines.append(
                     f"- **Example evidence:** {r.example or 'The message states the observed condition.'}"
                 )
+    return "\n".join(lines) + "\n"
+
+
+def render_thresholds_rst() -> str:
+    """The capture thresholds as a reStructuredText table of name, default and unit, from ``CapturePolicy``."""
     from .policy import CapturePolicy
 
     defaults = CapturePolicy()
-    lines += [
+    lines = [
+        ".. list-table::",
+        "   :header-rows: 1",
+        "   :widths: 40 20 40",
         "",
-        "## Capture policy thresholds",
-        "",
-        "`ShardConfig.capture_policy` overrides any threshold below for one shard. It affects only the `capture`",
-        "rules: an unknown name, a non-numeric (including boolean), non-finite or non-positive value, a `_fraction`",
-        "above 1, or a `freeze_version` other than 1 or 2 makes `begin_shard` raise `UsageError`. Unnamed",
-        "thresholds keep their default.",
-        "",
-        "| Name | Default | Unit |",
-        "|---|---|---|",
+        "   * - Name",
+        "     - Default",
+        "     - Unit",
     ]
     for name, unit in CapturePolicy.units().items():
-        lines.append(f"| `{name}` | {getattr(defaults, name):g} | {unit} |")
+        lines += [f"   * - ``{name}``", f"     - {getattr(defaults, name):g}", f"     - {unit}"]
     return "\n".join(lines) + "\n"

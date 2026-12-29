@@ -65,6 +65,8 @@ public:
 
     //! False when the peer closed or the whole buffer was not sent within kMidReadStall.
     bool send_all(const uint8_t* data, size_t size);
+    //! Gather header and payload without copying; one deadline covers both buffers.
+    bool send_all(const uint8_t* header, size_t header_size, const uint8_t* payload, size_t payload_size);
     //! Reads exactly `size` bytes. Timeout applies to the wait for the first byte; the rest must follow within
     //! kMidReadStall of it, else the result is Closed.
     RecvResult recv_all(uint8_t* data, size_t size, std::chrono::milliseconds timeout);

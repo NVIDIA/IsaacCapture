@@ -22,7 +22,7 @@ import numpy as np
 import torch
 
 from inference.camera.camera_models import CameraModel
-from inference.camera.fisheye_crop_cuda import crop_chunk_gpu
+from inference.camera.perspective_crop_cuda import crop_chunk_gpu
 from inference.preprocessing.crop import IMAGENET_MEAN, IMAGENET_STD, IMG_SIZE
 
 _DONE = object()
