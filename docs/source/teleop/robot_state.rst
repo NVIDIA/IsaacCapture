@@ -271,8 +271,9 @@ A series with a single scalar field also accepts a single value.
    * - ``joints``
      - Supply one position per joint. Pass ``velocities`` and ``efforts``
        only when the description declares them. Each declared array is
-       required and must have one entry per joint. To mark a failed
-       measurement, pass a ``valid`` array with ``False`` for that joint.
+       required and must have one entry per joint. For ``valid``, pass one
+       Boolean per joint in description order. Set the entry to ``False``
+       for a failed measurement.
    * - ``status``
      - Supply a Boolean, number, string, or ``None`` for each reading.
        Use ``None`` for an unavailable value. Include the current faults

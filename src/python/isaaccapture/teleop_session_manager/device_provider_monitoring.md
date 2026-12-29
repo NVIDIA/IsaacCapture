@@ -61,6 +61,11 @@ the integration contract for plugins that support monitoring.
 | `FAILED` | Provider startup failed, a plugin exited or was signaled, process observation failed, DeviceIO update failed, or the OpenXR runtime/session was lost. Every owned device is `UNAVAILABLE`. |
 | `STOPPED` | The provider was intentionally stopped during session teardown. Every owned device is `UNAVAILABLE` without treating teardown as a failure. |
 
+In a remote session with `wait_for_headset=False`, the client can report
+`AVAILABLE` for `openxr/runtime` and `DISCONNECTED` for `openxr/headset`
+before the server opens an OpenXR session. Check the current tracker
+sample before using controller input.
+
 ## Device states
 
 | State | Meaning |
