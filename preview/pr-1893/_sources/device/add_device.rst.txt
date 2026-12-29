@@ -35,7 +35,8 @@ The reference implementation is the **generic 3-axis foot pedal**:
 
 .. agent-prompt:: add a plugin and tracker for my device
 
-   First ask me which device it is and which SDK, driver or protocol it uses.
+   First ask me which device it is. Then ask which SDK, driver or protocol it uses, unless
+   I have already said.
 
 
 Step 1: Define the data schema
