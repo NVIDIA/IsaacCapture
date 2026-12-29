@@ -1353,8 +1353,8 @@ def _free_port():
 
 
 @contextmanager
-def _closing_listener(reply=b""):
-    """Closes every connection once the robot sent something, after sending `reply`.
+def _closing_listener(reply=b"", *, wait_for_peer=False):
+    """Sends `reply` when the robot writes, then closes or waits for the robot to close.
 
     Yields (port, accepted peers).
     """
@@ -1378,7 +1378,8 @@ def _closing_listener(reply=b""):
                     connection.recv(4096)
                     if reply:
                         connection.sendall(reply)
-                        connection.shutdown(socket.SHUT_WR)
+                        if not wait_for_peer:
+                            connection.shutdown(socket.SHUT_WR)
                         # Until the robot closes, so that no reset discards the reply.
                         while connection.recv(4096):
                             pass
@@ -1564,6 +1565,17 @@ class TestLoopbackServer:
                 TeleopSession(config).__enter__()
             assert 1.9 < time.monotonic() - start < 5.0
 
+    def test_partial_websocket_response_respects_the_connect_timeout(self):
+        with _closing_listener(b"HTTP/1.1 ", wait_for_peer=True) as (port, accepted):
+            config = _endpoint_config(f"ws://127.0.0.1:{port}", 0.5)
+            start = time.monotonic()
+            with pytest.raises(
+                TimeoutError, match=r"was not ready after 0.5 s: server did not answer$"
+            ):
+                TeleopSession(config).__enter__()
+            assert 0.4 < time.monotonic() - start < 2.0
+        assert len(accepted) == 1
+
     def test_a_refused_connection_is_retried_until_the_deadline(self):
         port = _free_port()
         start = time.monotonic()
@@ -1643,6 +1655,15 @@ class TestLoopbackServer:
                 connection.settimeout(5.0)
                 while connection.recv(4096):
                     pass
+
+    def test_ctrl_c_during_a_partial_websocket_response(self):
+        with _closing_listener(b"HTTP/1.1 ", wait_for_peer=True) as (port, accepted):
+            session = TeleopSession(_endpoint_config(f"ws://127.0.0.1:{port}", 30.0))
+            with _sigint_after(0.5) as sent, pytest.raises(KeyboardInterrupt):
+                session.__enter__()
+            assert time.monotonic() - sent[0] < 1.0
+            assert not session._in_context
+        assert len(accepted) == 1
 
     def test_ctrl_c_while_waiting_for_ready(self):
         def stall(server, host):
