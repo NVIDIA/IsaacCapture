@@ -13,8 +13,7 @@ from pathlib import Path
 from typing import Iterator
 
 import pytest
-import synth
-from synth import StubSource, both_hands, take
+from synth import StubSource, both_hands, take, write_recording
 
 from hand_cts.panel.track import HandTee
 from hand_cts.report import run
@@ -108,7 +107,7 @@ def test_the_viewer_packs_only_the_files_it_scored(
     if own_path and change == "added":
         pytest.skip("--labels names a file that is already there")
     monkeypatch.setattr(panel_app, "REENABLE_DELAY_S", 0.0)
-    recording = synth.write_recording(tmp_path / "take-hand.mcap", both_hands(30))
+    recording = write_recording(tmp_path / "take-hand.mcap", both_hands(30))
     beside = recording.with_suffix(".labels.json")
     labels = tmp_path / "own.labels.json" if own_path else beside
     if change != "added":
