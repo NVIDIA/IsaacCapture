@@ -216,9 +216,9 @@ class CapturePanel:
 
     def _loop(self, source: LiveFrameSource, take: Take) -> None:
         held = HeldJoints()
-        started = time.monotonic()
-        drawn = 0.0
-        finished_at: float | None = None
+        started = time.monotonic_ns()
+        drawn = 0
+        finished_at: int | None = None
 
         while True:
             live = source.step()
@@ -226,27 +226,27 @@ class CapturePanel:
                 self._sample = held.sample(live.frame)
                 self._skeleton.draw(self._sample, name_held=True)
 
-            now = time.monotonic()
+            # The session clock: sample_time_local_common_clock is CLOCK_MONOTONIC.
+            now = time.monotonic_ns()
             if take.phase is Phase.IDLE and held.ever_valid:
                 self._play(take.start(now), take)
             # Time first, then the press: a hold that ran out on this tick closes before the press is offered.
-            self._play(take.advance(now, source.records), take)
+            self._play(take.advance(now), take)
 
-            # A press is offered at the record this step observed; a close takes the count written so far.
             if live.pressed:
-                self._offer(take, now, source.records - 1, TRIGGER)
+                self._offer(take, now, TRIGGER)
             elif self._key.is_set():
                 self._key.clear()
-                self._offer(take, now, source.records - 1, KEYBOARD)
+                self._offer(take, now, KEYBOARD)
 
-            if now - drawn > GUI_PERIOD_S:
+            if now - drawn > GUI_PERIOD_S * 1e9:
                 drawn = now
-                self._draw_sidebar(take, now, now - started, held.ever_valid)
-                self._warn(held.ever_valid, now - started)
+                self._draw_sidebar(take, now, (now - started) / 1e9, held.ever_valid)
+                self._warn(held.ever_valid, (now - started) / 1e9)
 
             if take.phase is Phase.DONE:
                 finished_at = finished_at or now
-                if now - finished_at > TAIL_S:
+                if now - finished_at > TAIL_S * 1e9:
                     return
             time.sleep(STEP_PERIOD_S)
 
@@ -268,8 +268,8 @@ class CapturePanel:
         elif sound is Sound.END:
             cues.play(cues.END_TONE)
 
-    def _offer(self, take: Take, now_s: float, frame: int, source: str) -> None:
-        outcome = take.press(now_s, frame, source)
+    def _offer(self, take: Take, now_ns: int, source: str) -> None:
+        outcome = take.press(now_ns, source)
         if outcome is Press.ACCEPTED:
             cues.play(cues.START_TONE)
         elif outcome is Press.CUT_CUE:
@@ -283,7 +283,7 @@ class CapturePanel:
             process.terminate()
 
     def _draw_sidebar(
-        self, take: Take, now_s: float, elapsed_s: float, ever_valid: bool
+        self, take: Take, now_ns: int, elapsed_s: float, ever_valid: bool
     ) -> None:
         sample = self._sample
         valid = sample.valid_count if sample is not None else 0
@@ -291,7 +291,7 @@ class CapturePanel:
         with self._server.atomic():
             self._status.content = (
                 render.recording(self._recording.name, elapsed_s)
-                + render.step_block(take, now_s)
+                + render.step_block(take, now_ns)
                 + render.next_up(take)
                 + render.joints(valid, NUM_JOINTS, held, ever_valid)
             )

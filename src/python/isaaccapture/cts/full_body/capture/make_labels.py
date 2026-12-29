@@ -3,9 +3,8 @@
 
 """Writes the label sidecar from the windows the panel recorded.
 
-Opens the finished recording read-only, resolves each window's record numbers to
-``sample_time_local_common_clock`` timestamps, and writes the sidecar the checker loads
-beside the file.
+The windows and ``sample_time_local_common_clock`` are on one clock, so a window needs no
+record counting. The finished recording is opened read-only, to audit the windows against it.
 """
 
 from __future__ import annotations
@@ -49,18 +48,16 @@ class Geometry:
 
 @dataclass(frozen=True, slots=True)
 class Record:
-    """One record of the body channel, addressed by its position in the file."""
+    """One record of the body channel."""
 
-    sequence: int
     sample_ns: int | None
     geometry: Geometry | None
 
 
 def read(recording: Path) -> list[Record]:
-    """Every record in file order; none is skipped, so a record number indexes the list."""
+    """Every record in file order."""
     return [
         Record(
-            sequence=frame.sequence,
             sample_ns=frame.sample_time_ns,
             geometry=_geometry(frame),
         )
@@ -84,27 +81,21 @@ def _geometry(frame: Frame) -> Geometry | None:
 
 
 def audit(records: Sequence[Record], windows: Sequence[Window]) -> list[Check]:
-    """What has to hold before a frame number may be read as a record number.
-
-    Reported, not raised; never map the numbers onto the nearest records on a mismatch.
-    """
-    reach = max((window.end_frame for window in windows), default=0)
-    renumbered = sum(
-        1 for position, record in enumerate(records) if record.sequence != position
-    )
-    unstamped = sum(1 for record in records if record.sample_ns is None)
+    """Whether the recording backs the windows. Reported, not raised; no window is moved."""
+    stamped = [record.sample_ns for record in records if record.sample_ns is not None]
+    outside = [
+        window.label
+        for window in windows
+        if not stamped or window.start_ns < stamped[0] or window.end_ns > stamped[-1]
+    ]
+    empty = [window.label for window in windows if not _inside(records, window)]
+    unstamped = len(records) - len(stamped)
     return [
         (
             "frames recorded",
-            reach <= len(records),
-            f"{len(records)} records, windows reach {reach}",
-        ),
-        (
-            "sequence in file order",
-            renumbered == 0,
-            "every sequence equals its position"
-            if renumbered == 0
-            else f"{renumbered} records are numbered otherwise",
+            not outside,
+            f"{len(records)} records"
+            + (f"; not recorded throughout: {', '.join(outside)}" if outside else ""),
         ),
         (
             "sample clock present",
@@ -113,55 +104,53 @@ def audit(records: Sequence[Record], windows: Sequence[Window]) -> list[Check]:
             if unstamped == 0
             else f"{unstamped} records carry no sample time",
         ),
+        (
+            "windows labelled",
+            not empty,
+            f"{len(windows) - len(empty)} of {len(windows)} hold records",
+        ),
+    ]
+
+
+def _inside(records: Sequence[Record], window: Window) -> list[Record]:
+    return [
+        record
+        for record in records
+        if record.sample_ns is not None
+        and window.start_ns <= record.sample_ns < window.end_ns
     ]
 
 
 def lay_out(records: Sequence[Record], windows: Sequence[Window]) -> list[dict]:
-    """The sidecar's step list: each window's record numbers resolved to timestamps."""
+    """The sidecar's step list. Every window is in it, so the checker sees an empty one."""
     first_ns = next(
         (record.sample_ns for record in records if record.sample_ns is not None), None
     )
-    if first_ns is None:
-        return []
 
-    steps = []
-    for window in windows:
-        start_ns = _stamp(records, window.start_frame)
-        end_ns = _stamp(records, window.end_frame)
-        if start_ns is None or end_ns is None:
-            continue
-        steps.append(
-            {
-                "index": window.index,
-                "label": window.label,
-                "start_ns": start_ns,
-                "end_ns": end_ns,
-                "start_s_from_first_sample": round((start_ns - first_ns) / 1e9, 6),
-                "end_s_from_first_sample": round((end_ns - first_ns) / 1e9, 6),
-                "is_still_window": window.is_still_window,
-                "start_frame": window.start_frame,
-                "end_frame": window.end_frame,
-                # Which input opened the window.
-                "boundary_source": window.source,
-            }
-        )
-    return steps
+    def since_first(ns: int) -> float | None:
+        return None if first_ns is None else round((ns - first_ns) / 1e9, 6)
 
-
-def _stamp(records: Sequence[Record], frame: int) -> int | None:
-    """The sample time of record ``frame``; one past the last record resolves to the final sample plus 1 ns."""
-    if 0 <= frame < len(records):
-        return records[frame].sample_ns
-    if frame == len(records) and records and records[-1].sample_ns is not None:
-        return records[-1].sample_ns + 1
-    return None
+    return [
+        {
+            "index": window.index,
+            "label": window.label,
+            "start_ns": window.start_ns,
+            "end_ns": window.end_ns,
+            "start_s_from_first_sample": since_first(window.start_ns),
+            "end_s_from_first_sample": since_first(window.end_ns),
+            "is_still_window": window.is_still_window,
+            # Which input opened the window.
+            "boundary_source": window.source,
+        }
+        for window in windows
+    ]
 
 
 def _mean(window: Sequence[Geometry], field: str) -> float:
     return statistics.mean(getattr(geometry, field) for geometry in window)
 
 
-def verify(records: Sequence[Record], steps: Sequence[dict]) -> list[Check]:
+def verify(records: Sequence[Record], windows: Sequence[Window]) -> list[Check]:
     """Re-derives each window's motion from signals the press did not use."""
     measurable = [record.geometry for record in records if record.geometry is not None]
     if not measurable:
@@ -169,13 +158,13 @@ def verify(records: Sequence[Record], steps: Sequence[dict]) -> list[Check]:
     standing = statistics.median(geometry.pelvis_y for geometry in measurable)
 
     checks: list[Check] = []
-    for step in steps:
+    for step in windows:
         window = [
             record.geometry
-            for record in records[step["start_frame"] : step["end_frame"]]
+            for record in _inside(records, step)
             if record.geometry is not None
         ]
-        label = step["label"]
+        label = step.label
         if not window:
             checks.append((label, False, "no measurable frames in the window"))
             continue
@@ -233,20 +222,11 @@ def write(
 ) -> tuple[Path | None, list[Check]]:
     """Reads the take back and writes ``<stem>.labels.json`` beside it.
 
-    Returns the sidecar and every check run on the way; a sidecar with no steps is not written.
+    Returns the sidecar and every check run on the way; without windows no sidecar is written.
     """
     records = read(recording)
-    checks = audit(records, windows)
-    steps = lay_out(records, windows)
-    checks.append(
-        (
-            "windows labelled",
-            len(steps) == len(windows),
-            f"{len(steps)} of {len(windows)} resolved to timestamps",
-        )
-    )
-    checks.extend(verify(records, steps))
-    if not steps:
+    checks = audit(records, windows) + verify(records, windows)
+    if not windows:
         return (None, checks)
 
     stamped = [record.sample_ns for record in records if record.sample_ns is not None]
@@ -257,7 +237,7 @@ def write(
         "clock_domain": CLOCK_DOMAIN,
         "nominal_rate_hz": round(len(stamped) / span_s, 1) if span_s > 0 else None,
         "records": len(records),
-        "steps": steps,
+        "steps": lay_out(records, windows),
         "mcap": recording.name,
     }
     sidecar = recording.with_name(recording.stem + ".labels.json")

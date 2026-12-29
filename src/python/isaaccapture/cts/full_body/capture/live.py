@@ -25,7 +25,7 @@ TRIGGER_UP = 0.3
 
 @dataclass(frozen=True, slots=True)
 class LiveStep:
-    """One ``session.step()``: the record it wrote, if it wrote one, and the press."""
+    """One ``session.step()``: the latest pose, if the device has one, and the press."""
 
     frame: Frame | None
     pressed: bool
@@ -53,22 +53,14 @@ class LiveFrameSource:
     def __init__(self, session: Any, body: FullBodySource) -> None:
         self._session = session
         self._tracker = body.get_tracker()
-        self._records = 0
         self._down = False
-
-    @property
-    def records(self) -> int:
-        """Records written so far, which is the index the next one will carry."""
-        return self._records
 
     def step(self) -> LiveStep:
         result = self._session.step()
-        # An empty pose means no record was written; count records, not steps.
+        # A pose does not mean a new record: the tracker keeps the last one when nothing
+        # arrived, and records every sample when several did.
         pose = self._tracker.get_body_pose(self._session.deviceio_session)
-        frame = None
-        if pose is not None:
-            frame = _frame(self._records, pose)
-            self._records += 1
+        frame = None if pose is None else _frame(pose)
         return LiveStep(frame=frame, pressed=self._edge(result))
 
     def _edge(self, result: Any) -> bool:
@@ -89,8 +81,8 @@ def _trigger(controller: Any) -> float:
     return float(controller[ControllerInputIndex.TRIGGER_VALUE])
 
 
-def _frame(sequence: int, pose: Any) -> Frame:
-    """One live pose as a checker ``Frame``; every time field is absent or zero.
+def _frame(pose: Any) -> Frame:
+    """One live pose as a checker ``Frame``; it has no number and no time of its own.
 
     Never substitute a local clock for the device timestamps.
     """
@@ -109,7 +101,7 @@ def _frame(sequence: int, pose: Any) -> Frame:
             )
         )
     return Frame(
-        sequence=sequence,
+        sequence=0,
         log_time_ns=0,
         publish_time_ns=0,
         has_payload=True,
