@@ -10,8 +10,8 @@ For people
 Tell your agent what you want to understand, prepare or run. Include any limits on what it
 may change.
 
-- Copy the prompt from the page that describes your task. Fill in the blanks and paste it
-  into your agent.
+- Copy the prompt from the page that describes your task and paste it into your agent as it
+  is. The agent asks you for what it needs.
 - Or give your agent the address of this page and describe your task.
 - If your agent works in a repository checkout, tell it to read every ``AGENTS.md`` file
   that applies.

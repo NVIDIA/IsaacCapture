@@ -15,7 +15,10 @@ example was ``camera_viz``. Coming from it: ``camera_viz.sh`` is now ``examples/
 sender and ``isaaccapture_examples.televiz`` for the viewer, and the robot's copy is
 ``~/televiz_cameras``.
 
-.. agent-prompt:: stream camera video to Televiz via <split mode or loopback>
+.. agent-prompt:: stream camera video to Televiz
+
+   First ask me which mode to use: split mode, from a robot to my workstation, or loopback,
+   to test the stream on one machine.
 
 .. contents:: On this page
    :local:

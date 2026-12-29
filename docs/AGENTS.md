@@ -59,8 +59,10 @@ in the plugin README; do not shrink the site page to a stub.
 ## Procedure pages carry one agent prompt
 
 Give a new or updated procedure page one `agent-prompt`, after its introduction. The
-argument is a short verb phrase that completes "Help me ...", with a `<...>` fill-in where
-the reader must choose. Reserve page-specific lines for constraints, inputs and checks.
+argument is a short verb phrase that completes "Help me ...". The reader pastes the prompt
+as it is, so it has no `<...>` fill-in. Where the reader must choose, the first page-specific
+line tells the agent what to ask and names the options. Take the options from the page or
+the repository. Use the other lines for constraints, inputs and checks.
 Keep the shared templates in `source/_ext/agent_prompt.py`.
 
 ## Never wrap styled layout in `.. container::`

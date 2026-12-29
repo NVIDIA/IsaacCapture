@@ -13,7 +13,10 @@ The schemas and examples are defined and verified against the SOMA-X v0.3.1
 pose interface. See the `SOMA-X repository <https://github.com/NVlabs/SOMA-X>`_
 for the upstream model and assets.
 
-.. agent-prompt:: run the SOMA <body or hand> example with <rotations or poses>
+.. agent-prompt:: run a SOMA example
+
+   First ask me which example to run: body or hand. Then ask what to publish: joint
+   rotations (the default) or evaluated joint poses.
 
 .. contents:: On this page
    :local:

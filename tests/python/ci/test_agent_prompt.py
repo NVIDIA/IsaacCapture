@@ -18,10 +18,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from repo_paths import repo_root
 
 SITE = "https://nvidia.github.io/IsaacCapture"
-LEAD_IN = (
-    "Copy this prompt to your coding agent and fill in any blanks before sending it."
-)
+LEAD_IN = "Copy this prompt to your coding agent as it is. The agent asks you for what it needs."
 REST = """\
+When a choice is mine, ask one question at a time and list the options you found.
 Answer documentation questions without accessing my machine. Before acting, check
 relevant versions, host and container details where possible.
 Stay within my request. Flag applicable warnings first.
@@ -34,22 +33,23 @@ WUJI = "device/hand_tracking/wuji_glove"
 READER = "device/cameras/index"
 PLUGIN = "device/cameras/add_camera"
 TASKS = {
-    WUJI: "set up Wuji gloves with <which wrist source>",
-    READER: "add camera input to my <Python or C++> application",
+    WUJI: "set up Wuji gloves",
+    READER: "add camera input to my application",
     PLUGIN: "add a camera plugin to Isaac Capture",
 }
 TITLES = {WUJI: "Wuji Glove", READER: "Cameras", PLUGIN: "Add a New Camera"}
 README = "src/core/camera/README.md"
 READER_BODY = """\
+First ask me whether the application is in Python or C++. Then ask which camera it reads
+and what uses the frames. Offer the cameras in my configuration file, if I have one.
 Use Isaac Capture's CameraReader. Follow "Reading cameras" in
 src/core/camera/README.md at the matching revision.
-My camera ID is <id>. Its plugin is <plugin>. <Frame consumer> reads the frames.
 Do not link a camera SDK or start the plugin from the reader.
 Hold each frame set only while its pixels are in use. Wait for any GPU or encoder
 reads to finish before releasing it.
 Check the result with camera_bench. Report the camera ID and frame timings."""
 PLUGIN_BODY = """\
-My SDK is <SDK>. My camera model is <model>. The SDK is installed at <path>.
+First ask me which camera model it is, which SDK it uses and where the SDK is installed.
 Work in an Isaac Capture checkout. Follow steps 1–5 of "Add a New Camera" in
 docs/source/device/cameras/add_camera.rst at the matching revision.
 Before writing code, read "Publishing cameras" in src/core/camera/AGENTS.md. Follow
@@ -86,22 +86,24 @@ def expected(docname, read, body=None):
 
 def full(ref, docname):
     return (
-        f'Read "For agents" ({SITE}/{ref}/for_agents.html) and the procedure '
-        f"({SITE}/{ref}/{docname}.html). Ask me to paste any\nunavailable page."
+        f'Read "For agents" ({SITE}/{ref}/for_agents.html)\n'
+        "and the procedure\n"
+        f"({SITE}/{ref}/{docname}.html).\n"
+        "Ask me to paste any unavailable page."
     )
 
 
 def procedure_only(ref, docname):
     return (
-        f"Read the procedure at {SITE}/{ref}/{docname}.html. "
+        f"Read the procedure at {SITE}/{ref}/{docname}.html.\n"
         "If you can't access it, ask me to paste it."
     )
 
 
 def plain(docname):
     return (
-        f'Read "{TITLES[docname]}" ({docname}.rst, relative to docs/source/). '
-        "If you can't access it,\nask me to paste it."
+        f'Read "{TITLES[docname]}" ({docname}.rst, relative to docs/source/).\n'
+        "If you can't access it, ask me to paste it."
     )
 
 
@@ -258,18 +260,15 @@ class AgentPromptTests(unittest.TestCase):
             texts[READER],
         )
 
-    def test_fill_ins_and_the_blank_line_before_page_lines(self):
+    def test_no_fill_ins_and_the_blank_line_before_page_lines(self):
         for ref in ("", "main"):
             with self.subTest(ref=ref):
                 texts = self.copied(ref)
                 self.assertNotIn("\n\n", texts[WUJI])
-                self.assertIn("with <which wrist source>.\n", texts[WUJI])
                 self.assertEqual(texts[READER].count("\n\n"), 1)
-                self.assertIn("for me.\n\nUse Isaac Capture's", texts[READER])
-                self.assertIn("my <Python or C++> application.\n", texts[READER])
-                self.assertIn("<Frame consumer> reads the frames.", texts[READER])
+                self.assertIn("for me.\n\nFirst ask me whether", texts[READER])
                 self.assertTrue(texts[PLUGIN].endswith(f"for me.\n\n{PLUGIN_BODY}"))
-                self.assertNotRegex("".join(texts.values()), r"\{\w*\}")
+                self.assertNotRegex("".join(texts.values()), r"\{\w*\}|<[^>]*>")
 
     def test_prompt_is_a_paragraph_and_a_literal_block_without_ids(self):
         app, _ = self.build("main")

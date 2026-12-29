@@ -22,25 +22,26 @@ SITE = "https://nvidia.github.io/IsaacCapture"
 REPO = "https://github.com/NVIDIA/IsaacCapture"
 AGENT_DOC = "for_agents"
 
-LEAD_IN = (
-    "Copy this prompt to your coding agent and fill in any blanks before sending it."
-)
+LEAD_IN = "Copy this prompt to your coding agent as it is. The agent asks you for what it needs."
 
 FULL = (
-    'Read "For agents" ({agent_url}) and the procedure ({page_url}). Ask me to paste any\n'
-    "unavailable page."
+    'Read "For agents" ({agent_url})\n'
+    "and the procedure\n"
+    "({page_url}).\n"
+    "Ask me to paste any unavailable page."
 )
 PROCEDURE_URL = (
-    "Read the procedure at {page_url}. If you can't access it, ask me to paste it."
+    "Read the procedure at {page_url}.\nIf you can't access it, ask me to paste it."
 )
 # A plain build cannot tell where it will be published, so this form names no address.
 SITE_UNKNOWN = (
-    'Read "{page_title}" ({page_path}, relative to docs/source/). If you can\'t access it,\n'
-    "ask me to paste it."
+    'Read "{page_title}" ({page_path}, relative to docs/source/).\n'
+    "If you can't access it, ask me to paste it."
 )
 TEMPLATE = """\
 Help me {task}.
 {read}
+When a choice is mine, ask one question at a time and list the options you found.
 Answer documentation questions without accessing my machine. Before acting, check
 relevant versions, host and container details where possible.
 Stay within my request. Flag applicable warnings first.
