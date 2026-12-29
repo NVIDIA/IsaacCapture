@@ -385,9 +385,7 @@
 <li class="toctree-l1"><a class="reference internal" href="references/device_provider_monitoring.html">Device provider monitoring</a></li>
 <li class="toctree-l1"><a class="reference internal" href="references/televiz.html">Televiz</a></li>
 <li class="toctree-l1"><a class="reference internal" href="references/camera_streaming.html">Camera Streaming</a></li>
-<li class="toctree-l1"><a class="reference internal" href="references/human1m_user_guide.html">Writing a Human-1M dataset in Python</a></li>
-<li class="toctree-l1"><a class="reference internal" href="references/human1m_validation.html">Human-1M writer validation</a></li>
-<li class="toctree-l1"><a class="reference internal" href="references/human1m_writer.html">Human-1M shard writer</a></li>
+<li class="toctree-l1"><a class="reference internal" href="references/human1m.html">Human-1M</a></li>
 <li class="toctree-l1"><a class="reference internal" href="references/pose_provider.html">Pose Provider</a></li>
 <li class="toctree-l1"><a class="reference internal" href="references/mcap_record_replay.html">MCAP Recording &amp; Replay</a></li>
 <li class="toctree-l1"><a class="reference internal" href="references/cloudxr.html">CloudXR Service</a></li>
@@ -425,20 +423,32 @@
 <h1 id="index">Index</h1>
 
 <div class="genindex-jumpbox">
- <a href="#B"><strong>B</strong></a>
+ <a href="#A"><strong>A</strong></a>
+ | <a href="#B"><strong>B</strong></a>
  | <a href="#C"><strong>C</strong></a>
  | <a href="#D"><strong>D</strong></a>
  | <a href="#E"><strong>E</strong></a>
  | <a href="#F"><strong>F</strong></a>
  | <a href="#I"><strong>I</strong></a>
+ | <a href="#L"><strong>L</strong></a>
  | <a href="#M"><strong>M</strong></a>
+ | <a href="#O"><strong>O</strong></a>
  | <a href="#R"><strong>R</strong></a>
  | <a href="#S"><strong>S</strong></a>
+ | <a href="#T"><strong>T</strong></a>
  | <a href="#U"><strong>U</strong></a>
  | <a href="#V"><strong>V</strong></a>
  | <a href="#W"><strong>W</strong></a>
  
 </div>
+<h2 id="A">A</h2>
+<table style="width: 100%" class="indextable genindextable"><tr>
+  <td style="width: 33%; vertical-align: top;"><ul>
+      <li><a href="references/human1m_reader.html#data_quality_toolkit.human1m.reader.Episode.annotations">annotations (data_quality_toolkit.human1m.reader.Episode property)</a>
+</li>
+  </ul></td>
+</tr></table>
+
 <h2 id="B">B</h2>
 <table style="width: 100%" class="indextable genindextable"><tr>
   <td style="width: 33%; vertical-align: top;"><ul>
@@ -456,7 +466,19 @@
 <h2 id="C">C</h2>
 <table style="width: 100%" class="indextable genindextable"><tr>
   <td style="width: 33%; vertical-align: top;"><ul>
+      <li><a href="references/human1m_reader.html#data_quality_toolkit.human1m.reader.Episode.calibration">calibration (data_quality_toolkit.human1m.reader.Episode property)</a>
+</li>
+      <li><a href="references/human1m_reader.html#data_quality_toolkit.human1m.reader.Episode.camera_timing">camera_timing (data_quality_toolkit.human1m.reader.Episode property)</a>
+</li>
+      <li><a href="references/human1m_reader.html#data_quality_toolkit.human1m.reader.Shard.camera_timing_of">camera_timing_of() (data_quality_toolkit.human1m.reader.Shard method)</a>
+</li>
+  </ul></td>
+  <td style="width: 33%; vertical-align: top;"><ul>
+      <li><a href="references/human1m_reader.html#data_quality_toolkit.human1m.reader.Episode.capabilities">capabilities (data_quality_toolkit.human1m.reader.Episode property)</a>
+</li>
       <li><a href="references/human1m_writer.html#data_quality_toolkit.human1m.types.ClockSegment">ClockSegment (class in data_quality_toolkit.human1m.types)</a>
+</li>
+      <li><a href="references/human1m_reader.html#data_quality_toolkit.human1m.reader.Shard.close">close() (data_quality_toolkit.human1m.reader.Shard method)</a>
 </li>
   </ul></td>
 </tr></table>
@@ -464,12 +486,20 @@
 <h2 id="D">D</h2>
 <table style="width: 100%" class="indextable genindextable"><tr>
   <td style="width: 33%; vertical-align: top;"><ul>
+      <li><a href="references/human1m_reader.html#data_quality_toolkit.human1m.reader.Shard.data_sources">data_sources (data_quality_toolkit.human1m.reader.Shard property)</a>
+</li>
       <li><a href="references/human1m_writer.html#data_quality_toolkit.human1m.writer.FrameWriter.discard">discard() (data_quality_toolkit.human1m.writer.FrameWriter method)</a>
 
       <ul>
         <li><a href="references/human1m_writer.html#data_quality_toolkit.human1m.writer.ShardWriter.discard">(data_quality_toolkit.human1m.writer.ShardWriter method)</a>
 </li>
       </ul></li>
+  </ul></td>
+  <td style="width: 33%; vertical-align: top;"><ul>
+      <li><a href="references/human1m_reader.html#data_quality_toolkit.human1m.reader.discover_episodes">discover_episodes() (in module data_quality_toolkit.human1m.reader)</a>
+</li>
+      <li><a href="references/human1m_reader.html#data_quality_toolkit.human1m.reader.discover_shards">discover_shards() (in module data_quality_toolkit.human1m.reader)</a>
+</li>
   </ul></td>
 </tr></table>
 
@@ -480,9 +510,15 @@
 </li>
       <li><a href="references/human1m_writer.html#data_quality_toolkit.human1m.writer.EpisodeWriter.end_episode">end_episode() (data_quality_toolkit.human1m.writer.EpisodeWriter method)</a>
 </li>
+      <li><a href="references/human1m_writer.html#data_quality_toolkit.human1m.writer.ShardWriter.end_shard">end_shard() (data_quality_toolkit.human1m.writer.ShardWriter method)</a>
+</li>
   </ul></td>
   <td style="width: 33%; vertical-align: top;"><ul>
-      <li><a href="references/human1m_writer.html#data_quality_toolkit.human1m.writer.ShardWriter.end_shard">end_shard() (data_quality_toolkit.human1m.writer.ShardWriter method)</a>
+      <li><a href="references/human1m_reader.html#data_quality_toolkit.human1m.reader.Episode">Episode (class in data_quality_toolkit.human1m.reader)</a>
+</li>
+      <li><a href="references/human1m_reader.html#data_quality_toolkit.human1m.reader.EpisodeRef">EpisodeRef (class in data_quality_toolkit.human1m.reader)</a>
+</li>
+      <li><a href="references/human1m_reader.html#data_quality_toolkit.human1m.reader.Shard.episodes">episodes() (data_quality_toolkit.human1m.reader.Shard method)</a>
 </li>
       <li><a href="references/human1m_writer.html#data_quality_toolkit.human1m.writer.EpisodeWriter">EpisodeWriter (class in data_quality_toolkit.human1m.writer)</a>
 </li>
@@ -492,6 +528,14 @@
 <h2 id="F">F</h2>
 <table style="width: 100%" class="indextable genindextable"><tr>
   <td style="width: 33%; vertical-align: top;"><ul>
+      <li><a href="references/human1m_reader.html#data_quality_toolkit.human1m.reader.Field">Field (class in data_quality_toolkit.human1m.reader)</a>
+</li>
+      <li><a href="references/human1m_reader.html#data_quality_toolkit.human1m.reader.Shard.file_columns">file_columns() (data_quality_toolkit.human1m.reader.Shard method)</a>
+</li>
+  </ul></td>
+  <td style="width: 33%; vertical-align: top;"><ul>
+      <li><a href="references/human1m_reader.html#data_quality_toolkit.human1m.reader.Shard.frame_count">frame_count (data_quality_toolkit.human1m.reader.Shard property)</a>
+</li>
       <li><a href="references/human1m_writer.html#data_quality_toolkit.human1m.writer.FrameWriter">FrameWriter (class in data_quality_toolkit.human1m.writer)</a>
 </li>
   </ul></td>
@@ -503,6 +547,18 @@
       <li><a href="references/human1m_writer.html#data_quality_toolkit.human1m.types.Interpolated">Interpolated (class in data_quality_toolkit.human1m.types)</a>
 </li>
   </ul></td>
+  <td style="width: 33%; vertical-align: top;"><ul>
+      <li><a href="references/human1m_reader.html#data_quality_toolkit.human1m.reader.Shard.iter_rows">iter_rows() (data_quality_toolkit.human1m.reader.Shard method)</a>
+</li>
+  </ul></td>
+</tr></table>
+
+<h2 id="L">L</h2>
+<table style="width: 100%" class="indextable genindextable"><tr>
+  <td style="width: 33%; vertical-align: top;"><ul>
+      <li><a href="references/human1m_reader.html#data_quality_toolkit.human1m.reader.Shard.labels">labels() (data_quality_toolkit.human1m.reader.Shard method)</a>
+</li>
+  </ul></td>
 </tr></table>
 
 <h2 id="M">M</h2>
@@ -511,11 +567,41 @@
       <li><a href="references/human1m_writer.html#data_quality_toolkit.human1m.types.Measured">Measured (class in data_quality_toolkit.human1m.types)</a>
 </li>
   </ul></td>
+  <td style="width: 33%; vertical-align: top;"><ul>
+      <li><a href="references/human1m_reader.html#data_quality_toolkit.human1m.reader.Episode.metadata">metadata (data_quality_toolkit.human1m.reader.Episode property)</a>
+</li>
+  </ul></td>
+</tr></table>
+
+<h2 id="O">O</h2>
+<table style="width: 100%" class="indextable genindextable"><tr>
+  <td style="width: 33%; vertical-align: top;"><ul>
+      <li><a href="references/human1m_reader.html#data_quality_toolkit.human1m.reader.Shard.open_episode">open_episode() (data_quality_toolkit.human1m.reader.Shard method)</a>
+</li>
+  </ul></td>
+  <td style="width: 33%; vertical-align: top;"><ul>
+      <li><a href="references/human1m_reader.html#data_quality_toolkit.human1m.reader.open_shard">open_shard() (in module data_quality_toolkit.human1m.reader)</a>
+</li>
+  </ul></td>
 </tr></table>
 
 <h2 id="R">R</h2>
 <table style="width: 100%" class="indextable genindextable"><tr>
   <td style="width: 33%; vertical-align: top;"><ul>
+      <li><a href="references/human1m_reader.html#data_quality_toolkit.human1m.reader.Episode.raw">raw (data_quality_toolkit.human1m.reader.Episode property)</a>
+</li>
+      <li><a href="references/human1m_reader.html#data_quality_toolkit.human1m.reader.Episode.read">read() (data_quality_toolkit.human1m.reader.Episode method)</a>
+</li>
+      <li><a href="references/human1m_reader.html#data_quality_toolkit.human1m.reader.Shard.read_rows">read_rows() (data_quality_toolkit.human1m.reader.Shard method)</a>
+</li>
+  </ul></td>
+  <td style="width: 33%; vertical-align: top;"><ul>
+      <li><a href="references/human1m_reader.html#data_quality_toolkit.human1m.reader.ReaderError">ReaderError</a>
+</li>
+      <li><a href="references/human1m_reader.html#data_quality_toolkit.human1m.reader.Shard.recorded_with_mock_data">recorded_with_mock_data (data_quality_toolkit.human1m.reader.Shard property)</a>
+</li>
+      <li><a href="references/human1m_reader.html#data_quality_toolkit.human1m.reader.Episode.reference_view">reference_view (data_quality_toolkit.human1m.reader.Episode property)</a>
+</li>
       <li><a href="references/human1m_writer.html#data_quality_toolkit.human1m.writer.EpisodeWriter.reserve_video_path">reserve_video_path() (data_quality_toolkit.human1m.writer.EpisodeWriter method)</a>
 </li>
   </ul></td>
@@ -524,6 +610,10 @@
 <h2 id="S">S</h2>
 <table style="width: 100%" class="indextable genindextable"><tr>
   <td style="width: 33%; vertical-align: top;"><ul>
+      <li><a href="references/human1m_reader.html#data_quality_toolkit.human1m.reader.Episode.scan">scan() (data_quality_toolkit.human1m.reader.Episode method)</a>
+</li>
+      <li><a href="references/human1m_reader.html#data_quality_toolkit.human1m.reader.Shard">Shard (class in data_quality_toolkit.human1m.reader)</a>
+</li>
       <li><a href="references/human1m_writer.html#data_quality_toolkit.human1m.types.ShardConfig">ShardConfig (class in data_quality_toolkit.human1m.types)</a>
 </li>
   </ul></td>
@@ -531,6 +621,16 @@
       <li><a href="references/human1m_writer.html#data_quality_toolkit.human1m.writer.ShardWriter">ShardWriter (class in data_quality_toolkit.human1m.writer)</a>
 </li>
       <li><a href="references/human1m_writer.html#data_quality_toolkit.human1m.writer.EpisodeWriter.submit_video_file">submit_video_file() (data_quality_toolkit.human1m.writer.EpisodeWriter method)</a>
+</li>
+      <li><a href="references/human1m_reader.html#data_quality_toolkit.human1m.reader.Shard.subtasks_of">subtasks_of() (data_quality_toolkit.human1m.reader.Shard method)</a>
+</li>
+  </ul></td>
+</tr></table>
+
+<h2 id="T">T</h2>
+<table style="width: 100%" class="indextable genindextable"><tr>
+  <td style="width: 33%; vertical-align: top;"><ul>
+      <li><a href="references/human1m_reader.html#data_quality_toolkit.human1m.reader.Shard.tables">tables (data_quality_toolkit.human1m.reader.Shard property)</a>
 </li>
   </ul></td>
 </tr></table>
@@ -548,8 +648,12 @@
   <td style="width: 33%; vertical-align: top;"><ul>
       <li><a href="references/human1m_writer.html#data_quality_toolkit.human1m.types.ValidationFinding">ValidationFinding (class in data_quality_toolkit.human1m.types)</a>
 </li>
+      <li><a href="references/human1m_reader.html#data_quality_toolkit.human1m.reader.VideoRef">VideoRef (class in data_quality_toolkit.human1m.reader)</a>
+</li>
   </ul></td>
   <td style="width: 33%; vertical-align: top;"><ul>
+      <li><a href="references/human1m_reader.html#data_quality_toolkit.human1m.reader.Episode.videos">videos (data_quality_toolkit.human1m.reader.Episode property)</a>
+</li>
       <li><a href="references/human1m_writer.html#data_quality_toolkit.human1m.types.VideoTiming">VideoTiming (class in data_quality_toolkit.human1m.types)</a>
 </li>
   </ul></td>
@@ -668,7 +772,7 @@
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 27, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 29, 2026.
       <br/>
     
   </p>
