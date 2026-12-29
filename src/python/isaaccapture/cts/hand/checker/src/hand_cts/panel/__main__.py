@@ -11,9 +11,9 @@ from __future__ import annotations
 
 import argparse
 import sys
-from pathlib import Path
+from dataclasses import replace
 
-from cts_common.panel.bundle import fingerprint
+from cts_common.panel.bundle import private_copy
 
 from ..labels import StepTimeline
 from ..mcap_source import McapFrameSource
@@ -47,25 +47,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--port", type=int, default=8080)
     args = parser.parse_args(argv)
 
-    # Before anything reads the files, so a later change cannot slip past it.
-    scored = fingerprint(args.recording, args.labels)
-    timeline = (
-        StepTimeline.load(args.labels)
-        if args.labels
-        else StepTimeline.beside(args.recording)
-    )
-    source = HandTee(McapFrameSource(args.recording), timeline)
-    report = run(source, None, timeline)
-    print(report.to_text())
-    serve(
-        report,
-        source.tracks(),
-        Path(args.recording),
-        timeline,
-        scored,
-        host=args.host,
-        port=args.port,
-    )
+    # Kept until the viewer closes: the package button packs what was scored here.
+    with private_copy(args.recording, args.labels) as (recording, labels):
+        timeline = StepTimeline.load(labels) if labels else None
+        source = HandTee(McapFrameSource(recording), timeline)
+        report = replace(run(source, None, timeline), source=args.recording)
+        print(report.to_text())
+        serve(
+            report,
+            source.tracks(),
+            recording,
+            timeline,
+            host=args.host,
+            port=args.port,
+        )
     return 0
 
 

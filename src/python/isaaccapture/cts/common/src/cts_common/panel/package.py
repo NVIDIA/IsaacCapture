@@ -10,6 +10,7 @@ import argparse
 import hashlib
 import io
 import json
+import os
 import shutil
 import tempfile
 import zipfile
@@ -70,12 +71,19 @@ def main(description: str | None, build: Build, argv: list[str] | None = None) -
 
 
 def _publish(output: Path, data: bytes) -> None:
-    """Write ``data`` to ``output``, whole or not at all; never replaces a file."""
+    """Move the finished archive to ``output``; never replaces a file."""
     with tempfile.TemporaryDirectory(prefix=".cts-package-", dir=output.parent) as d:
         staged = Path(d, output.name)
         staged.write_bytes(data)
-        # Claim the name, then rename over the claim: a rename alone would overwrite, and
-        # a hard link, the other exclusive publish, is missing on some filesystems.
+        try:
+            os.link(staged, output)
+            return
+        except FileExistsError:
+            raise
+        except OSError:
+            pass  # No hard links on this filesystem.
+        # Claim the name, then rename over the claim: a rename alone would overwrite. A
+        # process killed between the two leaves an empty file, to be deleted by hand.
         output.touch(exist_ok=False)
         try:
             staged.replace(output)

@@ -15,6 +15,8 @@ from typing import Iterator
 import pytest
 from synth import StubSource, both_hands, take, write_recording
 
+from hand_cts.labels import StepTimeline
+from hand_cts.mcap_source import McapFrameSource
 from hand_cts.panel.track import HandTee
 from hand_cts.report import run
 
@@ -98,49 +100,93 @@ def test_a_take_that_went_away_reports_why_and_unlocks_the_button(
     assert panel._package_bar.visible is False
 
 
+def changed_labels(change: str, labels: Path) -> None:
+    if change == "removed":
+        labels.unlink()
+    elif change == "edited":
+        step = {"index": 0, "label": "fist", "start_ns": 0, "end_ns": 1}
+        labels.write_text(json.dumps({"steps": [step]}))
+
+
 @pytest.mark.parametrize("own_path", [False, True], ids=["beside", "--labels"])
-@pytest.mark.parametrize("change", ["none", "log", "edited", "removed", "added"])
-def test_the_viewer_packs_only_the_files_it_scored(
-    server, tmp_path, monkeypatch, change, own_path
+@pytest.mark.parametrize("change", ["none", "edited", "removed"])
+@pytest.mark.parametrize("when", ["while the labels are read", "after opening"])
+def test_the_viewer_packs_the_files_it_scored(
+    server, tmp_path, monkeypatch, own_path, change, when
 ):
-    """The take is opened as the command line opens it, then changed, then packaged."""
-    if own_path and change == "added":
-        pytest.skip("--labels names a file that is already there")
+    """Opened as the command line opens it; the archive has to score as its report says."""
     monkeypatch.setattr(panel_app, "REENABLE_DELAY_S", 0.0)
     recording = write_recording(tmp_path / "take-hand.mcap", both_hands(30))
     beside = recording.with_suffix(".labels.json")
     labels = tmp_path / "own.labels.json" if own_path else beside
-    if change != "added":
-        labels.write_text('{"steps": []}')
+    labels.write_text('{"steps": []}')
+    opened = labels.read_bytes()
     client = FakeClient()
-    notes = []
 
-    def package_after_the_change(panel: Panel) -> None:
-        if change == "log":
-            recording.with_suffix(".log").write_text("capture stopped\n")
-        elif change == "removed":
-            labels.unlink()
-        elif change != "none":
-            step = {"index": 0, "label": "fist", "start_ns": 0, "end_ns": 1}
-            labels.write_text(json.dumps({"steps": [step]}))
+    def package_at_once(panel: Panel) -> None:
+        if when == "after opening":
+            changed_labels(change, labels)
         panel.package(client)
-        notes.append(panel._package_note.content)
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(Panel, "run", package_after_the_change)
+    def read_while_changed(name: str) -> None:
+        """Change the file, read, and put the same bytes back before anything else runs."""
+        read = getattr(StepTimeline, name)
+
+        def changed(path):
+            changed_labels(change, labels)
+            try:
+                return read(path)
+            finally:
+                labels.write_bytes(opened)
+
+        monkeypatch.setattr(StepTimeline, name, changed)
+
+    if when == "while the labels are read":
+        read_while_changed("load" if own_path else "beside")
+        if not own_path:
+            read_while_changed("load")
+    monkeypatch.setattr(Panel, "run", package_at_once)
     monkeypatch.setattr(panel_app.viser, "ViserServer", lambda **_: server)
     argv = [str(recording), *(["--labels", str(labels)] if own_path else [])]
     panel_main.main(argv)
+    monkeypatch.undo()
 
-    [note] = notes
-    if change in ("none", "log"):
-        [(name, data)] = client.sent
-        with zipfile.ZipFile(io.BytesIO(data)) as archive:
-            packed = archive.read(f"{name[:-4]}/{labels.name}")
-        assert packed == labels.read_bytes()
-    else:
-        assert client.sent == []
-        assert f"could not package: {labels.name} changed" in note
+    [(name, data)] = client.sent
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        archive.extractall(tmp_path / "sent")
+    sent = tmp_path / "sent" / name[:-4]
+    assert (sent / labels.name).read_bytes() == opened
+    packed = json.loads((sent / "report.json").read_text())
+    assert packed["source"] == str(recording)
+    assert packed["inputs"]["labels"]["present"] is True
+    again = run(
+        McapFrameSource(sent / recording.name),
+        timeline=StepTimeline.load(sent / labels.name),
+    ).to_dict()
+    assert packed["verdict"] == again["verdict"]
+    assert packed["checks"] == again["checks"]
+
+
+def test_labels_added_after_opening_are_not_packed(server, tmp_path, monkeypatch):
+    monkeypatch.setattr(panel_app, "REENABLE_DELAY_S", 0.0)
+    recording = write_recording(tmp_path / "take-hand.mcap", both_hands(30))
+    client = FakeClient()
+
+    def package_with_new_labels(panel: Panel) -> None:
+        recording.with_suffix(".labels.json").write_text('{"steps": []}')
+        panel.package(client)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(Panel, "run", package_with_new_labels)
+    monkeypatch.setattr(panel_app.viser, "ViserServer", lambda **_: server)
+    panel_main.main([str(recording)])
+
+    [(name, data)] = client.sent
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        inputs = json.loads(archive.read(f"{name[:-4]}/report.json"))["inputs"]
+    assert inputs["labels"]["present"] is False
+    assert f"{recording.stem}.labels.json" in inputs["missing"]
 
 
 def test_a_panel_with_no_recording_has_no_package_button(server):

@@ -56,8 +56,13 @@ def test_a_write_that_fails_midway_leaves_nothing_and_can_be_retried(take, capsy
     assert sorted(take.parent.iterdir()) == sorted([*before, archive])
 
 
+def no_hard_links(*_):
+    raise PermissionError("this filesystem has no hard links")
+
+
 def test_a_failed_rename_gives_the_name_back(take, monkeypatch):
     before = sorted(take.parent.iterdir())
+    monkeypatch.setattr(os, "link", no_hard_links)
 
     def refuse(self, target):
         raise PermissionError(target)
@@ -68,7 +73,12 @@ def test_a_failed_rename_gives_the_name_back(take, monkeypatch):
     assert sorted(take.parent.iterdir()) == before
 
 
-def test_an_existing_archive_is_kept_and_nothing_is_left_beside_it(take, capsys):
+@pytest.mark.parametrize("hard_links", [True, False])
+def test_an_existing_archive_is_kept_and_nothing_is_left_beside_it(
+    take, capsys, monkeypatch, hard_links
+):
+    if not hard_links:
+        monkeypatch.setattr(os, "link", no_hard_links)
     package.main(None, build, [str(take)])
     archive = Path(json.loads(capsys.readouterr().out)["archive"])
     archive.write_bytes(b"already sent")

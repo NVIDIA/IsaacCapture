@@ -9,14 +9,19 @@ reports on.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import io
 import json
 import math
+import shutil
+import signal
 import subprocess
+import sys
+import tempfile
 import zipfile
 from pathlib import Path
-from typing import Any, Callable, Iterable, Mapping, Sequence
+from typing import Any, Callable, Iterable, Iterator, Sequence
 
 from ..labels import SIDECAR_SUFFIX, StepTimeline
 from ..report import Report
@@ -32,22 +37,29 @@ PROVENANCE_SUFFIXES = (".json", ".log")
 COMMON = Path(__file__).resolve().parent.parent
 
 
-class TakeChanged(OSError):
-    """The files on disk are no longer the ones the report was computed from."""
-
-
-def fingerprint(
+@contextlib.contextmanager
+def private_copy(
     recording: Path | str, labels: Path | str | None = None
-) -> dict[str, str | None]:
-    """SHA-256 of the files a verdict depends on, by name; ``None`` for an absent one.
+) -> Iterator[tuple[Path, Path | None]]:
+    """A copy of the take that nothing else writes to: the recording and its labels, if any.
 
-    Take it before the checks read them, and pass it to ``build`` as ``scored``.
+    Score and pack this copy, so the verdict always belongs to the packed files.
+    ``labels`` defaults to the sidecar beside the recording.
     """
     recording = Path(recording)
-    sidecar = (
-        Path(labels) if labels else recording.with_name(recording.stem + SIDECAR_SUFFIX)
-    )
-    return {path.name: _sha256(path) for path in (recording, sidecar)}
+    sidecar = recording.with_name(recording.stem + SIDECAR_SUFFIX)
+    with _exit_on_signals(), tempfile.TemporaryDirectory(prefix="cts-view-") as private:
+        for suffix in PROVENANCE_SUFFIXES:
+            with contextlib.suppress(FileNotFoundError):
+                _copy(recording.with_name(recording.stem + suffix), Path(private))
+        copy = _copy(recording, Path(private))
+        # In a folder of their own: any file can be named as labels, take.json included.
+        own = Path(private, "labels")
+        own.mkdir()
+        if labels is not None:
+            yield copy, _copy(Path(labels), own)
+        else:
+            yield copy, _copy(sidecar, own) if sidecar.is_file() else None
 
 
 def build(
@@ -58,18 +70,22 @@ def build(
     groups: Sequence[Group],
     series: dict[str, Any],
     package: Path,
-    scored: Mapping[str, str | None] | None = None,
     on_progress: Callable[[float], None] | None = None,
 ) -> tuple[str, bytes]:
     """The archive's filename and its bytes. ``on_progress`` is called with 0.0–1.0.
 
-    Raises ``TakeChanged`` when a packed file differs from its ``scored`` fingerprint.
+    Raises ``FileExistsError`` when two members would share a name.
     """
     recording = Path(recording)
     present, missing = companions(recording, timeline)
     packed = [recording, *present]
     total = sum(path.stat().st_size for path in packed) or 1
     root = archive_stem(recording, report)
+    members = [*(path.name for path in packed), "report.json", "report.txt"]
+    if twice := sorted({name for name in members if members.count(name) > 1}):
+        raise FileExistsError(
+            f"two files in the archive would be named {', '.join(twice)}; rename one"
+        )
 
     buffer = io.BytesIO()
     done = 0
@@ -90,7 +106,6 @@ def build(
             files.append(
                 {"name": path.name, "bytes": size, "sha256": digest.hexdigest()}
             )
-        _require_scored(files, scored or {})
         payload = manifest(
             report,
             timeline,
@@ -191,26 +206,23 @@ def tool(checks: int, package: Path) -> dict[str, Any]:
     }
 
 
-def _require_scored(
-    files: Sequence[dict[str, Any]], scored: Mapping[str, str | None]
-) -> None:
-    packed = {item["name"]: item["sha256"] for item in files}
-    changed = [name for name, digest in scored.items() if packed.get(name) != digest]
-    if changed:
-        raise TakeChanged(
-            f"{', '.join(changed)} changed since the take was opened; "
-            "restart the viewer to check it again"
-        )
+def _copy(path: Path, folder: Path) -> Path:
+    return Path(shutil.copyfile(path, folder / path.name))
 
 
-def _sha256(path: Path) -> str | None:
-    if not path.is_file():
-        return None
-    digest = hashlib.sha256()
-    with path.open("rb") as source:
-        while chunk := source.read(CHUNK):
-            digest.update(chunk)
-    return digest.hexdigest()
+@contextlib.contextmanager
+def _exit_on_signals() -> Iterator[None]:
+    """Unwind on SIGTERM and SIGHUP, which otherwise skip the removal of the copy."""
+    numbers = [getattr(signal, n) for n in ("SIGTERM", "SIGHUP") if hasattr(signal, n)]
+    # Under nohup SIGHUP is ignored, and stays so.
+    ours = [n for n in numbers if signal.getsignal(n) is signal.SIG_DFL]
+    for number in ours:
+        signal.signal(number, lambda got, _: sys.exit(128 + got))
+    try:
+        yield
+    finally:
+        for number in ours:
+            signal.signal(number, signal.SIG_DFL)
 
 
 def _filename_safe(text: str) -> str:

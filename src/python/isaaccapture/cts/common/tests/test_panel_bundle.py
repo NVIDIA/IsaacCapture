@@ -7,13 +7,17 @@ from __future__ import annotations
 
 import io
 import json
+import os
+import signal
 import subprocess
+import sys
 import zipfile
 
 import pytest
 
 from cts_common.checks.base import Attribution, Severity, Status
 from cts_common.frames import SourceMetadata
+from cts_common.labels import StepTimeline
 from cts_common.panel import bundle
 from cts_common.panel.sample import Sample
 from cts_common.panel.status import grouped
@@ -147,48 +151,80 @@ def test_uncommitted_shared_code_marks_the_tool_dirty(
     assert bundle.tool(4, suite)["dirty"] is dirty
 
 
-@pytest.mark.parametrize("name", ["take.mcap", "take.labels.json"])
-@pytest.mark.parametrize("change", ["edited", "removed"])
-def test_a_scored_file_that_changed_is_not_packed(tmp_path, name, change):
+@pytest.fixture
+def take(tmp_path):
     recording = tmp_path / "take.mcap"
     recording.write_bytes(b"opaque")
-    (tmp_path / "take.labels.json").write_text('{"steps": []}')
-    scored = bundle.fingerprint(recording)
-    if change == "edited":
-        (tmp_path / name).write_bytes(b"something else")
-    else:
-        (tmp_path / name).unlink()
-    # A recording that is gone cannot be opened at all, which is an OSError too.
-    with pytest.raises(OSError, match=name):
-        pack(recording, scored)
+    (tmp_path / "take.labels.json").write_text("{}")
+    (tmp_path / "take.json").write_text("provenance")
+    return recording
 
 
-def test_labels_that_appear_after_scoring_are_not_packed(tmp_path):
-    recording = tmp_path / "take.mcap"
-    recording.write_bytes(b"opaque")
-    scored = bundle.fingerprint(recording)
-    pack(recording, scored)
-    (tmp_path / "take.labels.json").write_text('{"steps": []}')
-    with pytest.raises(bundle.TakeChanged, match=r"take\.labels\.json"):
-        pack(recording, scored)
+def test_the_private_copy_is_the_take_as_it_was_opened(take):
+    with bundle.private_copy(take) as (recording, labels):
+        folder = recording.parent
+        for path in take.parent.iterdir():
+            path.unlink()
+        assert recording.read_bytes() == b"opaque"
+        assert labels.read_text() == "{}"
+        present, missing = bundle.companions(recording)
+        assert (folder / "take.json") in present and "take.log" in missing
+    assert not folder.exists()
 
 
-def test_only_the_files_a_verdict_depends_on_have_to_stay_the_same(tmp_path):
-    recording = tmp_path / "take.mcap"
-    recording.write_bytes(b"opaque")
-    (tmp_path / "take.log").write_text("recording")
-    scored = bundle.fingerprint(recording)
-    (tmp_path / "take.log").write_text("recording\nstopped\n")
-    pack(recording, scored)
+def test_labels_that_were_not_there_when_the_take_was_opened_stay_out(take):
+    sidecar = take.with_suffix(".labels.json")
+    sidecar.unlink()
+    with bundle.private_copy(take) as (recording, labels):
+        sidecar.write_text("{}")
+        assert labels is None
+        assert "take.labels.json" in bundle.companions(recording)[1]
 
 
-def pack(recording, scored):
-    report = report_of(result("a.first", "one", Status.PASS))
-    return bundle.build(
-        report,
-        recording,
-        groups=(),
-        series={},
-        package=recording.parent,
-        scored=scored,
+@pytest.mark.parametrize("name", ["take.json", "take.mcap", "report.json"])
+def test_two_files_of_one_name_are_not_packed(take, tmp_path, name):
+    elsewhere = tmp_path / "elsewhere" / name
+    elsewhere.parent.mkdir()
+    elsewhere.write_text('{"steps": []}')
+    with bundle.private_copy(take, elsewhere) as (recording, labels):
+        assert labels.read_text() == '{"steps": []}'
+        assert recording.read_bytes() == b"opaque"
+        with pytest.raises(FileExistsError, match=name):
+            bundle.build(
+                report_of(result("a.first", "one", Status.PASS)),
+                recording,
+                StepTimeline.load(labels),
+                groups=(),
+                series={},
+                package=tmp_path,
+            )
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGHUP"), reason="needs POSIX signals")
+@pytest.mark.parametrize("name", ["SIGTERM", "SIGHUP"])
+def test_closing_the_terminal_removes_the_private_copy(take, tmp_path, name):
+    temporary = tmp_path / "temporary"
+    temporary.mkdir()
+    code = (
+        "import sys, time\n"
+        "from cts_common.panel.bundle import private_copy\n"
+        "with private_copy(sys.argv[1]):\n"
+        "    print('open', flush=True)\n"
+        "    time.sleep(60)\n"
     )
+    child = subprocess.Popen(
+        (sys.executable, "-c", code, str(take)),
+        env={
+            **os.environ,
+            "PYTHONPATH": os.pathsep.join(sys.path),
+            "TMPDIR": str(temporary),
+        },
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    with child:
+        assert child.stdout.readline() == "open\n"
+        assert list(temporary.iterdir())
+        child.send_signal(getattr(signal, name))
+        assert child.wait(timeout=30) == 128 + getattr(signal, name)
+    assert not list(temporary.iterdir())

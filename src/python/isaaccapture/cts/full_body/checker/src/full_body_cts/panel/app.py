@@ -13,7 +13,6 @@ import hashlib
 import math
 import time
 from pathlib import Path
-from typing import Mapping
 
 import numpy as np
 import viser
@@ -44,14 +43,12 @@ class Panel:
         track: Track,
         recording: Path | None = None,
         timeline: StepTimeline | None = None,
-        scored: Mapping[str, str | None] | None = None,
     ) -> None:
         self._server = server
         self._report = report
         self._track = track
         self._recording = recording
         self._timeline = timeline
-        self._scored = scored
         self._playhead_s = 0.0
         self._index = 0
 
@@ -186,7 +183,6 @@ class Panel:
                 self._track,
                 self._recording,
                 self._timeline,
-                self._scored,
                 on_progress=self._package_progress,
             )
             self._package_bar.animated = True
@@ -194,9 +190,9 @@ class Panel:
             self._package_note.content = render.packaged(
                 name, len(data), hashlib.sha256(data).hexdigest()
             )
-        except OSError as unusable:
-            # The take moved, changed or became unreadable since the panel started.
-            self._package_note.content = render.package_failed(unusable)
+        except OSError as unreadable:
+            # A file became unreadable, or two would share a name in the archive.
+            self._package_note.content = render.package_failed(unreadable)
         finally:
             time.sleep(REENABLE_DELAY_S)
             self._package_bar.animated = False
@@ -273,12 +269,11 @@ def serve(
     track: Track,
     recording: Path | None = None,
     timeline: StepTimeline | None = None,
-    scored: Mapping[str, str | None] | None = None,
     host: str = "127.0.0.1",
     port: int = 8080,
 ) -> None:
     server = viser.ViserServer(host=host, port=port)
-    panel = Panel(server, report, track, recording, timeline, scored)
+    panel = Panel(server, report, track, recording, timeline)
     print(f"[panel] http://{host}:{server.get_port()} — Ctrl+C to stop")
     try:
         panel.run()
