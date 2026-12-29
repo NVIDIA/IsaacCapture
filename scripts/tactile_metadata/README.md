@@ -143,14 +143,15 @@ to the session.
    angle rotates each tangent relative to its initial direction. Changing
    5° to 15° gives a total rotation of 15°. **All Taxels** edits one row
    at a time. Moving a taxel on the skin
-   updates the triangle and barycentric coordinates used for export.
-5. Enter **Metadata Path**. **Save** writes a JSON draft. **Export TLAY** writes
-   verified binary metadata for a plugin, requiring at least one taxel.
-   The action sets the extension. Both formats preserve the side, asset,
-   ordered face indices, barycentric coordinates, tangent coefficients and
-   rectangle sizes in meters.
+   updates the triangle and barycentric coordinates of each binding.
+5. Enter **Metadata Path** and choose **Save**. The editor writes a JSON
+   draft with the asset reference, hand side and ordered taxels. Each taxel
+   stores its triangle index, barycentric coordinates, tangent coefficients
+   and rectangle dimensions in meters.
 
-Reopen either format directly. An explicit conflicting `--side` is rejected.
+You can open JSON or an existing `.tlay` file. Saving after opening
+`right.tlay` writes `right.json` and leaves `right.tlay` unchanged.
+An explicit conflicting `--side` is rejected.
 Changing **Hand Side** in the UI sets the side for **New**. The open SOMA
 asset determines which hand the editor tracks.
 
@@ -179,7 +180,7 @@ asset determines which hand the editor tracks.
    Fitted vertices never replace the bindings. Disconnecting clears force
    colors but keeps the verified layout available for inspection.
    Reconnecting clears the previous source. Switch to **Edit** to modify the
-   layout, then save or export.
+   layout, then choose **Save**.
 
 ## Hand-skeleton data and coordinates
 
@@ -335,8 +336,6 @@ Editor HandJoint references are converted to `taxel_segment_indices` when
 saving and restored when loading. Pose orientations are XYZW quaternions, and
 taxel array order is the tactile force order. URDF paths, alignments, joint
 values, selections, and live settings are not persisted.
-
-Binary export is available only for SOMA layouts.
 
 ## Hand-skeleton preview and live data
 

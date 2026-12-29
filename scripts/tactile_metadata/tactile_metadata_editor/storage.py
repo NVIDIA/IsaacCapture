@@ -107,7 +107,10 @@ def _json_pose(values: list[float]) -> dict:
     }
 
 
-def metadata(document: Document) -> dict:
+def metadata(document: Document | MeshDocument) -> dict:
+    if isinstance(document, MeshDocument):
+        return _mesh_metadata(document)
+
     inverse = np.linalg.inv(matrix(document.alignment))
     joints = [segment.joint for segment in document.segments]
     indices = {joint: row for row, joint in enumerate(joints)}
@@ -166,28 +169,27 @@ def load(
 
 
 def write(path: str | Path, value: object) -> None:
-    _write_bytes(path, (json.dumps(value, indent=2) + "\n").encode())
-
-
-def _write_bytes(path: str | Path, payload: bytes) -> None:
     path = Path(path).expanduser().resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=".tactile-")
     try:
-        with os.fdopen(fd, "wb") as stream:
-            stream.write(payload)
+        with os.fdopen(fd, "w") as stream:
+            json.dump(value, stream, indent=2)
+            stream.write("\n")
         os.replace(temporary, path)
     finally:
         Path(temporary).unlink(missing_ok=True)
 
 
 def save(state: State, path: str | Path) -> None:
+    path = Path(path).expanduser().resolve()
+    if isinstance(state.document, MeshDocument):
+        path = path.with_suffix(".json")
     write(path, metadata(state.document))
-    state.replace(state.document, str(Path(path).expanduser().resolve()))
+    state.replace(state.document, str(path))
 
 
-def save_mesh(path: str | Path, doc: MeshDocument) -> None:
-    """Write a FlatBuffers JSON layout with the same union tags as the binary."""
+def _mesh_metadata(doc: MeshDocument) -> dict:
     asset = doc.asset
     reference = {
         "version": asset.version,
@@ -211,7 +213,7 @@ def save_mesh(path: str | Path, doc: MeshDocument) -> None:
                 footprint=rectangle,
             )
         )
-    write(path, {"mesh": dict(asset_type="SomaMesh", asset=reference, taxels=rows)})
+    return {"mesh": dict(asset_type="SomaMesh", asset=reference, taxels=rows)}
 
 
 def _parse_mesh(value: dict) -> MeshDocument:
@@ -268,16 +270,3 @@ def resolve_mesh(doc: MeshDocument, resolver: MeshAssetResolver, side: str | Non
     return resolver.resolve_layout(
         MeshTactileLayout(doc.asset, doc.taxels), expected_side=side
     )
-
-
-def export_mesh(
-    path: str | Path, doc: MeshDocument, resolver: MeshAssetResolver, side: str
-) -> None:
-    from isaaccapture import schema as s
-
-    layout = s.MeshTactileLayout(doc.asset, doc.taxels)
-    resolver.resolve_layout(layout, expected_side=side)
-    encoded = s.TactileLayoutMetadata(layout).to_bytes()
-    if len(encoded) > s.TRACKER_METADATA_MAX_SIZE:
-        raise ValueError(f"Layout exceeds {s.TRACKER_METADATA_MAX_SIZE} bytes")
-    _write_bytes(path, encoded)

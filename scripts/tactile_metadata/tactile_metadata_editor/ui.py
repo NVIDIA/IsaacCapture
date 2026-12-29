@@ -183,7 +183,6 @@ class Editor:
             self._action_button("New", self._new)
             self._action_button("Save", self._save)
             self._action_button("Load", self._load)
-            self.export_button = self._action_button("Export TLAY", self._export_mesh)
             self.active_binding = gui.add_markdown("")
             with gui.add_folder("Mode"):
                 self.mode_edit, self.mode_preview = self._choices(
@@ -534,7 +533,6 @@ class Editor:
         self.metadata_path.value = self.state.path
         self.taxel_page = 0
         self.binding_type.value = SOMA if self.surface else SKELETON
-        self.export_button.visible = self.surface is not None
         self.show_binding.visible = self.surface is None
         self.apply_segments.visible = self.surface is None
         self.apply_note.content = (
@@ -708,35 +706,13 @@ class Editor:
         self.info.value = "Metadata loaded."
         LOG.info("Metadata loaded from %s", path)
 
-    def _export_mesh(self):
-        self._write_mesh(".tlay")
-
-    def _write_mesh(self, suffix):
-        raw = self.metadata_path.value.strip()
-        if not raw:
-            raise ValueError("Enter Metadata Path")
-        path = Path(raw).expanduser().resolve().with_suffix(suffix)
-        if suffix == ".tlay":
-            storage.export_mesh(
-                path, self.document, self.resolver, self.surface.model.hand_side
-            )
-        else:
-            storage.save_mesh(path, self.document)
-        self.state.replace(self.document, str(path))
-        self.saved_layout = self.layout
-        self.metadata_path.value = str(path)
-        self.info.value = f"Saved {html.escape(str(path))}"
-
     def _save(self) -> None:
-        if self.surface:
-            self._write_mesh(".json")
-            return
         path = self.metadata_path.value.strip()
-        if path.lower().endswith(".tlay"):
-            raise ValueError("Use a JSON path for hand-skeleton metadata")
         if not path:
             raise ValueError("Enter Metadata Path")
-        issues = self.document.validate()
+        if not self.surface and path.lower().endswith(".tlay"):
+            raise ValueError("Use a JSON path for hand-skeleton metadata")
+        issues = [] if self.surface else self.document.validate()
         if not issues:
             self._write_save(path)
             return
@@ -761,7 +737,11 @@ class Editor:
     def _write_save(self, path: str) -> None:
         storage.save(self.state, path)
         self.metadata_path.value = self.state.path
-        self.info.value = "Metadata saved."
+        if self.surface:
+            self.saved_layout = self.layout
+            self.info.value = f"Saved {html.escape(self.state.path)}"
+        else:
+            self.info.value = "Metadata saved."
         self.redraw = True
 
     def _reset_camera(self) -> None:

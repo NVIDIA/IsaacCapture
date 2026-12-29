@@ -39,11 +39,12 @@ def test_cli_opens_soma_and_resolves_asset_directory(
     argv = []
     if suffix:
         path = tmp_path / ("right" + suffix)
-        doc = MeshDocument(soma_hand_asset_ref("right"), [taxel])
+        asset = soma_hand_asset_ref("right")
         if suffix == ".json":
-            storage.save_mesh(path, doc)
+            storage.write(path, storage.metadata(MeshDocument(asset, [taxel])))
         else:
-            storage.export_mesh(path, doc, Mock(), "right")
+            mesh = s.MeshTactileLayout(asset, [taxel])
+            path.write_bytes(s.TactileLayoutMetadata(mesh).to_bytes())
         argv = ["--metadata", str(path)]
     override = tmp_path / "override"
     with patch("tactile_metadata_editor.ui.Editor") as editor:
@@ -115,22 +116,18 @@ def taxel():
     )
 
 
-def test_bad_json_and_failed_export_preserve_existing_file(
-    tmp_path, monkeypatch, taxel
-):
-    doc = MeshDocument(soma_hand_asset_ref("right"), [taxel])
+def saved_layout_key(path):
+    doc = storage.load(path)
+    return sdk.layout_key(s.MeshTactileLayout(doc.asset, doc.taxels))
+
+
+def test_mesh_json_rejects_unknown_footprint(tmp_path, taxel):
     path = tmp_path / "layout.json"
-    storage.save_mesh(path, doc)
-    obj = json.loads(path.read_bytes())
+    obj = storage.metadata(MeshDocument(soma_hand_asset_ref("right"), [taxel]))
     obj["mesh"]["taxels"][0]["footprint_type"] = "Circle"
-    path.write_text(json.dumps(obj))
-    before = path.read_bytes()
+    storage.write(path, obj)
     with pytest.raises(ValueError, match="Rectangle"):
         storage.load(path)
-    monkeypatch.setattr(s, "TRACKER_METADATA_MAX_SIZE", 1)
-    with pytest.raises(ValueError, match="exceeds"):
-        storage.export_mesh(path, doc, Mock(), "right")
-    assert path.read_bytes() == before
 
 
 @pytest.mark.parametrize(
@@ -144,10 +141,9 @@ def test_bad_json_and_failed_export_preserve_existing_file(
 )
 def test_mesh_json_rejects_booleans(tmp_path, taxel, section, field, value):
     path = tmp_path / "layout.json"
-    storage.save_mesh(path, MeshDocument(soma_hand_asset_ref("right"), [taxel]))
-    obj = json.loads(path.read_bytes())
+    obj = storage.metadata(MeshDocument(soma_hand_asset_ref("right"), [taxel]))
     obj["mesh"]["taxels"][0][section][field] = value
-    path.write_text(json.dumps(obj))
+    storage.write(path, obj)
     with pytest.raises(ValueError, match="numeric"):
         storage.load(path)
 
@@ -318,6 +314,10 @@ def test_live_layout_requires_the_same_lod(
     path.write_bytes(packet)
     editor.metadata_path.value = str(path)
     editor._load()
+    editor._save()
+    assert editor.metadata_path.value == str(path.with_suffix(".json"))
+    assert saved_layout_key(editor.state.path) == sdk.layout_key(mesh)
+    assert path.read_bytes() == packet
     connect(editor)
     show_frame(editor, frame)
     assert editor.live_document.asset.lod == lod
@@ -333,7 +333,7 @@ def position_labels(folder):
     ]
 
 
-def test_edit_save_export_and_reopen(tmp_path, editor):
+def test_edit_save_and_reopen(tmp_path, editor):
     editor._handle_mesh_pick("mesh_add", face_event(editor.surface, 7))
     assert not position_labels(editor.selection_folder)
     assert not position_labels(editor.taxel_page_rows[1][0])
@@ -345,13 +345,12 @@ def test_edit_save_export_and_reopen(tmp_path, editor):
     assert "dimensions" in editor.info.value and editor.layout.key == key
     np.testing.assert_allclose(editor.mesh_size.value, [5, 2])
     editor.metadata_path.value = str(tmp_path / "hand.json")
-    for save in (editor._save, editor._export_mesh):
-        save()
-        editor._load()
-        editor._select_taxel_row(1)
-        assert editor.mesh_angle.value == pytest.approx(35)
-        assert editor.layout.key == key and list(editor.layout.arrays.rows) == [42, 7]
-        np.testing.assert_allclose(editor.layout.arrays.sizes_m[1], [0.005, 0.002])
+    editor._save()
+    editor._load()
+    editor._select_taxel_row(1)
+    assert editor.mesh_angle.value == pytest.approx(35)
+    assert editor.layout.key == key and list(editor.layout.arrays.rows) == [42, 7]
+    np.testing.assert_allclose(editor.layout.arrays.sizes_m[1], [0.005, 0.002])
 
 
 def test_live_hand_and_forces_expire_and_resume(editor, clock):
@@ -535,7 +534,6 @@ def test_new_and_load_switch_binding_only_after_validation(editor, tmp_path):
         "Position Y",
         "Position Z",
     ]
-    assert not editor.export_button.visible
     skeleton = editor.document
     editor.metadata_path.value = str(tmp_path / "skeleton.json")
     editor._save()
@@ -553,7 +551,7 @@ def test_new_and_load_switch_binding_only_after_validation(editor, tmp_path):
     assert editor.binding_type.value == SOMA and editor.layout.key == key
     assert not position_labels(editor.selection_folder)
     assert not editor.show_binding.visible
-    assert editor.export_button.visible and editor.hand_side.value == "right"
+    assert editor.hand_side.value == "right"
     editor.metadata_path.value = str(tmp_path / "skeleton.json")
     editor._load()
     assert editor.binding_type.value == SKELETON
@@ -600,8 +598,8 @@ def test_live_layout_from_blank_and_apply_static_bindings(
     editor._disconnect()
     assert editor.live_layout.key == key and editor.binding_source_value == "Live"
     np.testing.assert_allclose(rendered(editor, "/preview/taxels"), taxels)
-    editor._export_mesh()
-    assert (tmp_path / "empty.tlay").read_bytes() == packet
+    editor._save()
+    assert saved_layout_key(editor.state.path) == key
     connect(editor)
     assert editor.binding_source_live.disabled
     assert editor.live_layout is None and editor.binding_source_value == "Editor"
@@ -738,14 +736,9 @@ def test_group_drag_stops_together_at_mesh_edge_and_restarts_there(tmp_path):
             np.testing.assert_allclose(
                 e.selection_gizmo.position, e.layout.reference.centers_m.mean(0)
             )
-        path = tmp_path / "edge.json"
-        storage.save_mesh(path, e.document)
-        assert (
-            sdk.layout_key(
-                s.MeshTactileLayout(e.document.asset, storage.load(path).taxels)
-            )
-            == displayed
-        )
+        e.metadata_path.value = str(tmp_path / "edge.json")
+        e._save()
+        assert saved_layout_key(e.state.path) == displayed
 
 
 def test_move_to_perpendicular_face_turns_the_tangent_with_the_normal():
@@ -795,12 +788,9 @@ def test_drag_across_fold_keeps_binding_and_rotates_gizmo_on_release(tmp_path):
             np.testing.assert_allclose(
                 tf.quaternion_matrix(e.selection_gizmo.wxyz)[:3, :3], basis, atol=1e-7
             )
-        path = tmp_path / "drag.tlay"
-        storage.export_mesh(path, e.document, Mock(), "left")
-        assert (
-            sdk.layout_key(s.TactileLayoutMetadata.from_bytes(path.read_bytes()).mesh)
-            == key
-        )
+        e.metadata_path.value = str(tmp_path / "drag.json")
+        e._save()
+        assert saved_layout_key(e.state.path) == key
 
 
 def test_collapsed_taxel_is_skipped_until_its_triangle_reopens():
@@ -1008,10 +998,9 @@ def test_lod_change_preserves_channels_and_can_be_undone(editor, tmp_path):
         assert (
             np.linalg.norm(e.layout.reference.centers_m - centers, axis=1).max() < 0.01
         )
-        path = tmp_path / (lod + ".tlay")
-        storage.export_mesh(path, e.document, e.resolver, "right")
-        reloaded = s.TactileLayoutMetadata.from_bytes(path.read_bytes()).mesh
-        assert sdk.layout_key(reloaded) == e.layout.key
+        path = tmp_path / (lod + ".json")
+        storage.write(path, storage.metadata(e.document))
+        assert saved_layout_key(path) == e.layout.key
     assert e.layout.key == key
     e.soma_lod.value = "LOW"
     with (
