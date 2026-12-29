@@ -47,6 +47,10 @@ with TeleopSession(config) as session:
         result = session.step() # The tracker state is recorded to the MCAP file
 ```
 
+This holds for the default `RetargetingExecutionMode.SYNC`. With `PIPELINED`, a
+newer request can replace one that has not started, so some calls to
+`session.step()` record nothing.
+
 When the context manager exits, the MCAP file is finalized and closed.
 
 ## `McapReplayConfig`
@@ -100,14 +104,27 @@ from discovered sources. Explicit pairs are **appended** after the
 auto-discovered sources. Use them to record additional trackers that are
 not part of the pipeline.
 
+When recording, also pass each additional tracker in
+`TeleopSessionConfig.trackers`. `DeviceIOSession` rejects a recording
+configuration that names a tracker the session does not have.
+
 ```python
+import isaaccapture.deviceio as deviceio
 from isaaccapture.deviceio import McapRecordingConfig
+from isaaccapture.teleop_session_manager import TeleopSessionConfig
 
 extra_tracker = deviceio.HandTracker()
 
 mcap_config = McapRecordingConfig(
     "recording.mcap",
     [(extra_tracker, "extra_hands")],
+)
+
+config = TeleopSessionConfig(
+    app_name="MyApp",
+    pipeline=pipeline,
+    trackers=[extra_tracker],
+    mcap_config=mcap_config,
 )
 
 # Final tracker list will be:
