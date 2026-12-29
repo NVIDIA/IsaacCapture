@@ -204,6 +204,16 @@ class TestDescriptionRecord:
         assert arm.joints[1].unit == "deg"
         assert arm.limits == {}
 
+    @pytest.mark.parametrize("seconds", [1e-10, 1e300, math.nan, math.inf, -1.0])
+    def test_an_unrepresentable_age_limit_is_refused(self, seconds):
+        series = schema.RobotSeriesDescription(name="arm", stale_after_s=seconds)
+        record = schema.RobotDescriptionRecord(
+            schema.RobotDescription(robot="r", series=[series]),
+            schema.DeviceDataTimestamp(1, 1, 0),
+        )
+        with pytest.raises(ValueError, match="series 'arm': stale_after_s"):
+            records.decode_description(record.to_bytes())
+
     @pytest.mark.parametrize("junk", [b"", b"junk", b"\x00" * 32])
     def test_a_bad_buffer_is_refused(self, junk):
         assert (
@@ -220,6 +230,20 @@ class TestDescriptionRecord:
 
 
 class TestDeclarations:
+    @pytest.mark.parametrize(
+        "seconds, expected_ns",
+        [("0", 0), ("6e-10", 1), ("9223372036", 9_223_372_036_000_000_000)],
+    )
+    def test_stale_after_uses_the_same_limit_after_a_round_trip(
+        self, seconds, expected_ns
+    ):
+        description = parse_robot_description(
+            FULL.replace("stale_after_s = 0.25", f"stale_after_s = {seconds}")
+        )
+        decoded = records.decode_description(records.encode_description(description, 1))
+        for current in (description, decoded):
+            assert records.declarations(current)[1].stale_after_ns == expected_ns
+
     def test_the_description_comes_first(self, six_joint_arm):
         declared = records.declarations(six_joint_arm)
 
@@ -813,6 +837,35 @@ class TestRefusedReadings:
         assert refused(
             lambda: records.encode_reading(full, "arm", [0.0] * 5, time_ns=1, **given)
         ) == (f"series 'arm': {argument} takes 5 values, got 4")
+
+    @pytest.mark.parametrize("argument", ["velocities", "efforts"])
+    def test_an_auxiliary_array_cannot_supply_dictionary_keys(self, full, argument):
+        given = {"velocities": [0.0] * 5, "efforts": [0.0] * 5}
+        given[argument] = dict.fromkeys(range(5), 0.0)
+        with pytest.raises(ValueError, match=f"series 'arm': {argument}"):
+            records.encode_reading(full, "arm", [0.0] * 5, time_ns=1, **given)
+
+    @pytest.mark.parametrize(
+        "valid",
+        [
+            {"wrist": False, "elbow": False},
+            {"elbow": False},
+            {True: False, False: False},
+            {True, False},
+            ["false", "false"],
+            [True, 0],
+            [None, False],
+        ],
+    )
+    def test_valid_requires_one_boolean_per_joint_in_order(self, valid):
+        description = parse_robot_description(
+            'robot = "r"\n[series.arm]\nshape = "joints"\n'
+            'joints = [{name="elbow",kind="continuous"},{name="wrist",kind="continuous"}]'
+        )
+        with pytest.raises(ValueError, match="series 'arm': valid"):
+            records.encode_reading(
+                description, "arm", [0.1, 0.2], valid=valid, time_ns=1
+            )
 
     def test_length_of_valid(self, six_joint_arm):
         assert refused(

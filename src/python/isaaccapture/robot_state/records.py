@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 import math
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Set
 from dataclasses import dataclass
 from typing import Any, NamedTuple
 
@@ -148,7 +148,7 @@ def declarations(description: RobotDescription) -> list[SeriesDeclaration]:
                 schema_encoding=encoding[0],
                 schema_data=data,
                 message_encoding=encoding[1],
-                stale_after_ns=round(series.stale_after_s * 1e9),
+                stale_after_ns=series.stale_after_ns,
                 in_order=False,
                 rate_hz=series.rate_hz or 0.0,
             )
@@ -310,7 +310,8 @@ def encode_reading(
     """One reading of `series` as record bytes; ValueError when it does not fit the description.
 
     `values` are in the description's order (or a mapping by name; a single value for a series
-    of one). `time_ns` is the time of the reading and `publish_time_ns` the time it was handed
+    of one). For `valid`, supply one Boolean per joint in description order.
+    `time_ns` is the time of the reading and `publish_time_ns` the time it was handed
     over (default: the same), both on this machine's monotonic clock.
     """
     entry = description.series.get(series)
@@ -369,6 +370,10 @@ def _ordered_values(series: str, names: list[str], values) -> list:
 
 
 def _parallel(series: str, argument: str, values, count: int) -> list:
+    if isinstance(values, (Mapping, Set)):
+        raise ValueError(
+            f"series '{series}': {argument} requires values in joint order"
+        )
     ordered = list(values) if _is_iterable(values) else [values]
     if len(ordered) != count:
         raise ValueError(
@@ -435,15 +440,17 @@ def _encode_joints(
     valids = (
         [True] * len(names)
         if valid is None
-        else [bool(flag) for flag in _parallel(series, "valid", valid, len(names))]
+        else _parallel(series, "valid", valid, len(names))
     )
+    if not all(_is_flag(flag) for flag in valids):
+        raise ValueError(f"series '{series}': valid requires one Boolean per joint")
     joints = [
         schema.JointState(
             name=name,
             position=_float32(series, name, position, ok),
             velocity=_float32(series, name, velocity, ok),
             effort=_float32(series, name, effort, ok),
-            valid=ok,
+            valid=bool(ok),
         )
         for name, position, velocity, effort, ok in zip(
             names, positions, optional["velocities"], optional["efforts"], valids

@@ -130,7 +130,8 @@ of values in a record. Use the following keys in the description.
    * - ``[series.NAME]``
      - ``stale_after_s``
      - Maximum age in seconds for a fresh reading. Defaults to 0.5.
-       Set to 0 to disable the age limit.
+       Set to 0 to disable the age limit. A positive limit must round
+       to at least one nanosecond and fit in a signed 64-bit integer.
    * - A ``joints`` series
      - ``joints``
      - Required list of joint definitions. Each specifies a ``name``,

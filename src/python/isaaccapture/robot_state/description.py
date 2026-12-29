@@ -10,12 +10,13 @@ readings and fields in the file is the order of the values in a record.
 
 from __future__ import annotations
 
-import math
 import os
 import re
+import sys
 import tomllib
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 DESCRIPTION_TOPIC = "robot_description"
@@ -105,6 +106,17 @@ class SeriesDescription:
     rate_hz: float | None
     stale_after_s: float
     attributes: Mapping[str, str]
+    stale_after_ns: int = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        # The store reserves zero for no expiry. Half a nanosecond rounds to zero.
+        ns = self.stale_after_s * 1_000_000_000
+        if self.stale_after_s != 0 and not 0.5 < ns < 2**63:
+            raise RobotDescriptionError(
+                f"series '{self.name}': stale_after_s must be zero or round to "
+                "a positive signed 64-bit number of nanoseconds"
+            )
+        object.__setattr__(self, "stale_after_ns", round(ns))
 
     @property
     def joint_names(self) -> list[str]:
@@ -154,12 +166,13 @@ def load_robot_description(path: str | os.PathLike) -> RobotDescription:
 def parse_robot_description(text: str, *, source: str = "<string>") -> RobotDescription:
     """Check the text of a robot description file and return the description."""
     try:
-        document = tomllib.loads(text)
-    except tomllib.TOMLDecodeError as error:
+        # Keep tiny nonzero age limits distinct from the zero that disables expiry.
+        document = tomllib.loads(text, parse_float=Decimal)
+    except (tomllib.TOMLDecodeError, InvalidOperation) as error:
         raise RobotDescriptionError(f"{source}: not valid TOML: {error}") from None
     try:
         return _Parser(document).parse()
-    except _Refused as refused:
+    except (_Refused, RobotDescriptionError) as refused:
         raise RobotDescriptionError(f"{source}: {refused}") from None
 
 
@@ -186,11 +199,13 @@ def _table(where: str, key: str, value: Any) -> dict:
 
 
 def _number(where: str, key: str, value: Any) -> float:
+    if isinstance(value, Decimal):
+        value = float(value)
     # bool is an int in Python; a description that says `min = true` is a mistake.
     if (
         isinstance(value, bool)
         or not isinstance(value, (int, float))
-        or not math.isfinite(value)
+        or not -sys.float_info.max <= value <= sys.float_info.max
     ):
         _fail(where, f"{key} must be a finite number")
     return float(value)
@@ -346,9 +361,12 @@ class _Parser:
             _fail(where, f"unknown key '{key}'")
 
         rate_hz = _positive(where, "rate_hz", table)
-        stale_after_s = _number(
-            where, "stale_after_s", table.get("stale_after_s", DEFAULT_STALE_AFTER_S)
-        )
+        age_limit = table.get("stale_after_s", DEFAULT_STALE_AFTER_S)
+        stale_after_s = _number(where, "stale_after_s", age_limit)
+        if stale_after_s == 0 and age_limit != 0:
+            _fail(
+                where, "stale_after_s must be zero or round to at least one nanosecond"
+            )
         if stale_after_s < 0.0:
             _fail(where, "stale_after_s must be zero or above")
 

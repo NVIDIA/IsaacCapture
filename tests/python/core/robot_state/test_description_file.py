@@ -5,6 +5,7 @@
 
 import copy
 import pickle
+from dataclasses import replace
 
 import pytest
 from repo_paths import repo_root
@@ -502,6 +503,23 @@ class TestSeries:
             parse_robot_description(with_stale("3")).series["arm"].stale_after_s == 3.0
         )
         assert parse_robot_description(ARM).series["arm"].stale_after_s == 0.5
+
+    @pytest.mark.parametrize(
+        "seconds", ["1e-324", "1e-10", "5e-10", "9223372037", "1e300", "9" * 350]
+    )
+    def test_stale_after_must_fit_the_store(self, seconds):
+        text = ARM.replace("[series.arm]", f"[series.arm]\nstale_after_s = {seconds}")
+        assert refused(text).startswith("series 'arm': stale_after_s must")
+
+    def test_explicit_zero_disables_expiry_even_with_an_exponent(self):
+        text = ARM.replace("[series.arm]", "[series.arm]\nstale_after_s = 0e-324")
+        series = parse_robot_description(text).series["arm"]
+        assert series.stale_after_ns == 0
+
+    def test_a_large_integer_age_is_a_description_error(self):
+        series = parse_robot_description(ARM).series["arm"]
+        with pytest.raises(RobotDescriptionError, match="stale_after_s"):
+            replace(series, stale_after_s=10**350)
 
     @pytest.mark.parametrize("key", ["has_velocity", "has_effort"])
     def test_flags_must_be_true_or_false(self, key):
