@@ -3,6 +3,9 @@
 
 # isaaccapture itself is the locally built wheel, which setup_env.sh installs by path.
 viser>=1.1.0
+# viser imports this, but the repository's pyproject.toml excludes viser's own requirement
+# on it for every uv command run inside the tree.
+websockets>=17.3
 mcap
 # Paired with the flatc the checker's setup_env.sh downloads.
 flatbuffers==24.3.25
