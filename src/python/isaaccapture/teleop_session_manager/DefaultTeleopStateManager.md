@@ -38,6 +38,9 @@ The inputs are all optional bool signals.
 - `run_toggle_button`
 - `reset_button`
 
+The state machine needs both `kill_button` and `run_toggle_button` to operate.
+If either is unavailable, it forces `STOPPED`.
+
 Use one debounced selector per signal (simple wiring, no multi-input lambdas).
 See [teleop_controls_simple_example.py](../../../../examples/teleop_session_manager/python/isaaccapture_examples/teleop_session_manager/teleop_controls_simple_example.py)
 for the full runnable setup.
