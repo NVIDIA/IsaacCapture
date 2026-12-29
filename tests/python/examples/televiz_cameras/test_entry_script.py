@@ -22,6 +22,13 @@ if [[ "$1" == -c ]]; then
 fi
 [[ "$1" == - ]] && exit 0
 echo "$*" >> "$STARTED"
+# The launcher stops the sender when the viewer exits, so this viewer stays up
+# until the sender is recorded. The limit is below the timeout of the run.
+if [[ "$2" == isaaccapture_examples.televiz && -n "${WAIT_FOR_SENDER:-}" ]]; then
+    until grep -qF "televiz_cameras.camera_streamer " "$STARTED" || ((SECONDS >= 20)); do
+        sleep 0.01
+    done
+fi
 """
 
 
@@ -41,6 +48,7 @@ def cameras_sh(tmp_path, monkeypatch):
     monkeypatch.setenv("STARTED", str(started))
     monkeypatch.delenv("NO_VIEWER", raising=False)
     monkeypatch.delenv("NO_RTP", raising=False)
+    monkeypatch.delenv("WAIT_FOR_SENDER", raising=False)
     config = tmp_path / "list.yaml"
     config.write_text("cameras: []\n")
 
@@ -81,7 +89,8 @@ def test_without_the_viewer_installed_nothing_is_started(
     assert started == []
 
 
-def test_loopback_starts_the_sender_and_then_televiz(cameras_sh):
+def test_loopback_starts_the_sender_and_then_televiz(cameras_sh, monkeypatch):
+    monkeypatch.setenv("WAIT_FOR_SENDER", "1")
     code, output, started = cameras_sh("loopback", cameras_sh.config)
     assert code == 0, output
     sender = (

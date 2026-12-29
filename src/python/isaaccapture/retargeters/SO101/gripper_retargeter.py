@@ -6,7 +6,7 @@
 The shared :class:`~isaaccapture.retargeters.GripperRetargeter` thresholds the controller
 trigger into a binary open/close command (and carries hand-pinch fallback logic that the
 SO-101 stacking setup does not use). For proportional grasping we instead want the jaw to
-track the trigger continuously: a half-pressed trigger should leave the jaw half-closed.
+track the trigger continuously. A half-pressed trigger commands a roughly half-closed jaw.
 
 :class:`SO101GripperRetargeter` reads one controller's analog trigger value
 (:attr:`~isaaccapture.retargeting_engine.tensor_types.ControllerInputIndex.TRIGGER_VALUE`,

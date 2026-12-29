@@ -6,11 +6,11 @@ SPDX-License-Identifier: Apache-2.0
 # Wheel SBOM collector
 
 `isaaccapture-sbom` derives a wheel's contents SBOM and license evidence from the build
-that produced it, packages both into the wheel, and checks the result. What a wheel
-carries and how to verify one are on the user page,
-[Wheel contents SBOM and license evidence](https://nvidia.github.io/IsaacCapture/main/references/sbom.html)
-(source: [`docs/source/references/sbom.rst`](../../docs/source/references/sbom.rst)).
-This file is how it works.
+that produced it, packages both into the wheel, and checks the result. See
+[What a wheel carries](#what-a-wheel-carries) and
+[Evidence published with a release](#evidence-published-with-a-release) below.
+For the verification commands, see
+[Wheel contents SBOM and license evidence](https://nvidia.github.io/IsaacCapture/main/references/sbom.html#verifying-a-wheel).
 
 Where to look: running or testing it, [Running it](#running-it); a member the build
 cannot explain, [How the inventory is worked out](#how-the-inventory-is-worked-out); a
@@ -21,6 +21,50 @@ library from the build machine or static code,
 [Reference texts](#reference-texts); what stops the build and how to fix it,
 [What stops the Release build](#what-stops-the-release-build).
 
+## What a wheel carries
+
+```text
+isaaccapture-<version>-<abi>-<platform>.whl
+└── isaaccapture-<version>.dist-info/
+    ├── METADATA                       # License-Expression + one License-File per text below
+    ├── licenses/
+    │   ├── LICENSE.md                 # this project's own license
+    │   ├── LICENSES/<id>.txt          # this project's license texts
+    │   ├── THIRD-PARTY-NOTICES.md     # each component, its license, and where the text is
+    │   └── third-party/<component>/   # the component's own license file, or a reference text
+    └── sboms/
+        └── <wheel filename>.spdx.json # SPDX 2.3 contents inventory
+```
+
+- **The SBOM** lists the origin, license and digest of every file in the wheel except
+  `RECORD` and the SBOM itself. It describes the wheel's own contents only. Build
+  tools, dependencies this wheel does not carry (the build evidence records them with
+  `"in_this_wheel": false`), install-time dependencies (`Requires-Dist` stays
+  authoritative and the SBOM records the requirement, never a license for it), source
+  distributions and `pip install .`, containers and the web client are not covered.
+- For the license files and reference texts shipped with third-party components, see
+  [What ships](#what-ships).
+- `sboms/` may also hold the CycloneDX document `auditwheel` writes
+  for the libraries it bundled.
+
+## Evidence published with a release
+
+Each tagged GitHub release from 1.7 on carries one archive, `isaaccapture-sbom-<tag>.zip`. Unpacked,
+its `isaaccapture-sbom-<tag>/` directory holds the following files for every wheel.
+
+- `<wheel>.spdx.json` — An exact copy of the document embedded in the wheel.
+- `<wheel>.licenses.md` / `<wheel>.licenses.json` — Each redistributed component, the
+  license concluded for it and the file it was read from, how it reaches the wheel, and what
+  the installation environment supplies instead. It covers this wheel only. What the build
+  used but did not ship is in the build evidence.
+- `<wheel>.build-evidence.json` — Resolved commits, declared constraints, archive digests
+  and build options, from the build machine, and every component the build resolved, whether
+  or not it reached the wheel.
+
+Once per release, `isaaccapture-sbom-manifest.json` records each wheel's filename,
+SHA-256 and the digests of its evidence files after the last change to the wheel, so
+a wheel touched since no longer matches.
+
 ## Running it
 
 The collector is a project of its own; its dependencies are pinned in
@@ -28,7 +72,7 @@ The collector is a project of its own; its dependencies are pinned in
 needs it (`libmagic1` on Ubuntu); `check` does not.
 
 Build and install a Release wheel as in
-[Building from source](../../docs/source/development/build_from_source/index.rst), then:
+[Building from source](https://nvidia.github.io/IsaacCapture/main/development/build_from_source/index.html), then:
 
 ```bash
 # `build` reads the SPDX reference texts configuring fetched into
@@ -41,8 +85,9 @@ uv run --project scripts/sbom isaaccapture-sbom check --wheel install/wheels/<na
 
 - `build` rewrites the wheel in place, so run it on a repaired wheel and do not touch
   the wheel afterwards. Set `SOURCE_DATE_EPOCH` to make the result reproducible.
-- `auditwheel` writes its own CycloneDX document into `.dist-info/sboms/`; the collector
-  finds its document there by name and leaves the rest alone.
+- The collector finds its document in `.dist-info/sboms/` by name and leaves the
+  rest alone, including the [CycloneDX document](#what-a-wheel-carries).
+
 - `--project` makes `uv` resolve the collector's pins and run it from anywhere. It
   inventories the checkout you are in, or `--repo-root`.
 
@@ -114,7 +159,7 @@ and, through include paths, which header-only dependencies it was compiled again
 Followed transitively, so a library linked into a library linked into the wheel is still
 reported. The top-level `CMakeLists.txt` requests it with `cmake_file_api()`; the
 project builds without it, but a wheel with an SBOM needs it, hence the CMake version in
-[Prerequisites](../../docs/source/development/build_from_source/index.rst#prerequisites).
+[Prerequisites](https://nvidia.github.io/IsaacCapture/main/development/build_from_source/index.html#prerequisites).
 Do not read the generator's own output instead: Ninja writes no `link.txt`.
 
 **The compiler's dependency output** — which headers each object read: the per-object

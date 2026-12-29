@@ -31,20 +31,23 @@ using core::Endpoint;
 using core::RecvResult;
 using core::TcpSocket;
 
-//! While set on a thread, send() from that thread takes at most 16 bytes per call, 1 ms apart, and never fails with
-//! EAGAIN: a link that keeps making progress too slowly. Every other call goes to the real send().
+// Throttle the syscall used by send_all so partial progress cannot hide a missed deadline.
 thread_local bool g_trickle = false;
+extern "C" ssize_t __real_sendmsg(int fd, const struct msghdr* message, int flags);
 
-extern "C" ssize_t __real_send(int fd, const void* data, size_t size, int flags);
-
-extern "C" ssize_t __wrap_send(int fd, const void* data, size_t size, int flags)
+extern "C" ssize_t __wrap_sendmsg(int fd, const struct msghdr* message, int flags)
 {
-    if (g_trickle)
+    if (!g_trickle)
     {
-        std::this_thread::sleep_for(std::chrono::milliseconds{ 1 });
-        return __real_send(fd, data, std::min<size_t>(size, 16), flags);
+        return __real_sendmsg(fd, message, flags);
     }
-    return __real_send(fd, data, size, flags);
+    std::this_thread::sleep_for(std::chrono::milliseconds{ 1 });
+    auto limited = *message;
+    auto first = message->msg_iov[0];
+    first.iov_len = std::min<size_t>(first.iov_len, 16);
+    limited.msg_iov = &first;
+    limited.msg_iovlen = 1;
+    return __real_sendmsg(fd, &limited, flags);
 }
 
 namespace
@@ -448,7 +451,7 @@ TEST_CASE("TcpSocket::send_all keeps its deadline against a peer that drains a f
     CHECK(elapsed < core::kMidReadStall + std::chrono::milliseconds{ 1000 });
 }
 
-TEST_CASE("TcpSocket::send_all keeps its deadline when every send() makes a little progress", "[transport_tcp][unit]")
+TEST_CASE("TcpSocket::send_all keeps its deadline when every sendmsg() makes a little progress", "[transport_tcp][unit]")
 {
     TcpSocket listener = TcpSocket::listen(Endpoint{ "127.0.0.1", 0 }, 1);
     TcpSocket client = TcpSocket::connect(Endpoint{ "127.0.0.1", listener.local_port() }, kWait);
@@ -456,7 +459,7 @@ TEST_CASE("TcpSocket::send_all keeps its deadline when every send() makes a litt
     REQUIRE(server.valid());
 
     // 64000 bytes at 16 bytes per millisecond take about 4 s, more than the send timeout. The socket buffer holds them
-    // all, so send() never reports EAGAIN: only a deadline checked after partial progress ends the send in time.
+    // all, so sendmsg() never reports EAGAIN: only a deadline checked after partial progress ends the send in time.
     struct Trickle
     {
         Trickle()
@@ -478,6 +481,24 @@ TEST_CASE("TcpSocket::send_all keeps its deadline when every send() makes a litt
     CHECK_FALSE(sent);
     CHECK(elapsed >= core::kMidReadStall - std::chrono::milliseconds{ 100 });
     CHECK(elapsed < core::kMidReadStall + std::chrono::milliseconds{ 500 });
+}
+
+TEST_CASE("TcpSocket::send_all resumes a partial header before the payload", "[transport_tcp][unit]")
+{
+    auto listener = TcpSocket::listen({ "127.0.0.1", 0 }, 1);
+    auto client = TcpSocket::connect({ "127.0.0.1", listener.local_port() }, kWait);
+    auto server = listener.accept(kWait);
+    REQUIRE(server.valid());
+    const std::vector<uint8_t> header(37, 0x12), payload(67, 0x34);
+    g_trickle = true;
+    const bool sent = client.send_all(header.data(), header.size(), payload.data(), payload.size());
+    g_trickle = false;
+    REQUIRE(sent);
+    std::vector<uint8_t> received(header.size() + payload.size());
+    REQUIRE(server.recv_all(received.data(), received.size(), kWait) == RecvResult::Ok);
+    auto expected = header;
+    expected.insert(expected.end(), payload.begin(), payload.end());
+    CHECK(received == expected);
 }
 
 TEST_CASE("TcpSocket::recv_all gives a started message one stall window in total", "[transport_tcp][unit]")

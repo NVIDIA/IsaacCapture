@@ -68,8 +68,8 @@ class FootPedalRootCmdRetargeter(BaseRetargeter):
     - Rudder rotation (pedal pressed): sidestepping in direction of rotation
     Vertical mode:
     - Left pedal: drives hip height between min_squat_pos and max_squat_pos
-    - Right pedal: not used in vertical mode
-    - Rudder: yaw rotation when no pedal pressed
+    - The right pedal can enable strafing and scale its speed without changing hip height.
+    - The rudder follows the same yaw and strafe rules as in horizontal mode.
     """
 
     def __init__(self, config: FootPedalRootCmdRetargeterConfig, name: str) -> None:
@@ -146,10 +146,13 @@ class FootPedalRootCmdRetargeter(BaseRetargeter):
             forward_cmd = right_pedal - left_pedal
             vel_x = np.clip(forward_cmd * max_lin, -max_lin, max_lin).item()
 
-        # Rudder: strafe when pedal pressed and |rudder| > threshold; else yaw when no pedal.
+        # Rudder: yaw when no pedal is pressed. With a pedal pressed it strafes in
+        # horizontal mode only; vertical mode keeps the linear velocity at zero.
         pedal_pressed = max_pedal > cfg.strafe_pedal_pressed_threshold
         if pedal_pressed:
-            strafe_active = abs(rudder) > cfg.strafe_rudder_threshold
+            strafe_active = (
+                cfg.mode != "vertical" and abs(rudder) > cfg.strafe_rudder_threshold
+            )
             if strafe_active:
                 vel_x = 0.0
                 vel_y = np.clip(rudder * max_lin * max_pedal, -max_lin, max_lin).item()
