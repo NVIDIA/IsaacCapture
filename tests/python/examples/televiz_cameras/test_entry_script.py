@@ -6,6 +6,7 @@
 import os
 import shutil
 import subprocess
+import sys
 
 import pytest
 from repo_paths import repo_root
@@ -22,12 +23,17 @@ if [[ "$1" == -c ]]; then
 fi
 [[ "$1" == - ]] && exit 0
 echo "$*" >> "$STARTED"
+# A sender that is still importing: it has no signal handler of its own yet.
+if [[ "$2" == *.camera_streamer && -n "${SLOW_SENDER_PYTHON:-}" ]]; then
+    exec "$SLOW_SENDER_PYTHON" -c "import time; time.sleep(10); print('sender not stopped')"
+fi
 # The launcher stops the sender when the viewer exits, so this viewer stays up
 # until the sender is recorded. The limit is below the timeout of the run.
 if [[ "$2" == isaaccapture_examples.televiz && -n "${WAIT_FOR_SENDER:-}" ]]; then
     until grep -qF "televiz_cameras.camera_streamer " "$STARTED" || ((SECONDS >= 20)); do
         sleep 0.01
     done
+    exit "${VIEWER_EXIT:-0}"
 fi
 """
 
@@ -49,6 +55,8 @@ def cameras_sh(tmp_path, monkeypatch):
     monkeypatch.delenv("NO_VIEWER", raising=False)
     monkeypatch.delenv("NO_RTP", raising=False)
     monkeypatch.delenv("WAIT_FOR_SENDER", raising=False)
+    monkeypatch.delenv("SLOW_SENDER_PYTHON", raising=False)
+    monkeypatch.delenv("VIEWER_EXIT", raising=False)
     config = tmp_path / "list.yaml"
     config.write_text("cameras: []\n")
 
@@ -101,6 +109,17 @@ def test_loopback_starts_the_sender_and_then_televiz(cameras_sh, monkeypatch):
     assert sender in started
     (viewer,) = [line for line in started if line != sender]
     assert viewer.startswith("-m isaaccapture_examples.televiz /")
+
+
+def test_loopback_stops_a_sender_that_is_still_starting(cameras_sh, monkeypatch):
+    """The viewer can fail before the sender has installed its signal handlers."""
+    monkeypatch.setenv("WAIT_FOR_SENDER", "1")
+    monkeypatch.setenv("SLOW_SENDER_PYTHON", sys.executable)
+    monkeypatch.setenv("VIEWER_EXIT", "3")
+    code, output, started = cameras_sh("loopback", cameras_sh.config)
+    assert "sender not stopped" not in output
+    assert code == 3, output
+    assert len(started) == 2
 
 
 def test_a_path_that_names_no_config_gets_the_folders_of_that_file_name(
