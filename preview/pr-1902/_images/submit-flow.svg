@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 236" role="img" aria-labelledby="title desc">
+<title id="title">From plugin to submitted take</title>
+<desc id="desc">Build the plugin, open a pull request, test conformance, then submit the take. If the test fails, fix the plugin, push and test again. The pull request link goes into the submission form.</desc>
+<defs>
+<marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#5a6270"/></marker>
+</defs>
+<rect width="860" height="236" fill="#ffffff"/>
+<g font-family="Inter, 'Helvetica Neue', Arial, sans-serif">
+<rect x="10" y="58" width="186" height="96" rx="8" fill="#ffffff" stroke="#b9bfc8" stroke-width="1.5"/>
+<text x="103.0" y="88" font-size="16" font-weight="700" fill="#1c1f24" text-anchor="middle">1 · Build the plugin</text>
+<text x="103.0" y="113" font-size="14" fill="#5a6270" text-anchor="middle">It publishes your</text>
+<text x="103.0" y="134" font-size="14" fill="#5a6270" text-anchor="middle">device's data</text>
+<line x1="196" y1="106" x2="228" y2="106" stroke="#5a6270" stroke-width="1.5" marker-end="url(#arrow)"/>
+<rect x="230" y="58" width="186" height="96" rx="8" fill="#ffffff" stroke="#b9bfc8" stroke-width="1.5"/>
+<text x="323.0" y="88" font-size="16" font-weight="700" fill="#1c1f24" text-anchor="middle">Open a pull request</text>
+<text x="323.0" y="113" font-size="14" fill="#5a6270" text-anchor="middle">Push the commit</text>
+<text x="323.0" y="134" font-size="14" fill="#5a6270" text-anchor="middle">you will test</text>
+<line x1="416" y1="106" x2="448" y2="106" stroke="#5a6270" stroke-width="1.5" marker-end="url(#arrow)"/>
+<rect x="450" y="58" width="186" height="96" rx="8" fill="#ffffff" stroke="#b9bfc8" stroke-width="1.5"/>
+<text x="543.0" y="88" font-size="16" font-weight="700" fill="#1c1f24" text-anchor="middle">2 · Test conformance</text>
+<text x="543.0" y="113" font-size="14" fill="#5a6270" text-anchor="middle">Record a take, check it,</text>
+<text x="543.0" y="134" font-size="14" fill="#5a6270" text-anchor="middle">package it</text>
+<line x1="636" y1="106" x2="668" y2="106" stroke="#5a6270" stroke-width="1.5" marker-end="url(#arrow)"/>
+<rect x="670" y="58" width="180" height="96" rx="8" fill="#eef6e0" stroke="#76b900" stroke-width="2.5"/>
+<text x="760.0" y="88" font-size="16" font-weight="700" fill="#1c1f24" text-anchor="middle">3 · Submit the take</text>
+<text x="760.0" y="113" font-size="14" fill="#5a6270" text-anchor="middle">Send the archive</text>
+<text x="760.0" y="134" font-size="14" fill="#5a6270" text-anchor="middle">through the form</text>
+<path d="M323 58V30H760V56" fill="none" stroke="#76b900" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="541" y="21" font-size="14" font-weight="600" fill="#3f6600" text-anchor="middle">the pull request link goes into the form</text>
+<path d="M543 154V190H103V156" fill="none" stroke="#5a6270" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
+<text x="323" y="212" font-size="14" fill="#5a6270" text-anchor="middle">if the verdict is fail: fix the plugin, push, test again</text>
+</g>
+</svg>
