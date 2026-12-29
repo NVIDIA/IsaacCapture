@@ -145,3 +145,50 @@ def test_uncommitted_shared_code_marks_the_tool_dirty(
     if edited is not None:
         (tmp_path / edited / "module.py").write_text("x = 2\n")
     assert bundle.tool(4, suite)["dirty"] is dirty
+
+
+@pytest.mark.parametrize("name", ["take.mcap", "take.labels.json"])
+@pytest.mark.parametrize("change", ["edited", "removed"])
+def test_a_scored_file_that_changed_is_not_packed(tmp_path, name, change):
+    recording = tmp_path / "take.mcap"
+    recording.write_bytes(b"opaque")
+    (tmp_path / "take.labels.json").write_text('{"steps": []}')
+    scored = bundle.fingerprint(recording)
+    if change == "edited":
+        (tmp_path / name).write_bytes(b"something else")
+    else:
+        (tmp_path / name).unlink()
+    # A recording that is gone cannot be opened at all, which is an OSError too.
+    with pytest.raises(OSError, match=name):
+        pack(recording, scored)
+
+
+def test_labels_that_appear_after_scoring_are_not_packed(tmp_path):
+    recording = tmp_path / "take.mcap"
+    recording.write_bytes(b"opaque")
+    scored = bundle.fingerprint(recording)
+    pack(recording, scored)
+    (tmp_path / "take.labels.json").write_text('{"steps": []}')
+    with pytest.raises(bundle.TakeChanged, match=r"take\.labels\.json"):
+        pack(recording, scored)
+
+
+def test_only_the_files_a_verdict_depends_on_have_to_stay_the_same(tmp_path):
+    recording = tmp_path / "take.mcap"
+    recording.write_bytes(b"opaque")
+    (tmp_path / "take.log").write_text("recording")
+    scored = bundle.fingerprint(recording)
+    (tmp_path / "take.log").write_text("recording\nstopped\n")
+    pack(recording, scored)
+
+
+def pack(recording, scored):
+    report = report_of(result("a.first", "one", Status.PASS))
+    return bundle.build(
+        report,
+        recording,
+        groups=(),
+        series={},
+        package=recording.parent,
+        scored=scored,
+    )

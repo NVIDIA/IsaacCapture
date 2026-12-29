@@ -16,7 +16,7 @@ import math
 import subprocess
 import zipfile
 from pathlib import Path
-from typing import Any, Callable, Iterable, Sequence
+from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from ..labels import SIDECAR_SUFFIX, StepTimeline
 from ..report import Report
@@ -32,6 +32,24 @@ PROVENANCE_SUFFIXES = (".json", ".log")
 COMMON = Path(__file__).resolve().parent.parent
 
 
+class TakeChanged(OSError):
+    """The files on disk are no longer the ones the report was computed from."""
+
+
+def fingerprint(
+    recording: Path | str, labels: Path | str | None = None
+) -> dict[str, str | None]:
+    """SHA-256 of the files a verdict depends on, by name; ``None`` for an absent one.
+
+    Take it before the checks read them, and pass it to ``build`` as ``scored``.
+    """
+    recording = Path(recording)
+    sidecar = (
+        Path(labels) if labels else recording.with_name(recording.stem + SIDECAR_SUFFIX)
+    )
+    return {path.name: _sha256(path) for path in (recording, sidecar)}
+
+
 def build(
     report: Report,
     recording: Path | str,
@@ -40,9 +58,13 @@ def build(
     groups: Sequence[Group],
     series: dict[str, Any],
     package: Path,
+    scored: Mapping[str, str | None] | None = None,
     on_progress: Callable[[float], None] | None = None,
 ) -> tuple[str, bytes]:
-    """The archive's filename and its bytes. ``on_progress`` is called with 0.0–1.0."""
+    """The archive's filename and its bytes. ``on_progress`` is called with 0.0–1.0.
+
+    Raises ``TakeChanged`` when a packed file differs from its ``scored`` fingerprint.
+    """
     recording = Path(recording)
     present, missing = companions(recording, timeline)
     packed = [recording, *present]
@@ -68,6 +90,7 @@ def build(
             files.append(
                 {"name": path.name, "bytes": size, "sha256": digest.hexdigest()}
             )
+        _require_scored(files, scored or {})
         payload = manifest(
             report,
             timeline,
@@ -166,6 +189,28 @@ def tool(checks: int, package: Path) -> dict[str, Any]:
         "dirty": None if changed is None else bool(changed),
         "checks": checks,
     }
+
+
+def _require_scored(
+    files: Sequence[dict[str, Any]], scored: Mapping[str, str | None]
+) -> None:
+    packed = {item["name"]: item["sha256"] for item in files}
+    changed = [name for name, digest in scored.items() if packed.get(name) != digest]
+    if changed:
+        raise TakeChanged(
+            f"{', '.join(changed)} changed since the take was opened; "
+            "restart the viewer to check it again"
+        )
+
+
+def _sha256(path: Path) -> str | None:
+    if not path.is_file():
+        return None
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        while chunk := source.read(CHUNK):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def _filename_safe(text: str) -> str:

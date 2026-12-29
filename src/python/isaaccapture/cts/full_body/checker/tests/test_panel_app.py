@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import io
+import json
 import socket
 import zipfile
 from pathlib import Path
@@ -19,6 +20,7 @@ from full_body_cts.report import run
 
 viser = pytest.importorskip("viser")
 
+from full_body_cts.panel import __main__ as panel_main  # noqa: E402  needs viser
 from full_body_cts.panel import app as panel_app  # noqa: E402  needs viser
 from full_body_cts.panel.app import Panel  # noqa: E402  needs viser
 
@@ -100,6 +102,51 @@ def test_packaging_sends_one_archive_and_locks_the_button_until_it_is_done(
         assert f"{name[:-4]}/report.json" in archive.namelist()
     assert client.disabled_mid_transfer is True
     assert panel._package_button.disabled is False
+
+
+@pytest.mark.parametrize("own_path", [False, True], ids=["beside", "--labels"])
+@pytest.mark.parametrize("change", ["none", "log", "edited", "removed", "added"])
+def test_the_viewer_packs_only_the_files_it_scored(
+    server, tmp_path, monkeypatch, change, own_path
+):
+    """The take is opened as the command line opens it, then changed, then packaged."""
+    if own_path and change == "added":
+        pytest.skip("--labels names a file that is already there")
+    monkeypatch.setattr(panel_app, "REENABLE_DELAY_S", 0.0)
+    recording = synth.write_recording(tmp_path / "take-body.mcap", synth.frames(30))
+    beside = recording.with_suffix(".labels.json")
+    labels = tmp_path / "own.labels.json" if own_path else beside
+    if change != "added":
+        labels.write_text('{"steps": []}')
+    client = FakeClient()
+    notes = []
+
+    def package_after_the_change(panel: Panel) -> None:
+        if change == "log":
+            recording.with_suffix(".log").write_text("capture stopped\n")
+        elif change == "removed":
+            labels.unlink()
+        elif change != "none":
+            step = {"index": 0, "label": "squat_x2", "start_ns": 0, "end_ns": 1}
+            labels.write_text(json.dumps({"steps": [step]}))
+        panel.package(client)
+        notes.append(panel._package_note.content)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(Panel, "run", package_after_the_change)
+    monkeypatch.setattr(panel_app.viser, "ViserServer", lambda **_: server)
+    argv = [str(recording), *(["--labels", str(labels)] if own_path else [])]
+    panel_main.main(argv)
+
+    [note] = notes
+    if change in ("none", "log"):
+        [(name, data)] = client.sent
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            packed = archive.read(f"{name[:-4]}/{labels.name}")
+        assert packed == labels.read_bytes()
+    else:
+        assert client.sent == []
+        assert f"could not package: {labels.name} changed" in note
 
 
 def test_a_panel_with_no_recording_has_no_package_button(server):

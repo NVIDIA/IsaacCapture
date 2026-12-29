@@ -13,6 +13,8 @@ import argparse
 import sys
 from pathlib import Path
 
+from cts_common.panel.bundle import fingerprint
+
 from ..labels import StepTimeline
 from ..mcap_source import McapFrameSource
 from ..report import run
@@ -45,6 +47,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--port", type=int, default=8080)
     args = parser.parse_args(argv)
 
+    # Before anything reads the files, so a later change cannot slip past it.
+    scored = fingerprint(args.recording, args.labels)
     timeline = (
         StepTimeline.load(args.labels)
         if args.labels
@@ -58,6 +62,7 @@ def main(argv: list[str] | None = None) -> int:
         source.tracks(),
         Path(args.recording),
         timeline,
+        scored,
         host=args.host,
         port=args.port,
     )

@@ -32,7 +32,8 @@ status-list HTML and submission archive.
   the recording.
 - **Score the bytes you pack.** The packaging command reads the take once, into a private
   copy, and scores and packs that copy; reading the original twice lets the verdict and
-  the packed files disagree.
+  the packed files disagree. The viewers score when they open, so they take a
+  `fingerprint` first and refuse to pack a recording or labels file that differs from it.
 - **After moving code in or out of here, run pre-commit, not only the tests.** Under
   `from __future__ import annotations` a name used only in a type hint is never
   evaluated, so a dropped import passes every test and fails ruff (F821).

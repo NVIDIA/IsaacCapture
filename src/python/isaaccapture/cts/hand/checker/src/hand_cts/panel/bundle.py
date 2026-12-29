@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 
 from cts_common.panel import bundle as _bundle
 from cts_common.panel.track import Track
@@ -28,6 +28,7 @@ def build(
     tracks: dict[str, Track],
     recording: Path | str,
     timeline: StepTimeline | None = None,
+    scored: Mapping[str, str | None] | None = None,
     on_progress: Callable[[float], None] | None = None,
 ) -> tuple[str, bytes]:
     """The archive's filename and its bytes. ``on_progress`` is called with 0.0–1.0."""
@@ -38,6 +39,7 @@ def build(
         groups=status.groups(report),
         series=series(tracks),
         package=PACKAGE,
+        scored=scored,
         on_progress=on_progress,
     )
 

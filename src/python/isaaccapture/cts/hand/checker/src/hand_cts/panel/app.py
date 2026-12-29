@@ -14,6 +14,7 @@ import time
 from dataclasses import replace
 from html import escape
 from pathlib import Path
+from typing import Mapping
 
 import numpy as np
 import viser
@@ -131,12 +132,14 @@ class Panel:
         tracks: dict[str, Track],
         recording: Path | None = None,
         timeline: StepTimeline | None = None,
+        scored: Mapping[str, str | None] | None = None,
     ) -> None:
         self._server = server
         self._report = report
         self._tracks = tracks
         self._recording = recording
         self._timeline = timeline
+        self._scored = scored
         self._duration_s = max((t.duration_s for t in tracks.values()), default=0.0)
         self._playhead_s = 0.0
 
@@ -339,6 +342,7 @@ class Panel:
                 self._tracks,
                 self._recording,
                 self._timeline,
+                self._scored,
                 on_progress=self._package_progress,
             )
             self._package_bar.animated = True
@@ -346,9 +350,9 @@ class Panel:
             self._package_note.content = render.packaged(
                 name, len(data), hashlib.sha256(data).hexdigest()
             )
-        except OSError as unreadable:
-            # The take moved or became unreadable since the panel started.
-            self._package_note.content = render.package_failed(unreadable)
+        except OSError as unusable:
+            # The take moved, changed or became unreadable since the panel started.
+            self._package_note.content = render.package_failed(unusable)
         finally:
             time.sleep(REENABLE_DELAY_S)
             self._package_bar.animated = False
@@ -498,11 +502,12 @@ def serve(
     tracks: dict[str, Track],
     recording: Path | None = None,
     timeline: StepTimeline | None = None,
+    scored: Mapping[str, str | None] | None = None,
     host: str = "127.0.0.1",
     port: int = 8080,
 ) -> None:
     server = viser.ViserServer(host=host, port=port)
-    panel = Panel(server, report, tracks, recording, timeline)
+    panel = Panel(server, report, tracks, recording, timeline, scored)
     print(f"[panel] http://localhost:{server.get_port()} — Ctrl+C to stop")
     try:
         panel.run()
