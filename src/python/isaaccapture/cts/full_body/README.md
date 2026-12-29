@@ -145,9 +145,9 @@ Two things to know before your first take:
 After the tenth pose the recording closes, *"Done. You can stop now."* plays, and the
 panel reports what the labels came out as. The first rows are about the file — record
 count, timestamps, whether all ten windows resolved. The rest are named after the steps
-and look for that pose in the recording. `BAD` means the pose was not found or the window
-had no measurable frames, so read the detail, and check the tracking and the checker's
-report before you decide what caused it. The pose is not looked for in `a_pose_still`,
+and look for that pose in the recording. There, `BAD` means the pose was not found or the
+window had no measurable frames, so read the detail, and check the tracking and the
+checker's report before you decide what caused it. The pose is not looked for in `a_pose_still`,
 `neutral_stance` and `march_in_place`; they get a row only when they had no measurable
 frames.
 
@@ -215,6 +215,7 @@ Problems with the setup, CloudXR or the headset connection are in
 | **Spoken cues are off**, on the panel | `aplay` is missing. The take still records, paced the same, with on-screen cues only. To hear the cues, install `alsa-utils` and restart the panel. |
 | The panel is not at 8081 | Something else held that port, so it moved to the next free one. Use the `http://localhost:…` line the run prints, which is always the real one. |
 | The headset's browser cannot load the panel | Use the `[capture] headset:` address the run prints. If that does not load, the port is not reachable from the headset: check the host firewall; the panel itself listens on every interface. |
+| `frames recorded` or `windows labelled` is `BAD` | The step windows do not match the recording, and some steps may have no label. Do not trust any verdict on this take. Record again; if the row is `BAD` again, report it with the take's `.log`: with a suit, the capture can miscount the frames when the suit's rate differs from its own. |
 | One `BAD` row in the label report, the rest `ok` | Read its detail. If the pose was missed, or pressed at the wrong moment, record another take. If the window had no measurable frames, check the tracking first. |
 | Most rows `BAD`, with numbers that do not change (`pelvis drops 0 cm`, both hands at one height) | The joint stream may be frozen. The checker shows it as `continuity.max_joint_velocity` at `peak 0.0 m/s`; if so, fix the device or plugin before you record again. |
 
