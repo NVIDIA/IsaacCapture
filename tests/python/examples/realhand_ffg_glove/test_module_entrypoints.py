@@ -22,7 +22,7 @@ def test_help_outside_checkout(module, tmp_path):
     environment = os.environ.copy()
     environment["PYTHONPATH"] = os.pathsep.join(
         (
-            str(repo_root() / "examples/realhand_ffg_glove/python"),
+            str(repo_root() / "examples/devices/realhand_ffg_glove/python"),
             environment.get("PYTHONPATH", ""),
         )
     )

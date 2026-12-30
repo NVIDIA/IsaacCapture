@@ -6,7 +6,7 @@ import sys
 import pytest
 from repo_paths import repo_root
 
-sys.path.insert(0, str(repo_root() / "examples/realhand_hands/python"))
+sys.path.insert(0, str(repo_root() / "examples/devices/realhand_hands/python"))
 
 from _samples import human_sample
 

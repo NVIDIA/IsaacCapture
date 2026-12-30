@@ -16,7 +16,7 @@ Capture package, then install the example:
 
 .. code-block:: console
 
-   $ uv pip install -e ./examples/realhand_hands
+   $ uv pip install -e ./examples/devices/realhand_hands
 
 In-tree installation and tests are opt-in with
 ``-DBUILD_EXAMPLE_REALHAND_HANDS=ON``.
@@ -47,6 +47,6 @@ Later missing or non-finite samples hold that hand's last emitted posture.
 
 The host handles self-collision, physics and actuator control.
 
-The :code-file:`RealHand hands README <examples/realhand_hands/README.md>`
+The :code-file:`RealHand hands README <examples/devices/realhand_hands/README.md>`
 covers installation, input modes, packaged robot models, joint order and
 limits, rate limiting and optional simulation assets.

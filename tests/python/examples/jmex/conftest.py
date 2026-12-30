@@ -17,4 +17,4 @@ if str(_tests_python) not in sys.path:
 
 from repo_paths import repo_root  # noqa: E402
 
-sys.path.insert(0, str(repo_root() / "examples" / "jmex" / "python"))
+sys.path.insert(0, str(repo_root() / "examples" / "devices" / "jmex" / "python"))

@@ -235,7 +235,10 @@ def test_tracking_loss_freezes_rate_limited_motion_per_arm(mode, lost_side, loss
 def test_command_outside_checkout(mode, flag, tmp_path):
     env = os.environ.copy()
     env["PYTHONPATH"] = os.pathsep.join(
-        (str(repo_root() / "examples/realhand_p7/python"), env.get("PYTHONPATH", ""))
+        (
+            str(repo_root() / "examples/devices/realhand_p7/python"),
+            env.get("PYTHONPATH", ""),
+        )
     )
     result = subprocess.run(
         [

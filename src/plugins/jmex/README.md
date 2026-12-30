@@ -29,7 +29,7 @@ Mocap Suit -> MOXI Player -- channel --> jmex_plugin -- "jmex_full_body" --> Ful
 ## Building
 
 The plugin builds only with `BUILD_PLUGIN_JMEX` on; its unit tests need neither the option nor the
-SDK (see [Running the offline tests](../../../examples/jmex/README.md#running-the-offline-tests)).
+SDK (see [Running the offline tests](../../../examples/devices/jmex/README.md#running-the-offline-tests)).
 Unpack the SDK into this directory as `MOXIReceiverSDK/`, so that
 `src/plugins/jmex/MOXIReceiverSDK/sdk/linux-x64/lib/cmake/MOXIReceiverSDK/` exists, then:
 
@@ -61,7 +61,7 @@ project's own build prerequisites still apply; see
    once, then start the runtime:
 
    ```bash
-   uv pip install -e ./examples/jmex
+   uv pip install -e ./examples/devices/jmex
    python -m isaaccapture.cloudxr.service run
    ```
 
@@ -97,7 +97,7 @@ project's own build prerequisites still apply; see
    `channel <N> full body filled 24 of 24 slots`.
 
 5. **Check the stream** with no simulator in the way: with the plugin running, record a few seconds
-   as under [Recording a body pose](../../../examples/jmex/README.md#recording-a-body-pose), adding
+   as under [Recording a body pose](../../../examples/devices/jmex/README.md#recording-a-body-pose), adding
    `--no-plugin` so that the script does not start a second plugin. `joints=24/24` on the progress
    lines means frames from the standard human skeleton have arrived.
 
@@ -218,7 +218,7 @@ TrackerVendor("body.jmex", {"collection_id": "mysuit_full_body"})
 - The skeleton has fixed dimensions, so positions describe the operator's posture, not their size.
 
 For a complete consumer, which drives a Unitree G1 in Isaac Lab from the body pose and records it to
-MCAP, see the [example](../../../examples/jmex/README.md).
+MCAP, see the [example](../../../examples/devices/jmex/README.md).
 
 ## Troubleshooting
 

@@ -9,7 +9,7 @@ from repo_paths import repo_root
 import sys
 
 # Robot example packages must not mask missing imports in the glove-only suite.
-sys.path.insert(0, str(repo_root() / "examples/realhand_ffg_glove/python"))
+sys.path.insert(0, str(repo_root() / "examples/devices/realhand_ffg_glove/python"))
 
 
 def pytest_addoption(parser):
