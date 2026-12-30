@@ -400,7 +400,8 @@ class TeleopSessionConfig:
             device write happens in the same frame. Unlike ``pipeline``, sinks do
             not contribute to the value returned by ``step()`` -- they are
             side-effecting terminals (e.g. a haptic ``HapticSink``). In REMOTE mode
-            sinks run but are not flushed: their data is dropped until it is supported.
+            the session runs each sink and calls ``discard_pending()`` without
+            writing to the device.
         trackers: Optional list of manual trackers (usually not needed - auto-discovered!)
         plugins: List of plugin configurations. Must be empty in REMOTE mode: plugins
             are started on the Teleop Session Server machine (by hand or a script).

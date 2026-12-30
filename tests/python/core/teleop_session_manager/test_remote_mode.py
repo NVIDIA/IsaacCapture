@@ -21,6 +21,7 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import numpy as np
 import pytest
 
 import isaaccapture
@@ -45,7 +46,9 @@ from isaaccapture.deviceio_trackers import (
     TactileTracker,
     TensorPushTracker,
 )
+from isaaccapture.haptic_devices.controller import ControllerHapticDevice
 from isaaccapture.retargeting_engine.deviceio_source_nodes import (
+    HapticSink,
     HeadSource,
     IDeviceIOSink,
     IDeviceIOSource,
@@ -58,6 +61,7 @@ from isaaccapture.retargeting_engine.interface import (
     OutputCombiner,
     TensorGroup,
     TensorGroupType,
+    ValueInput,
 )
 from isaaccapture.retargeting_engine.tensor_types import FloatType
 from isaaccapture.teleop_session_manager import (
@@ -1239,6 +1243,33 @@ class _FlushFailingSink(IDeviceIOSink):
 
 
 class TestRemoteSinks:
+    def test_reusing_a_controller_does_not_play_a_remote_pulse(self):
+        tracker = MagicMock()
+        device = ControllerHapticDevice(tracker)
+        sink = HapticSink("rumble", device)
+        pulse = ValueInput("pulse", device.accepted_type())
+        config = remote_config(
+            OutputCombiner({"pulse": pulse.output("value")}),
+            sinks=[sink.connect({"right": pulse.output("value")})],
+        )
+        value = TensorGroup(device.accepted_type())
+        value[0] = np.array([0.5, 100.0, 0.125], dtype=np.float32)
+        with mock_remote_dependencies(), TeleopSession(config) as session:
+            with patch.object(device, "apply", wraps=device.apply) as apply:
+                session.step(external_inputs={"pulse": {"value": value}})
+                apply.assert_called_once()
+            tracker.apply_right_haptic_feedback.assert_not_called()
+
+        # The first LIVE frame has no right-hand output. Only a fresh pulse may play.
+        live = object()
+        sink.flush_to_device(live)
+        tracker.apply_right_haptic_feedback.assert_not_called()
+        device.apply("right", value[0])
+        sink.flush_to_device(live)
+        tracker.apply_right_haptic_feedback.assert_called_once_with(
+            live, 0.5, 100.0, 0.125
+        )
+
     @pytest.mark.parametrize("mode", ["sync", "pipelined"])
     def test_sinks_run_but_are_not_flushed(self, mode):
         head = _Source("head", HeadTracker())

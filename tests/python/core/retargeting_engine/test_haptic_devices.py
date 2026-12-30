@@ -254,6 +254,20 @@ class TestPushTensorHapticDevice:
 
         assert len(recorder.pushes) == 1
 
+    def test_discard_clears_both_endpoints_without_pushing(self) -> None:
+        device = self._device()
+        recorder = _RecordingHapticPushTracker()
+        device._tracker = recorder
+        for side in device.endpoints():
+            device.apply(side, np.ones(5, dtype=np.float32))
+        device.discard_pending()
+        device.flush(object())
+        assert not recorder.pushes
+
+        device.apply("left", np.zeros(5, dtype=np.float32))
+        device.flush(object())
+        assert [command.endpoint for _, command in recorder.pushes] == ["left"]
+
     def test_flush_swallows_exceptions_and_logs_once_per_endpoint(self, caplog) -> None:
         device = self._device(endpoints=("left",))
         device._tracker = _RecordingHapticPushTracker(fail=True)

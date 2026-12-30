@@ -106,8 +106,9 @@ plugin trackers that read a `collection_id` and require no metadata.
   not raise `PluginCrashException`.
 - Leave `mcap_config`, `oxr_handles`, `oxr_session_factory` and
   `joint_publisher` unset. `session.oxr_session` is `None`.
-- Sink subgraphs run, but the session skips the device writes. Outputs such
-  as haptics are discarded. The session logs a warning on entry.
+- Sink subgraphs run without writing to devices. The session logs a warning
+  on entry and calls `discard_pending()` on each sink after it runs. Override
+  this method in custom sinks that buffer commands for a later device write.
 
 ## Teleop Session Server
 
