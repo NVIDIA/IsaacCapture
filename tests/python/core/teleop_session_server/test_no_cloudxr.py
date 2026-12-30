@@ -941,7 +941,11 @@ def test_the_server_as_a_program_serves_with_no_openxr_runtime(program):
     the real oxr.OpenXRSession fails before it loads one."""
     server = program(
         "--no-launch-cloudxr-runtime",
-        env={"XR_RUNTIME_JSON": None, "NV_CXR_RUNTIME_DIR": None},
+        env={
+            "XR_RUNTIME_JSON": None,
+            "NV_CXR_RUNTIME_DIR": None,
+            "ISAAC_TELEOP_DISABLE_CXR_ENV_CHECKS": None,
+        },
     )
 
     assert server.before_banner == ""
