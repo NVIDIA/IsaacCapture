@@ -20,5 +20,5 @@ target_link_libraries(record_full_body PRIVATE
 
 # Install
 install(TARGETS record_full_body
-    RUNTIME DESTINATION examples/mcap_record_replay/cpp
+    RUNTIME DESTINATION examples/api/mcap_record_replay/cpp
 )

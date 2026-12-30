@@ -198,7 +198,7 @@ the standard `full_body` channel, so the shared script plays it back. In a venv 
 [Running an example](../README.md#running-an-example):
 
 ```bash
-uv pip install -e ./examples/mcap_record_replay
+uv pip install -e ./examples/api/mcap_record_replay
 python -m isaaccapture_examples.mcap_record_replay.replay_full_body \
   examples/jmex/recordings/jmex_full_body.mcap
 ```

@@ -56,7 +56,7 @@ Runnable Example
 
 The Python examples record hands, controllers or full-body tracking and replay
 them in a browser with `viser <https://viser.studio/>`_. The
-:code-file:`Pipelines and channels section <examples/mcap_record_replay/README.md>`
+:code-file:`Pipelines and channels section <examples/api/mcap_record_replay/README.md>`
 lists what each script records and displays, how to add sources and how the
 C++ recorder works with Python replay.
 
@@ -82,7 +82,7 @@ run these commands from the repo root to record five seconds and replay them.
 
    python -m isaaccapture.cloudxr.service start --accept-eula
    source ~/.cloudxr/run/cloudxr.env
-   ./install/examples/mcap_record_replay/cpp/record_full_body 5 recordings/
+   ./install/examples/api/mcap_record_replay/cpp/record_full_body 5 recordings/
    python -m isaaccapture_examples.mcap_record_replay.replay_full_body
 
 Live preview
@@ -95,7 +95,7 @@ command to choose a different viewer port with ``--port``.
 
 .. code-block:: bash
 
-   uv pip install -e ./examples/mcap_record_replay --no-sources
+   uv pip install -e ./examples/api/mcap_record_replay --no-sources
    python -m isaaccapture_examples.mcap_record_replay.live_full_body --accept-eula
    python -m isaaccapture_examples.mcap_record_replay.live_full_body --port 8090 --accept-eula
 
@@ -115,7 +115,7 @@ From the repo root, record hand tracking in the same venv.
 
 .. code-block:: bash
 
-   uv pip install -e ./examples/mcap_record_replay --no-sources
+   uv pip install -e ./examples/api/mcap_record_replay --no-sources
    R="python -m isaaccapture_examples.mcap_record_replay.record_hand"
    $R              # 5 s → ./recordings/hands_<timestamp>.mcap
    $R 10           # record for 10 seconds
@@ -127,7 +127,7 @@ command.
 ``--no-sources`` keeps the ``isaaccapture`` wheel installed in step 4 in place.
 After a rebuild, rerun that install (see
 :ref:`step 4 of Build from source <build-from-source-editable-examples>`).
-Running from ``install/examples/mcap_record_replay`` after ``cmake --install``
+Running from ``install/examples/api/mcap_record_replay`` after ``cmake --install``
 picks up the wheel you just built (see :doc:`/development/build_from_source/index`).
 
 Replaying
@@ -173,7 +173,7 @@ Install the example and demo publisher in a configured development checkout.
 
 .. code-block:: bash
 
-   uv pip install -e ./examples/mcap_record_replay
+   uv pip install -e ./examples/api/mcap_record_replay
    uv pip install -e ./examples/soma_body_publisher
 
 Start the live viewer and connect a CloudXR client. Live preview does not read
@@ -212,7 +212,7 @@ on the publisher. Use a separate output file. Replay works without OpenXR.
 
 ``--rate`` overrides the selected channel's average capture rate for replay
 (0 is unpaced). Replay does not resample or synchronize streams.
-See :code-file:`SOMA body <examples/mcap_record_replay/README.md>`
+See :code-file:`SOMA body <examples/api/mcap_record_replay/README.md>`
 for how the viewer handles rotations and poses, collection and channel names,
 file selection and playback timing.
 
@@ -228,7 +228,7 @@ Install the MCAP example and the existing hand publisher.
 
 .. code-block:: bash
 
-   uv pip install -e ./examples/mcap_record_replay
+   uv pip install -e ./examples/api/mcap_record_replay
    uv pip install -e ./examples/soma_hand_publisher
 
 Start the viewer with joint rotations and connect a CloudXR client.
@@ -271,7 +271,7 @@ Playback defaults to the busier hand's average capture rate. Use ``--rate``
 to override it. The hands replay independently without timestamp
 synchronization or resampling.
 
-See :code-file:`SOMA hands <examples/mcap_record_replay/README.md>`
+See :code-file:`SOMA hands <examples/api/mcap_record_replay/README.md>`
 for how the viewer handles rotations and poses, left and right collections,
 tracked channels, file selection and replay timing.
 
