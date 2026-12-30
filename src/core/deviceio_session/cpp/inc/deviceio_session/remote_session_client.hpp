@@ -117,15 +117,15 @@ private:
                         LinkOptions link_options);
 
     void handle(ReceivedLinkMessage&& message);
-    //! Completes a pending WebSocket upgrade within `timeout`, then starts the link; false while it is pending.
-    bool finish_upgrade(std::chrono::milliseconds timeout);
+    //! Both waiting for another caller and reading the upgrade response count against the same timeout.
+    bool finish_upgrade(std::chrono::milliseconds timeout, std::chrono::steady_clock::time_point begin);
     void throw_if_failed(const std::string& lost_prefix) const;
     //! Waits for `done` (checked under the state mutex) until `timeout`; throws on failure.
     template <typename Done>
     bool wait_for(std::chrono::milliseconds timeout, const std::string& lost_prefix, Done done) const;
 
     std::unique_ptr<State> state_;
-    std::mutex upgrade_mutex_;
+    std::timed_mutex upgrade_mutex_;
     //! A ws:// transport (owned by link_) whose upgrade is not complete; the link starts once it is. Changed under
     //! upgrade_mutex_.
     std::atomic<WebSocketTransport*> upgrade_{ nullptr };
