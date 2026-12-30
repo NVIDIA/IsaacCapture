@@ -92,16 +92,14 @@ def reject_unsupported_inputs(sources: Iterable[Any], trackers: Iterable[Any]) -
 
 
 def collect_trackers(
-    sources: Sequence[Any], sink_trackers: Iterable[Any], extra_trackers: Sequence[Any]
+    sources: Sequence[Any], extra_trackers: Sequence[Any]
 ) -> list[tuple[Any, Any, str]]:
     """``(tracker, vendor, owner)`` for each tracker the server must read, deduplicated by identity.
 
-    Source trackers come first, then ``extra_trackers`` (``TeleopSessionConfig.trackers``). A
-    tracker only a sink uses, and plugin device-status trackers, are left out. ``vendor`` is the
-    first owning source's ``get_vendor()``; ``owner`` names the tracker in error messages.
+    Source trackers come first, then ``TeleopSessionConfig.trackers``, even when a sink shares
+    one. Skip plugin device-status trackers. ``vendor`` comes from the first owning source and
+    ``owner`` names the tracker in error messages.
     """
-    source_ids = {id(source.get_tracker()) for source in sources}
-    skipped = {id(t) for t in sink_trackers if t is not None} - source_ids
     entries: dict[int, list[Any]] = {}
     candidates = [
         (source.get_tracker(), source.get_vendor(), f"source {source.name!r}")
@@ -112,7 +110,7 @@ def collect_trackers(
         for index, tracker in enumerate(extra_trackers)
     ]
     for tracker, vendor, owner in candidates:
-        if tracker is None or id(tracker) in skipped:
+        if tracker is None:
             continue
         if _tracker_type(tracker, owner) == _PLUGIN_STATUS_TRACKER:
             continue

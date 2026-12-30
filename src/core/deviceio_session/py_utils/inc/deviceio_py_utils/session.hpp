@@ -215,8 +215,8 @@ private:
  * start(), connect(), wait_hello_ack(), wait_ready(), close() and the destructor release the GIL for their blocking
  * part; the waits run Python's signal handlers every kSignalCheckPeriod, a TCP connect after each kConnectAttempt.
  * Members change only while the GIL is held, and a released call keeps its own reference to the client, so close()
- * on another thread cannot free it. A wait that throws PeerClosedError leaves the session unconnected. The
- * robot-state calls keep the GIL: they queue and return.
+ * on another thread cannot free it. A wait that throws PeerClosedError drops only the client it waited on.
+ * Robot-state calls keep the GIL: they queue and return.
  */
 class PyRemoteSession : public ITrackerSession
 {
@@ -326,11 +326,14 @@ public:
                               { return client.wait_hello_ack(slice); });
     }
 
-    //! start(), then wait_hello_ack(); on failure the session is left unconnected.
+    //! Start and wait for HELLO_ACK. A failure disconnects only this attempt.
     void connect(const std::string& endpoint, std::string hello_json, int64_t timeout_ms)
     {
         const auto begin = std::chrono::steady_clock::now();
         start(endpoint, std::move(hello_json), timeout_ms);
+        // Another waiter can reconnect while the GIL is released. Compare ownership without keeping the
+        // client alive past wait_on_client(), which drops its last reference without the GIL.
+        const std::weak_ptr<RemoteSessionClient> attempt = client_;
         try
         {
             int64_t left_ms = timeout_ms;
@@ -347,7 +350,10 @@ public:
         }
         catch (...)
         {
-            disconnect();
+            if (!attempt.owner_before(client_) && !client_.owner_before(attempt))
+            {
+                disconnect();
+            }
             throw;
         }
     }

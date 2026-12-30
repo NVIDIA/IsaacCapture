@@ -585,32 +585,38 @@ def test_snapshot_without_declarations(store):
 def test_many_threads_read_while_one_writes(store):
     """Every arm record holds its own number as text and as its sample time, so a torn read shows."""
     records = 2_000
-    failures: list[str] = []
+    failures: list[BaseException] = []
     done = threading.Event()
 
-    def read(use_known_setup: bool) -> None:
-        copy = RobotStateStore()
-        last = 0
-        while not done.is_set():
-            arm = store.latest("arm", 0)
-            if arm.data is not None:
-                if arm.data != str(arm.sample_time_ns).encode() or arm.sequence < last:
-                    failures.append(f"torn read: {arm!r}")
+    def read(use_known_setup: bool, checked: threading.Event) -> None:
+        try:
+            copy = RobotStateStore()
+            last = 0
+            while not done.is_set():
+                arm = store.latest("arm", 0)
+                if arm.data is not None:
+                    assert arm.data == str(arm.sample_time_ns).encode()
+                    assert arm.sequence >= last
+                assert len(store.series()) == 3 and store.connected
+                copy.import_snapshot(
+                    store.export_snapshot(
+                        copy.setup_generation if use_known_setup else 0
+                    )
+                )
+                copied = copy.latest("arm", 0)
+                if copied.data is not None:
+                    assert copied.data == str(copied.sample_time_ns).encode()
+                if last == 0 and arm.sequence > 0:
+                    checked.set()
                 last = arm.sequence
-            if len(store.series()) != 3 or not store.connected:
-                failures.append("series changed")
-            copy.import_snapshot(
-                store.export_snapshot(copy.setup_generation if use_known_setup else 0)
-            )
-            copied = copy.latest("arm", 0)
-            if (
-                copied.data is not None
-                and copied.data != str(copied.sample_time_ns).encode()
-            ):
-                failures.append(f"torn snapshot: {copied!r}")
+        except BaseException as error:
+            failures.append(error)
+            checked.set()
 
+    checks = [threading.Event() for _ in range(4)]
     readers = [
-        threading.Thread(target=read, args=(index % 2 == 0,)) for index in range(4)
+        threading.Thread(target=read, args=(index % 2 == 0, checked))
+        for index, checked in enumerate(checks)
     ]
     for reader in readers:
         reader.start()
@@ -623,13 +629,16 @@ def test_many_threads_read_while_one_writes(store):
                 ),
                 number,
             )
+            if number == records // 2:
+                assert all(checked.wait(30.0) for checked in checks)
     finally:
         done.set()
         for reader in readers:
             reader.join(timeout=30)
 
-    assert failures == []
     assert not any(reader.is_alive() for reader in readers)
+    if failures:
+        raise failures[0]
     newest = store.latest("arm", 0)
     assert newest.data == str(records).encode()
     assert newest.sequence == records
