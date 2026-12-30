@@ -441,9 +441,10 @@ The printer reads ``{prefix}/Color``, ``{prefix}/MonoLeft`` and
 ``{prefix}/MonoRight`` (default prefix ``oak_camera``). Both processes wait for
 a headset to connect to the CloudXR runtime; after that the printer reports
 ``Waiting for data from prefix: ...`` until ``camera_plugin_oak`` pushes with
-the same ``--collection-prefix``. First :ref:`install the built Isaac Capture wheel
-in a virtual environment <build-from-source-install-package>`. Run each process in
-its own shell with that environment activated:
+the same ``--collection-prefix``. The CloudXR service command needs the
+:ref:`built Isaac Capture wheel installed in an activated virtual environment
+<build-from-source-install-package>`. The plugin and the printer are native
+executables; run each in its own shell:
 
 .. code-block:: bash
 
