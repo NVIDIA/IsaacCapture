@@ -280,6 +280,45 @@ TEST_CASE("TrackerSampleStreamReader: refuses bytes that end inside a record", "
     CHECK_THROWS_AS(reader.add_setup(setup), std::runtime_error);
 }
 
+TEST_CASE("TrackerSampleStreamReader: a malformed Message leaves the entire tick unapplied", "[mcap][sample_stream]")
+{
+    StreamRecorder rec;
+    HeadChannels head(rec.writer, "0", { "head" });
+    core::TrackerSampleStreamReader reader;
+    head.write(0, head_record(1.0f));
+    reader.add_setup(rec.out.take_setup());
+    REQUIRE(reader.add_samples(rec.out.take_samples(), 1, 100));
+    REQUIRE(reader.snapshot(100, kMaxAge));
+    const auto first = reader.latest("0/head");
+
+    HeadChannels undeclared(rec.writer, "1", { "head" });
+    head.write(0, head_record(2.0f));
+    undeclared.write(0, head_record(3.0f));
+    auto malformed = rec.out.take_samples();
+    // A complete MCAP record with a zero-length body cannot contain a Message header.
+    malformed.insert(malformed.end(), { static_cast<uint8_t>(mcap::OpCode::Message), 0, 0, 0, 0, 0, 0, 0, 0 });
+    head.write(0, head_record(4.0f));
+    const auto next = rec.out.take_samples();
+    malformed.insert(malformed.end(), next.begin(), next.end());
+    CHECK_FALSE(reader.add_samples(malformed, 1, 200));
+    CHECK_THROWS_WITH(reader.add_samples(malformed, 2, 200), Catch::Matchers::ContainsSubstring("bad Message record"));
+
+    REQUIRE(reader.snapshot(200, kMaxAge));
+    CHECK(reader.published_tick_time_ns() == 100);
+    const auto retained = reader.latest("0/head");
+    REQUIRE(retained.bytes);
+    CHECK(head_x(*retained.bytes) == 1.0f);
+    CHECK(retained.sequence == first.sequence);
+    CHECK(reader.dropped_messages() == 0);
+
+    REQUIRE(reader.add_samples(next, 2, 200));
+    REQUIRE(reader.snapshot(200, kMaxAge));
+    const auto accepted = reader.latest("0/head");
+    REQUIRE(accepted.bytes);
+    CHECK(head_x(*accepted.bytes) == 4.0f);
+    CHECK(accepted.sequence == first.sequence + 1);
+}
+
 TEST_CASE("McapTrackerViewers: a stream source reads the newest record until a newer one arrives",
           "[mcap][sample_stream][tracker_viewers]")
 {
