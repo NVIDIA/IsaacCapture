@@ -840,15 +840,16 @@ def test_a_local_robot_app_is_refused_while_the_server_program_keeps_the_path(
         with _robot_app(program, robot_description=DESCRIPTION) as session:
             assert session.robot_state_active, program.log()
             assert session.publish_robot_state("arm", [0.25, 1.0])
-            # The description can arrive while the arm reading is still pending at close.
+            # Wait for delivery before close. The one-shot reading may age out before the observer runs.
             with RobotState.connect(robot="test_arm") as observer:
-                assert _wait_for(
+                arm = _wait_for(
                     lambda: (
                         observer.refresh()
-                        and (arm := observer.joints("arm")) is not None
-                        and arm["joint1"].position == 0.25
+                        and observer.connected
+                        and observer.joints("arm", allow_stale=True)
                     )
-                ), program.log()
+                )
+                assert arm and arm["joint1"].position == 0.25, program.log()
 
         with RobotState.connect() as reader, _local_backends() as backends:
             assert _wait_for(lambda: reader.refresh() and not reader.connected)
