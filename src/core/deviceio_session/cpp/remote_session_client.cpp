@@ -168,16 +168,29 @@ std::unique_ptr<RemoteSessionClient> RemoteSessionClient::connect(std::unique_pt
 bool RemoteSessionClient::wait_hello_ack(std::chrono::milliseconds timeout)
 {
     const auto begin = std::chrono::steady_clock::now();
-    if (!finish_upgrade(timeout))
+    if (!finish_upgrade(timeout, begin))
     {
         return false;
     }
     return wait_for(remaining(timeout, begin), kHelloAckLostPrefix, [this] { return state_->hello_ack.has_value(); });
 }
 
-bool RemoteSessionClient::finish_upgrade(std::chrono::milliseconds timeout)
+bool RemoteSessionClient::finish_upgrade(std::chrono::milliseconds timeout, std::chrono::steady_clock::time_point begin)
 {
-    std::lock_guard<std::mutex> lock(upgrade_mutex_);
+    if (upgrade_.load() == nullptr)
+    {
+        return true;
+    }
+    std::unique_lock<std::timed_mutex> lock(upgrade_mutex_, std::defer_lock);
+    if (timeout.count() < 0)
+    {
+        lock.lock();
+    }
+    else if (timeout.count() == 0 ? !lock.try_lock() : !lock.try_lock_until(begin + timeout))
+    {
+        return false;
+    }
+    // Another caller may have started the link while we waited.
     WebSocketTransport* const upgrade = upgrade_.load();
     if (upgrade == nullptr)
     {
@@ -187,7 +200,7 @@ bool RemoteSessionClient::finish_upgrade(std::chrono::milliseconds timeout)
     bool upgraded = false;
     try
     {
-        upgraded = upgrade->wait_upgraded(timeout);
+        upgraded = upgrade->wait_upgraded(remaining(timeout, begin));
     }
     catch (const std::runtime_error&)
     {
@@ -205,8 +218,8 @@ bool RemoteSessionClient::finish_upgrade(std::chrono::milliseconds timeout)
     {
         throw std::runtime_error(std::string(kHelloAckLostPrefix) + "closed");
     }
-    upgrade_ = nullptr;
     link_->start();
+    upgrade_ = nullptr;
     return true;
 }
 
@@ -331,7 +344,7 @@ bool RemoteSessionClient::wait_for(std::chrono::milliseconds timeout, const std:
 RemoteReadyState RemoteSessionClient::wait_ready(std::chrono::milliseconds timeout)
 {
     const auto begin = std::chrono::steady_clock::now();
-    if (!finish_upgrade(timeout))
+    if (!finish_upgrade(timeout, begin))
     {
         return RemoteReadyState::Pending;
     }

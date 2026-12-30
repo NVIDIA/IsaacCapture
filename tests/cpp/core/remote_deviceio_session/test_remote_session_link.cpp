@@ -48,6 +48,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <functional>
+#include <future>
 #include <limits>
 #include <map>
 #include <memory>
@@ -837,6 +838,46 @@ TEST_CASE("RemoteSessionClient: start reports a connection nothing accepts; wait
                                      "/teleop refused: HTTP/1.1 404 Not Found"));
         client->close();
     }
+}
+
+TEST_CASE("RemoteSessionClient: concurrent waits keep their own WebSocket upgrade deadlines", "[remote][session][network]")
+{
+    // Leave the upgrade unanswered. The last case acquires the lock partway through its own wait.
+    const auto timeout = GENERATE(0ms, 100ms, 800ms);
+    test_support::Listener listener(core::Endpoint{ "127.0.0.1", 0 });
+    Robot robot;
+    const auto client = core::RemoteSessionClient::start(tcp_endpoint(listener, true), kHello, robot.stream, kWait);
+    auto ack = std::async(std::launch::async, [&] { return client->wait_hello_ack(500ms); });
+    REQUIRE(ack.wait_for(50ms) == std::future_status::timeout);
+
+    const auto start = std::chrono::steady_clock::now();
+    CHECK(client->wait_ready(timeout) == core::RemoteReadyState::Pending);
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+    CHECK(elapsed >= timeout);
+    CHECK(elapsed < timeout + 250ms);
+    CHECK_FALSE(ack.get());
+}
+
+TEST_CASE("RemoteSessionClient: a readiness poll leaves another thread's WebSocket upgrade in progress",
+          "[remote][session][network]")
+{
+    test_support::Listener listener(core::Endpoint{ "127.0.0.1", 0 });
+    Robot robot;
+    const auto client = core::RemoteSessionClient::start(tcp_endpoint(listener, true), kHello, robot.stream, kWait);
+    auto ack = std::async(std::launch::async, [&] { return client->wait_hello_ack(kWait); });
+    REQUIRE(ack.wait_for(50ms) == std::future_status::timeout);
+    CHECK(client->wait_ready(0ms) == core::RemoteReadyState::Pending);
+    REQUIRE(ack.wait_for(0ms) == std::future_status::timeout);
+
+    // Answer only after the poll has returned. The original waiter must still be able to send HELLO.
+    auto accepted = listener.accept(kWait);
+    REQUIRE(accepted);
+    const auto host = core::RemoteSessionHost::adopt(std::move(accepted->socket), true);
+    REQUIRE(host->wait_hello(kWait) == kHello);
+    host->send_hello_ack(kHelloAck);
+    host->send_ready(kReady);
+    REQUIRE(ack.get());
+    CHECK(client->wait_ready(kWait) == core::RemoteReadyState::Ready);
 }
 
 TEST_CASE("RemoteSessionClient: close ends a wait for HELLO_ACK on another thread", "[remote][session][network]")
