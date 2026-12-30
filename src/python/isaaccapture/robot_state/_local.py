@@ -104,9 +104,9 @@ def _make_private_dir(directory: Path) -> Path:
     return directory
 
 
-def _check_private_dir(directory: Path) -> None:
+def _check_private_dir(directory: Path, *, follow_symlinks: bool = True) -> None:
     """Raise OSError unless `directory` belongs to this user and is closed to everybody else."""
-    info = os.stat(directory)
+    info = os.stat(directory, follow_symlinks=follow_symlinks)
     if not stat.S_ISDIR(info.st_mode):
         raise NotADirectoryError(f"{directory} is not a directory")
     if info.st_uid != os.getuid():
@@ -586,6 +586,9 @@ class LocalClient:
         self.close()
         if self._problem is not None:
             raise OSError(self._problem)
+        if getattr(socket, "SO_PEERCRED", None) is None:
+            # Without peer credentials the socket directory must be private even on a retry.
+            _check_private_dir(Path(self._path).parent, follow_symlinks=False)
         connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
             connection.settimeout(self._timeout_s)

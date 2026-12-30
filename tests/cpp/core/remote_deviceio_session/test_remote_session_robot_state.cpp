@@ -345,10 +345,11 @@ TEST_CASE("RemoteSessionClient: a refused robot state setup stays pending on ret
     const auto store = std::make_shared<core::RobotStateStore>();
     Session session(store);
     // Each schema fits. Together with the Channel records they exceed one link payload.
-    std::vector<core::RobotSeriesDeclaration> declarations{ series("arm"), series("leg") };
-    for (auto& declaration : declarations)
+    std::vector<core::RobotSeriesDeclaration> declarations;
+    for (size_t i = 0; i < core::kMaxPayloadSize / core::kMaxRobotSchemaBytes; ++i)
     {
-        declaration.schema_data.resize(core::kMaxPayloadSize / 2);
+        auto& declaration = declarations.emplace_back(series(i == 0 ? "arm" : "joint" + std::to_string(i)));
+        declaration.schema_data.resize(core::kMaxRobotSchemaBytes);
     }
     session.client->set_robot_state(std::move(declarations));
     for (int attempt = 0; attempt < 2; ++attempt)

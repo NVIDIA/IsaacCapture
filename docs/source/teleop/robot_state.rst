@@ -850,8 +850,10 @@ Security
 --------
 
 On Linux, the service and the reader check the user ID of the process
-at the other end of the socket. On systems without ``SO_PEERCRED``, use
-a private socket directory that you own.
+at the other end of the socket. On systems without ``SO_PEERCRED``, the
+reader checks the socket directory before each connection. Use a private
+directory that you own and specify the directory directly, without a
+symbolic link.
 
 Any program running as the same user can read the socket or serve the path
 first. The ``robot`` argument filters by name only. Give simulated and
