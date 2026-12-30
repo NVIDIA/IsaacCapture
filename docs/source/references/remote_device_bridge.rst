@@ -12,9 +12,7 @@ were local.
 On this page the *Isaac Capture session* is the application that reads device
 data, for example one built on :doc:`/teleop/teleop_session`, together with
 the runtime it uses. The *workstation* runs the Isaac Capture session, and the
-*device machine* is the machine the device is attached to. *Schema samples*
-are the FlatBuffer samples a plugin pushes through its session's schema
-channel; device data other than hand joints travels this way.
+*device machine* is the machine the device is attached to.
 
 .. figure:: /_static/remote-device-bridge-overview.svg
    :alt: Two device plugins started with --remote, each on its own device machine, each opening one connection to remote_device_bridge on the workstation, which runs one child process per plugin. Each child process pushes its plugin's data into the Isaac Capture session, as a plugin in local mode would.
@@ -23,49 +21,26 @@ channel; device data other than hand joints travels this way.
 
    Each device plugin runs with ``--remote=<host>`` on its device machine and
    opens one connection to ``remote_device_bridge``, which you start on the
-   workstation (``<host>``). The bridge runs one child process per plugin; the
-   child pushes that plugin's data into the Isaac Capture session, as the
-   plugin would itself in local mode (dashed box). Each connection carries hand
-   joints and schema samples to the bridge and, for a plugin that asks for
-   them, wrist poses back.
+   workstation (``<host>``). Each connection carries hand joints and other
+   device data (schema samples) to the bridge and, for a plugin that asks
+   for them, wrist poses back. The dashed box shows local mode.
 
 Architecture
 ------------
 
-.. list-table::
-   :header-rows: 1
-   :widths: 22 38 40
+The bridge is a standalone executable, not a device plugin. Start it by hand
+or from your own service before the plugins. See `Supported devices`_ for
+plugins that offer ``--remote`` and :ref:`remote-device-bridge-add-remote`
+to add the option to yours.
 
-   * - Role
-     - Software
-     - What it does
-   * - **Device plugin** (device machine)
-     - A plugin started with ``--remote``, such as ``manus_hand_plugin``
-     - Reads the device, sends its samples to the bridge, and receives wrist
-       poses back.
-   * - **Bridge** (workstation)
-     - ``remote_device_bridge``
-     - Listens for plugins and starts one bridge child process per plugin.
-   * - **Isaac Capture session** (workstation)
-     - An OpenXR application, for example one built on
-       :doc:`/teleop/teleop_session`, and the runtime it uses
-     - Receives the pushed samples, provides the wrist poses, and reads the
-       data as if the plugin were local.
-
-The bridge is a standalone executable, not a device plugin: start it by hand,
-or from your own service, before the plugins.
-
-A plugin offers the bridge through its ``--remote`` option; see
-`Supported devices`_ for the plugins that have it and
-:ref:`remote-device-bridge-add-remote` to add it to yours.
+**Architecture** in the :code-file:`bridge README <src/plugins/remote_device_bridge/README.md>`
+describes the roles on each machine, how device data travels and where the
+transport can be replaced.
 
 .. note::
 
-   The transport is plain TCP, meant for a local network and for testing; it
-   has no authentication or encryption, so use it on a network you trust. The
-   transport sits behind an interface in the code, so it can be replaced, on
-   both the bridge and the plugin side, with one that meets a deployment's
-   performance and security needs.
+   The bridge uses plain TCP for local networks and testing. It has no
+   authentication or encryption, so use it only on a network you trust.
 
 .. contents:: On this page
    :depth: 2
@@ -77,8 +52,8 @@ Build both machines from the same source, as both ends need the same protocol
 version. The bridge and ``--remote`` are built on Linux only. The CMake option
 ``BUILD_PLUGIN_REMOTE_DEVICE_BRIDGE`` (default ``ON``) builds the bridge, the
 library behind a plugin's ``--remote`` option, and
-``remote_hand_sender_synthetic``. See :doc:`/development/build_from_source/index`
-for the prerequisites.
+``remote_hand_sender_synthetic``, a stand-in for a hand plugin.
+See :doc:`/development/build_from_source/index` for the prerequisites.
 
 On the workstation, from the repository root:
 
@@ -114,15 +89,15 @@ root:
    ./install/plugins/remote_device_bridge/remote_device_bridge
 
 The bridge listens on port 47500 on all IPv4 interfaces. Run
-``remote_device_bridge --help`` for its options;
-:code-file:`src/plugins/remote_device_bridge/README.md` also gives their limits
-and the address format.
+``remote_device_bridge --help`` for its options. **Options** in the
+:code-file:`bridge README <src/plugins/remote_device_bridge/README.md>`
+gives their defaults, limits and address format.
 
 **Step 2 (optional) — Check the bridge without hardware**
 
-``remote_hand_sender_synthetic`` stands in for a hand plugin and connects to
+``remote_hand_sender_synthetic`` connects to
 ``127.0.0.1:47500`` by default. Run it in a second terminal on the
-workstation while the bridge keeps running; no headset is needed:
+workstation for 30 s while the bridge keeps running. No headset is needed:
 
 .. code-block:: bash
 
@@ -139,73 +114,47 @@ Give ``--remote`` the workstation's address (``192.0.2.10`` here):
 
    ./install/plugins/manus/manus_hand_plugin --remote=192.0.2.10:47500
 
-Write ``--remote=<address>``: a space-separated value is not recognized.
+Write ``--remote=<address>``. With a space instead of ``=`` the plugin
+ignores the option and runs locally.
 
 **What healthy looks like**
 
-Every 5 s the bridge logs one status line per plugin. With
-``remote_hand_sender_synthetic`` (two hands at 90 Hz, no headset) a line
-reads as follows, without the usual prefix of time, level, logger and process
-ID:
+Every 5 s the bridge logs one status line per plugin. In the example with
+two synthetic hands at 90 Hz and no headset, ``applied=900`` means the
+bridge pushed 900 samples into the runtime and ``stale=0`` means none
+exceeded the age limit.
 
-.. code-block:: text
-
-   [bridge c1] 5s: rx hand=900 schema=0 | applied=900 coalesced=0 stale=0 queue_max=2 | tx wrist=900 | age_ms p50=0.1 p99=0.4 max=3.3 | rtt_ms min=0.0 last=0.0 | offset_ms=0.001 clock=two-way
-
-Trouble shows as a ``stale`` count above 0 on line after line, or as
-``clock=one-way`` while the bridge runs with the default ``--clock-source``.
-:code-file:`src/plugins/remote_device_bridge/README.md` explains every field.
+Watch for repeated nonzero ``stale`` counts. If you left the clock mapping
+option (``--clock-source``) at its default, ``clock=one-way`` also indicates
+trouble. **Status output** in the
+:code-file:`bridge README <src/plugins/remote_device_bridge/README.md>`
+shows the full example and explains each field.
 
 Supported devices
 -----------------
 
-.. list-table::
-   :header-rows: 1
-   :widths: 18 20 30 32
+The :doc:`MANUS plugin </device/hand_tracking/manus>` sends hand joints
+and sensor samples. Wrist poses come from the headset or controllers on
+the workstation. Without a wrist pose, MANUS marks the joints as not tracked.
 
-   * - Device
-     - Plugin
-     - What is carried
-     - Notes
-   * - :doc:`/device/hand_tracking/manus`
-     - ``manus_hand_plugin``
-     - Hand joints and sensor (schema) samples
-     - Wrist poses come from the headset or controllers on the workstation.
+Remote mode carries no haptic feedback. Only one plugin at a time can
+supply each hand. If the bridge stops or the link fails, the plugin does
+not reconnect. Start the bridge, then restart the plugin.
 
-Known limitations:
-
-- Remote mode carries no haptic feedback.
-- A left or right hand is accepted from one plugin at a time.
-- The plugin does not reconnect after the bridge stops; restart it.
-- The bridge and ``--remote`` run on Linux only.
+See **Architecture** and **Behavior and limits** in the
+:code-file:`bridge README <src/plugins/remote_device_bridge/README.md>`
+for the MANUS data path, hand ownership, connection failures and wrist poses.
 
 .. _remote-device-bridge-add-remote:
 
 Add ``--remote`` to a plugin
 ----------------------------
 
-This section is for plugin authors who want to give their own plugin a
-``--remote`` option. These steps follow the MANUS plugin;
-:code-file:`src/plugins/remote_device_bridge/README.md` lists the build
-limits.
-
-1. Create the plugin's session through a ``core::PluginSessionFactory``
-   instead of constructing ``core::OpenXRSession`` directly, as
-   :code-file:`src/plugins/manus/core/manus_hand_tracking_plugin.cpp` does.
-2. In the executable's ``main.cpp`` (:code-file:`src/plugins/manus/app/main.cpp`),
-   accept ``--remote=<host>[:<port>]``, parse it with
-   ``remote_plugin_session::parse_remote`` before the plugin starts, and pass
-   ``remote_plugin_session::make_remote_plugin_session_factory`` instead of the
-   local factory.
-3. In the executable's ``CMakeLists.txt``
-   (:code-file:`src/plugins/manus/app/CMakeLists.txt`), link
-   ``Teleop::remote_plugin_session`` and define a compile flag only when that
-   target exists. Put the code of step 2 under that flag, and stop with an
-   error when ``--remote`` is given without it.
-
-The remote session carries hand-tracking pushes, schema pushes and wrist
-poses. Its pull channel exposes no trackers, so a plugin that reads trackers of
-the workstation cannot use them over the bridge.
+To let a plugin send device data to the bridge, follow the MANUS example
+in the :code-file:`bridge README <src/plugins/remote_device_bridge/README.md>`.
+The section on adding ``--remote`` covers the session factory, address
+parsing and build changes. **Build limits** explains which plugins can
+link the library. The remote session cannot read workstation trackers.
 
 Troubleshooting
 ---------------
@@ -224,15 +173,15 @@ Quoted messages are the identifying part of each log line.
      - ``--remote`` was given with a space. The plugin ignores it and runs in
        local mode. Use ``--remote=192.0.2.10:47500``.
    * - The application shows no hand movement, while the bridge's status
-       line shows ``applied`` above 0.
+       line shows samples pushed into the runtime (``applied`` above 0).
      - The runtime has no wrist pose, so the MANUS plugin marks the joints as
-       not tracked (see Wrist poses in
-       :code-file:`src/plugins/remote_device_bridge/README.md`). Connect a
-       headset or controllers to the runtime.
+       not tracked. Connect a headset or controllers to the runtime. **Wrist
+       poses** in the :code-file:`bridge README <src/plugins/remote_device_bridge/README.md>`
+       explains what happens when poses stop arriving.
    * - ``stale`` stays above 0 on every bridge status line.
-     - Samples reach the bridge, or wait for a push, longer than
-       ``--max-sample-age-ms``; ``age_ms`` shows how long. Use a faster or
-       less loaded link, or raise ``--max-sample-age-ms``.
+     - Samples take longer to arrive or wait for a push than the age limit
+       set by ``--max-sample-age-ms``. ``age_ms`` shows how long. Use a faster
+       or less loaded link, or raise the limit.
    * - The plugin logs ``RemotePluginSession: the session with the bridge is lost: <reason>``
        and exits.
      - The bridge stopped or the link failed. The plugin does not reconnect:
@@ -244,9 +193,9 @@ Quoted messages are the identifying part of each log line.
      - The runtime that ``cloudxr.env`` points to is not running. Start it
        as in Quick start, then restart the plugin.
    * - The plugin logs ``bridge rejected the session: bridge full``.
-     - ``--max-clients`` plugins are already connected. Stop one, or restart
-       the bridge with a larger ``--max-clients``; then restart the refused
-       plugin.
+     - The number of connected plugins has reached the ``--max-clients``
+       limit. Stop one or restart the bridge with a higher limit, then
+       restart the refused plugin.
    * - The plugin logs ``TcpSocket::connect(192.0.2.10:47500) failed: connect timed out``.
      - A firewall on the workstation drops the bridge port, or the address
        reaches no machine. Allow ``47500/tcp``, or the ``--listen`` port, as in
@@ -259,9 +208,9 @@ Quoted messages are the identifying part of each log line.
      - The plugin and the bridge come from different source versions. Rebuild
        both from the same source.
    * - The bridge logs ``channel <id> refused: schema '<id>' sample size <n> bytes exceeds bridge cap <cap> bytes; channel refused``.
-     - The plugin's schema samples are larger than ``--max-schema-bytes``.
-       Reduce the plugin's maximum sample size; samples above the default
-       are not known to work.
+     - The plugin's schema samples exceed the size limit set by
+       ``--max-schema-bytes``. Reduce the plugin's maximum sample size.
+       Samples above the default are not known to work.
    * - The plugin stops with ``ManusHandPlugin: --remote requires a build with BUILD_PLUGIN_REMOTE_DEVICE_BRIDGE=ON``.
      - The plugin was built without the bridge library. Configure with
        ``-DBUILD_PLUGIN_REMOTE_DEVICE_BRIDGE=ON`` on Linux and rebuild.
@@ -269,7 +218,8 @@ Quoted messages are the identifying part of each log line.
      - Another plugin, through the bridge or locally on the workstation,
        already pushes that hand. Stop it, then restart this plugin.
    * - The plugin stops with ``ManusHandPlugin: --remote cannot be combined with the 'haptic' data set; use --datasets=human,sensors``.
-     - Leave out ``--datasets``, or use ``--datasets=human,sensors``.
+     - Leave out ``--datasets``, or select only hand joints and sensor
+       samples with ``--datasets=human,sensors``.
    * - The bridge stops with ``TcpSocket::listen(0.0.0.0:47500) failed: bind: Address already in use``.
      - Another bridge or program holds the port. Stop it, or pick another
        port with ``--listen``.
