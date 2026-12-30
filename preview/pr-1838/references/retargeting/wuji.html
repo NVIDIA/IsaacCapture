@@ -401,9 +401,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../device_provider_monitoring.html">Device provider monitoring</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../televiz.html">Televiz</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../camera_streaming.html">Camera Streaming</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../human1m_user_guide.html">Writing a Human-1M dataset in Python</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../human1m_validation.html">Human-1M writer validation</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../human1m_writer.html">Human-1M shard writer</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../human1m.html">Human-1M</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../pose_provider.html">Pose Provider</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../mcap_record_replay.html">MCAP Recording &amp; Replay</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../cloudxr.html">CloudXR Service</a></li>
@@ -467,44 +465,14 @@
   <section id="retargeter-wuji-glove-to-wuji-hand">
 <h1>Retargeter: Wuji Glove to Wuji Hand<a class="headerlink" href="#retargeter-wuji-glove-to-wuji-hand" title="Link to this heading">#</a></h1>
 <p><code class="docutils literal notranslate"><span class="pre">WujiHandRetargeter</span></code> maps hand tracking from any OpenXR
-<code class="docutils literal notranslate"><span class="pre">XR_EXT_hand_tracking</span></code> source to the 20 joint commands of a Wuji Hand or
-Wuji Hand 2. It wraps the retargeting support in <code class="docutils literal notranslate"><span class="pre">wuji_sdk</span></code> and does not
-depend on the Wuji glove plugin.</p>
+<code class="docutils literal notranslate"><span class="pre">XR_EXT_hand_tracking</span></code> source to joint commands for a Wuji Hand or Wuji Hand 2.
+It uses <code class="docutils literal notranslate"><span class="pre">wuji_sdk</span></code> for retargeting and does not require the Wuji glove plugin.</p>
 <section id="at-a-glance">
 <h2>At a glance<a class="headerlink" href="#at-a-glance" title="Link to this heading">#</a></h2>
-<div class="pst-scrollable-table-container"><table class="table">
-<colgroup>
-<col style="width: 22.0%" />
-<col style="width: 78.0%" />
-</colgroup>
-<thead>
-<tr class="row-odd"><th class="head"><p>Stage</p></th>
-<th class="head"><p>What happens</p></th>
-</tr>
-</thead>
-<tbody>
-<tr class="row-even"><td><p>Input</p></td>
-<td><p>A 26-joint OpenXR <code class="docutils literal notranslate"><span class="pre">HandInput</span></code> for the configured side.</p></td>
-</tr>
-<tr class="row-odd"><td><p>Mapping</p></td>
-<td><p>The OpenXR joints are reduced to the 21-joint MediaPipe hand layout
-(positions only; joint orientations are not used).</p></td>
-</tr>
-<tr class="row-even"><td><p>Retargeting</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">wuji_</span><wbr><span class="pre">sdk.</span><wbr><span class="pre">retargeting.</span><wbr><span class="pre">RetargetSession</span></code> maps the hand pose to the
-selected Wuji hand model.</p></td>
-</tr>
-<tr class="row-odd"><td><p>Output</p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">hand_joints</span></code> contains 20 joint angles in firmware order;
-<code class="docutils literal notranslate"><span class="pre">hand_valid</span></code> indicates whether they came from a valid input frame.</p></td>
-</tr>
-<tr class="row-even"><td><p>Tracking loss</p></td>
-<td><p>Invalid input resets the retargeting session. The hardware demo holds
-the last valid command instead of forwarding the invalid output.</p></td>
-</tr>
-</tbody>
-</table>
-</div>
+<p>The output contains 20 joint angles in firmware order and indicates whether
+the input frame was valid. Invalid input resets the retargeting session.
+The hardware demo holds the last valid command instead of forwarding the
+invalid output.</p>
 </section>
 <section id="installation">
 <h2>Installation<a class="headerlink" href="#installation" title="Link to this heading">#</a></h2>
@@ -513,32 +481,14 @@ the last valid command instead of forwarding the invalid output.</p></td>
 </pre></div>
 </div>
 </section>
-<section id="use-it-from-python">
-<h2>Use it from Python<a class="headerlink" href="#use-it-from-python" title="Link to this heading">#</a></h2>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">isaaccapture.retargeters</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
-    <span class="n">WujiHandRetargeter</span><span class="p">,</span>
-    <span class="n">WujiHandRetargeterConfig</span><span class="p">,</span>
-<span class="p">)</span>
-
-<span class="n">config</span> <span class="o">=</span> <span class="n">WujiHandRetargeterConfig</span><span class="p">(</span>
-    <span class="n">model</span><span class="o">=</span><span class="s2">"wuji_hand_2"</span><span class="p">,</span>
-    <span class="n">hand_side</span><span class="o">=</span><span class="s2">"right"</span><span class="p">,</span>
-<span class="p">)</span>
-<span class="n">retargeter</span> <span class="o">=</span> <span class="n">WujiHandRetargeter</span><span class="p">(</span><span class="n">config</span><span class="p">,</span> <span class="n">name</span><span class="o">=</span><span class="s2">"wuji_right"</span><span class="p">)</span>
-</pre></div>
-</div>
-<p><code class="docutils literal notranslate"><span class="pre">model</span></code> accepts <code class="docutils literal notranslate"><span class="pre">&quot;wuji_hand&quot;</span></code> or <code class="docutils literal notranslate"><span class="pre">&quot;wuji_hand_2&quot;</span></code>. <code class="docutils literal notranslate"><span class="pre">hand_side</span></code> accepts
-<code class="docutils literal notranslate"><span class="pre">&quot;left&quot;</span></code> or <code class="docutils literal notranslate"><span class="pre">&quot;right&quot;</span></code>.</p>
-</section>
 <section id="run-the-example">
 <h2>Run the example<a class="headerlink" href="#run-the-example" title="Link to this heading">#</a></h2>
-<p>The example supports a device-free synthetic pose, recorded keypoints, and a
-real Wuji hand. Install it from the repository root, in a venv set up as in
+<p>Install the example from the repository root, in a venv set up as in
 <a class="reference internal" href="../../development/build_from_source/index.html#build-from-source-install-package"><span class="std std-ref">step 4 of Build from source</span></a>, with
 <code class="docutils literal notranslate"><span class="pre">wuji</span></code> added to the extras that step installs:</p>
 <div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="gp">$ </span>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span>./examples/retargeting
 
-<span class="gp"># </span>Device-free<span class="w"> </span>smoke<span class="w"> </span><span class="nb">test</span>
+<span class="gp"># </span>Device-free<span class="w"> </span>smoke<span class="w"> </span><span class="nb">test</span><span class="w"> </span>with<span class="w"> </span>a<span class="w"> </span>synthetic<span class="w"> </span>pose
 <span class="gp">$ </span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.retargeting.wuji_hand_retargeter_demo<span class="w"> </span><span class="se">\</span>
 <span class="w">    </span>--mode<span class="w"> </span>synthetic<span class="w"> </span>--model<span class="w"> </span>wuji_hand_2<span class="w"> </span>--hand<span class="w"> </span>right
 
@@ -559,25 +509,14 @@ a reachable Wuji hand. <code class="docutils literal notranslate"><span class="p
 <code class="docutils literal notranslate"><span class="pre">plugin.yaml</span></code> under <code class="docutils literal notranslate"><span class="pre">build/src/plugins</span></code>, where <code class="docutils literal notranslate"><span class="pre">--plugin-path</span></code> finds it;
 see <a class="reference internal" href="../../device/hand_tracking/wuji_glove.html"><span class="doc">Wuji Glove</span></a>. The demo does not start CloudXR
 itself, so load the service environment in the same shell.</p>
-<p><code class="docutils literal notranslate"><span class="pre">--model</span></code> can be omitted: the model is detected from the connected hand, and
-passing one that disagrees with it is an error. A hand whose reported side
-differs from <code class="docutils literal notranslate"><span class="pre">--hand</span></code> produces a mirrored-motion warning. Without
-<code class="docutils literal notranslate"><span class="pre">--plugin-path</span></code>, the OpenXR hand source must already be running.</p>
-</section>
-<section id="validate">
-<h2>Validate<a class="headerlink" href="#validate" title="Link to this heading">#</a></h2>
-<p>The tests import the Python package staged by a full build, so build the project
-first — the glove plugin’s <code class="docutils literal notranslate"><span class="pre">install.sh</span></code> only builds the plugin target:</p>
-<div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="gp">$ </span>cmake<span class="w"> </span>--build<span class="w"> </span>build
-<span class="gp">$ </span>ctest<span class="w"> </span>--test-dir<span class="w"> </span>build<span class="w"> </span><span class="se">\</span>
-<span class="w">    </span>-R<span class="w"> </span><span class="s1">'retargeting_test_wuji_(hand_retargeter|mapping_tables)'</span><span class="w"> </span><span class="se">\</span>
-<span class="w">    </span>--output-on-failure
-</pre></div>
-</div>
-<p>Both tests run by default — CTest installs the <code class="docutils literal notranslate"><span class="pre">wuji</span></code> extra for the
-end-to-end retargeter test. Configure with <code class="docutils literal notranslate"><span class="pre">-DTEST_WUJI_RETARGETER=OFF</span></code> to
-keep the Wuji SDK out of the test environment; the retargeter test then skips,
-while the mapping-table cross-check still runs because it needs no SDK.</p>
+<p>In drive mode, omit <code class="docutils literal notranslate"><span class="pre">--model</span></code> to detect the connected model. A conflicting
+model is an error. If the connected hand reports a different side from the
+one selected with <code class="docutils literal notranslate"><span class="pre">--hand</span></code>, the demo warns that motion will be mirrored.
+Without <code class="docutils literal notranslate"><span class="pre">--plugin-path</span></code>, the OpenXR hand source must already be running.</p>
+<p class="rubric">Setup and reference</p>
+<p id="validate"><span id="use-it-from-python"></span>The <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/python/isaaccapture/retargeters/WujiHandRetargeter.md" rel="noopener noreferrer" target="_blank">Wuji hand guide</a>
+covers joint mapping, output order and validity, tracking loss, Python
+configuration for each model and side, and validation with and without the SDK.</p>
 <div class="admonition seealso">
 <p class="admonition-title">See also</p>
 <p><a class="reference internal" href="../../device/hand_tracking/wuji_glove.html"><span class="doc">Wuji Glove</span></a> – install and run the Wuji glove input plugin.</p>
@@ -638,9 +577,7 @@ into a complete pipeline.</p>
     <ul class="pst-show_toc_level nav section-nav flex-column">
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#at-a-glance">At a glance</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#installation">Installation</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#use-it-from-python">Use it from Python</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#run-the-example">Run the example</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#validate">Validate</a></li>
 </ul>
   </nav></div>
 
@@ -723,7 +660,7 @@ into a complete pipeline.</p>
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 17, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 30, 2026.
       <br/>
     
   </p>

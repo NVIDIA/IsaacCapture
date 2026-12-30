@@ -401,9 +401,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../device_provider_monitoring.html">Device provider monitoring</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../televiz.html">Televiz</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../camera_streaming.html">Camera Streaming</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../human1m_user_guide.html">Writing a Human-1M dataset in Python</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../human1m_validation.html">Human-1M writer validation</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../human1m_writer.html">Human-1M shard writer</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../human1m.html">Human-1M</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../pose_provider.html">Pose Provider</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../mcap_record_replay.html">MCAP Recording &amp; Replay</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../cloudxr.html">CloudXR Service</a></li>
@@ -466,9 +464,9 @@
                   
   <section id="realhand-p7-dual-arm-targets">
 <h1>RealHand P7 Dual-Arm Targets<a class="headerlink" href="#realhand-p7-dual-arm-targets" title="Link to this heading">#</a></h1>
-<p>The P7 example consumes controller or standard hand wrists and produces absolute
-left/right end-effector targets with the official <code class="docutils literal notranslate"><span class="pre">Se3AbsRetargeter</span></code> and
-<code class="docutils literal notranslate"><span class="pre">EePoseRateLimiter</span></code>. It contains no glove or finger retargeting.</p>
+<p>Use the P7 example to turn controller poses or tracked hand wrists into
+absolute left and right end-effector targets. It contains no glove or
+finger retargeting.</p>
 <section id="install">
 <h2>Install<a class="headerlink" href="#install" title="Link to this heading">#</a></h2>
 <p>Install the locally built Isaac Capture package following
@@ -485,27 +483,20 @@ left/right end-effector targets with the official <code class="docutils literal 
 <span class="gp">$ </span>python<span class="w"> </span>-m<span class="w"> </span>isaaccapture_examples.realhand_p7.p7_bimanual_example<span class="w"> </span>--input-mode<span class="w"> </span>handtracking
 </pre></div>
 </div>
-<p>The CLI launches CloudXR and prints targets; it does not launch a robot
-simulator or command hardware. Use <code class="docutils literal notranslate"><span class="pre">--dry-run</span></code> without OpenXR.
-A compatible glove can publish the same standard hand stream independently.</p>
-</section>
-<section id="graph-contract">
-<h2>Graph Contract<a class="headerlink" href="#graph-contract" title="Link to this heading">#</a></h2>
-<p><code class="docutils literal notranslate"><span class="pre">build_pipeline(mode)</span></code> returns the graph and action order. Supply
-<code class="docutils literal notranslate"><span class="pre">world_T_anchor</span></code> at each step; <code class="docutils literal notranslate"><span class="pre">IsaacTeleopDevice</span></code> provides this transform
-when the graph is consumed by Isaac Lab. The CLI defaults to stage +X/right,
-+Y/up, -Z/forward mapped to P7 +X/right, +Y/forward, +Z/up. Override the CLI
-matrix with <code class="docutils literal notranslate"><span class="pre">--world-t-anchor</span></code> followed by 16 row-major values.</p>
-<p>The wrist-to-tool rotation is separate from the world anchor. The <code class="docutils literal notranslate"><span class="pre">action</span></code>
-output is left XYZ and XYZW quaternion, then right XYZ and XYZW quaternion.
-Check <code class="docutils literal notranslate"><span class="pre">arm_ready</span></code> (left, right) before consuming either pose. Each arm’s
-slice contains NaNs until its first valid sample after startup or reset.
-After that, tracking loss holds the last emitted pose for that arm. The host
-owns inverse kinematics, joint limits, collision checking, and robot physics.
-The example does not implement an IK solver or hardware driver.</p>
-<p>The optional complete simulation application and robot assets are available in
-<a class="reference external" href="https://huggingface.co/realhandinc/realhand-teleop" rel="noopener noreferrer" target="_blank">RealHand Teleop on Hugging Face</a>.
-They are not required to build this target-pose graph.</p>
+<p>The CLI launches CloudXR and prints targets without starting a robot simulator
+or commanding hardware. Use <code class="docutils literal notranslate"><span class="pre">--dry-run</span></code> without OpenXR. A compatible glove
+can publish the same standard hand stream independently.</p>
+<p>To override the stage-to-P7 transform, pass <code class="docutils literal notranslate"><span class="pre">--world-t-anchor</span></code> followed by
+16 row-major values. The wrist-to-tool rotation is separate.</p>
+<p id="graph-contract">Check <code class="docutils literal notranslate"><span class="pre">arm_ready</span></code> (left, right) before using either pose. Until an arm
+reports its first valid sample after startup or reset, its pose contains
+NaNs. Later tracking loss holds that arm’s last emitted pose.</p>
+<p>The host handles inverse kinematics, joint limits, collision checking and
+robot physics.</p>
+<p>The <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/examples/realhand_p7/README.md" rel="noopener noreferrer" target="_blank">P7 README</a>
+covers installation, input modes, the stage-to-world transform and its CLI
+override, wrist-to-tool alignment, action order, arm readiness and optional
+simulation assets.</p>
 </section>
 </section>
 
@@ -560,7 +551,6 @@ They are not required to build this target-pose graph.</p>
     <ul class="pst-show_toc_level nav section-nav flex-column">
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#install">Install</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#run">Run</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#graph-contract">Graph Contract</a></li>
 </ul>
   </nav></div>
 
@@ -643,7 +633,7 @@ They are not required to build this target-pose graph.</p>
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 17, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 30, 2026.
       <br/>
     
   </p>

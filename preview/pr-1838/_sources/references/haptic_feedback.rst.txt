@@ -6,8 +6,8 @@ Haptic Feedback
 
 Drive a haptic actuator from a simulator signal through the existing Isaac Teleop
 retargeting pipeline. Motion-controller vibration (Quest, Vive Index, Pico, …) is
-the first integration; the abstraction is vendor-neutral so haptic gloves and
-force-feedback devices fit the same contract.
+the first integration. Haptic gloves and force-feedback devices fit the same
+vendor-neutral contract.
 
 .. contents:: On this page
    :local:
@@ -16,51 +16,23 @@ force-feedback devices fit the same contract.
 Architecture
 ------------
 
-Haptic output is a graph phase symmetric to the input phase: where an input
-source feeds device data *into* the retargeting graph, a haptic **sink** consumes
-graph outputs and writes them *out* to a device after the graph runs.
+An input source feeds device data into the retargeting graph. A retargeter
+maps a tactile signal to a device command, and a haptic **sink** sends the
+result to the device through its adapter after the graph runs.
 
-- **Device-side schemas** (``TensorGroupType``) describe what a device consumes.
-  ``ControllerHapticPulse`` carries ``[amplitude, frequency_hz, duration_s]``;
-  ``EndEffectorForce`` carries a 3-DoF force for future grounded devices. They
-  live in ``isaaccapture.retargeting_engine.tensor_types``.
-- **Retargeters** in ``isaaccapture.retargeters.tactile_retargeters`` map
-  sim-side tactile data (a ``TactileVector`` / ``TactileHeatmap``) to a
-  device-side schema — e.g. ``TactileVectorToControllerPulse``.
-- **HapticSink** (``IDeviceIOSink``) is the vendor-neutral output node. It stores
-  each frame's values per endpoint, and ``TeleopSession`` flushes it to the
-  device after the graph, with the active session in scope. Register it with
-  ``TeleopSessionConfig(sinks=[...])``.
-- **IHapticDevice** is the vendor adapter. ``ControllerHapticDevice`` is the
-  in-process reference; it drives the controller's vibration actuator through the
-  same ``ControllerTracker`` that ``ControllersSource`` reads on the input side
-  (via the per-side ``apply_left_haptic_feedback`` / ``apply_right_haptic_feedback``).
-  OpenXR specifics stay in the live tracker layer, so the device, sink, and schema
-  are runtime-neutral.
-
-.. code-block:: text
-
-   Sim / input signal      Retargeter                 Sink (IDeviceIOSink)
-   (contact force,    -->  (TactileVectorTo-     -->   HapticSink
-    trigger value)          ControllerPulse)            -> ControllerHapticDevice
-                                                            (flushed after the graph)
-                                                         -> ControllerTracker
-                                                            .apply_left/right_haptic_feedback
+The :code-file:`haptic device architecture <src/python/isaaccapture/haptic_devices/README.md>`
+shows the signal path, device schemas, retargeters and how to register a sink.
 
 Example
 -------
 
-``controller_haptic_example`` in ``examples/haptic_feedback`` is the minimal
-end-to-end wiring: pull a controller's trigger and that **same** controller
-rumbles. ``TriggerToTactile`` turns the trigger value into a ``TactileVector``,
-``TactileVectorToControllerPulse`` turns that into a ``ControllerHapticPulse``,
-and the ``HapticSink`` drives the controller. Swap ``TriggerToTactile`` for any
-``TactileVector``-producing source (e.g. an Isaac Lab ``ContactSensor`` fetch) to
-rumble from sim contact instead.
+In ``controller_haptic_example``, pulling a trigger sends a vibration pulse to
+that same controller. To rumble on simulated contact, replace the trigger
+signal with tactile data from the simulator.
 
-``ControllerHapticDevice`` must reuse the ``ControllerTracker`` owned by
-``ControllersSource`` (pass ``controllers.get_tracker()``) so the session creates
-a single controller tracker and there is no OpenXR action-set contention.
+Use the same controller tracker for input and vibration to avoid OpenXR
+action-set contention. The :code-file:`controller example <src/python/isaaccapture/haptic_devices/README.md>`
+shows how to share the tracker and convert trigger or contact data into a pulse.
 
 Running
 -------
@@ -69,33 +41,27 @@ The example connects through the CloudXR / OpenXR runtime, which it starts
 itself if nothing is serving (see :ref:`dedicated-cloudxr-runtime` to manage
 that service yourself). From the repository root, set up a venv and install
 ``isaaccapture`` into it as in :ref:`step 4 of Build from source <build-from-source-install-package>`.
-Then install the example and run it:
+Then install the example and run it without arguments.
 
 .. code-block:: bash
 
    uv pip install -e ./examples/haptic_feedback
    python -m isaaccapture_examples.haptic_feedback.controller_haptic_example
 
-No arguments — pull either trigger to rumble that controller. Press Ctrl+C to
-exit. Runtimes that do not expose ``xrApplyHapticFeedback`` silently no-op rather
-than tearing down the session.
+Pull either trigger to rumble that controller. Press Ctrl+C to exit.
+If the runtime lacks ``xrApplyHapticFeedback``, the OpenXR call that drives
+vibration, the controller silently skips the pulse and the session continues.
 
 Adding a new haptic device
 ---------------------------
 
-A new haptic device implements ``IHapticDevice`` (``accepted_type``,
-``endpoints``, ``apply``, ``flush``, ``get_tracker``) and is wired into a
-``HapticSink``. Endpoints are named — ``"left"`` / ``"right"`` by convention, or
-``"device"`` for a single grounded device — so single-actuator and
-multi-actuator rigs share the same contract without a hardcoded handedness
-assumption. Devices that run their vendor SDK in a separate process (haptic
-gloves, exoskeletons) implement the same interface but exchange data with their
-plugin over a tensor collection; those integrations land on top of this
-foundation.
+:code-file:`Adding a new haptic device <src/python/isaaccapture/haptic_devices/README.md>`
+covers the adapter interface, naming actuators, connecting a sink and
+exchanging data with a plugin in a separate process.
 
 See also
 --------
 
-- Example + tests: ``examples/haptic_feedback/`` and
-  ``tests/python/core/retargeting_engine/test_haptic_devices.py`` /
-  ``test_haptic_sink.py``.
+- :code-dir:`Haptic feedback examples <examples/haptic_feedback>`
+- :code-file:`Device tests <tests/python/core/retargeting_engine/test_haptic_devices.py>`
+  and :code-file:`sink tests <tests/python/core/retargeting_engine/test_haptic_sink.py>`

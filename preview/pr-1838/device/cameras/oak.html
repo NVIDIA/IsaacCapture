@@ -400,9 +400,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../../references/device_provider_monitoring.html">Device provider monitoring</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/televiz.html">Televiz</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/camera_streaming.html">Camera Streaming</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../../references/human1m_user_guide.html">Writing a Human-1M dataset in Python</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../../references/human1m_validation.html">Human-1M writer validation</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../../references/human1m_writer.html">Human-1M shard writer</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../references/human1m.html">Human-1M</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/pose_provider.html">Pose Provider</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/mcap_record_replay.html">MCAP Recording &amp; Replay</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../references/cloudxr.html">CloudXR Service</a></li>
@@ -771,10 +769,11 @@ to an MCAP file. No host-side tracker or TeleopSession is required.</p>
 <span class="w">  </span>--mcap-filename<span class="o">=</span>./metadata.mcap
 </pre></div>
 </div>
-<p>Local recordings use topics <code class="docutils literal notranslate"><span class="pre">oak_metadata/&lt;Stream&gt;/oak_tracked</span></code>; select base name
-<code class="docutils literal notranslate"><span class="pre">oak_metadata/&lt;Stream&gt;</span></code> for DeviceIO replay. Older standalone recordings used
-<code class="docutils literal notranslate"><span class="pre">oak_metadata/&lt;Stream&gt;</span></code> directly, so tools filtering by exact topic must select
-the name stored in each file.</p>
+<p>The file has one topic per stream, <code class="docutils literal notranslate"><span class="pre">oak_metadata/&lt;Stream&gt;/oak_tracked</span></code>. To replay
+it, pass each stream’s <code class="docutils literal notranslate"><span class="pre">FrameMetadataTrackerOak</span></code> to <code class="docutils literal notranslate"><span class="pre">McapReplayConfig</span></code> with the
+name <code class="docutils literal notranslate"><span class="pre">oak_metadata/&lt;Stream&gt;</span></code>. Files written by Isaac Capture 1.6 or earlier use
+the topic <code class="docutils literal notranslate"><span class="pre">oak_metadata/&lt;Stream&gt;</span></code> instead. Replay finds no samples in those, so
+read them by topic.</p>
 <p><strong>TeleopSession</strong> (multi-device recording). Record camera metadata in the same MCAP file as
 other teleop data (hands, head, controllers, etc.):</p>
 <ol class="arabic simple">
@@ -1041,7 +1040,7 @@ ffprobe<span class="w"> </span>-show_entries<span class="w"> </span><span class=
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 17, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 30, 2026.
       <br/>
     
   </p>

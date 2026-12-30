@@ -59,8 +59,8 @@
 
     <link rel="index" title="Index" href="../genindex.html" />
     <link rel="search" title="Search" href="../search.html" />
-    <link rel="next" title="Pose Provider" href="pose_provider.html" />
-    <link rel="prev" title="Human-1M writer validation" href="human1m_validation.html" />
+    <link rel="next" title="Writing a Human-1M dataset in Python" href="human1m_user_guide.html" />
+    <link rel="prev" title="Human-1M reader" href="human1m_reader.html" />
 
 
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
@@ -392,9 +392,16 @@
 <li class="toctree-l1"><a class="reference internal" href="device_provider_monitoring.html">Device provider monitoring</a></li>
 <li class="toctree-l1"><a class="reference internal" href="televiz.html">Televiz</a></li>
 <li class="toctree-l1"><a class="reference internal" href="camera_streaming.html">Camera Streaming</a></li>
-<li class="toctree-l1"><a class="reference internal" href="human1m_user_guide.html">Writing a Human-1M dataset in Python</a></li>
-<li class="toctree-l1"><a class="reference internal" href="human1m_validation.html">Human-1M writer validation</a></li>
-<li class="toctree-l1 current active"><a class="current reference internal" href="#">Human-1M shard writer</a></li>
+<li class="toctree-l1 current active has-children"><a class="reference internal" href="human1m.html">Human-1M</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="human1m_reader.html">Reader</a></li>
+<li class="toctree-l2 current active has-children"><a class="current reference internal" href="#">Writer</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3"><a class="reference internal" href="human1m_user_guide.html">Recording guide</a></li>
+<li class="toctree-l3"><a class="reference internal" href="human1m_validation.html">Validation</a></li>
+</ul>
+</details></li>
+<li class="toctree-l2"><a class="reference internal" href="human1m_converter.html">Converter</a></li>
+</ul>
+</details></li>
 <li class="toctree-l1"><a class="reference internal" href="pose_provider.html">Pose Provider</a></li>
 <li class="toctree-l1"><a class="reference internal" href="mcap_record_replay.html">MCAP Recording &amp; Replay</a></li>
 <li class="toctree-l1"><a class="reference internal" href="cloudxr.html">CloudXR Service</a></li>
@@ -435,6 +442,9 @@
         <i class="fa-solid fa-home"></i>
       </a>
     </li>
+    
+    <li class="breadcrumb-item"><a href="human1m.html" class="nav-link">Human-1M</a></li>
+    
     <li class="breadcrumb-item active" aria-current="page"><span class="ellipsis">Human-1M shard writer</span></li>
   </ul>
 </nav>
@@ -454,6 +464,8 @@
                   
   <section id="human-1m-shard-writer">
 <h1>Human-1M shard writer<a class="headerlink" href="#human-1m-shard-writer" title="Link to this heading">#</a></h1>
+<div class="toctree-wrapper compound">
+</div>
 <p><code class="docutils literal notranslate"><span class="pre">data_</span><wbr><span class="pre">quality_</span><wbr><span class="pre">toolkit.</span><wbr><span class="pre">human1m</span></code> writes Human-1M v1.7.1 shards on LeRobot v3.0. The application encodes each
 camera’s MP4 at a path the writer reserves and submits observations frame by frame. The writer builds the
 Parquet tables, verifies the closed videos against the observations and publishes the shard with an atomic
@@ -498,6 +510,7 @@ each call reports the immediate checks. A call that refuses its data consumes no
 <dd><em class="sig-param"><span class="n"><span class="pre">config</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="#data_quality_toolkit.human1m.types.ShardConfig" title="data_quality_toolkit.human1m.types.ShardConfig"><span class="pre">ShardConfig</span></a><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">Mapping</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">Any</span><span class="p"><span class="pre">]</span></span></span></em>,</dd>
 <dd><em class="sig-param"><span class="o"><span class="pre">*</span></span></em>,</dd>
 <dd><em class="sig-param"><span class="n"><span class="pre">validation_level</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">'integrity'</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">validation_policy</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">'strict'</span></span></em>,</dd>
 <dd><em class="sig-param"><span class="n"><span class="pre">on_validation</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Callable</span><span class="p"><span class="pre">[</span></span><span class="p"><span class="pre">[</span></span><a class="reference internal" href="#data_quality_toolkit.human1m.types.ValidationFinding" title="data_quality_toolkit.human1m.types.ValidationFinding"><span class="pre">ValidationFinding</span></a><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">None</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
 </dl>
 
@@ -513,7 +526,12 @@ camera’s size and codec come from its first usable file) and optional <code cl
 <code class="docutils literal notranslate"><span class="pre">subtask_columns</span></code> and <code class="docutils literal notranslate"><span class="pre">calibration_features</span></code>. A mapping uses the same keys.</p></li>
 <li><p><strong>validation_level</strong> (<em>{&quot;integrity&quot;</em><em>, </em><em>&quot;capture&quot;</em><em>, </em><em>&quot;audit&quot;}</em><em>, </em><em>optional</em>) – Fixed for the shard’s life and cumulative. <code class="docutils literal notranslate"><span class="pre">integrity</span></code> (default) keeps the input, media and
 publication checks; <code class="docutils literal notranslate"><span class="pre">capture</span></code> adds recording-health rules; <code class="docutils literal notranslate"><span class="pre">audit</span></code> adds readback of the stored
-tables. See <code class="docutils literal notranslate"><span class="pre">validator/README.md</span></code>.</p></li>
+tables. See the Human-1M validation page of the documentation.</p></li>
+<li><p><strong>validation_policy</strong> (<em>{&quot;strict&quot;</em><em>, </em><em>&quot;warn&quot;}</em><em>, </em><em>optional</em>) – <code class="docutils literal notranslate"><span class="pre">strict</span></code> (default) refuses or blocks on every error finding. <code class="docutils literal notranslate"><span class="pre">warn</span></code> runs the same checks but reports
+publication blocks and semantic value and timing problems as warnings and keeps the value. A value that
+cannot be stored (unknown field, wrong type or shape), misuse, failures to encode, store, read back or
+publish, other refusals, and the blocks that keep the shard readable (video and frame media checks, shard
+close and audit blocks, a view never submitted) behave as under <code class="docutils literal notranslate"><span class="pre">strict</span></code>.</p></li>
 <li><p><strong>on_validation</strong> (<em>callable</em><em>, </em><em>optional</em>) – Called with one immutable <a class="reference internal" href="#data_quality_toolkit.human1m.types.ValidationFinding" title="data_quality_toolkit.human1m.types.ValidationFinding"><code class="xref py py-class docutils literal notranslate"><span class="pre">ValidationFinding</span></code></a> per finding,
 on a delivery thread of the writer, in raise order, until <a class="reference internal" href="#data_quality_toolkit.human1m.writer.ShardWriter.end_shard" title="data_quality_toolkit.human1m.writer.ShardWriter.end_shard"><code class="xref py py-meth docutils literal notranslate"><span class="pre">ShardWriter.end_shard()</span></code></a> or
 <a class="reference internal" href="#data_quality_toolkit.human1m.writer.ShardWriter.discard" title="data_quality_toolkit.human1m.writer.ShardWriter.discard"><code class="xref py py-meth docutils literal notranslate"><span class="pre">ShardWriter.discard()</span></code></a> returns. Keep it brief; do not call <code class="docutils literal notranslate"><span class="pre">end_shard</span></code> or <code class="docutils literal notranslate"><span class="pre">discard</span></code> from it.
@@ -529,8 +547,9 @@ finding is delivered to <code class="docutils literal notranslate"><span class="
 </dd>
 <dt class="field-even">Raises<span class="colon">:</span></dt>
 <dd class="field-even"><ul class="simple">
-<li><p><a class="reference internal" href="#data_quality_toolkit.human1m.writer.UsageError" title="data_quality_toolkit.human1m.writer.UsageError"><strong>UsageError</strong></a> – The configuration, <code class="docutils literal notranslate"><span class="pre">validation_level</span></code> or <code class="docutils literal notranslate"><span class="pre">on_validation</span></code> is invalid, or the destination or its
-    <code class="docutils literal notranslate"><span class="pre">.partial</span></code> staging directory already exists, or the parent is not a directory; nothing was created.</p></li>
+<li><p><a class="reference internal" href="#data_quality_toolkit.human1m.writer.UsageError" title="data_quality_toolkit.human1m.writer.UsageError"><strong>UsageError</strong></a> – The configuration, <code class="docutils literal notranslate"><span class="pre">validation_level</span></code>, <code class="docutils literal notranslate"><span class="pre">validation_policy</span></code> or <code class="docutils literal notranslate"><span class="pre">on_validation</span></code> is invalid, or the
+    destination or its <code class="docutils literal notranslate"><span class="pre">.partial</span></code> staging directory already exists, or the parent is not a directory; nothing
+    was created.</p></li>
 <li><p><strong>OSError</strong> – The staging directory could not be created.</p></li>
 </ul>
 </dd>
@@ -546,6 +565,7 @@ finding is delivered to <code class="docutils literal notranslate"><span class="
 <dd><em class="sig-param"><span class="n"><span class="pre">config</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="#data_quality_toolkit.human1m.types.ShardConfig" title="data_quality_toolkit.human1m.types.ShardConfig"><span class="pre">ShardConfig</span></a><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">Mapping</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">Any</span><span class="p"><span class="pre">]</span></span></span></em>,</dd>
 <dd><em class="sig-param"><span class="n"><span class="pre">on_validation</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Callable</span><span class="p"><span class="pre">[</span></span><span class="p"><span class="pre">[</span></span><a class="reference internal" href="#data_quality_toolkit.human1m.types.ValidationFinding" title="data_quality_toolkit.human1m.types.ValidationFinding"><span class="pre">ValidationFinding</span></a><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">None</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span></em>,</dd>
 <dd><em class="sig-param"><span class="n"><span class="pre">validation_level</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">'integrity'</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">validation_policy</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">'strict'</span></span></em>,</dd>
 </dl>
 
 <span class="sig-paren">)</span><a class="headerlink" href="#data_quality_toolkit.human1m.writer.ShardWriter" title="Link to this definition">#</a></dt>
@@ -605,6 +625,7 @@ nothing was opened.</p>
 <dd><em class="sig-param"><span class="n"><span class="pre">on_complete</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Callable</span><span class="p"><span class="pre">[</span></span><span class="p"><span class="pre">[</span></span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">None</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
 <dd><em class="sig-param"><span class="o"><span class="pre">*</span></span></em>,</dd>
 <dd><em class="sig-param"><span class="n"><span class="pre">wait_for_validation</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bool</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
+<dd><em class="sig-param"><span class="n"><span class="pre">data_sources</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Mapping</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">Any</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>,</dd>
 </dl>
 
 <span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">bool</span></span></span><a class="headerlink" href="#data_quality_toolkit.human1m.writer.ShardWriter.end_shard" title="Link to this definition">#</a></dt>
@@ -620,6 +641,9 @@ a background thread after every accepted write, rule, finding handler and the pu
 handling has finished; every finding, including a failure, is delivered before it, and none follows.
 Completion reports a terminal outcome, including failure; an exception from the callback is logged.
 Do not call <code class="docutils literal notranslate"><span class="pre">end_shard</span></code> or <code class="docutils literal notranslate"><span class="pre">discard</span></code> from a handler or <code class="docutils literal notranslate"><span class="pre">on_complete</span></code>.</p>
+<p><code class="docutils literal notranslate"><span class="pre">data_sources</span></code> (<code class="docutils literal notranslate"><span class="pre">{&quot;hands&quot;:</span> <span class="pre">{...},</span> <span class="pre">&quot;cameras&quot;:</span> <span class="pre">{view_id:</span> <span class="pre">{...}}}</span></code>, see <code class="docutils literal notranslate"><span class="pre">human1m.data_sources</span></code>) declares
+how the stored hand poses and videos of every episode in the shard were produced. It is validated
+and copied before anything closes and stored in <code class="docutils literal notranslate"><span class="pre">meta/info.json</span></code>; an invalid value raises <code class="docutils literal notranslate"><span class="pre">UsageError</span></code>.</p>
 <p>Returns <code class="docutils literal notranslate"><span class="pre">False</span></code> only when it waited and the shard was not published as verified (a finding with
 effect <code class="docutils literal notranslate"><span class="pre">publication_blocked</span></code>); otherwise <code class="docutils literal notranslate"><span class="pre">True</span></code>. Without waiting, <code class="docutils literal notranslate"><span class="pre">True</span></code> does not mean publication
 succeeded. Raises
@@ -983,20 +1007,20 @@ the shard as verified.</p>
                   
 <div class="prev-next-area">
     <a class="left-prev"
-       href="human1m_validation.html"
+       href="human1m_reader.html"
        title="previous page">
       <i class="fa-solid fa-angle-left"></i>
       <div class="prev-next-info">
         <p class="prev-next-subtitle">previous</p>
-        <p class="prev-next-title">Human-1M writer validation</p>
+        <p class="prev-next-title">Human-1M reader</p>
       </div>
     </a>
     <a class="right-next"
-       href="pose_provider.html"
+       href="human1m_user_guide.html"
        title="next page">
       <div class="prev-next-info">
         <p class="prev-next-subtitle">next</p>
-        <p class="prev-next-title">Pose Provider</p>
+        <p class="prev-next-title">Writing a Human-1M dataset in Python</p>
       </div>
       <i class="fa-solid fa-angle-right"></i>
     </a>
@@ -1136,7 +1160,7 @@ the shard as verified.</p>
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 17, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 30, 2026.
       <br/>
     
   </p>
