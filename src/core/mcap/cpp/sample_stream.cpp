@@ -82,6 +82,11 @@ void append_le(std::vector<uint8_t>& out, uint64_t value, size_t width)
     }
 }
 
+bool same_schema(const mcap::SchemaPtr& a, const mcap::SchemaPtr& b)
+{
+    return a == b || (a && b && a->name == b->name && a->encoding == b->encoding && a->data == b->data);
+}
+
 //! The channel id a Message record's body starts with.
 uint16_t message_channel_id(std::span<const uint8_t> record, const char* who)
 {
@@ -291,9 +296,18 @@ void TrackerSampleStreamReader::add_setup(std::span<const uint8_t> records)
                                 channel_topics_[channel.id] = channel.topic;
 
                                 const auto schema = schemas_.find(channel.schemaId);
-                                pending_.channels[channel.topic] =
-                                    RecordedSchemas::Channel{ channel.topic, channel.messageEncoding,
-                                                              schema != schemas_.end() ? schema->second : nullptr };
+                                const auto next = schema != schemas_.end() ? schema->second : nullptr;
+                                auto& held = pending_.channels[channel.topic];
+                                if (held.message_encoding != channel.messageEncoding || !same_schema(held.schema, next))
+                                {
+                                    // A new declaration can arrive before its first sample.
+                                    pending_.records.erase(channel.topic);
+                                }
+                                else if (next && held.schema->id == next->id)
+                                {
+                                    return;
+                                }
+                                held = { channel.topic, channel.messageEncoding, next };
                             }
                         });
     if (consumed != records.size())
