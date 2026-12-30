@@ -240,12 +240,13 @@ def main(argv: list[str] | None = None) -> int:
         help="Records a second of every series (default: %(default)s).",
     )
     args = parser.parse_args(argv)
-    stop = threading.Event()
+    stopping = False
 
     def leave(*_):
-        # The first signal ends the session; one that follows must not cut its closing short.
-        if not stop.is_set():
-            stop.set()
+        nonlocal stopping
+        # A signal can interrupt Event.wait() under its lock. Unwind once and let the session close.
+        if not stopping:
+            stopping = True
             raise KeyboardInterrupt
 
     signal.signal(signal.SIGINT, leave)
@@ -255,7 +256,6 @@ def main(argv: list[str] | None = None) -> int:
             args.endpoint,
             description_path(args.description),
             rate_hz=args.rate_hz,
-            stop=stop,
         )
     except KeyboardInterrupt:
         pass

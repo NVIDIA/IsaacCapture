@@ -476,6 +476,29 @@ def test_the_robot_honors_a_text_motor_status(tmp_path):
     assert stand_in_robot.publish_all(_EncodingSession(description), description, 0)
 
 
+@pytest.mark.parametrize("first", [signal.SIGINT, signal.SIGTERM])
+def test_robot_signals_interrupt_once_without_taking_the_wait_lock(monkeypatch, first):
+    handlers = {}
+    monkeypatch.setattr(signal, "signal", handlers.__setitem__)
+
+    def interrupted_run(*args, **kwargs):
+        # Event.wait() may already hold the lock on the interrupted thread.
+        def would_deadlock(event):
+            pytest.fail("signal handler called Event.set()")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(threading.Event, "set", would_deadlock)
+            with pytest.raises(KeyboardInterrupt):
+                handlers[first](first, None)
+            try:
+                handlers[signal.SIGTERM](signal.SIGTERM, None)
+            except KeyboardInterrupt:
+                pytest.fail("a second signal interrupted cleanup")
+
+    monkeypatch.setattr(stand_in_robot, "run", interrupted_run)
+    assert stand_in_robot.main(["--endpoint", "tcp://127.0.0.1:47600"]) == 0
+
+
 @needs_server
 def test_a_short_run_waits_for_its_last_snapshot(tmp_path_factory):
     before = time.monotonic()
