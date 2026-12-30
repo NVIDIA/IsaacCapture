@@ -8,7 +8,7 @@ from __future__ import annotations
 import math
 
 from ..frames import Frame
-from ..labels import StepTimeline
+from ..labels import SCRIPT, StepTimeline
 from ..profile import FULL_BODY, SkeletonProfile
 from cts_common.checks import segmentation as _shared
 from cts_common.checks.base import (
@@ -67,6 +67,7 @@ class _LabelCheck(LabelCheck):
 
 class LabelWindowsWellformed(_shared.LabelWindowsWellformed):
     group = "posture"
+    script = SCRIPT
 
 
 class LabelAlignment(_shared.LabelAlignment):

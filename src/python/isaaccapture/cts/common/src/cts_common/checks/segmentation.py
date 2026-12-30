@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, ClassVar
 
 from ..frames import Frame
 from ..labels import StepTimeline
@@ -29,6 +29,15 @@ class LabelWindowsWellformed(LabelCheck):
     attribution = Attribution.DEVICE
     summary = "The label windows are ordered, non-overlapping, and named once each"
 
+    # The schema's steps, each of which a labelled take has to hold.
+    script: ClassVar[tuple[str, ...]] = ()
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        # Labels are optional, but a sidecar that lacks a step leaves its checks unasked:
+        # such a take must not pass.
+        self.required = self.timeline is not None
+
     def _update(self, frame: Frame) -> None:
         return
 
@@ -36,12 +45,20 @@ class LabelWindowsWellformed(LabelCheck):
         if self.timeline is None:
             return Outcome(Status.INSUFFICIENT_DATA, "no motion labels to check")
         defects = self.timeline.defects()
+        unlabelled = [step for step in self.script if not self.timeline.named(step)]
         between_s = self.timeline.unlabelled_between_ns / 1e9
         measurements = {
             "steps": len(self.timeline.steps),
             "unlabelled_between_s": between_s,
             "defects": [f"{d.kind}: {d.detail}" for d in defects],
+            "steps_without_label": unlabelled,
         }
+        if not defects and unlabelled:
+            return Outcome(
+                Status.INSUFFICIENT_DATA,
+                f"the labels file has no window for {', '.join(unlabelled)}; record again",
+                measurements,
+            )
         if not defects:
             return Outcome(
                 Status.PASS,

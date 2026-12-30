@@ -63,6 +63,7 @@ COS_45 = 0.7071
 
 class LabelWindowsWellformed(_shared.LabelWindowsWellformed):
     group = GROUP
+    script = SCRIPT
 
 
 class LabelAlignment(_shared.LabelAlignment):
