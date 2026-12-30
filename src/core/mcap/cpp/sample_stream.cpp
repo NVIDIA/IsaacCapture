@@ -20,6 +20,7 @@ namespace
 
 //! Opcode and body length precede every record body.
 constexpr size_t kRecordPrefix = 1 + sizeof(uint64_t);
+constexpr const char* kBadMessage = "TrackerSampleStreamReader: bad Message record";
 
 uint64_t read_le(const uint8_t* bytes, size_t width)
 {
@@ -303,7 +304,17 @@ void TrackerSampleStreamReader::add_setup(std::span<const uint8_t> records)
 
 bool TrackerSampleStreamReader::add_samples(std::span<const uint8_t> records, uint64_t tick_seq, int64_t tick_time_ns)
 {
-    if (for_each_record(records, [](mcap::OpCode, std::span<const uint8_t>) {}) != records.size())
+    // Check every Message before changing pending records. Only a newer tick needs to report a parse error.
+    mcap::Status message_status;
+    const auto validate = [&message_status](mcap::OpCode opcode, std::span<const uint8_t> record)
+    {
+        if (opcode == mcap::OpCode::Message && message_status.ok())
+        {
+            mcap::Message message;
+            message_status = mcap::McapReader::ParseMessage(as_mcap_record(record), &message);
+        }
+    };
+    if (for_each_record(records, validate) != records.size())
     {
         throw std::runtime_error("TrackerSampleStreamReader: samples end inside a record");
     }
@@ -313,6 +324,7 @@ bool TrackerSampleStreamReader::add_samples(std::span<const uint8_t> records, ui
     {
         return false;
     }
+    require_ok(message_status, kBadMessage);
 
     for_each_record(
         records,
@@ -323,8 +335,7 @@ bool TrackerSampleStreamReader::add_samples(std::span<const uint8_t> records, ui
                 return;
             }
             mcap::Message message;
-            require_ok(mcap::McapReader::ParseMessage(as_mcap_record(record), &message),
-                       "TrackerSampleStreamReader: bad Message record");
+            require_ok(mcap::McapReader::ParseMessage(as_mcap_record(record), &message), kBadMessage);
 
             const auto topic = channel_topics_.find(message.channelId);
             if (topic == channel_topics_.end())

@@ -116,7 +116,8 @@ public:
      * @param tick_time_ns The tick time, mapped onto this machine's monotonic clock. Used only
      *                     for the tick age.
      * @return False, ignoring the records, when `tick_seq` is not newer than every tick taken.
-     * @throws std::runtime_error when the bytes are not a sequence of complete records.
+     * @throws std::runtime_error for incomplete records or a malformed MCAP Message in a new tick.
+     *         In either case the reader keeps its previous state.
      */
     bool add_samples(std::span<const uint8_t> records, uint64_t tick_seq, int64_t tick_time_ns);
 
