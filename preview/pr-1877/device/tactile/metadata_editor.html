@@ -528,11 +528,12 @@ A single taxel stops at the mesh edge. A group stops together when one
 taxel reaches a projection limit. Release to keep the displayed poses.
 Use <strong>Move on SOMA Surface</strong> to place one taxel on another patch.
 In <strong>Selected Object</strong>, rotate a group about its center or scale its spacing.</p></li>
-<li><p>In <strong>Surface Taxel</strong>, width, height and tangent edits take effect immediately.
-For one taxel, the angle sets the width axis relative to the triangle’s
-first edge. For a group, only the edited dimension changes and the angle
-rotates each tangent relative to its initial direction. The force frame
-follows the same axis.</p></li>
+<li><p>In <strong>Surface Taxel</strong> or <strong>All Taxels</strong>, drag the <strong>Rotation (deg)</strong> slider
+or type an angle from −180° to 180°. The angle sets the width axis relative
+to the triangle’s first edge. The force frame turns with the rectangle.
+For a group, <strong>Rotate tangents by (deg)</strong> turns each taxel about its own
+surface normal from its initial direction. Width, height and rotation
+edits apply immediately and change only the edited field.</p></li>
 <li><p>Keep the taxel order identical to the force stream. Enter <strong>Metadata Path</strong>
 and choose <strong>Save</strong> to write a JSON draft. Placing or moving a taxel
 updates its triangle index and barycentric coordinates.</p></li>
@@ -877,7 +878,7 @@ see the <a class="reference external" href="https://github.com/NVIDIA/IsaacCaptu
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 29, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 30, 2026.
       <br/>
     
   </p>

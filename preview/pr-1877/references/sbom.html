@@ -453,88 +453,39 @@
   <section id="wheel-contents-sbom-and-license-evidence">
 <h1>Wheel contents SBOM and license evidence<a class="headerlink" href="#wheel-contents-sbom-and-license-evidence" title="Link to this heading">#</a></h1>
 <p>Every <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code> wheel published from 1.7 on lists what it redistributes and carries the
-license text behind each obligation; earlier wheels carry neither. You can check both offline,
+license text behind each obligation. Earlier wheels carry neither. You can check both offline,
 without installing the wheel. The Release build refuses to ship a wheel with a gap in either.</p>
-<p>To check a wheel, see <a class="reference internal" href="#verifying-a-wheel">Verifying a wheel</a>. To learn how the evidence is worked out, or why
-a build stopped, see the collector’s developer README, <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/scripts/sbom/README.md" rel="noopener noreferrer" target="_blank">scripts/sbom/README.md</a>.</p>
-<section id="what-a-wheel-carries">
-<h2>What a wheel carries<a class="headerlink" href="#what-a-wheel-carries" title="Link to this heading">#</a></h2>
-<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>isaaccapture-&lt;version&gt;-&lt;abi&gt;-&lt;platform&gt;.whl
-└── isaaccapture-&lt;version&gt;.dist-info/
-    ├── METADATA                       # License-Expression + one License-File per text below
-    ├── licenses/
-    │   ├── LICENSE.md                 # this project's own license
-    │   ├── LICENSES/&lt;id&gt;.txt          # this project's license texts
-    │   ├── THIRD-PARTY-NOTICES.md     # each component, its license, and where the text is
-    │   └── third-party/&lt;component&gt;/   # the component's own license file, or a reference text
-    └── sboms/
-        └── &lt;wheel filename&gt;.spdx.json # SPDX 2.3 contents inventory
-</pre></div>
-</div>
-<ul class="simple">
-<li><p><strong>The SBOM</strong> lists every file in the wheel but <code class="docutils literal notranslate"><span class="pre">RECORD</span></code> and itself: where it came from,
-under what license, and its digest. It describes the wheel’s own contents only. Build
-tools, dependencies this wheel does not carry (the build evidence records them with
-<code class="docutils literal notranslate"><span class="pre">&quot;in_this_wheel&quot;:</span> <span class="pre">false</span></code>),
-install-time dependencies (<code class="docutils literal notranslate"><span class="pre">Requires-Dist</span></code> stays authoritative; the SBOM records the
-requirement, never a license for it), source distributions and <code class="docutils literal notranslate"><span class="pre">pip</span> <span class="pre">install</span> <span class="pre">.</span></code>,
-containers and the web client are not covered.</p></li>
-<li><p><strong>Each third-party component</strong> ships its own license file or, for material checked into
-this repository, the reference text for its declared license beside its copyright
-notice.</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">sboms/</span></code> may also hold a CycloneDX document <code class="docutils literal notranslate"><span class="pre">auditwheel</span></code> writes for the libraries it
-bundled.</p></li>
-</ul>
-</section>
-<section id="evidence-published-with-a-release">
-<h2>Evidence published with a release<a class="headerlink" href="#evidence-published-with-a-release" title="Link to this heading">#</a></h2>
-<p>Each tagged GitHub release from 1.7 on carries one archive, <code class="docutils literal notranslate"><span class="pre">isaaccapture-sbom-&lt;tag&gt;.zip</span></code>. Unpacked,
-its <code class="docutils literal notranslate"><span class="pre">isaaccapture-sbom-&lt;tag&gt;/</span></code> directory holds, for every wheel:</p>
-<dl class="simple">
-<dt><code class="docutils literal notranslate"><span class="pre">&lt;wheel&gt;.spdx.json</span></code></dt><dd><p>An exact copy of the document embedded in the wheel.</p>
-</dd>
-<dt><code class="docutils literal notranslate"><span class="pre">&lt;wheel&gt;.licenses.md</span></code> / <code class="docutils literal notranslate"><span class="pre">&lt;wheel&gt;.licenses.json</span></code></dt><dd><p>Each redistributed component, the license concluded for it and the file it was read
-from, how it reaches the wheel, and what the installation environment supplies instead.
-It covers this wheel only; what the build used but did not ship is in the build evidence.</p>
-</dd>
-<dt><code class="docutils literal notranslate"><span class="pre">&lt;wheel&gt;.build-evidence.json</span></code></dt><dd><p>Resolved commits, declared constraints, archive digests and build options, from the
-build machine, and every component the build resolved, whether or not it reached the
-wheel.</p>
-</dd>
-</dl>
-<p>and, once per release:</p>
-<dl class="simple">
-<dt><code class="docutils literal notranslate"><span class="pre">isaaccapture-sbom-manifest.json</span></code></dt><dd><p>Each wheel’s filename and SHA-256 and its evidence files’ digests, recorded after the
-last change to the wheel, so a wheel touched since no longer matches.</p>
-</dd>
-</dl>
-</section>
+<p id="evidence-published-with-a-release"><span id="what-a-wheel-carries"></span>The <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/scripts/sbom/README.md" rel="noopener noreferrer" target="_blank">wheel SBOM collector README</a> describes
+the wheel’s inventory and license files, the evidence published for each wheel
+and the release manifest. It also explains how the collector determines licenses
+and what to fix if the Release build stops.</p>
 <section id="verifying-a-wheel">
 <h2>Verifying a wheel<a class="headerlink" href="#verifying-a-wheel" title="Link to this heading">#</a></h2>
-<p>You need <code class="docutils literal notranslate"><span class="pre">uv</span></code> and a clone of this repository:</p>
+<p>Use <code class="docutils literal notranslate"><span class="pre">uv</span></code> and a clone of this repository. Pass the wheel file to <code class="docutils literal notranslate"><span class="pre">check</span></code>:</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>git<span class="w"> </span>clone<span class="w"> </span>--depth<span class="w"> </span><span class="m">1</span><span class="w"> </span>https://github.com/NVIDIA/IsaacCapture
 uv<span class="w"> </span>run<span class="w"> </span>--project<span class="w"> </span>IsaacCapture/scripts/sbom<span class="w"> </span>isaaccapture-sbom<span class="w"> </span>check<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--wheel<span class="w"> </span>isaaccapture-&lt;version&gt;-&lt;abi&gt;-&lt;platform&gt;.whl
 </pre></div>
 </div>
-<p>To check a whole release, unpack its archive and put every wheel its manifest lists, for
-each Python version and architecture, in a directory of their own. A wheel or evidence file
-the manifest does not name fails the check:</p>
+<p><code class="docutils literal notranslate"><span class="pre">check</span></code> confirms that the SBOM accounts for every file, its digests match the
+wheel and its <code class="docutils literal notranslate"><span class="pre">RECORD</span></code>, each cited license text is packaged where indicated
+and every <code class="docutils literal notranslate"><span class="pre">LicenseRef-</span></code> has its text. Add <code class="docutils literal notranslate"><span class="pre">--build-evidence</span></code> to check against
+the build evidence or <code class="docutils literal notranslate"><span class="pre">--manifest</span></code> to check against the release manifest.</p>
+<p>To check a whole release with <code class="docutils literal notranslate"><span class="pre">check-set</span></code>, unpack its archive and put every
+wheel listed in its manifest, for each Python version and architecture, in
+<code class="docutils literal notranslate"><span class="pre">wheels/</span></code>. Use the unpacked directory for the evidence files. A wheel or
+evidence file the manifest does not name fails the check:</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>unzip<span class="w"> </span>isaaccapture-sbom-&lt;tag&gt;.zip
 uv<span class="w"> </span>run<span class="w"> </span>--project<span class="w"> </span>IsaacCapture/scripts/sbom<span class="w"> </span>isaaccapture-sbom<span class="w"> </span>check-set<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--manifest<span class="w"> </span>isaaccapture-sbom-&lt;tag&gt;/isaaccapture-sbom-manifest.json<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--wheel-dir<span class="w"> </span>wheels<span class="w"> </span>--evidence-dir<span class="w"> </span>isaaccapture-sbom-&lt;tag&gt;
 </pre></div>
 </div>
-<p><code class="docutils literal notranslate"><span class="pre">check</span></code> confirms the SBOM accounts for every file, its digests match the wheel and its
-<code class="docutils literal notranslate"><span class="pre">RECORD</span></code>, each license text it cites is packaged where it says, and every
-<code class="docutils literal notranslate"><span class="pre">LicenseRef-</span></code> carries its text; add <code class="docutils literal notranslate"><span class="pre">--build-evidence</span></code> or <code class="docutils literal notranslate"><span class="pre">--manifest</span></code> to check
-against the release evidence too.</p>
-<p>The SBOM describes a wheel; it is not a signature. Integrity is the wheel’s <code class="docutils literal notranslate"><span class="pre">RECORD</span></code>,
-which installers check. These releases carry no
+<p>The SBOM describes a wheel. It is not a signature. Installers check the wheel’s
+<code class="docutils literal notranslate"><span class="pre">RECORD</span></code> for integrity. These releases carry no
 <a class="reference external" href="https://peps.python.org/pep-0740/" rel="noopener noreferrer" target="_blank">PEP 740</a> attestations.</p>
 <p>To read the inventory, open <code class="docutils literal notranslate"><span class="pre">.dist-info/sboms/*.spdx.json</span></code> with any SPDX 2.3 tool. A
-file’s <code class="docutils literal notranslate"><span class="pre">SPDXID</span></code> changes only when its path does, so two releases can be diffed.</p>
+file’s identifier (<code class="docutils literal notranslate"><span class="pre">SPDXID</span></code>) changes only when its path does, so two releases can be diffed.</p>
 </section>
 </section>
 
@@ -587,8 +538,6 @@ file’s <code class="docutils literal notranslate"><span class="pre">SPDXID</sp
   </div>
   <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
     <ul class="pst-show_toc_level nav section-nav flex-column">
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#what-a-wheel-carries">What a wheel carries</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#evidence-published-with-a-release">Evidence published with a release</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#verifying-a-wheel">Verifying a wheel</a></li>
 </ul>
   </nav></div>
@@ -672,7 +621,7 @@ file’s <code class="docutils literal notranslate"><span class="pre">SPDXID</sp
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 29, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 30, 2026.
       <br/>
     
   </p>
