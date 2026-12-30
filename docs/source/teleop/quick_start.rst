@@ -10,6 +10,11 @@ commands to the terminal.
 
 No headset? See :doc:`synthetic_xr` for desktop controller inputs and examples.
 
+.. agent-prompt:: run the CloudXR gripper example
+
+   First ask me what I connect with: a Meta Quest, a PICO headset, an Apple Vision Pro, or
+   a desktop browser that emulates a headset.
+
 .. contents:: Steps
    :local:
    :depth: 1

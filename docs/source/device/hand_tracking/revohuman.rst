@@ -11,6 +11,11 @@ OpenXR hand joints and injects them into the OpenXR hand-tracking layer. It also
 states and the forces with the common tactile contract, laid out with the SDK's
 taxel layout.
 
+.. agent-prompt:: set up RevoHuman gloves
+
+   First ask me where the wrist pose comes from: auto (the default, optical tracking with
+   the controllers as fallback), optical hand tracking only, or controllers only.
+
 .. contents:: On this page
    :local:
    :depth: 2

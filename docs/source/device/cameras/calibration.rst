@@ -17,6 +17,12 @@ This is part of the camera library, so the file and the setting are the same for
 camera plugin. A camera that publishes parameters of its own can be given a file too, and
 then the file's take their place.
 
+.. agent-prompt:: apply calibration to my camera
+
+   First ask me which camera it is. Offer the cameras in my configuration file, if I have
+   one. Then ask where to name the calibration file: in the configuration file or on the
+   command line.
+
 Step 1: Measure the camera
 --------------------------
 

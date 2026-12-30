@@ -24,6 +24,11 @@ device:
    * - ``IsaacContrib-Stack-Cube-SO101-v0``
      - Joint-position control baseline (no teleop).
 
+.. agent-prompt:: record simulated SO-101 stacking in HDF5
+
+   First ask me which device drives the simulated arm: an XR controller or an SO-101 leader
+   arm.
+
 Before you start
 ----------------
 

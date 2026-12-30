@@ -15,6 +15,11 @@ Notebooks, and the 3Dconnexion Universal Receiver.
 This plugin follows the :doc:`../add_device` pattern (FlatBuffer schema → plugin ``SchemaPusher`` →
 tracker → MCAP).
 
+.. agent-prompt:: set up my SpaceMouse
+
+   First ask me which plugin to use: the one in the installed wheel or one built from
+   source.
+
 .. contents:: On this page
    :local:
    :depth: 2

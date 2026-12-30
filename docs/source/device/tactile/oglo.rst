@@ -20,6 +20,10 @@ This plugin follows the :doc:`../add_device` pattern (FlatBuffer schema → plug
    an object — 80 taxels + a 6-axis IMU per hand, streamed over BLE at 100 Hz and
    time-synced with the operator's hand/head tracking.
 
+.. agent-prompt:: stream tactile data from my OGLO gloves
+
+   First ask me which gloves I use: left, right or both. One plugin streams one glove.
+
 .. contents:: On this page
    :local:
    :depth: 2

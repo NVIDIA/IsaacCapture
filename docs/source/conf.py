@@ -71,6 +71,7 @@ extensions = [
     "sphinx_design",
     "ecosystem_grid",
     "breakable_literals",
+    "agent_prompt",
     "human1m_rules",
 ]
 

@@ -8,6 +8,11 @@ Any application that supplies an OVRTX renderer and an OVStage can use Isaac
 Capture for XR presentation and teleoperation input. Select the ``ovxr`` extra
 when installing Isaac Capture to include OVXR and its rendering dependencies.
 
+.. agent-prompt:: set up OVXR for my application
+
+   First ask me which application it is. Then ask which optional features I want: camera
+   panels, the desktop mirror, both or neither.
+
 Install XR support
 ------------------
 

@@ -9,6 +9,10 @@ glove as a standard 26-joint OpenXR ``hand_tracker``. It discovers serial ports 
 baud rates, queries the firmware-reported side, and reconnects after a disconnect. Either side can
 operate alone; a missing glove does not control the opposite hand.
 
+.. agent-prompt:: set up RealHand FFG gloves
+
+   First ask me which gloves I use: left, right or both.
+
 .. contents:: On this page
    :local:
    :depth: 2

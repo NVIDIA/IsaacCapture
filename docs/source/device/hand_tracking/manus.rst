@@ -11,6 +11,11 @@ any downstream retargeter can consume them transparently. Optionally it also
 publishes Manus flex-sensor (RawDeviceData) tip poses as ``JointSe3PoseOutput``
 tensors and consumes inbound haptic commands for vibration gloves.
 
+.. agent-prompt:: set up MANUS gloves
+
+   First ask me how the gloves reach the OpenXR runtime: from the same machine, or from
+   another machine over the network (--remote).
+
 .. contents:: On this page
    :local:
    :depth: 2

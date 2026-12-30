@@ -256,15 +256,24 @@ Let an agent do it
 ------------------
 
 The template, the interface and the rules are all in the repository, so a coding agent can
-do most of this. Paste this into one, in a checkout of the repository:
+do most of this.
 
-.. code-block:: text
+.. agent-prompt:: add a camera plugin to Isaac Capture
 
-   Add a camera plugin to Isaac Capture for the SDK named below.
-   Follow docs/source/device/cameras/add_camera.rst step by step, and read
-   "Publishing cameras" in src/core/camera/AGENTS.md before you write code.
-   Start from src/plugins/camera_synthetic and the plugin closest to this SDK.
-   Run the unit cases, clang-format and pre-commit before you say it is done,
-   and give me the commands for the cases that need the camera.
-
-   The SDK, the camera model, and where the SDK is installed: <fill in>
+   First ask me which camera model it is. Then ask which SDK it uses, then where the SDK is
+   installed. Skip what I have already told you.
+   Work in an Isaac Capture checkout. Follow steps 1–5 of "Add a New Camera" in
+   docs/source/device/cameras/add_camera.rst at the matching revision.
+   Before writing code, read "Publishing cameras" in src/core/camera/AGENTS.md. Follow
+   "Publishing cameras" and "Writing a camera plugin" in src/core/camera/README.md.
+   Use src/plugins/camera_synthetic as the template. Also use the existing camera plugin
+   under src/plugins/ closest to my SDK.
+   Test option handling and stream descriptions without hardware. Check that an unknown
+   option stops the plugin with an error that names it. Run the unit tests, clang-format
+   and pre-commit. Confirm they pass before calling the work complete.
+   Give me the documented commands for the tests that need the camera and for measuring
+   600 frame sets with camera_bench. Help me check that the plugin starts without a
+   camera and serves it when I plug it in. Check that the plugin stays up when I unplug
+   it and readers get frames again when I reconnect it. Confirm that camera_bench shows
+   zero skipped frame sets at the camera's rate. Record measured results in the plugin
+   README. Mark any outstanding hardware checks as unverified.

@@ -33,6 +33,11 @@ The reference implementation is the **generic 3-axis foot pedal**:
    * - Debug printer
      - :code-file:`examples/schemaio/pedal_printer.cpp`
 
+.. agent-prompt:: add a plugin and tracker for my device
+
+   First ask me which device it is. Then ask which SDK, driver or protocol it uses, unless
+   I have already said.
+
 
 Step 1: Define the data schema
 ------------------------------

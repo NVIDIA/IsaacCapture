@@ -19,6 +19,8 @@ Haptikos Exoskeletons
 
 Use the `Haptikos <https://haptikos.tech/>`_ Exoskeletons with the Isaac Capture framework. Currently only Linux is supported. Tested on Meta Quest headsets. Other headsets with controllers may work as well.
 
+.. agent-prompt:: build and run the Haptikos exoskeleton plugin
+
 .. contents:: On this page
    :local:
    :depth: 2

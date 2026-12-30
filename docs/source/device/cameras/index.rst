@@ -528,18 +528,19 @@ Let an agent do it
 ------------------
 
 The repository carries its rules for coding agents beside the code, as ``AGENTS.md``
-files. To add camera input to an application, paste this into a coding agent:
+files.
 
-.. code-block:: text
+.. agent-prompt:: add camera input to my application
+   :code-file: src/core/camera/README.md
 
-   Add camera input to my application with Isaac Capture's CameraReader.
-   Follow "Reading cameras" in
-   https://github.com/NVIDIA/IsaacCapture/blob/main/src/core/camera/README.md
-   Do not link a camera SDK, and do not start the plugin from the reader.
-   Keep a frame set only while its pixels are in use.
-   Check the result with camera_bench.
-
-   My camera's id, its plugin, and what reads the frames: <fill in>
+   First ask me whether the application is in Python or C++. Then ask which camera it reads
+   and what uses the frames. Offer the cameras in my configuration file, if I have one.
+   Use Isaac Capture's CameraReader. Follow "Reading cameras" in
+   src/core/camera/README.md at the matching revision.
+   Do not link a camera SDK or start the plugin from the reader.
+   Hold each frame set only while its pixels are in use. Wait for any GPU or encoder
+   reads to finish before releasing it.
+   Check the result with camera_bench. Report the camera ID and frame timings.
 
 .. toctree::
    :maxdepth: 1

@@ -39,6 +39,12 @@ and the BD skeleton format used on the server.
 
 .. _`GR00T-WholeBodyControl (SONIC)`: https://nvlabs.github.io/GR00T-WholeBodyControl/tutorials/isaac_teleop_publisher_setup.html
 
+.. agent-prompt:: set up body tracking
+
+   First ask me which headset I have: PICO 4 Ultra Enterprise, consumer PICO 4 Ultra, or
+   Meta Quest 3 or 3S. For a PICO headset, then ask how many Motion Trackers I have: 5, 3,
+   2 or none.
+
 .. contents:: On this page
    :local:
    :depth: 2

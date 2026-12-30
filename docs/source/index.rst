@@ -48,6 +48,7 @@ Table of Contents
    overview/architecture
    overview/isaac_teleop
    overview/ecosystem
+   for_agents
 
 .. toctree::
    :maxdepth: 2
