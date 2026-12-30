@@ -29,9 +29,11 @@ python -m isaaccapture_examples.<name>
 ```
 
 For examples without `__main__.py`, run the submodule listed in their README.
-vehicle_teleop instead uses a wrapper script that calls `.venv/bin/python` inside
-its directory, and manus_calibration runs from its directory on `PYTHONPATH`;
-their READMEs say how. televiz uses the command above with a config file as its
+Two examples differ, and their READMEs say how: vehicle_teleop keeps its venv
+in its own directory, where its wrapper scripts call `.venv/bin/python`, and
+manus_calibration, which has a `__main__.py`, runs uninstalled from its
+directory with `PYTHONPATH` set. televiz uses the command above with a config
+file as its
 argument once its camera package, `./examples/televiz/cameras`, is installed
 first; its setup script, `televiz/televiz.sh`, builds an environment with both
 instead. `--no-sources` keeps the wheel installed: without it, an
