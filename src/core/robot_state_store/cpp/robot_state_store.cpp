@@ -855,6 +855,10 @@ void RobotStateStore::import_snapshot(std::span<const uint8_t> snapshot)
             info.schema_name = reader.text();
             info.schema_encoding = reader.text();
             const auto schema_data = reader.blob();
+            if (schema_data.size() > kMaxRobotSchemaBytes)
+            {
+                throw std::runtime_error(kNotOurs);
+            }
             info.schema_data.assign(schema_data.begin(), schema_data.end());
             info.message_encoding = reader.text();
             info.stale_after_ns = reader.number<int64_t>();
@@ -873,6 +877,10 @@ void RobotStateStore::import_snapshot(std::span<const uint8_t> snapshot)
             entry.series.receive_time_ns = reader.number<int64_t>();
             entry.series.clock.robot_minus_server_ns = reader.number<int64_t>();
             entry.data = reader.blob();
+            if (entry.data.size() > kMaxRobotRecordBytes)
+            {
+                throw std::runtime_error(kNotOurs);
+            }
         }
         if (!index.emplace(info.name, position).second)
         {

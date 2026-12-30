@@ -215,7 +215,7 @@ private:
  * start(), connect(), wait_hello_ack(), wait_ready(), close() and the destructor release the GIL for their blocking
  * part; the waits run Python's signal handlers every kSignalCheckPeriod, a TCP connect after each kConnectAttempt.
  * Members change only while the GIL is held, and a released call keeps its own reference to the client, so close()
- * on another thread cannot free it. A wait that throws PeerClosedError drops only the client it waited on.
+ * on another thread cannot free it. A PeerClosedError drops only the client that failed.
  * Robot-state calls keep the GIL: they queue and return.
  */
 class PyRemoteSession : public ITrackerSession
@@ -376,7 +376,16 @@ public:
 
     void update()
     {
-        connected_client()->throw_if_failed();
+        try
+        {
+            connected_client()->throw_if_failed();
+        }
+        catch (const PeerClosedError&)
+        {
+            // Unlike a wait, this check keeps the GIL, so client_ is still the failed client.
+            disconnect();
+            throw;
+        }
         session_->update();
     }
 

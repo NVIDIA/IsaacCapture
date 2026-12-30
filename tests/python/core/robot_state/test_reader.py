@@ -954,6 +954,27 @@ joints = [{ name = "jaw", kind = "gripper", min = 0.0, max = 1.0 }]
     assert robot.gripper("jaw").opening == pytest.approx(0.02)
 
 
+def test_gripper_skips_a_read_across_new_limits_in_the_same_session(store):
+    start_robot(store, rover())
+    setup = store.setup_generation
+    updated = parse_robot_description(ROVER.replace("open = 0.03", "open = 0.02"))
+
+    def change_limits():
+        now = monotonic_now_ns()
+        store.put_record(
+            DESCRIPTION_TOPIC, records.encode_description(updated, now), now
+        )
+        put(store, updated, "arm", [0.25, 0.02, -0.5], velocities=[0.0, 0.0, 0.0])
+
+    robot = RobotState.from_store(
+        StoreFilledMeanwhile(store, DESCRIPTION_TOPIC, change_limits)
+    )
+    assert robot.gripper("jaw") is None
+    assert store.session_count == 1
+    assert store.setup_generation == setup
+    assert robot.gripper("jaw").opening == pytest.approx(1.0)
+
+
 def test_the_description_is_decoded_once_per_record(store, robot, monkeypatch):
     decoded = []
     decode = records.decode_description
