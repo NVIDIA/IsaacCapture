@@ -75,10 +75,19 @@ Supported cameras
       +++
       ``camera_oak``
 
+   .. grid-item-card:: Recorded video
+      :link: replay
+      :link-type: doc
+
+      H.264 and HEVC files played as cameras, one stream or a stereo pair. No camera.
+      +++
+      ``camera_replay``
+
 Without a camera, ``camera_synthetic`` publishes a test pattern whose every byte follows
 from the frame number. It needs no SDK and ships in the Python package, and the
-:ref:`quick start <cameras-quick-start>` below uses it. For a camera that has no plugin yet,
-see :doc:`add_camera`.
+:ref:`quick start <cameras-quick-start>` below uses it. ``camera_replay`` plays recorded
+video files as cameras, for a reader that needs a camera's pictures: see :doc:`replay`. For
+a camera that has no plugin yet, see :doc:`add_camera`.
 
 .. _cameras-quick-start:
 
@@ -550,5 +559,6 @@ files. To add camera input to an application, paste this into a coding agent:
    jetson
    zed
    oak
+   replay
    calibration
    add_camera

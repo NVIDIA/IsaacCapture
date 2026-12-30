@@ -429,6 +429,7 @@ and the one to copy; see [Writing a camera plugin](#writing-a-camera-plugin).
 [`camera_v4l2`](../../plugins/camera_v4l2) reads the cameras the Linux kernel has a driver for
 and needs no SDK either. [`camera_zed`](../../plugins/camera_zed) and
 [`camera_oak`](../../plugins/camera_oak) are plugins for a vendor's SDK.
+[`camera_replay`](../../plugins/camera_replay) plays recorded video files as cameras.
 
 `run_camera_plugin` is everything a plugin's `main` does. It reads the arguments, chooses the
 cameras, takes the endpoint, opens the cameras through the plugin's backend, serves until
