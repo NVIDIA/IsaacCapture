@@ -85,11 +85,12 @@ Author a grid or a single taxel
    taxel reaches a projection limit. Release to keep the displayed poses.
    Use **Move on SOMA Surface** to place one taxel on another patch.
    In **Selected Object**, rotate a group about its center or scale its spacing.
-#. In **Surface Taxel**, width, height and tangent edits take effect immediately.
-   For one taxel, the angle sets the width axis relative to the triangle's
-   first edge. For a group, only the edited dimension changes and the angle
-   rotates each tangent relative to its initial direction. The force frame
-   follows the same axis.
+#. In **Surface Taxel** or **All Taxels**, drag the **Rotation (deg)** slider
+   or type an angle from −180° to 180°. The angle sets the width axis relative
+   to the triangle's first edge. The force frame turns with the rectangle.
+   For a group, **Rotate tangents by (deg)** turns each taxel about its own
+   surface normal from its initial direction. Width, height and rotation
+   edits apply immediately and change only the edited field.
 #. Keep the taxel order identical to the force stream. Enter **Metadata Path**
    and choose **Save** to write a JSON draft. Placing or moving a taxel
    updates its triangle index and barycentric coordinates.

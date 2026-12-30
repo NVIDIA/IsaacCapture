@@ -369,17 +369,17 @@ class Editor:
             for axis, value in zip("XYZ", values)
         )
 
+    def _angle_slider(self, label: str, value: float = 0.0):
+        slider = self.server.gui.add_slider(label, -180.0, 180.0, 1.0, float(value))
+        # Viser otherwise limits typed angles to integers for sliders created at zero.
+        slider.precision = max(slider.precision, 6)
+        return slider
+
     def _sliders(self, prefix: str, values):
-        sliders = tuple(
-            self.server.gui.add_slider(
-                f"{prefix} {axis} (deg)", -180.0, 180.0, 1.0, float(value)
-            )
+        return tuple(
+            self._angle_slider(f"{prefix} {axis} (deg)", value)
             for axis, value in zip("XYZ", values)
         )
-        # Viser otherwise limits typed angles to integers for sliders created at zero.
-        for slider in sliders:
-            slider.precision = max(slider.precision, 6)
-        return sliders
 
     def _watch_rotation(self, widgets, callback) -> None:
         # Snapshot all three fields together. Decomposing the previous quaternion
@@ -532,6 +532,7 @@ class Editor:
         self._set_pick_mode(None)
         self.metadata_path.value = self.state.path
         self.taxel_page = 0
+        self._last_angle_edit = (None, 0.0)
         self.binding_type.value = SOMA if self.surface else SKELETON
         self.show_binding.visible = self.surface is None
         self.apply_segments.visible = self.surface is None
@@ -2245,7 +2246,7 @@ class Editor:
     def _mesh_fields(self, slot=None):
         gui = self.server.gui
         size = gui.add_vector2("Width, height (mm)", (4.0, 2.0), step=0.1)
-        angle = gui.add_number("X from first edge (deg)", 0.0, step=0.1)
+        angle = self._angle_slider("Rotation (deg)")
         self._watch(size, partial(self._edit_mesh_fields, slot, "size"))
         self._watch(angle, partial(self._edit_mesh_fields, slot, "angle"))
         return size, angle
@@ -2272,11 +2273,18 @@ class Editor:
             if not self.layout.reference.valid[first]:
                 summary.content += " · Pose unavailable on a collapsed triangle."
                 return
-            angle.label = "X from first edge (deg)"
-            angle.value = round(self.layout.angle(first), angle.precision)
+            angle.label = "Rotation (deg)"
+            angle.hint = "Angle from the triangle's first edge to the taxel's +X axis."
+            degrees = self.layout.angle(first)
+            # Preserve typed decimals and the chosen ±180° endpoint across float32 round trips.
+            row, entered = self._last_angle_edit
+            if row == first and abs(math.remainder(degrees - entered, 360)) < 1e-5:
+                degrees = entered
+            angle.value = round(degrees, angle.precision)
         else:
             summary.content = f"Showing Taxel {first}'s size. Only edited dimensions change across the selection."
             angle.label = "Rotate tangents by (deg)"
+            angle.hint = "Rotate each taxel about its own surface normal from its initial orientation."
             angle.value = self.tangent_offset
 
     def _sync_mesh_inspector(self, rows, tangent_offset=0.0):
@@ -2307,6 +2315,7 @@ class Editor:
                 replacements = self.layout.rotated(
                     rows, value - self.layout.angle(rows[0])
                 )
+                self._last_angle_edit = (rows[0], value)
             else:
                 replacements = self.layout.rotated(rows, value, base=self.tangent_base)
                 offset = value

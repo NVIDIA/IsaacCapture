@@ -15,6 +15,7 @@ from unittest.mock import Mock, patch
 import numpy as np
 import pytest
 from trimesh import transformations as tf
+from viser import GuiSliderHandle
 
 from tactile_metadata_editor import cli, geometry as geo, sdk, storage
 from tactile_metadata_editor.document import (
@@ -337,7 +338,16 @@ def test_edit_save_and_reopen(tmp_path, editor):
     editor._handle_mesh_pick("mesh_add", face_event(editor.surface, 7))
     assert not position_labels(editor.selection_folder)
     assert not position_labels(editor.taxel_page_rows[1][0])
-    change_field(editor, editor.mesh_angle, 35.0)
+    row_angle = editor.taxel_page_rows[1][3]
+    for slider in (row_angle, editor.mesh_angle):
+        assert isinstance(slider, GuiSliderHandle)
+        assert (slider.min, slider.max, slider.step) == (-180, 180, 1)
+        assert slider.precision >= 6
+    for degrees in (180.0, -180.0, -42.25):
+        change_field(editor, editor.mesh_angle, degrees)
+        assert editor.mesh_angle.value == row_angle.value == degrees
+    change_field(editor, row_angle, 35.125)
+    assert editor.mesh_angle.value == row_angle.value == 35.125
     change_field(editor, editor.mesh_size, (5.0, 2.0))
     np.testing.assert_allclose(editor.taxel_page_rows[1][2].value, [5, 2])
     key = editor.layout.key
@@ -348,7 +358,7 @@ def test_edit_save_and_reopen(tmp_path, editor):
     editor._save()
     editor._load()
     editor._select_taxel_row(1)
-    assert editor.mesh_angle.value == pytest.approx(35)
+    assert editor.mesh_angle.value == pytest.approx(35.125)
     assert editor.layout.key == key and list(editor.layout.arrays.rows) == [42, 7]
     np.testing.assert_allclose(editor.layout.arrays.sizes_m[1], [0.005, 0.002])
 

@@ -136,11 +136,12 @@ to the session.
    without resizing rectangles. Grids and numeric group transforms require every
    center to project onto connected faces within 10 mm. A boundary or fold
    can prevent the whole operation.
-4. In **Surface Taxel**, edits to width, height and tangent angle update the
-   rectangles immediately. The rectangle and force frame share the same +X
-   axis. For one taxel, the angle is measured from the triangle's first edge.
-   For a group, each edited dimension applies to all selected taxels. The
-   angle rotates each tangent relative to its initial direction. Changing
+4. In **Surface Taxel** or **All Taxels**, drag **Rotation (deg)** or type
+   an angle from −180° to 180°. The rectangle and force frame rotate together
+   around the surface normal. The angle is measured from the triangle's first
+   edge to the taxel's +X axis. Width, height and rotation update immediately.
+   For a group, each edited dimension applies to all selected taxels.
+   **Rotate tangents by (deg)** turns each taxel from its initial direction. Changing
    5° to 15° gives a total rotation of 15°. **All Taxels** edits one row
    at a time. Moving a taxel on the skin
    updates the triangle and barycentric coordinates of each binding.
