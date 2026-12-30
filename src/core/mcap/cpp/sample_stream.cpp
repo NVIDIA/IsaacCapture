@@ -347,15 +347,16 @@ bool TrackerSampleStreamReader::add_samples(std::span<const uint8_t> records,
             message_status = mcap::McapReader::ParseMessage(as_mcap_record(record), &message);
         }
     };
-    if (for_each_record(records, validate) != records.size())
-    {
-        throw std::runtime_error("TrackerSampleStreamReader: samples end inside a record");
-    }
+    const bool complete = for_each_record(records, validate) == records.size();
 
     std::lock_guard<std::mutex> lock(mutex_);
     if (connection != connection_ || (newest_tick_seq_ && tick_seq <= *newest_tick_seq_))
     {
         return false;
+    }
+    if (!complete)
+    {
+        throw std::runtime_error("TrackerSampleStreamReader: samples end inside a record");
     }
     require_ok(message_status, kBadMessage);
 

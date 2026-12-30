@@ -115,6 +115,23 @@ def raw_connection(path):
     return connection
 
 
+def observe_exchange(monkeypatch, service, condition, *, send_buffer=None):
+    """Signal when the service thread sees the requested state on its reader socket."""
+    observed = threading.Event()
+    exchange = service._exchange
+
+    def observe(selector, connection, reader, events):
+        if send_buffer is not None and not observed.is_set():
+            connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, send_buffer)
+        keep = exchange(selector, connection, reader, events)
+        if keep and condition(reader):
+            observed.set()
+        return keep
+
+    monkeypatch.setattr(service, "_exchange", observe)
+    return observed
+
+
 def receive(connection, count):
     data = b""
     while len(data) < count:
@@ -593,31 +610,37 @@ def test_one_thread_serves_every_reader(socket_path, store, serve, connect):
 
 
 def test_a_large_robot_state_reaches_a_reader_while_another_does_not_take_its_answer(
-    socket_path, store, serve, connect
+    socket_path, store, serve, connect, monkeypatch
 ):
     store.begin_session()
     schemas = {f"series_{index}": bytes([index]) * 700_000 for index in range(6)}
     for name, data in schemas.items():
         store.declare_series(name, "blob", f"vendor.{name}", "vendor", data, "vendor")
         store.put_record(name, name.encode() * 1000, 1)
-    serve(store, socket_path)
+    service = serve(store, socket_path)
+    partial_answer = observe_exchange(
+        monkeypatch,
+        service,
+        lambda reader: 0 < reader.sent < len(reader.outbox),
+        send_buffer=64 * 1024,
+    )
 
-    # A reader that asks and does not read: its answer does not fit the socket's buffer.
-    stalled = raw_connection(socket_path)
-    stalled.sendall(REQUEST.pack(MAGIC, 1, 1, 0, 0))
-    time.sleep(0.1)
+    with raw_connection(socket_path) as stalled:
+        stalled.sendall(REQUEST.pack(MAGIC, 1, 1, 0, 0))
+        assert partial_answer.wait(10), "the first answer did not stall"
 
-    reader = connect(socket_path)
-    assert reader.server_reachable is True
-    for name, data in schemas.items():
-        assert reader._store.series_info(name).schema_data == data
-        assert reader._store.latest(name).data == name.encode() * 1000
+        reader = connect(socket_path)
+        assert reader.server_reachable is True
+        for name, data in schemas.items():
+            assert reader._store.series_info(name).schema_data == data
+            assert reader._store.latest(name).data == name.encode() * 1000
 
-    magic, _version, op, _zero, length = ANSWER.unpack(receive(stalled, ANSWER.size))
-    assert (magic, op) == (MAGIC, 2)
-    assert length > 4_000_000
-    snapshot = receive(stalled, length)
-    stalled.close()
+        magic, _version, op, _zero, length = ANSWER.unpack(
+            receive(stalled, ANSWER.size)
+        )
+        assert (magic, op) == (MAGIC, 2)
+        assert length > 4_000_000
+        snapshot = receive(stalled, length)
     copy = RobotStateStore()
     copy.import_snapshot(snapshot)
     assert [series.name for series in copy.series()] == list(schemas)
@@ -994,11 +1017,13 @@ def test_a_server_and_a_reader_meet_at_the_default_socket(
 # ---------------------------------------------------------------------------------------------
 
 
-def test_a_request_is_answered_with_a_snapshot_of_the_store(socket_path, store, serve):
+def test_a_request_is_answered_with_a_snapshot_of_the_store(
+    socket_path, store, serve, monkeypatch
+):
     description = rover()
     start_robot(store, description)
     put_arm(store, description, 0.25)
-    serve(store, socket_path)
+    service = serve(store, socket_path)
 
     with raw_connection(socket_path) as connection:
         copy = RobotStateStore()
@@ -1024,8 +1049,11 @@ def test_a_request_is_answered_with_a_snapshot_of_the_store(socket_path, store, 
         for _ in range(2):
             header = ANSWER.unpack(receive(connection, ANSWER.size))
             assert len(receive(connection, header[4])) == full
+        fragment = observe_exchange(
+            monkeypatch, service, lambda reader: reader.inbox == request[:7]
+        )
         connection.sendall(request[:7])
-        time.sleep(0.05)
+        assert fragment.wait(10), "the service did not buffer the first seven bytes"
         connection.sendall(request[7:])
         header = ANSWER.unpack(receive(connection, ANSWER.size))
         assert len(receive(connection, header[4])) == full

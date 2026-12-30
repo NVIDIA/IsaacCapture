@@ -329,6 +329,11 @@ class RobotState:
             joints = self._joints(description, gripper.series, allow_stale, setup)
             if joints is None or not gripper.joints:
                 return None
+            # An in-process publisher can change the gripper limits without redeclaring a series.
+            if self._client is None:
+                sequence = self._store.latest(DESCRIPTION_TOPIC).sequence
+                if (self._store.session_count, sequence) != self._description_key:
+                    return None
             joint = joints.get(gripper.joints[0])
             if joint is None:
                 return None
