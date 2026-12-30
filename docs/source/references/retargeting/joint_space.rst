@@ -4,131 +4,69 @@
 Retargeter: Joint-Space Device
 ==============================
 
-``JointStateRetargeter`` maps a name-keyed joint-state input (from
-:doc:`/device/joint_space/index`'s ``JointStateSource``) onto an Isaac Lab action, in one of two modes.
-It is the generic retargeter for leader arms, exoskeletons, and other joint-encoder devices; the
-SO-101 leader arm is the reference instance.
+Use ``JointStateRetargeter`` with a leader arm, exoskeleton or other
+:doc:`joint-encoder device </device/joint_space/index>`. It maps named
+joint positions to an Isaac Lab action.
 
 At a glance
 -----------
 
-.. list-table::
-   :header-rows: 1
-   :widths: 16 30 54
+The source must list joint names in the same order the retargeter reads them.
 
-   * - Mode
-     - Output
-     - Use
-   * - ``joint``
-     - one float per target joint (``joint_targets``)
-     - Lossless leader -> follower mirror for same-kinematics teleoperation. Name remap + optional
-       per-joint affine. No extra dependencies.
-   * - ``ee_pose``
-     - 7-D ``ee_pose`` ``[x,y,z,qx,qy,qz,qw]`` + ``gripper_command``
-     - Task-space / cross-embodiment teleoperation via URDF forward kinematics. Requires
-       ``pinocchio`` (the ``[retargeters]`` extra).
+.. _joint-mode:
 
-``joint`` mode
---------------
+Use ``--mode joint`` in the SO-101 example to mirror joints when the leader
+and follower share the same kinematics. This needs no extra dependencies.
 
-Each target joint is filled from a device joint (by name) with an optional affine
-``offset + sign * scale * value``. Defaults are an identity mirror. ``JointStateRetargeterConfig``:
+.. _ee-pose-mode:
 
-* ``device_joints`` -- ordered device DOF names (must match the source's ``joint_names`` order).
-* ``target_joints`` -- robot joint names to emit (defaults to ``device_joints``).
-* ``joint_map`` -- ``{device_name: target_name}`` overrides; ``scale`` / ``offset`` / ``sign`` --
-  per-target affine.
+Use ``--mode ee`` for a robot with different kinematics. The example generates
+and prints end-effector targets and gripper commands. This mode computes the
+pose from joint positions and a URDF, ignoring any pose supplied by the device.
 
-``ee_pose`` mode
-----------------
-
-Forward-kinematics the device joints through a URDF and emit the end-effector pose plus a gripper
-command. Config: ``urdf_path``, ``ee_link``, ``gripper_joint`` (and optional ``gripper_open`` /
-``gripper_close`` to emit normalized closedness in ``[0, 1]`` instead of the raw value).
-
-* FK uses ``pinocchio`` (imported lazily; ``joint`` mode never needs it). Install via
-  ``pip install 'isaaccapture[retargeters]'``.
-* Assumes a fixed-base model of single-DOF joints (the common leader-arm / exoskeleton case).
-* The schema's device ``ee_pose`` field is **not** consumed yet -- FK is always computed from the
-  joint positions.
-* ``clutch=True`` rebases the EE around an origin captured on the first ``RUNNING`` frame so
-  engaging teleop does not jump the robot; when the optional ``robot_ee_pos`` input (the live
-  ``world_T_ee``) is connected, the latched home is the robot's current end-effector.
-
-.. note::
-
-   The ``joints`` input is read positionally in ``device_joints`` order, so the upstream source's
-   ``joint_names`` must list the same names in the same order. A name mismatch is rejected by the
-   graph's type check at ``connect`` time.
-
-Use it from Python
-------------------
-
-A pipeline builder returns an ``OutputCombiner`` with a single ``"action"`` key (the layout your
-environment's action space expects):
-
-.. code-block:: python
-
-   from isaaccapture.retargeting_engine.deviceio_source_nodes import JointStateSource
-   from isaaccapture.retargeting_engine.interface import OutputCombiner
-   from isaaccapture.retargeters import (
-       JointStateRetargeter,
-       JointStateRetargeterConfig,
-       TensorReorderer,
-   )
-
-   SO101_JOINTS = ["shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll", "gripper"]
-
-   def build_so101_joint_pipeline():
-       source = JointStateSource(name="leader", collection_id="so101_leader", joint_names=SO101_JOINTS)
-       retargeter = JointStateRetargeter(
-           name="leader",
-           mode="joint",
-           config=JointStateRetargeterConfig(device_joints=SO101_JOINTS, target_joints=SO101_JOINTS),
-       )
-       head = retargeter.connect({JointStateRetargeter.JOINTS: source.output(JointStateSource.JOINTS)})
-       reorderer = TensorReorderer(
-           input_config={"joint_targets": SO101_JOINTS},
-           output_order=SO101_JOINTS,
-           name="action_reorderer",
-           input_types={"joint_targets": "scalar"},
-       )
-       connected = reorderer.connect({"joint_targets": head.output("joint_targets")})
-       return OutputCombiner({"action": connected.output("output")})
-
-For ``ee_pose`` mode, build the retargeter with ``mode="ee_pose"`` + a ``urdf_path`` / ``ee_link``
-and flatten ``ee_pose`` + ``gripper_command`` into the env's task-space action layout.
+The optional clutch rebases position around an origin captured on the first
+running frame with a joint sample. If that frame also carries the robot's live
+end-effector transform, position starts from the robot's current end-effector
+without a jump. Otherwise the clutch leaves the computed position unchanged,
+so it can jump. Orientation is not rebased. It always comes from the computed
+pose and can jump on engagement in either case.
 
 Run the example
 ---------------
 
-The repo ships ``examples/teleop/python/isaaccapture_examples/teleop/joint_space_device_example.py``:
+Run :code-file:`joint_space_device_example.py <examples/teleop/python/isaaccapture_examples/teleop/joint_space_device_example.py>`
+from the repository root. For end-effector mode, pass the URDF path with
+``--urdf``; installing the example also installs Pinocchio, which this mode needs.
+The file ``Simulation/SO101/so101_new_calib.urdf`` comes from
+`TheRobotStudio/SO-ARM100 <https://github.com/TheRobotStudio/SO-ARM100>`_
+and is not shipped here.
 
 .. code-block:: console
 
    $ uv pip install -e ./examples/teleop
 
-   # Consumes the so101_leader plugin over OpenXR (source cloudxr.env first):
+   # --launch-plugin starts so101_leader_plugin before the example connects to
+   # CloudXR, so start the service and load its environment first:
+   $ python -m isaaccapture.cloudxr.service start --accept-eula
+   $ source ~/.cloudxr/run/cloudxr.env
+
+   # Read eight frames from the SO-101 leader plugin over OpenXR,
+   # or run in end-effector mode with the device URDF.
    $ python -m isaaccapture_examples.teleop.joint_space_device_example --launch-plugin --mode joint --frames 8
    $ python -m isaaccapture_examples.teleop.joint_space_device_example --launch-plugin --mode ee --urdf /path/to/so101_new_calib.urdf
 
-``so101_new_calib.urdf`` is not shipped in this repo. It is ``Simulation/SO101/so101_new_calib.urdf``
-in `TheRobotStudio/SO-ARM100 <https://github.com/TheRobotStudio/SO-ARM100>`_; pass its path to
-``--urdf``. Run the commands from the repository root.
+.. rubric:: Setup and reference
 
-Validate
---------
+.. _use-it-from-python:
+.. _validate:
 
-Sim-free unit tests cover both modes (joint affine/remap/hold/reset, EE forward kinematics, clutch
-rebasing, and the flattened action width/order):
-
-.. code-block:: console
-
-   $ ctest --test-dir build -R 'retargeting_test_joint_state' --output-on-failure
+The :code-file:`joint-space guide <src/python/isaaccapture/retargeters/joint_space/JointStateRetargeter.md>`
+covers input ordering, joint remapping and scaling, forward kinematics,
+gripper commands, clutch engagement, the SO-101 Python pipeline and validation.
 
 .. seealso::
 
-   :doc:`/device/joint_space/index` -- the schema, ``JointStateTracker``, ``JointStateSource``, the
-   SO-101 plugin, and MCAP record/replay.
+   :doc:`/device/joint_space/index` -- the schema, joint tracking and input,
+   the SO-101 plugin, and MCAP record/replay.
 
    :doc:`index` -- the broader retargeting interface and pipeline-builder pattern.

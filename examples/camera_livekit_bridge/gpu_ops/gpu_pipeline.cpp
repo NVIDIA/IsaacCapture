@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "inc/gpu_ops/gpu_step.hpp"
+#include "inc/gpu_ops/rectify.hpp"
 #include "inc/gpu_ops/sine_warp.hpp"
 
 #include <cstdlib>
@@ -102,6 +103,7 @@ std::string GpuPipeline::prepare(const ImageSize& source)
     for (const auto& step : m_steps)
     {
         m_inputs.push_back(size);
+        step->set_full_range(m_full_range);
         const std::string reason = step->prepare(size);
         if (!reason.empty())
             return std::string(step->name()) + ": " + reason;
@@ -174,9 +176,16 @@ std::unique_ptr<GpuStep> make_gpu_step(const std::string& spec)
             params.phase_rad = values[2];
         return std::make_unique<SineWarpStep>(params);
     }
-    // Add steps here, for example:
-    //   if (name == "rectify") return std::make_unique<RectifyStep>(load_calibration(args));
-    throw std::invalid_argument("unknown GPU step '" + name + "' (known: sine-warp)");
+    if (name == "rectify")
+    {
+        // rectify=PATH: everything after the first `=` is the remap table's path, whatever characters it holds. The
+        // step reads the file in prepare(), where a refusal is reported with the stream.
+        if (args.empty())
+            throw std::invalid_argument("rectify needs a remap table file: rectify=PATH");
+        return std::make_unique<RectifyStep>(args);
+    }
+    // Add steps here.
+    throw std::invalid_argument("unknown GPU step '" + name + "' (known: sine-warp, rectify)");
 }
 
 } // namespace camera_bridge

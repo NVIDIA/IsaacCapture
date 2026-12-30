@@ -31,9 +31,12 @@ def _service_for_status(tmp_path):
     service._fatal_error = None
     service._fatal_supervisor = None
     service._stopping = False
+    service._runtime_lock = threading.RLock()
+    service._runtime_query = threading.local()
     service._wss_log_path = tmp_path / "wss.log"
     service._runtime_proc = MagicMock()
     service._runtime_proc.pid = os.getpid()
+    service._runtime_proc.returncode = None
     service._runtime_proc.poll.return_value = None
     service._wss_thread = None
     service._connect_requested = None
@@ -414,7 +417,9 @@ async def test_fatal_callback_ignores_shutdown_before_stop_future_resolves(tmp_p
     assert service.oob_status() is None
     assert service.drain_oob_updates() == []
     assert service._fatal_supervisor is None
-    service.health_check()
+    with pytest.raises(RuntimeError, match="stopping"):
+        service.health_check()
+    assert service._fatal_error is None
 
 
 @pytest.mark.parametrize("raise_error", [False, True])
@@ -499,6 +504,19 @@ def test_attached_launcher_rejects_stale_writer_or_runtime(tmp_path):
             )
         )
         assert launcher.oob_status()["health"] == "degraded"
+
+
+@pytest.mark.parametrize("field", ["writerPid", "runtimePid"])
+@pytest.mark.parametrize("pid", [0, -1, True, 1 << 100])
+def test_attached_launcher_rejects_malformed_status_pids(tmp_path, field, pid):
+    launcher = object.__new__(CloudXRLauncher)
+    launcher._service = None
+    launcher._run_dir = str(tmp_path)
+    status = {"schemaVersion": 1, "writerPid": os.getpid(), "runtimePid": os.getpid()}
+    status[field] = pid
+    (tmp_path / "oob_status.json").write_text(json.dumps(status))
+    with patch("isaaccapture.cloudxr.launcher.is_runtime_live", return_value=True):
+        assert launcher.oob_status() is None
 
 
 def test_attached_launcher_preserves_only_observed_fatal_session(tmp_path):

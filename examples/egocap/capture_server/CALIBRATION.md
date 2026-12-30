@@ -12,6 +12,14 @@ capture, and write the resulting MCAL files into the server's MCAL directory. Th
 
 This is vendor glove calibration only. It needs no camera, OpenXR session or capture session.
 
+Its clients in this tree are the command-line client (`scripts/calibrate.py`) and the Ego Capture page's Glove
+calibration tool, whose backend gives its capture session up for the calibration and saves the result under the
+operator's name. That backend takes only a result that names the two files of one attempt as the worker writes
+them (`cal-`, twelve hexadecimal digits, then `_left.mcal` and `_right.mcal`), and removes those two once the
+operator's pair is in place; see [`../CALIBRATION_TOOLS.md`](../CALIBRATION_TOOLS.md#glove-calibration). Not yet
+verified on hardware: the page's tool, like this server's side (see [Status](#status)), has run only against the
+scripted stand-in for the worker, never with real gloves.
+
 ## Setup
 
 ```sh
@@ -22,7 +30,7 @@ capture-server --manus-calibration-dir /var/lib/egocap/mcal \
 - `--manus-calibration-dir` enables the feature. New files are written there as plain `.mcal` files. It is the
   plain folder, so other tools can read the files from it, and it is created on first use.
 - The worker is the explicit `--manus-calibrator` path (an unusable path is a startup error), else
-  `$ISAAC_ROOT/install/plugins/manus/manus_glove_calibrator`, where the Manus component installs it. When no
+  `install/plugins/manus/manus_glove_calibrator` of the source checkout, where the Manus component installs it. When no
   worker is found, ordinary capture is unaffected and only a calibration request is rejected with
   `INVALID_CONFIG` saying so.
 - Stop every other Manus consumer first: the dongles are not shared.

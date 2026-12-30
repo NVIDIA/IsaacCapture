@@ -31,7 +31,6 @@ import socket
 import stat
 import subprocess
 import sys
-import threading
 import time
 import urllib.request
 from contextvars import ContextVar
@@ -1019,72 +1018,30 @@ def require_turn_port_free(port: int) -> None:
     )
 
 
-class _CoturnDirectory:
-    """Keep relay files until explicit cleanup, including after launcher exit."""
-
-    def __init__(self) -> None:
-        if os.name != "posix":
-            raise OSError("coturn requires a protected POSIX temporary root")
-        # Coturn reopens paths; an inherited writable temp root can expose their names.
-        root = Path("/tmp").resolve(strict=True)
-        for parent in (*reversed(root.parents), root):
-            info = parent.lstat()
-            # Sticky protects entries only when the directory owner is trusted.
-            if (
-                not stat.S_ISDIR(info.st_mode)
-                or info.st_uid not in (0, os.geteuid())
-                or (
-                    info.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
-                    and not info.st_mode & stat.S_ISVTX
-                )
-            ):
-                raise OSError(f"unsafe coturn temporary-root ancestor: {parent}")
-        self.name = mkdtemp(prefix="cloudxr-coturn-", dir=root)
-
-    def cleanup(self) -> None:
-        try:
-            shutil.rmtree(self.name)
-        except FileNotFoundError:
-            return
-        except OSError as exc:
-            log.warning(
-                "coturn: could not remove private directory %s; retained for manual cleanup: %s",
-                self.name,
-                exc,
-            )
+def _coturn_directory() -> Path:
+    """Allocate a private launch directory under the trusted system temp root."""
+    root = Path("/tmp").resolve(strict=True)
+    for parent in (*reversed(root.parents), root):
+        info = parent.stat()
+        if info.st_uid not in (0, os.geteuid()) or (
+            info.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
+            and not info.st_mode & stat.S_ISVTX
+        ):
+            raise OSError(f"unsafe coturn temporary-root ancestor: {parent}")
+    # Keep logs after exit; path isolation must not change diagnostic retention.
+    return Path(mkdtemp(prefix="cloudxr-coturn-", dir=root))
 
 
 class _CoturnProcess(subprocess.Popen):
-    """Own private relay files until confirmed-exit cleanup."""
+    """Carry the launch-specific log path through monitoring and restarts."""
 
-    def __init__(self, command: list[str], directory: _CoturnDirectory):
-        self.directory = directory
-        self._files_cleaned = False
-        self._cleanup_lock = threading.Lock()
+    def __init__(self, command: list[str], log_path: str):
+        self.log_path = log_path
         super().__init__(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-
-    @property
-    def log_path(self) -> str:
-        return str(Path(self.directory.name) / "coturn.log")
-
-    def log_tail(self, lines: int) -> str | None:
-        """Return diagnostics, or None after this handle has retired its files."""
-        # Cleanup releases the pathname for reuse; hold its lock through the read.
-        with self._cleanup_lock:
-            if self._files_cleaned:
-                return None
-            return _tail_file(self.log_path, lines)
-
-    def cleanup_files(self) -> None:
-        # Retire the pathname once when cancelled recovery overlaps final teardown.
-        with self._cleanup_lock:
-            if not self._files_cleaned:
-                self.directory.cleanup()
-                self._files_cleaned = True
 
 
 def _open_private(path: str) -> int:
-    """Create an owner-only file inside our newly allocated private directory."""
+    """Create an owner-only file in our fresh private directory."""
     return os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
 
 
@@ -1119,12 +1076,12 @@ def start_coturn(turn_port: int, user: str, credential: str) -> _CoturnProcess |
     # Write a config file — easier to maintain than a long arg list and avoids
     # shell quoting issues with special characters in credentials.
     try:
-        directory = _CoturnDirectory()
+        directory = _coturn_directory()
     except OSError as exc:
         log.warning("coturn: failed to create private directory: %s", exc)
         return None
-    conf_path = str(Path(directory.name) / "turnserver.conf")
-    log_path = str(Path(directory.name) / "coturn.log")
+    conf_path = str(directory / "turnserver.conf")
+    log_path = str(directory / "coturn.log")
     conf_content = f"""\
 listening-port={turn_port}
 listening-ip=127.0.0.1
@@ -1143,27 +1100,24 @@ no-stdout-log
 log-file={log_path}
 simple-log
 """
-    # coturn reopens these paths itself, so their parent must also stay private.
+    # Coturn reopens the config by name; keep its credential inside a private parent.
     try:
         with os.fdopen(_open_private(conf_path), "w", encoding="utf-8") as f:
             f.write(conf_content)
     except OSError as exc:
         log.warning("coturn: failed to write config file %s: %s", conf_path, exc)
-        directory.cleanup()
         return None
 
-    # Reserve the private log file. If this fails, coturn can still create it
-    # inside its owner-only directory.
+    # Reserve this launch's log; coturn may still create it if reservation fails.
     try:
         os.close(_open_private(log_path))
     except OSError as exc:
         log.warning("coturn: failed to prepare log file %s: %s", log_path, exc)
 
     try:
-        proc = _CoturnProcess([coturn_bin, "-c", conf_path], directory)
+        proc = _CoturnProcess([coturn_bin, "-c", conf_path], log_path)
     except OSError as exc:
         log.warning("coturn failed to start (%s): %s", coturn_bin, exc)
-        directory.cleanup()
         return None
 
     # Give coturn a moment to start (or exit with a config error)
@@ -1173,9 +1127,8 @@ simple-log
             "coturn exited immediately (exit code %d). Tail of %s:\n%s",
             proc.returncode,
             log_path,
-            proc.log_tail(10) or "",
+            _tail_file(log_path, 10),
         )
-        proc.cleanup_files()
         return None
 
     log.info(
@@ -1209,11 +1162,16 @@ _TAIL_WINDOW = 16 * 1024
 
 
 def _tail_file(path: str, lines: int) -> str:
-    """Read a bounded tail from a regular file; refuse links and special files."""
+    """Return the last *lines* lines of *path* (empty string on read failure).
+
+    Seeks instead of reading the whole file: coturn writes this log for as long
+    as the session runs and nothing truncates it mid-run, so ``readlines()``
+    pulled an unbounded file into memory to print twenty lines of it. The
+    regular-file check is not decoration -- a FIFO left at this predictable
+    ``/tmp`` name would make the read block.
+    """
     try:
-        flags = (
-            os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-        )
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
         with os.fdopen(os.open(path, flags), "rb") as f:
             if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
                 return ""
@@ -1234,9 +1192,12 @@ async def watch_coturn(
     credential: str,
     poll_seconds: float = 2.0,
 ) -> None:
-    """Report coturn's log and restart once; leave a second death down.
+    """Restart coturn once if it dies mid-session; surface its log on the way out.
 
-    Update ``proc_box[0]`` so the caller's teardown owns the replacement.
+    Stores the (possibly replaced) handle back in ``proc_box[0]`` so the
+    caller's cleanup teardown stops the live process. After one restart a
+    second death is left for ``stop_coturn`` to log — chasing further
+    restarts usually masks a config / port-binding bug we want visible.
     """
     restarted = False
     while True:
@@ -1253,11 +1214,10 @@ async def watch_coturn(
             "coturn died (rc=%d). Tail of %s:\n%s",
             rc,
             log_path,
-            proc.log_tail(20) or "",
+            _tail_file(log_path, 20),
         )
-        proc.cleanup_files()
         if restarted:
-            log.error("coturn died again — leaving down; see the log tail above")
+            log.error("coturn died again — leaving down. Inspect %s", log_path)
             return
         restarted = True
         new_proc = start_coturn(turn_port, user, credential)
@@ -1270,30 +1230,18 @@ async def watch_coturn(
         log.info("coturn restarted (pid=%d)", new_proc.pid)
 
 
-def stop_coturn(proc: _CoturnProcess | None) -> None:
+def stop_coturn(proc: subprocess.Popen | None) -> None:
     """Terminate the coturn process started by :func:`start_coturn`."""
     if proc is None:
         return
-    if proc.poll() is not None:
-        tail = proc.log_tail(20)
-        if tail is not None:
-            log.warning(
-                "coturn exited before shutdown (exit code %d). Tail of %s:\n%s",
-                proc.returncode,
-                proc.log_path,
-                tail,
-            )
     try:
         proc.terminate()
         proc.wait(timeout=5)
     except (subprocess.TimeoutExpired, OSError):
         try:
             proc.kill()
-            proc.wait(timeout=5)
-        except (subprocess.TimeoutExpired, OSError):
-            log.warning("coturn: failed to stop process %d", proc.pid)
-            return
-    proc.cleanup_files()
+        except OSError:
+            pass
     log.info("coturn TURN server stopped")
 
 

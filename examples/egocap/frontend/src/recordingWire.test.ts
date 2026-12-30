@@ -10,7 +10,7 @@
  * close_session case here -- this component never sends those actions.
  */
 import { describe, expect, it } from "vitest";
-import { batchTargetPayload, episodeTargetPayload, setTaskPayload } from "./recordingWire";
+import { batchTargetPayload, episodeTargetPayload, newBatchPayload, setTaskPayload } from "./recordingWire";
 
 describe("recordingWire", () => {
   it("setTaskPayload is a flat batch_id and task string, not a nested target/task_context", () => {
@@ -32,5 +32,10 @@ describe("recordingWire", () => {
 
   it("episodeTargetPayload is flat batch_id/episode_id, not a nested target", () => {
     expect(episodeTargetPayload({ batchId: "b1", episodeId: "e1" })).toEqual({ batch_id: "b1", episode_id: "e1" });
+  });
+
+  it("newBatchPayload always says whether the batch that starts is a practice batch", () => {
+    expect(newBatchPayload({ batchId: "b1" }, true)).toEqual({ batch_id: "b1", practice: true });
+    expect(newBatchPayload({ batchId: "b1" }, false)).toEqual({ batch_id: "b1", practice: false });
   });
 });

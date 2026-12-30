@@ -6,7 +6,9 @@
 
 Reading the flow is open to any page that can reach the backend, as the capture status is. The capture host
 address to enter in the headset is a LAN detail, so it is included only when the request carries the run's
-control token. Nothing here changes anything: the checklist is observed, not run.
+control token. Nothing here changes anything: the checklist is observed, not run. The one thing a page sends is
+what its preview is receiving of the LiveKit cameras, which the backend cannot see between takes; that report
+needs the control token.
 """
 
 from __future__ import annotations
@@ -18,13 +20,18 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from .host_addresses import address_changed, headset_addresses
+from .livekit_sightings import SightingError
 from .recording_command import control_token_valid
+from .request_body import read_authorized_json
+from .setup_checks import GLOVE_ITEM
 
 router = APIRouter()
 
 _NO_STORE = {"Cache-Control": "no-store"}
 #: How many times a read starts over because the station in use changed while it was gathering.
 _ATTEMPTS = 3
+#: A preview report is a page id and a word per stream.
+_MAX_REPORT_BYTES = 8 * 1024
 
 
 def _reply(body: dict[str, Any], status: int = 200) -> JSONResponse:
@@ -90,4 +97,31 @@ async def read_setup(request: Request) -> JSONResponse:
         headset_address_changed=headset["changed"],
     )
     holds_token = control_token_valid(request.headers.get("x-control-token"), context.control_token)
+    gloves = getattr(request.app.state, "gloves", None)
+    # Who the operator is and what the files are called is for whoever holds the token, as the address is.
+    named = gloves.named_detail() if holds_token and gloves is not None else None
+    if named is not None:
+        checks = [{**check, "detail": named} if check["id"] == GLOVE_ITEM else check for check in body["checks"]]
+        body = {**body, "checks": checks}
     return _reply({**body, "headset": headset if holds_token else None})
+
+
+@router.post("/api/setup/livekit-preview")
+async def report_livekit_preview(request: Request) -> JSONResponse:
+    """What the caller's preview is receiving of each LiveKit camera: ``{"page": id, "streams": {name: state}}``.
+
+    The checklist passes such a camera only while a report says its frames are arriving. The report is kept in
+    memory, for a few seconds, and holds no take.
+    """
+    state = request.app.state
+    sightings, context = getattr(state, "livekit_sightings", None), getattr(state, "recording_context", None)
+    if sightings is None or context is None:
+        return _reply({"detail": "setup is not available yet"}, 503)
+    body, refused = await read_authorized_json(request, context.control_token, _MAX_REPORT_BYTES)
+    if body is None:
+        return refused  # type: ignore[return-value]
+    try:
+        sightings.report(body.get("page"), body.get("streams"))
+    except SightingError as exc:
+        return _reply({"detail": exc.public_message}, 400)
+    return _reply({})

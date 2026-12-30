@@ -199,9 +199,9 @@ def test_non_finite_joints_are_not_drawn():
 
 def test_the_mock_hands_point_away_from_the_body_in_the_scene():
     """The mock operator faces -Z with its fingers pointing forward; the drawn hand must keep that direction."""
-    from capture_server.mock import mock_isaac_capture as mock
+    from capture_server.mock import synthetic_tracking as mock
 
-    _, left, right = mock._Operator("demo", 0).core(3.0)
+    _, left, right = mock.Operator().core(3.0)
     for hand, side in ((left, "left"), (right, "right")):
         values = _blank()
         values.update(_hand(side, hand.joints[:, :3].astype(np.float32)))
@@ -698,6 +698,9 @@ class _FakeMonitor:
     async def start(self):
         self.started = True
 
+    def wind_down(self):
+        self.wound_down = True
+
     async def stop(self):
         self.stopped = True
 
@@ -713,6 +716,9 @@ class _FakeMonitor:
 
     def offered_camera_names(self):
         return None
+
+    async def run_network_check(self):
+        pass
 
 
 async def test_the_lifespan_stops_capture_even_when_the_3d_view_fails_to_stop_or_start_is_cancelled(monkeypatch):
@@ -744,15 +750,16 @@ async def test_the_lifespan_stops_capture_even_when_the_3d_view_fails_to_stop_or
     assert events == ["scene stop"] and created[0].stopped  # capture is still stopped
 
 
-_HEAD_VIDEO = "video_sources:\n  - type: oak_camera\n    name: head\n"
+_HEAD_VIDEO = "video_sources: []\n"
 _HEAD_ALIGNED = _HEAD_VIDEO + "alignment:\n  index_source: head\n"
 
 
 class _FakeAligner:
     instances = []
 
-    def __init__(self, output_root, index_source, locks):
+    def __init__(self, output_root, index_source, locks, enabled=None):
         self.output_root, self.index_source, self.locks = output_root, index_source, locks
+        self.enabled = enabled
         self.submitted = []
         self.cancelled = False
         self.closed_with = None
@@ -763,6 +770,9 @@ class _FakeAligner:
 
     def note_video_sources(self, recorded, qualified):
         self.noted = (recorded, qualified)
+
+    def last_take_state(self, episode_id):
+        return {"state": "waiting", "note": None, "asked_of": episode_id}
 
     async def run(self):
         import asyncio
@@ -831,8 +841,10 @@ async def test_the_aligner_is_created_once_and_is_the_factorys_video_source_call
     monkeypatch.setattr(app_module, "_recording_config_factory", spy)
     async with app_module.lifespan(app_module.FastAPI()):
         (aligner,) = _FakeAligner.instances
-        (args,) = factory_args
-        assert args[3] == aligner.note_video_sources
+        # The factory that opens a session for recording tells the aligner its cameras; the one that only looks
+        # at takes earlier sessions left pending tells it nothing.
+        recording, scan = factory_args
+        assert recording[3] == aligner.note_video_sources and scan[3] is None
 
 
 async def test_no_video_source_callback_is_passed_without_an_index_camera(monkeypatch, tmp_path):
@@ -871,6 +883,12 @@ async def test_the_kept_hook_is_the_aligner_and_the_result_hook_is_left_alone(mo
         assert coordinator.on_episode_kept == aligner.submit
         coordinator.on_episode_result("result")
         assert previous_calls == ["result"] and aligner.submitted == []
+        # The day's report and the last take's outcome ask this same aligner what became of a take.
+        assert app.state.aligner is aligner
+        # Its switch is the operator setting, read where the settings are kept. Only compared: this
+        # application's settings file is not the test's own to write.
+        assert aligner.enabled == app.state.operator_settings_store.auto_align_on
+        assert app.state.recording_context.alignment("s/episode_0")["asked_of"] == "s/episode_0"
 
 
 async def test_a_kept_result_emitted_while_the_recorder_closes_is_aligned_before_the_aligner_closes(

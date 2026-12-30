@@ -394,9 +394,14 @@ const std::vector<spdlog::sink_ptr>& local_sinks()
         {
             spdlog::file_event_handlers events;
 #ifndef _WIN32
-            // Vet the name before opening, then harden the opened descriptor.
+            // Vet the name before opening, then unbuffer and harden the opened file.
             events.before_open = reserve_log_file;
-            events.after_open = harden_log_file;
+            events.after_open = [](const spdlog::filename_t& name, std::FILE* file)
+            {
+                // Unbuffered, before any write (setvbuf requires that): see AGENTS.md on forked children.
+                std::setvbuf(file, nullptr, _IONBF, 0);
+                harden_log_file(name, file);
+            };
 #endif
             auto file = std::make_shared<spdlog::sinks::rotating_file_sink_mt>(
                 filename.string(), kFileMaxBytes, kFileBackupCount, false, events);

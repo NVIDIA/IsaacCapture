@@ -67,8 +67,8 @@ functionality preserved.
 Our [documentation page](https://nvidia.github.io/IsaacCapture) provides everything you need to get started, including detailed tutorials and step-by-step guides. Follow these links to learn more:
 
 - [Architecture](https://nvidia.github.io/IsaacCapture/main/overview/architecture.html)
-- [Quick installation steps](https://nvidia.github.io/IsaacCapture/main/getting_started/quick_start.html)
-- [How to build from source](https://nvidia.github.io/IsaacCapture/main/getting_started/build_from_source.html)
+- [Quick installation steps](https://nvidia.github.io/IsaacCapture/main/teleop/quick_start.html)
+- [How to build from source](https://nvidia.github.io/IsaacCapture/main/development/build_from_source/index.html)
 - [OVXR installation](docs/source/getting_started/ovxr.rst)
 
 ### Check a Device Integration
@@ -84,7 +84,7 @@ Try desktop controller input without an XR headset using the [Synthetic XR examp
 
 The latest [NVIDIA Isaac Lab](https://github.com/isaac-sim/IsaacLab) release, [3.0.0 EA](https://github.com/isaac-sim/IsaacLab/releases/tag/v3.0.0-EA), includes Isaac Capture, previously released as Isaac Teleop.
 
-To get started, please refer to Isaac Lab's [Installation](https://isaac-sim.github.io/IsaacLab/develop/source/setup/installation/index.html) guide for more details. Then follow the [CloudXR teleoperation in Isaac Lab](https://isaac-sim.github.io/IsaacLab/develop/source/how-to/cloudxr_teleoperation.html) to get started with Teleoperation in Sim.
+To get started, please refer to Isaac Lab's [Installation](https://isaac-sim.github.io/IsaacLab/develop/source/isaaclab/installation.html) guide for more details. Then follow the [CloudXR teleoperation in Isaac Lab](https://isaac-sim.github.io/IsaacLab/develop/source/how-to/cloudxr_teleoperation.html) to get started with Teleoperation in Sim.
 
 ## Licensing
 

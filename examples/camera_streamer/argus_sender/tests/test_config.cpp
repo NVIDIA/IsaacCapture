@@ -17,7 +17,9 @@ namespace
 
 bool loadText(const std::string& text, argus_sender::AppConfig* config, std::string* error)
 {
-    char path[] = "/tmp/argus_sender_config_XXXXXX";
+    // mkstemp reserves a mode-0600 file; root-owned sticky /tmp protects
+    // its name from other users when reopened.
+    char path[] = "/tmp/argus_sender_config_XXXXXX"; // NOSONAR
     const int fd = mkstemp(path);
     if (fd < 0)
         return false;
@@ -134,6 +136,10 @@ int main()
             test, static_cast<int>(backend.captureBackend), static_cast<int>(argus_sender::CAPTURE_BACKEND_SIPL));
         TEST_CHECK_EQ(test, backend.sipl.linkMasks.size(), static_cast<size_t>(2));
         TEST_CHECK_EQ(test, backend.sipl.platformConfigName, std::string("RIG"));
+        TEST_CHECK(test, backend.sipl.yuvCameras.empty());
+        TEST_CHECK(test, loadText("version: 1\ncapture_backend: sipl\n" + sipl + "  yuv_cameras: [4, 5]\n" + streams,
+                                  &backend, &error));
+        TEST_CHECK_EQ(test, backend.sipl.yuvCameras.size(), static_cast<size_t>(2));
         TEST_CHECK(
             test,
             !loadText(

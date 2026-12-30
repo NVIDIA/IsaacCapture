@@ -22,7 +22,6 @@ dependencies = [
     "zarr==3.1.6",               # episode storage format.
     "PyYAML>=6.0",              # ruamel.yaml's fallback; station/task-library configs
     "ruamel.yaml",              # round-trip YAML preserving operator comments (config_io.py)
-    "loguru>=0.7.3",            # logging (episode_error_log.py)
     "Pillow>=10",                # JPEG decode in client.py's CaptureImage.decode() (no
     # OpenCV) and the mock sources' own JPEG fixtures.
     "scipy==1.17.1",             # used directly by backend/egocap_web/viser_scene.py and
@@ -39,6 +38,11 @@ dependencies = [
     "uvicorn[standard]>=0.30",
     "viser==0.2.23",             # the 3D tracking view, on by default and embedded by iframe
                                  # (backend/egocap_web/viser_scene.py); EGOCAP_VISER_ENABLED=0 turns it off.
+    "botocore>=1.36",            # the S3-compatible client behind upload (backend/egocap_web/upload_client.py),
+                                 # called operation by operation; 1.36 is the first with the checksum settings
+                                 # the client pins.
+    "keyring>=25",               # hands the upload access key to the operating system's keychain
+                                 # (backend/egocap_web/upload_keychain.py); the key is in no file of ours.
 ]
 
 [project.optional-dependencies]
@@ -49,15 +53,18 @@ dev = [
     "pytest-cov",
     "ruff",
     "httpx",
+    "trustme",                   # a certificate authority made at test time, for the upload tests' TLS stand-in
 ]
 livekit = [
-    # Receives the offered LiveKit camera video for recording (backend/egocap_web/livekit_receiver.py) and
-    # runs the Orin emulator. Without it the backend still starts; LiveKit streams just cannot be recorded.
+    # Receives the offered LiveKit camera video (capture_server/livekit_receiver.py) for the recorder and
+    # CaptureServer's delivery check, and runs the Orin emulator. Without it the backend still starts; LiveKit streams just cannot be recorded.
     # The browser preview uses livekit-client and does not need this.
     "livekit==1.1.20",
 ]
-oak = [
-    "depthai==3.6.1",
+human1m = [
+    # Opt-in Human-1M episode writer (``--episode-writer human1m``): the Parquet tables of the shard writer in
+    # data_quality_toolkit/human1m, which is imported from the repository root and not installed from here.
+    "pyarrow>=17",
 ]
 
 [project.scripts]
@@ -128,15 +135,15 @@ include = [
 # the explicit `include` allowlist above is what actually keeps the wheel
 # limited to these real packages.
 
-# No [tool.setuptools.package-data] section: recording/egocap/*.json and
-# *.yaml (egocap_stations.example.json, stations/ego_stations.example.yaml,
-# config/data_recording/*.yaml, config/data_check/data_check_config.yaml)
-# are checkout-local example/reference station configs, not resources any
-# installed-package code loads via a relative/importlib.resources path --
-# confirmed by grepping recording/egocap for their filenames outside tests.
-# They are deliberately NOT part of the shipped wheel; verified by
-# `uv build && unzip -l` showing none of them present. A real deployed
-# station supplies its own config, it does not ship with this package.
+[tool.setuptools.package-data]
+# The one data file installed-package code loads: the documented capture-QC
+# defaults, read beside the module by egocap/recording/capture_qc_policy.py.
+# The other recording/egocap/*.json and *.yaml files
+# (stations/ego_stations.example.yaml, config/data_recording/*.yaml) are checkout-local example station configs
+# that no installed code loads, and stay out of the wheel: a deployed
+# station supplies its own. `uv build --wheel && unzip -l` shows which
+# files ship.
+egocap = ["config/data_check/data_check_config.yaml"]
 
 [tool.uv.workspace]
 # Marks this pyproject.toml as its own workspace root, so `uv sync`/`uv lock` run from inside this

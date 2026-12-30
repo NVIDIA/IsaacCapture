@@ -99,6 +99,11 @@ if(TARGET ovxr_pip_layer)
     add_dependencies(python_package ovxr_pip_layer)
 endif()
 
+# The camera reader is Linux only, so its module is not in the DEPENDS list above.
+if(TARGET camera_py)
+    add_dependencies(python_package camera_py)
+endif()
+
 # viz_py only exists when BUILD_VIZ=ON. Use add_dependencies (not a
 # DEPENDS genex) so the build-order constraint is unconditional under
 # all generators — Windows ninja runs the wheel build in parallel
@@ -135,6 +140,9 @@ set(STUBGEN_MODULES
 # Omitted when BUILD_VIZ=OFF, where the target does not exist.
 if(BUILD_VIZ)
     list(APPEND STUBGEN_MODULES isaaccapture.viz._viz)
+endif()
+if(TARGET camera_py)
+    list(APPEND STUBGEN_MODULES isaaccapture.camera._camera)
 endif()
 
 # --unset=VIRTUAL_ENV: an activated venv in the developer's shell is inherited
@@ -177,6 +185,7 @@ add_custom_command(
             # viz_py's .pyd file as a file-level dependency when BUILD_VIZ=ON
             # — keeps the wheel build from racing the link. Empty otherwise.
             $<$<BOOL:${BUILD_VIZ}>:$<TARGET_FILE:viz_py>>
+            $<$<TARGET_EXISTS:camera_py>:$<TARGET_FILE:camera_py>>
     WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
     COMMENT "Generating .pyi stub files for isaaccapture modules"
 )
@@ -201,9 +210,6 @@ if(NOT SKBUILD)
                 --out-dir "${CMAKE_BINARY_DIR}/wheels" "${CMAKE_BINARY_DIR}/python_package/$<CONFIG>" ||
                 "${Python3_EXECUTABLE}" -m build --wheel
                 --outdir "${CMAKE_BINARY_DIR}/wheels" "${CMAKE_BINARY_DIR}/python_package/$<CONFIG>"
-        COMMAND ${CMAKE_COMMAND} -E env "ISAAC_TELEOP_PYPROJECT_VERSION=${ISAAC_TELEOP_PYPROJECT_VERSION}"
-                uv build --wheel --python ${ISAAC_TELEOP_PYTHON_VERSION}
-                --out-dir "${CMAKE_BINARY_DIR}/wheels" "${CMAKE_SOURCE_DIR}/src/compat"
         DEPENDS python_stubs
         WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
         COMMENT "Building Python wheel with uv (fallback to python -m build)"
@@ -274,7 +280,7 @@ if(SKBUILD)
         PATTERN "__pycache__" EXCLUDE
         # Reused staging can retain a formerly enabled camera helper. The option,
         # not old files in the build tree, owns its inclusion in a scikit wheel.
-        PATTERN "native" EXCLUDE
+        REGEX "/isaaccapture/ovxr_session_manager/native$" EXCLUDE
     )
     if(BUILD_OVXR_CAMERA_QUADS)
         install(TARGETS ovxr_pip_layer

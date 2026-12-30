@@ -6,9 +6,8 @@
 # existing release branch is fast-forwarded, or left alone if it already contains
 # that commit and is still on the old version; otherwise the run fails.
 # No concurrency group: by default one cancels a pending run, dropping its bump;
-# the non-force push already makes racing runs of this workflow safe. It does not
-# stop sync-release-branches.yml from fast-forwarding release/1.7.x onto the bump
-# if its matrix still lists that branch.
+# the non-force push already makes racing runs of this workflow safe.
+# No other workflow pushes to a release branch; besides this one it takes cherry-pick PRs only.
 
 name: Cut Release Branch
 

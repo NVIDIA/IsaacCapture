@@ -10,9 +10,17 @@ import cv2
 FPS_FALLBACK = 30.0
 
 
+def _open_capture(video_path: str) -> cv2.VideoCapture:
+    """Use display orientation for both reported dimensions and decoded frames."""
+    cap = cv2.VideoCapture(video_path)
+    # OpenCV's FFmpeg backend exposes the matrix even in builds with auto-rotation off.
+    cap.set(cv2.CAP_PROP_ORIENTATION_AUTO, 1)
+    return cap
+
+
 def get_video_meta(video_path: str) -> dict:
     """Return fps, width, height, num_frames without decoding any frames."""
-    cap = cv2.VideoCapture(video_path)
+    cap = _open_capture(video_path)
     fps = cap.get(cv2.CAP_PROP_FPS)
     if not isfinite(fps) or fps <= 0:
         fps = FPS_FALLBACK
@@ -36,7 +44,7 @@ def read_video_frames_batched(
     Each yielded list has exactly batch_size entries, except possibly the last
     which may be smaller. Stops early when max_frames is reached.
     """
-    cap = cv2.VideoCapture(video_path)
+    cap = _open_capture(video_path)
     idx = 0
     batch = []
     try:

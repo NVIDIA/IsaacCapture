@@ -508,7 +508,7 @@ async def test_a_pending_confirm_is_released_when_the_server_reports_the_termina
     [
         pytest.param(lambda sid: b"binary", id="binary"),
         pytest.param(lambda sid: "not json", id="not-json"),
-        pytest.param(lambda sid: json.dumps({"type": 99, "version": 1}), id="unknown-type"),
+        pytest.param(lambda sid: json.dumps({"type": 99, "version": 2}), id="unknown-type"),
         pytest.param(
             lambda sid: json.dumps(
                 p.CalibrationStatus("other-id", p.CalibrationPhase.CONNECTING, (), None, None).to_json()
@@ -516,7 +516,7 @@ async def test_a_pending_confirm_is_released_when_the_server_reports_the_termina
             id="other-session",
         ),
         pytest.param(
-            lambda sid: json.dumps({"type": int(p.MessageType.SESSION_STATUS), "version": 1, "session_id": sid}),
+            lambda sid: json.dumps({"type": int(p.MessageType.SESSION_STATUS), "version": 2, "session_id": sid}),
             id="malformed-capture-message",
         ),
     ],

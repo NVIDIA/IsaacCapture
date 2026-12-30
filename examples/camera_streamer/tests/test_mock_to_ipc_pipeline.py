@@ -88,7 +88,7 @@ class MockToIpcPipelineTest(unittest.TestCase):
                     "-frames:v", str(LEVEL_LOOP), "-c:v", "libx265",
                     "-preset", "ultrafast", "-x265-params", x265_params,
                     "-b:v", "2M", "-pix_fmt", "yuv420p", "-f", "hevc",
-                    str(levels / f"{n}_{w}x{h}_30.hevc"),
+                    str(levels / f"{ms.CACHE_PREFIX}{n}_{w}x{h}_30.hevc"),
                 ],
                 check=True,
             )  # fmt: skip

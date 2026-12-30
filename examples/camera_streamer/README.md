@@ -45,7 +45,7 @@ C++14 compiler. Install the camera vendor's matching BSP and initialize its
 serializer/deserializer as required before capture. Confirm the camera works in
 the vendor's Argus sample first. A sensor can have only one capture owner.
 
-**Host:** Ubuntu 22.04 or 24.04, an NVIDIA GPU supporting HEVC NVDEC and CUDA IPC,
+**Host:** Ubuntu 22.04 or 24.04, an NVIDIA GPU supporting HEVC NVDEC and NVENC (the bridge encodes every published track with NVENC) and CUDA IPC,
 a compatible NVIDIA driver and CUDA 12 toolkit including `nvcc`, CMake, a C++17
 compiler, and Python 3.10–3.12 with `venv` support. Install the driver and CUDA
 toolkit for your GPU using NVIDIA's installation instructions. The component
@@ -63,8 +63,11 @@ Stereo SOF TSC deltas and local processing durations use their own clock domains
 
 ## Transfer the example
 
-Fetch Git LFS assets before copying; the remaps must be binary RMAP files rather
-than pointer text:
+The remaps are Git LFS assets, needed only for a config that names a remap, as
+the default `argus_sender/configs/cameras.yaml` does. For such a config, fetch
+them before copying, so that the remaps are binary RMAP files rather than pointer
+text; the sender reports a pointer it is asked to load as a Git LFS pointer. For
+a config without a remap, the `git lfs pull` line can be left out:
 
 ```bash
 # From the repository root on the machine that holds this checkout:
@@ -110,7 +113,7 @@ geometry. Full-resolution head frames are not undistorted by this receiver.
 # Install basic build/Python support; install the NVIDIA driver and CUDA 12 first.
 sudo apt-get update
 sudo apt-get install -y build-essential cmake python3-dev python3-venv
-cd /path/to/IsaacTeleop/examples/camera_streamer
+cd /path/to/IsaacCapture/examples/camera_streamer
 ./camera_receiver/setup.sh
 export SENDER_IP=camera-board  # Replace with the board's LAN IP or hostname.
 ./camera_receiver/run.sh --host "$SENDER_IP" --port 5000
@@ -126,7 +129,7 @@ address. Use `--host`, `CAMERA_RECEIVER_HOST`, or edit
 In another terminal on the receiving host:
 
 ```bash
-cd /path/to/IsaacTeleop/examples/camera_streamer
+cd /path/to/IsaacCapture/examples/camera_streamer
 ./cuda_ipc_consumer/setup.sh
 ./cuda_ipc_consumer/run.sh --streams head.left,head.right
 

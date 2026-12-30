@@ -142,6 +142,9 @@ class UptimeLog:
         #: Why the station is down right now. A segment keeps the reason it began with; this is the current one.
         self._live_reason: str | None = None
         self._full_warned = False
+        #: The renames recorded in the stored day files, with the day they were read on: they are read again
+        #: when the day changes, and today's own are always read live.
+        self._renames: tuple[str, list[tuple[str, frozenset[str]]]] | None = None
         #: Stations whose daily log is behind the timeline: a take ended and the log has not been written since.
         self._owed_logs: set[str] = set()
 
@@ -295,11 +298,14 @@ class UptimeLog:
         """Replace the day file atomically, once the day has something worth keeping.
 
         Time is counted from the first take, so until then the timeline lives in memory only: a backend that
-        is merely running, or a test that starts one, leaves no file behind.
+        is merely running, or a test that starts one, leaves no file behind. Notes are worth keeping, and so
+        is a rename: the names a station has had are followed through these files on any later day.
         """
         self._written_at = self._clock()
         path = self._path(payload["date"])
-        worth_keeping = any(record["notes"] or _took(record) for record in payload["stations"].values())
+        worth_keeping = any(
+            record["notes"] or record["aliases"] or _took(record) for record in payload["stations"].values()
+        )
         # A file already written is kept current, or notes cleared before the first take would return.
         if not worth_keeping and not path.exists():
             return
@@ -374,13 +380,18 @@ class UptimeLog:
 
     def rename(self, previous: str, name: str) -> None:
         """Move today's timeline of a station to its new name, remembering the old one so the day's takes,
-        recorded under either name, are reported together."""
+        recorded under either name, are reported together.
+
+        The old name is recorded also for a station with no timeline today, in use or not: a take left under
+        it on an earlier day is still this station's to resolve (see :meth:`all_names`).
+        """
         with self._lock:
             payload, now = self._today()
             self._carry_files(previous, name, payload["date"])
             record = payload["stations"].pop(previous, None)
             if record is None:
-                return
+                # Nothing was observed under the old name today. The rename is the day's one fact about it.
+                record = {"segments": [], "notes": "", "aliases": []}
             existing = payload["stations"].get(name)
             if existing is not None:
                 # The new name was used earlier today: the two histories are one station's day.
@@ -469,6 +480,44 @@ class UptimeLog:
         with self._lock:
             record = self._today()[0]["stations"].get(station)
             return frozenset({station, *(record["aliases"] if record is not None else ())})
+
+    def all_names(self, station: str) -> frozenset[str]:
+        """Every name the station has had on any day this log holds, the one it has now included.
+
+        For what outlives a day: a take left to be resolved under an earlier name is still this station's. Each
+        day's timeline records the names a station was renamed from that day, so the names are followed back
+        through the days, one rename at a time. Reads every stored day once a day: call it off the event loop.
+        """
+        with self._lock:
+            today = self._today()[0]
+            if self._renames is None or self._renames[0] != today["date"]:
+                self._renames = (today["date"], self._stored_renames())
+            links = [*self._renames[1], *self._renames_of(today)]
+        names, grew = {station}, True
+        while grew:
+            before = len(names)
+            for name, aliases in links:
+                if name in names:
+                    names |= aliases
+            grew = len(names) > before
+        return frozenset(names)
+
+    @staticmethod
+    def _renames_of(payload: dict[str, Any]) -> list[tuple[str, frozenset[str]]]:
+        """The renames one day's timeline records: each station's name that day with the names it came from."""
+        return [(name, frozenset(record["aliases"])) for name, record in payload["stations"].items()]
+
+    def _stored_renames(self) -> list[tuple[str, frozenset[str]]]:
+        """The renames of every stored day, read from the day files; an unusable file records none."""
+        renames: list[tuple[str, frozenset[str]]] = []
+        try:
+            files = sorted(self._directory.glob("*_timeline.json"))
+        except OSError:
+            return renames
+        for path in files:
+            day = path.name.removesuffix("_timeline.json")
+            renames += [link for link in self._renames_of(self._load(day)) if link[1]]
+        return renames
 
     # --- the daily log and the saved report ------------------------------------------------------------------
 

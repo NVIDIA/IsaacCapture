@@ -19,23 +19,39 @@
  * once by `computeEligibility` and used by both a control's disabled state
  * and its handler, so a stale click or shortcut can never slip past a
  * guard the button was showing.
+ *
+ * What became of the last take, and Recover and Discard for a take that is
+ * waiting, are drawn by this component too, so they run through the same
+ * state machine as every other command. On the page they are drawn above
+ * the cameras (`outcomeSlot`), not in the dock.
  */
 
 import { useCallback, useEffect, useReducer, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { computeEligibility } from "./recordingEligibility";
+import { createPortal } from "react-dom";
+import { DiscardTakeDialog } from "./DiscardTakeDialog";
+import { formatElapsed } from "./formatElapsed";
+import { NO_CONTROL_TOKEN_REASON, NO_OPERATOR_REASON, computeEligibility, withOperatorGate } from "./recordingEligibility";
+import { canMaskText, secretBoxProps } from "./secretBox";
 import { MAX_TASK_DETAILS_CHARS } from "./recordingTypes";
 import { INITIAL_RECORDING_UI_STATE, recordingUiReducer, type CommandPhase, type RecordingPhase } from "./recordingUiReducer";
+import { pressAgainWords, pressTwiceWords, useSecondPress } from "./secondPress";
+import { takeElapsedMs, takingData } from "./takeClock";
 import { RecordingCommandUncertainError } from "./useCaptureSession";
 import { useVoiceRecognition, type VoiceRecognitionStatus } from "./useVoiceRecognition";
 import { parseVoicePhrase } from "./voiceCommands";
 import { loadTaskCatalog as defaultLoadTaskCatalog, useTaskCatalog, type LoadTaskCatalog, type TaskCatalog } from "./taskCatalog";
+import { TakeOutcomeArea } from "./TakeOutcomeBanner";
 import type {
+  PendingTake,
   RecordingActions,
   RecordingBatchIdentity,
   RecordingCommandResult,
   RecordingEpisodeIdentity,
   RecordingSnapshot,
 } from "./recordingTypes";
+
+// Kept importable from here: the status bar and the day's summary read it from this module.
+export { formatElapsed };
 
 export interface RecordingPanelProps {
   /** Authoritative recording facts; null until the backend's first push arrives. */
@@ -58,8 +74,8 @@ export interface RecordingPanelProps {
   clearOperatorToken: () => void;
   /** The control token attached to every outgoing recording command, or
    * null before one has been entered this tab -- the real credential (see
-   * app.py's lifespan); without it the backend rejects all five mutating
-   * actions outright. Kept in sessionStorage for this tab's session only
+   * app.py's lifespan); without it the backend rejects every mutating
+   * action outright. Kept in sessionStorage for this tab's session only
    * (see useCaptureSession.ts), never localStorage. */
   controlToken: string | null;
   setControlToken: (token: string) => void;
@@ -73,19 +89,27 @@ export interface RecordingPanelProps {
   loadTaskCatalog?: LoadTaskCatalog;
   /** Settings owns keyboard and voice commands while its modal is open. */
   interactionBlocked?: boolean;
+  /** Where the last take's outcome and the pending take's buttons are drawn: an element of the page above the
+   * cameras. Null while that element is not mounted yet (nothing is drawn); left out, they are drawn in the panel. */
+  outcomeSlot?: HTMLElement | null;
+  /** Told when the question before a discard opens and closes, so the page can make everything behind it inert. */
+  onModalChange?: (open: boolean) => void;
+  /** Opens the day's summary, where every take that waits is listed. */
+  onReviewEarlier?: () => void;
 }
-
-const NO_CONTROL_TOKEN_REASON = "Enter the recording control token before using recording controls";
 
 const PHASE_LABEL: Record<RecordingPhase, string> = {
   idle: "Idle",
   starting: "Starting…",
   recording: "Recording",
-  stopping: "Stopping…",
+  // The take ended at the press: what the command still waits for is its sealing and its checks.
+  stopping: "Saving…",
   discarding: "Discarding…",
   editingTask: "Editing task",
   savingTask: "Saving task…",
   restarting: "Restarting…",
+  recovering: "Recovering…",
+  discardingPending: "Discarding…",
   uncertain: "Outcome unknown…",
 };
 
@@ -109,22 +133,14 @@ const PHASE_BADGE_VARIANT: Record<RecordingPhase, "idle" | "recording" | "busy" 
   editingTask: "idle",
   savingTask: "busy",
   restarting: "busy",
+  recovering: "busy",
+  discardingPending: "busy",
   uncertain: "warning",
 };
-
-/** Formats a millisecond duration as `m:ss` for the elapsed-time display. */
-export function formatElapsed(ms: number): string {
-  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  return `${minutes}:${seconds.toString().padStart(2, "0")}`;
-}
 
 /** The Ego Capture UI live recording strip. Does not render or own the generic
  * capture tree/camera display -- `App` mounts that once, as a permanent
  * sibling. */
-const NO_OPERATOR_REASON = "Enter an operator name before using recording controls";
-
 export function RecordingPanel({
   recordingSnapshot,
   recordingSnapshotReceivedAtMonotonic = null,
@@ -137,20 +153,61 @@ export function RecordingPanel({
   clearControlToken,
   onPhaseChange,
   loadTaskCatalog = defaultLoadTaskCatalog,
-  interactionBlocked = false,
+  interactionBlocked: blockedByPage = false,
+  outcomeSlot,
+  onModalChange,
+  onReviewEarlier,
 }: RecordingPanelProps) {
   const [ui, dispatch] = useReducer(recordingUiReducer, INITIAL_RECORDING_UI_STATE);
   useEffect(() => {
     onPhaseChange?.(ui.phase);
   }, [ui.phase, onPhaseChange]);
-  const [operatorDraft, setOperatorDraft] = useState(operatorToken ?? "");
-  const [controlDraft, setControlDraft] = useState(controlToken ?? "");
-  // controlToken can become null from outside a local Clear click too (a
-  // stale-token auto-clear when the backend restarts) -- without this, the
-  // reappearing entry form would silently pre-fill the now-rejected value.
+  // The pending take the operator asked to discard and has not answered the question about yet.
+  const [discardQuestion, setDiscardQuestionState] = useState<PendingTake | null>(null);
+  /** Open the question about `take`, or close it with null. The page is told in the same update, not from an
+   * effect afterwards: when the question closes, the page behind must already take input again, or focus could
+   * not go back to the button that asked. */
+  const setDiscardQuestion = useCallback(
+    (take: PendingTake | null) => {
+      setDiscardQuestionState(take);
+      onModalChange?.(take !== null);
+    },
+    [onModalChange],
+  );
+  // A panel that goes away with its question open must not leave the page inert. Only on unmount: the latest
+  // callback is read through a ref, so a new callback from the page is never told "closed" for an open question.
+  const onModalChangeRef = useRef(onModalChange);
   useEffect(() => {
-    if (controlToken === null) setControlDraft("");
+    onModalChangeRef.current = onModalChange;
+  }, [onModalChange]);
+  useEffect(() => () => onModalChangeRef.current?.(false), []);
+  // The question is a dialog of this panel's own: it suspends the shortcuts and voice commands at once, without
+  // waiting for the page to hear of it.
+  const interactionBlocked = blockedByPage || discardQuestion !== null;
+  // The pending take the last Recover or Discard was sent for, so the backend's answer is shown beside that take.
+  const [commandTake, setCommandTake] = useState<string | null>(null);
+  const [operatorDraft, setOperatorDraft] = useState(operatorToken ?? "");
+  // What is typed into the control token's box stays in the box: kept in state it would be written into the
+  // page's markup. Only whether anything is typed is state, for the button beside it.
+  const controlBoxRef = useRef<HTMLInputElement | null>(null);
+  const [controlTyped, setControlTyped] = useState(false);
+  const [maskedBox] = useState(() => canMaskText());
+  // The box is on the page only while no token is entered, so one that comes back after the token was cleared
+  // (from here or from outside) is a new, empty box by itself. What does not follow by itself is the button
+  // beside it: "something is typed" is this panel's state and outlives the box, so it is put back here.
+  useEffect(() => {
+    if (controlToken === null) setControlTyped(false);
   }, [controlToken]);
+  /** Hand the typed control token over and empty its box; a box that holds only spaces sets nothing. */
+  const enterControlToken = () => {
+    const box = controlBoxRef.current;
+    if (box === null || box.value.trim() === "") return;
+    const typed = box.value;
+    // Emptied before it is handed on, so the token is in the box no longer than it takes to set it.
+    box.value = "";
+    setControlTyped(false);
+    setControlToken(typed);
+  };
   // Prefills the DRAFT (never commits) from the configured default once to an untouched entry,
   // preserving user edits/clearing -- and only when the station opted in (off by default): the
   // operator still has to press "Set operator" either way, this only saves them typing the name.
@@ -171,24 +228,7 @@ export function RecordingPanel({
   // site, is what makes "including keyboard shortcuts" automatic. The
   // backend enforces this independently and is the real authority; this
   // is just not sending a command it already knows will be rejected.
-  const eligibility =
-    operatorToken === null
-      ? {
-          startEpisode: { allowed: false, reason: NO_OPERATOR_REASON },
-          stopEpisode: { allowed: false, reason: NO_OPERATOR_REASON },
-          discardEpisode: { allowed: false, reason: NO_OPERATOR_REASON },
-          taskEdit: { allowed: false, reason: NO_OPERATOR_REASON },
-          newBatch: { allowed: false, reason: NO_OPERATOR_REASON },
-        }
-      : controlToken === null
-        ? {
-            startEpisode: { allowed: false, reason: NO_CONTROL_TOKEN_REASON },
-            stopEpisode: { allowed: false, reason: NO_CONTROL_TOKEN_REASON },
-            discardEpisode: { allowed: false, reason: NO_CONTROL_TOKEN_REASON },
-            taskEdit: { allowed: false, reason: NO_CONTROL_TOKEN_REASON },
-            newBatch: { allowed: false, reason: NO_CONTROL_TOKEN_REASON },
-          }
-        : baseEligibility;
+  const eligibility = withOperatorGate(baseEligibility, operatorToken, controlToken);
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
@@ -226,11 +266,12 @@ export function RecordingPanel({
   // (a real backend fact, not local phase) so the elapsed-time display
   // below keeps advancing; releases its interval the moment it isn't.
   const [, forceTick] = useReducer((n: number) => n + 1, 0);
+  const takeRuns = takingData(recordingSnapshot);
   useEffect(() => {
-    if (recordingSnapshot?.currentEpisodeElapsedMs == null) return;
+    if (!takeRuns) return;
     const id = setInterval(forceTick, 1000);
     return () => clearInterval(id);
-  }, [recordingSnapshot?.currentEpisodeElapsedMs]);
+  }, [takeRuns]);
 
   /** The one execution path for every command this component sends: marks
    * the matching transient phase, awaits the real reply, and applies its
@@ -240,8 +281,9 @@ export function RecordingPanel({
    * command only ever has one outstanding instance (eligibility blocks
    * re-entry), so a resolved promise is always the correlated reply for
    * this exact call; no post-hoc identity re-check is needed or
-   * performed. */
-  const runCommand = useCallback(async (phase: CommandPhase, run: () => Promise<RecordingCommandResult> | undefined) => {
+   * performed. `take` names the pending take a Recover or Discard is for. */
+  const runCommand = useCallback(async (phase: CommandPhase, run: () => Promise<RecordingCommandResult> | undefined, take: string | null = null) => {
+    setCommandTake(take);
     dispatch({ type: "COMMAND_STARTED", phase });
     let result: RecordingCommandResult | undefined;
     let error: unknown;
@@ -276,34 +318,127 @@ export function RecordingPanel({
   const batchId = recordingSnapshot?.batchId ?? null;
   const episodeId = recordingSnapshot?.currentEpisodeId ?? null;
 
+  // Whether the last start this page sent was accepted: a press kept for that take is sent to no other.
+  const ownStartAccepted = useRef(false);
   const handleStart = useCallback(() => {
     if (!eligibility.startEpisode.allowed || batchId === null) return;
     const target: RecordingBatchIdentity = { batchId };
-    void runCommand("starting", () => actions.onStartEpisode?.(target));
+    ownStartAccepted.current = false;
+    void runCommand("starting", () =>
+      actions.onStartEpisode?.(target).then((result) => {
+        ownStartAccepted.current = result.outcome === "ok";
+        return result;
+      }),
+    );
   }, [eligibility, batchId, actions, runCommand]);
 
+  // The take runs from the press, and the page says REC, while the start command is still unanswered: the
+  // backend takes no second command until then. A Stop or a Discard pressed in that window is kept and sent as
+  // soon as the start is answered, so that no press on a take shown as recording is lost. The first press is
+  // the one kept, as on a take whose start is answered: there the first command is under way when the second
+  // key is pressed, and the second does nothing.
+  const [afterStart, setAfterStart] = useState<"stop" | "discard" | null>(null);
+  const heldForStart = ui.phase === "starting" && takingData(recordingSnapshot) && operatorToken !== null && controlToken !== null;
+
   const handleStopSave = useCallback(() => {
+    if (heldForStart) {
+      setAfterStart((kept) => kept ?? "stop");
+      return;
+    }
     if (!eligibility.stopEpisode.allowed || batchId === null || episodeId === null) return;
     const target: RecordingEpisodeIdentity = { batchId, episodeId };
     void runCommand("stopping", () => actions.onStopEpisode?.(target));
-  }, [eligibility, batchId, episodeId, actions, runCommand]);
+  }, [heldForStart, eligibility, batchId, episodeId, actions, runCommand]);
 
   // The `a` shortcut and Discard button both act directly, with no confirmation dialog.
   const handleDiscard = useCallback(() => {
+    if (heldForStart) {
+      setAfterStart((kept) => kept ?? "discard");
+      return;
+    }
     if (!eligibility.discardEpisode.allowed || batchId === null || episodeId === null) return;
     const target: RecordingEpisodeIdentity = { batchId, episodeId };
     void runCommand("discarding", () => actions.onDiscardEpisode?.(target));
-  }, [eligibility, batchId, episodeId, actions, runCommand]);
+  }, [heldForStart, eligibility, batchId, episodeId, actions, runCommand]);
+
+  // Sends the Stop or the Discard that was pressed before the start was answered. A start that was refused
+  // after all left no take, so the press is dropped with it, also when another take is being recorded by then
+  // (one a calibration tool or another page started): the press was not made on that one.
+  useEffect(() => {
+    if (afterStart === null || ui.phase === "starting") return;
+    if (ui.phase !== "recording" || !ownStartAccepted.current) {
+      setAfterStart(null);
+      return;
+    }
+    const allowed = afterStart === "stop" ? eligibility.stopEpisode.allowed : eligibility.discardEpisode.allowed;
+    // The snapshot that names the take may arrive a moment after the answer: the press waits for it.
+    if (!allowed || episodeId === null) return;
+    setAfterStart(null);
+    if (afterStart === "stop") handleStopSave();
+    else handleDiscard();
+  }, [afterStart, ui.phase, eligibility, episodeId, handleStopSave, handleDiscard]);
 
   // While idle only -- never implicitly discards an active take. Success
   // applies the fresh batch identity/context via the next observed
   // snapshot; rejection (e.g. a second tab's concurrent request against
   // the now-stale id) preserves the existing batch and shows the reason.
-  const handleNewBatch = useCallback(() => {
-    if (!eligibility.newBatch.allowed || batchId === null) return;
-    const target: RecordingBatchIdentity = { batchId };
-    void runCommand("restarting", () => actions.onNewBatch?.(target));
-  }, [eligibility, batchId, actions, runCommand]);
+  // What the batch is (real, or practice) is chosen here, as it starts, and by nothing afterwards. New batch
+  // and the `r` key start a batch of the kind the one before it was, so that no single press ends practice;
+  // the practice button starts practice, and ending it is a button of its own that asks first.
+  const inPractice = recordingSnapshot?.practice === true;
+  const [endingPractice, setEndingPractice] = useState(false);
+  const startBatch = useCallback(
+    (practice: boolean) => {
+      if (!eligibility.newBatch.allowed || batchId === null) return;
+      const target: RecordingBatchIdentity = { batchId };
+      void runCommand("restarting", () => actions.onNewBatch?.(target, practice));
+    },
+    [eligibility, batchId, actions, runCommand],
+  );
+  const handleNewBatch = useCallback(() => startBatch(inPractice), [startBatch, inPractice]);
+  const handleNewPracticeBatch = useCallback(() => startBatch(true), [startBatch]);
+  const confirmEndPractice = useCallback(() => {
+    setEndingPractice(false);
+    startBatch(false);
+  }, [startBatch]);
+  // The question belongs to the practice batch it was asked in: once the batch is a real one it is gone.
+  useEffect(() => {
+    if (!inPractice) setEndingPractice(false);
+  }, [inPractice]);
+
+  // Recover and Discard of a pending take, of the open session or of an earlier one. "ok" only says the step
+  // ran: what became of the take arrives in the snapshot and is shown as the last result.
+  const handleRecoverPending = useCallback(
+    (take: PendingTake) => {
+      if (!eligibility.resolvePending.allowed || batchId === null || !take.recoverable) return;
+      const target: RecordingEpisodeIdentity = { batchId, episodeId: take.episodeId };
+      void runCommand("recovering", () => actions.onRecoverPending?.(target), take.episodeId);
+    },
+    [eligibility, batchId, actions, runCommand],
+  );
+
+  // Discard removes recorded media for good, so the button only asks; the answer sends the command.
+  const askDiscardPending = useCallback(
+    (take: PendingTake) => {
+      if (eligibility.resolvePending.allowed && take.discardable) setDiscardQuestion(take);
+    },
+    [eligibility, setDiscardQuestion],
+  );
+
+  const confirmDiscardPending = useCallback(() => {
+    const take = discardQuestion;
+    setDiscardQuestion(null);
+    if (take === null || !eligibility.resolvePending.allowed || batchId === null) return;
+    const target: RecordingEpisodeIdentity = { batchId, episodeId: take.episodeId };
+    void runCommand("discardingPending", () => actions.onDiscardPending?.(target), take.episodeId);
+  }, [discardQuestion, setDiscardQuestion, eligibility, batchId, actions, runCommand]);
+
+  // Another viewer can resolve the take while the question is open: there is then nothing left to ask about.
+  useEffect(() => {
+    if (discardQuestion !== null && recordingSnapshot?.pendingTakes.some((take) => take.episodeId === discardQuestion.episodeId) !== true) {
+      setDiscardQuestion(null);
+    }
+  }, [discardQuestion, setDiscardQuestion, recordingSnapshot]);
 
   const beginTaskEdit = useCallback(() => {
     if (!eligibility.taskEdit.allowed) return;
@@ -580,6 +715,13 @@ export function RecordingPanel({
   }, [interactionBlocked, voiceToggle, voiceStatus]);
 
 
+  // A take is started by key with S pressed twice in quick succession, by the rule the calibration tools start
+  // theirs by (`secondPress.ts`): a take started by a stray key has to be discarded. The first press starts
+  // nothing and is forgotten when its time runs out, or when Record stops being available meanwhile: a dialog
+  // opens, the task editor opens, or the recorder would refuse the start.
+  const startByKeyAvailable = !interactionBlocked && eligibility.startEpisode.allowed && ui.phase !== "editingTask" && ui.phase !== "savingTask";
+  const { waiting: startWaits, press: pressStart } = useSecondPress(startByKeyAvailable);
+
   // Buttons and shortcuts call the same guarded handlers above; this
   // listener only decides whether a shortcut is allowed to fire at all
   // right now (focus ownership), not whether the action itself is allowed
@@ -594,7 +736,8 @@ export function RecordingPanel({
       if (ui.phase === "editingTask" || ui.phase === "savingTask" || focusOwnedByInput()) return;
       switch (event.key) {
         case "s":
-          handleStart();
+          // Only the second press of a pair starts; the handler asks the recorder's own rule again then.
+          if (pressStart(event)) handleStart();
           break;
         case "w":
           handleStopSave();
@@ -615,17 +758,14 @@ export function RecordingPanel({
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [interactionBlocked, ui.phase, handleStart, handleStopSave, handleDiscard, beginTaskEdit, handleNewBatch]);
+  }, [interactionBlocked, ui.phase, handleStart, handleStopSave, handleDiscard, beginTaskEdit, handleNewBatch, pressStart]);
 
   // Live elapsed = the backend's own monotonic figure as of its snapshot,
   // plus local time elapsed since THIS browser received that snapshot --
   // never a shared wall-clock basis, so it stays correct under clock
   // drift. Once idle again, the most recently finished episode's frozen
   // duration stays visible rather than the display just vanishing.
-  const elapsedMs =
-    recordingSnapshot?.currentEpisodeElapsedMs != null && recordingSnapshotReceivedAtMonotonic != null
-      ? recordingSnapshot.currentEpisodeElapsedMs + (performance.now() - recordingSnapshotReceivedAtMonotonic)
-      : (recordingSnapshot?.lastResult?.durationMs ?? null);
+  const elapsedMs = takeElapsedMs(recordingSnapshot, recordingSnapshotReceivedAtMonotonic) ?? recordingSnapshot?.lastResult?.durationMs ?? null;
   const taskEditBatchChanged = ui.taskEditBatchId !== null && batchId !== null && ui.taskEditBatchId !== batchId;
   const editingTask = ui.phase === "editingTask" || ui.phase === "savingTask";
   // The operator's catalog, fetched when the editor opens. A preselected task fills an empty draft once, so a
@@ -641,21 +781,50 @@ export function RecordingPanel({
   // has no RECOVERY_REQUIRED value of its own -- with no command in
   // flight it reads "idle" even while the backend has a genuinely
   // interrupted take retained and blocking Record. Without this, the
-  // panel showed "Idle" with no persistent indication that New batch is
-  // needed, only a one-shot feedback message from whatever command last
-  // happened to be rejected.
+  // panel showed "Idle" with no persistent indication that a take waits.
+  const practiceBatch = inPractice;
+  // The recorder holds the take's data from the press that started it, while the start is still being answered:
+  // the take is shown as recording from then. A start that is refused after all comes back as a rejection, and
+  // the panel returns to what the backend then says.
+  const shownPhase: RecordingPhase = ui.phase === "starting" && takeRuns ? "recording" : ui.phase;
   const statusLabel =
     ui.phase === "idle" && recordingSnapshot?.episodePhase === "RECOVERY_REQUIRED"
       ? "Recovery required"
-      : PHASE_LABEL[ui.phase];
+      : ui.phase === "idle" && recordingSnapshot?.currentEpisodeEnding === true
+        ? "Stopping…" // another browser's take, stopped and being finished
+        : PHASE_LABEL[shownPhase];
+
+  // The backend's answer to a refused Recover or Discard belongs beside the take it was for, where the operator
+  // pressed the button; when that take is no longer shown, it falls back to the panel's own feedback line.
+  const takeShown = commandTake !== null && recordingSnapshot?.pendingTakes.some((take) => take.episodeId === commandTake) === true;
+  const outcomeArea = (
+    <TakeOutcomeArea
+      snapshot={recordingSnapshot}
+      commands={{
+        blockedReason: eligibility.resolvePending.reason,
+        busy:
+          commandTake !== null && (ui.phase === "recovering" || ui.phase === "discardingPending")
+            ? { episodeId: commandTake, action: ui.phase === "recovering" ? "recover" : "discard" }
+            : null,
+        feedback: takeShown && ui.feedback !== null ? { episodeId: commandTake, text: ui.feedback } : null,
+        onRecover: handleRecoverPending,
+        onDiscard: askDiscardPending,
+      }}
+      onReviewEarlier={onReviewEarlier}
+    />
+  );
 
   return (
     <section className="recording-panel" aria-label="Ego Capture UI episode recording">
+      {outcomeSlot === undefined ? outcomeArea : outcomeSlot !== null && createPortal(outcomeArea, outcomeSlot)}
+      {/* Outside the page's own tree: everything in that tree is inert while the question is open. */}
+      {discardQuestion !== null &&
+        createPortal(<DiscardTakeDialog take={discardQuestion} onDiscard={confirmDiscardPending} onKeep={() => setDiscardQuestion(null)} />, document.body)}
       <div className="recording-panel-header">
         <h2 className="recording-panel-title">Recording</h2>
-        <span className={`recording-phase-badge recording-phase-badge--${PHASE_BADGE_VARIANT[ui.phase]}`}>
-          {PHASE_BADGE_VARIANT[ui.phase] === "recording" && <span className="recording-phase-dot" aria-hidden="true" />}
-          {PHASE_LABEL[ui.phase]}
+        <span className={`recording-phase-badge recording-phase-badge--${PHASE_BADGE_VARIANT[shownPhase]}`}>
+          {PHASE_BADGE_VARIANT[shownPhase] === "recording" && <span className="recording-phase-dot" aria-hidden="true" />}
+          {PHASE_LABEL[shownPhase]}
         </span>
       </div>
       <div className="recording-controls">
@@ -704,29 +873,34 @@ export function RecordingPanel({
           </p>
         )}
         {controlToken === null ? (
-          <form
-            className="recording-control-token-entry"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (controlDraft.trim() !== "") setControlToken(controlDraft);
-            }}
-          >
-            <label htmlFor="recording-control-token-input">Control token</label>
+          // Not a form element and not a password box: a browser would take those for a login and offer to save
+          // the token, which with a signed-in profile leaves the station.
+          <div className="recording-control-token-entry">
+            {/* The box's id says nothing of what it holds: a password manager reads ids as it reads names. */}
+            <label htmlFor="recording-control-entry">Control token</label>
             <div className="recording-control-token-row">
               <input
-                id="recording-control-token-input"
-                type="password"
-                value={controlDraft}
-                onChange={(event) => setControlDraft(event.target.value)}
+                id="recording-control-entry"
+                ref={controlBoxRef}
+                {...secretBoxProps(maskedBox)}
+                onChange={(event) => setControlTyped(event.target.value.trim() !== "")}
+                onKeyDown={(event) => {
+                  // Enter sets the token, as it did when this was a form. An Enter that confirms an input
+                  // method's composition belongs to the composition and sets nothing.
+                  if (event.key === "Enter") {
+                    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+                    event.preventDefault();
+                    enterControlToken();
+                  }
+                }}
                 placeholder="Enter control token"
-                autoComplete="off"
               />
-              <button type="submit" className="recording-button recording-button--secondary" disabled={controlDraft.trim() === ""}>
+              <button type="button" className="recording-button recording-button--secondary" disabled={!controlTyped} onClick={enterControlToken}>
                 Set control token
               </button>
             </div>
             <p className="recording-control-token-help">Use the token shown in the backend console.</p>
-          </form>
+          </div>
         ) : (
           <p className="recording-control-token-current">
             Control token entered
@@ -734,7 +908,6 @@ export function RecordingPanel({
               type="button"
               className="recording-button recording-button--secondary recording-button--small"
               onClick={() => {
-                setControlDraft("");
                 clearControlToken();
               }}
             >
@@ -742,12 +915,27 @@ export function RecordingPanel({
             </button>
           </p>
         )}
+        {/* Standing for as long as the batch is a practice batch, so that no real data is recorded into it by
+            mistake. */}
+        {practiceBatch && (
+          <PracticeBatchChip
+            asking={endingPractice}
+            held={eligibility.newBatch.allowed ? null : (eligibility.newBatch.reason ?? null)}
+            onAsk={() => setEndingPractice(true)}
+            onConfirm={confirmEndPractice}
+            onStay={() => setEndingPractice(false)}
+          />
+        )}
         <p className="recording-status">
           <span className="recording-status-phase">{statusLabel}</span>
           <span className="recording-status-fact">
             Episode: {recordingSnapshot === null ? "—" : (recordingSnapshot.currentEpisodeId ?? "none")}
           </span>
-          <span className="recording-status-fact">Saved: {recordingSnapshot?.savedCount ?? "—"}</span>
+          {/* The batch's own count, which starts again with every batch. In a practice batch it counts practice
+              takes, and says so: none of them is data that is delivered. */}
+          <span className="recording-status-fact">
+            {practiceBatch ? "Practice takes saved" : "Saved"}: {recordingSnapshot?.savedCount ?? "—"}
+          </span>
           {elapsedMs !== null && <span className="recording-status-fact recording-status-elapsed">Elapsed: {formatElapsed(elapsedMs)}</span>}
           <span className="recording-status-task">
             Task: {recordingSnapshot === null ? "—" : recordingSnapshot.taskText || "unset"}
@@ -793,8 +981,8 @@ export function RecordingPanel({
             type="button"
             className="recording-button recording-button--stop"
             onClick={handleStopSave}
-            disabled={!eligibility.stopEpisode.allowed}
-            title={eligibility.stopEpisode.reason ?? undefined}
+            disabled={!eligibility.stopEpisode.allowed && !heldForStart}
+            title={heldForStart ? undefined : (eligibility.stopEpisode.reason ?? undefined)}
           >
             Stop/Save (<kbd>w</kbd>)
           </button>
@@ -802,12 +990,25 @@ export function RecordingPanel({
             type="button"
             className="recording-button recording-button--discard"
             onClick={handleDiscard}
-            disabled={!eligibility.discardEpisode.allowed}
-            title={eligibility.discardEpisode.reason ?? undefined}
+            disabled={!eligibility.discardEpisode.allowed && !heldForStart}
+            title={heldForStart ? undefined : (eligibility.discardEpisode.reason ?? undefined)}
           >
             Discard (<kbd>a</kbd>)
           </button>
         </div>
+        {/* Under the three buttons: the key is shown once in Record, so its two presses are said here, and while
+            a first press waits for its second the same line says so, so that nothing moves. */}
+        {afterStart !== null ? (
+          <p className="recording-feedback recording-press-again" role="status">
+            {afterStart === "stop" ? "Stop pressed: the take is saved as soon as it has started." : "Discard pressed: the take is discarded as soon as it has started."}
+          </p>
+        ) : startWaits ? (
+          <p className="recording-feedback recording-press-again" role="status">
+            {pressAgainWords("to start")}
+          </p>
+        ) : (
+          <p className="recording-press-twice">{pressTwiceWords("to start")}</p>
+        )}
         <div className="recording-actions-divider" />
         <div className="recording-actions recording-actions--secondary">
           {!editingTask ? (
@@ -851,20 +1052,61 @@ export function RecordingPanel({
           >
             New batch (<kbd>r</kbd>)
           </button>
+          {/* The other way to start a batch: every take recorded in it is practice and stays on the station.
+              In a practice batch New batch already starts another one, so the button is not shown. */}
+          {!practiceBatch && (
+            <button
+              type="button"
+              className="recording-button recording-button--secondary"
+              onClick={handleNewPracticeBatch}
+              disabled={!eligibility.newBatch.allowed}
+              title={eligibility.newBatch.reason ?? PRACTICE_BATCH_HINT}
+            >
+              New practice batch
+            </button>
+          )}
         </div>
-        {ui.feedback !== null && (
+        {ui.feedback !== null && !takeShown && (
           <p className="recording-feedback" role="status">
             {ui.feedback}
           </p>
         )}
-        {recordingSnapshot?.lastResult != null && (
-          <p className="recording-last-result">
-            Last: {recordingSnapshot.lastResult.disposition}
-            {recordingSnapshot.lastResult.issues.length > 0 ? ` -- ${recordingSnapshot.lastResult.issues.join("; ")}` : ""}
-          </p>
-        )}
       </div>
     </section>
+  );
+}
+
+/** What the practice button does, said on hover while nothing holds it. */
+const PRACTICE_BATCH_HINT = "Starts a batch for learning or a rehearsal: its takes are recorded and checked as usual, stay on this station and are never uploaded.";
+
+/** What ending practice is asked with: said before the press that makes the next takes data. */
+export const END_PRACTICE_QUESTION = "End practice? Takes recorded from now on are data: they are uploaded like every other take.";
+
+/** The standing mark of a practice batch: what it is, and the one way out of it. Shown for as long as the batch
+ * that is being recorded into is a practice batch. Ending practice takes two presses: End practice asks, in
+ * words that say what follows, and only the answer sends the command. `held` is why a batch cannot be ended now
+ * (a take is being recorded), which holds the way out as it holds New batch. */
+export function PracticeBatchChip({ asking, held, onAsk, onConfirm, onStay }: { asking: boolean; held: string | null; onAsk: () => void; onConfirm: () => void; onStay: () => void }) {
+  return (
+    <div className="practice-chip" role="status">
+      <span className="practice-chip-word">Practice batch</span>
+      <span className="practice-chip-note">Takes recorded now stay on this station and are never uploaded. New batch starts another practice batch.</span>
+      {asking ? (
+        <span className="practice-chip-question">
+          {END_PRACTICE_QUESTION}
+          <button type="button" className="recording-button recording-button--secondary recording-button--small" onClick={onConfirm} disabled={held !== null} title={held ?? undefined}>
+            End practice and record data
+          </button>
+          <button type="button" className="recording-button recording-button--secondary recording-button--small" onClick={onStay}>
+            Stay in practice
+          </button>
+        </span>
+      ) : (
+        <button type="button" className="recording-button recording-button--secondary recording-button--small" onClick={onAsk} disabled={held !== null} title={held ?? undefined}>
+          End practice
+        </button>
+      )}
+    </div>
   );
 }
 

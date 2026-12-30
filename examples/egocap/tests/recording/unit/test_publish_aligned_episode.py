@@ -329,7 +329,10 @@ def test_each_attempt_stages_in_its_own_directory(tmp_path, raw, monkeypatch):
     publish(raw, aligned, 1)
 
     assert seen[0] != seen[1]
-    assert all(path.parent == tmp_path and path.name.startswith(".aligned.staging-") for path in seen)
+    # Named after the process that made it, so that whoever stops that process can clear its staging alone.
+    assert all(
+        path.parent == tmp_path and path.name.startswith(f".aligned.staging-{os.getpid()}-") for path in seen
+    )
     assert_no_leftovers(aligned)
 
 

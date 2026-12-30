@@ -1,146 +1,76 @@
 Build System
 ============
 
-Project structure
------------------
+Use :doc:`/development/build_from_source/index` to configure, build and test
+Isaac Capture. Choose the local wheel if you need CloudXR, or install directly
+from source with pip for an editable install.
 
-The layout below reflects the actual ``CMakeLists.txt`` hierarchy (root ``CMakeLists.txt`` and ``src/core/CMakeLists.txt``):
+.. _project-structure:
+.. _cmake-integration:
 
-.. code-block:: text
-   :class: code-100col
-
-   IsaacCapture/
-   ├── CMakeLists.txt              # Top-level: deps, core, examples, plugins, etc.
-   ├── cmake/
-   │   ├── DepthAIVcpkgManifest.cmake  # OAK/DepthAI vcpkg manifest (pre-project)
-   │   ├── SetupPython.cmake       # BUILD_PYTHON_BINDINGS, uv-managed Python
-   │   ├── ClangFormat.cmake       # clang_format_check / clang_format_fix
-   │   └── ...
-   ├── deps/
-   │   ├── CMakeLists.txt          # Adds third_party
-   │   ├── third_party/CMakeLists.txt  # FetchContent: OpenXR, yaml-cpp, pybind11, etc.
-   │   └── cloudxr/                # CloudXR (CI / optional)
-   ├── src/core/
-   │   ├── CMakeLists.txt          # Core options, subdirs in dependency order
-   │   ├── schema/                 # FlatBuffer schemas and generated code
-   │   ├── oxr_utils/              # Header-only OpenXR utilities
-   │   ├── plugin_manager/         # Plugin manager (C++ and Python)
-   │   ├── oxr/                    # OpenXR session management (C++ and Python)
-   │   ├── pusherio/               # PusherIO (depends on oxr)
-   │   ├── deviceio/               # Device I/O library (C++ and Python)
-   │   ├── mcap/                   # MCAP recording (depends on deviceio)
-   │   ├── retargeting_engine/     # Retargeting (Python)
-   │   ├── retargeting_engine_ui/  # Retargeting UI (Python)
-   │   ├── teleop_session_manager/ # Teleop session manager (Python)
-   │   ├── cloudxr/                # CloudXR runtime helper (Python)
-   │   └── python/                 # Python wheel packaging (when BUILD_PYTHON_BINDINGS=ON)
-   ├── src/python/isaaccapture/
-   │   └── ovxr_session_manager/   # OVXR session ownership and presentation
-   ├── src/plugins/                # Built when BUILD_PLUGINS=ON
-   │   ├── plugin_utils/
-   │   ├── controller_synthetic_hands/
-   │   ├── generic_3axis_pedal/
-   │   ├── manus/
-   │   ├── oak/                    # When BUILD_PLUGIN_OAK_CAMERA=ON
-   |   └── haptikos/
-   ├── tests/python/core/
-   │   └── ovxr_session_manager/   # OVXR session and presentation tests
-   └── examples/
-       ├── oxr/                    # OpenXR examples (C++ and Python)
-       ├── retargeting/
-       ├── teleop_session_manager/
-       ├── teleop_ros2/
-       ├── schemaio/
-       └── native_openxr/
-
-CMake integration
------------------
-
-The project uses a modern CMake target-based approach. Libraries export namespaced alias targets (e.g. ``oxr::oxr_core``, ``deviceio::deviceio_session``, ``isaacteleop_schema``); include directories are propagated. Package config files are generated for use after install. See the respective ``CMakeLists.txt`` in ``src/core`` and under ``examples/`` for target names and usage.
+The :code-file:`CMake reference <cmake/README.md>` maps the project directories
+to their components and describes build options, targets and include directories.
+The targets exist only in the build tree. ``cmake --install`` installs no Isaac
+Capture headers or CMake package config files.
 
 Using the Python wheel
 ----------------------
 
-After building, activate a virtual environment with the build's Python version
-(:ref:`step 4 of Build from source <build-from-source-install-package>` shows how), then install the wheels with ``uv`` or
-``pip``, pinning the local build's version ``X.Y+local`` (``X.Y`` from the repository's ``VERSION``
-file):
+Activate a virtual environment with the build's Python version
+(:ref:`step 4 of Build from source <build-from-source-install-package>`).
+Install with ``uv`` or ``pip``, pinning the local build's version ``X.Y+local``
+(``X.Y`` from the repository's ``VERSION`` file). Use ``--find-links`` to supply
+the local wheel and the reinstall option to replace an installed copy:
 
 .. code-block:: bash
 
    # The pin keeps a newer release on the index from winning over the local build.
-   # --find-links exposes the sibling isaacteleop transition wheel built alongside isaaccapture.
    uv pip install "isaaccapture==X.Y+local" --find-links=./install/wheels/ --reinstall-package isaaccapture
 
-   # or
+   # Or use pip.
    pip install "isaaccapture==X.Y+local" --find-links=./install/wheels/ --force-reinstall
-
-The wheel carries the ``isaacteleop`` compatibility alias, which will be removed
-in 1.9, so
-``import isaacteleop`` resolves without a second install; see :doc:`../development/migration`.
 
 Installing from source with pip (scikit-build-core)
 ---------------------------------------------------
 
-In addition to the classic CMake flow above (which stages the package
-and produces a wheel under ``install/wheels/``), the repository ships a root
-:code-file:`pyproject.toml` that exposes ``isaaccapture`` through the
-`scikit-build-core <https://scikit-build-core.readthedocs.io/>`_ build backend,
-driving the *same* top-level ``CMakeLists.txt`` (so the two paths coexist). Run it inside an
-activated virtual environment as well:
+Run pip in an activated virtual environment. The scikit-build-core backend builds
+the package from source:
 
 .. code-block:: bash
 
    pip install .            # build + install the compiled wheel from source
    pip install -e .         # editable / developer install
 
-This path installs no CloudXR runtime, so nothing that starts CloudXR runs under it.
-For the walkthrough — how this scoped build differs from the classic flow (ABI,
-omitted type stubs, versioning) and the caveat on iterating on pure-Python
-subpackages under an editable install — see
-:doc:`/development/build_from_source/index`.
+This path installs no CloudXR runtime, so use the wheel above for anything
+that starts CloudXR. See :doc:`/development/build_from_source/index` for how
+to apply edits, and the :code-file:`pip build guide <src/core/python/pip-build.md>`
+for the build and install components, ABI, omitted type stubs, versioning and
+editable installs.
 
 Build directory layout and per-Python-version builds
 ----------------------------------------------------
 
-A CMake binary directory holds exactly one configured Python version — the
-interpreter and ABI are baked into ``CMakeCache.txt`` and into the build venv. The
-two build paths therefore never share a directory:
+Each CMake build directory holds one Python version. Choose it on the first
+configure. Pip keeps a separate build directory for each interpreter.
 
-- **classic CMake** → whatever you pass to ``-B``, ``build/`` by convention.
-  ``ISAAC_TELEOP_PYTHON_VERSION`` selects the interpreter (default ``3.11``), and
-  changing it on an existing tree is rejected with an error rather than silently
-  reusing the old one — delete the tree to switch versions.
+.. code-block:: bash
 
-  .. code-block:: bash
+   cmake -B build                                            # default 3.11
+   cmake --build build --parallel
+   cmake --install build
 
-     cmake -B build                                            # default 3.11
-     cmake --build build --parallel
-     cmake --install build
+Changing ``ISAAC_TELEOP_PYTHON_VERSION``, which selects the interpreter, fails
+on an existing tree. Delete the tree before switching versions:
 
-     cmake -B build -DISAAC_TELEOP_PYTHON_VERSION=3.12         # after rm -rf build
+.. code-block:: bash
 
-- **pip / scikit-build-core** → ``build-wheel/<cache-tag>/`` (e.g.
-  ``build-wheel/cpython-312/``), set by ``build-dir`` in
-  :code-file:`pyproject.toml` and chosen automatically per interpreter, keyed off
-  ``sys.implementation.cache_tag``. It lives outside ``build/`` so ``pip install``
-  and a classic ``cmake -B build`` never collide, and ``rm -rf build`` leaves the
-  incremental wheel tree intact.
+   cmake -B build -DISAAC_TELEOP_PYTHON_VERSION=3.12         # after rm -rf build
 
-``build/`` and ``build-wheel/`` are gitignored.
+.. _output-locations:
 
-Output locations
-----------------
-
-After a successful build and install, relative to your build directory:
-
-- **C++ libraries:** ``src/core/`` (and under each module)
-- **Examples (binaries):** under ``examples/`` (e.g. ``examples/oxr/cpp/``)
-- **Installed files:** ``install/`` (or your ``CMAKE_INSTALL_PREFIX``)
-  - Libraries: ``install/lib/``
-  - Headers: ``install/include/``
-  - Wheels: ``install/wheels/``
-  - Examples: ``install/examples/``
+The :code-file:`CMake reference <cmake/README.md>` explains how CMake and pip
+keep build directories separate by Python version and where to find libraries,
+examples, wheels, plugins and installed dependencies.
 
 Troubleshooting
 ---------------
@@ -148,19 +78,18 @@ Troubleshooting
 Dependencies fail to download
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-FetchContent in ``deps/third_party/CMakeLists.txt`` requires network access. If downloads fail, check connectivity. Key repositories:
+Check network connectivity and inspect ``_deps`` in the build tree for fetch logs.
+CMake uses FetchContent to download dependencies from these repositories:
 
 - OpenXR SDK: https://github.com/KhronosGroup/OpenXR-SDK.git
 - pybind11: https://github.com/pybind/pybind11.git
 - yaml-cpp: https://github.com/jbeder/yaml-cpp.git
-- FlatBuffers, Catch2, MCAP: see ``deps/third_party/CMakeLists.txt`` for URLs and tags.
-
-You can inspect the ``_deps`` directory in your build tree for fetch logs.
+- FlatBuffers, Catch2, MCAP: see :code-file:`deps/third_party/CMakeLists.txt` for URLs and tags.
 
 CMake can't find OpenXR
 ~~~~~~~~~~~~~~~~~~~~~~~
 
-OpenXR is fetched automatically; it is not a system package. If configuration fails, try a clean configure
+CMake fetches OpenXR automatically. It is not a system package. If configuration fails, try a clean configure
 (``--fresh`` wipes the CMake cache and reconfigures):
 
 .. code-block:: bash
@@ -177,16 +106,13 @@ When building from the top-level, examples and tests use the build tree. Ensure 
 uv or Python version
 ~~~~~~~~~~~~~~~~~~~~
 
-``cmake/SetupPython.cmake`` requires **uv** and uses ``ISAAC_TELEOP_PYTHON_VERSION``. Install uv as
-in :ref:`One time setup <one-time-setup>` and pass ``-DISAAC_TELEOP_PYTHON_VERSION=3.12`` (or 3.11,
-3.13) if you need a specific version.
+Install uv as in :ref:`One time setup <one-time-setup>`.
+:code-file:`cmake/SetupPython.cmake` requires uv and uses the Python version
+you select with ``-DISAAC_TELEOP_PYTHON_VERSION=3.12`` (or 3.11, 3.13).
 
 Reference
 ---------
 
-- Root build and options: ``CMakeLists.txt``
-- Core modules and options: ``src/core/CMakeLists.txt``
-- Dependencies: ``deps/third_party/CMakeLists.txt``
-- Python and uv: ``cmake/SetupPython.cmake``
-- OAK/DepthAI vcpkg manifest: ``cmake/DepthAIVcpkgManifest.cmake``
-- CI (Ubuntu, matrix build_type/python_version/arch): ``.github/workflows/build-ubuntu.yml``
+The :code-file:`CMake reference <cmake/README.md>` links to the build files for
+core modules, dependencies, Python and the OAK camera toolchain, and to the
+Ubuntu CI build matrix.

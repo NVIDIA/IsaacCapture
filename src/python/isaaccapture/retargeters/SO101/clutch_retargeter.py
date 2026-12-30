@@ -28,8 +28,8 @@ re-squeezes across a tracking dropout, because the squeeze is unobservable insid
 Home latching is deliberately **asymmetric**:
 
 * the home **position** comes from the arm's measured EE pose when
-  :data:`MEASURED_BASE_T_EE_INPUT` is connected, so an arm that sagged or was pushed while
-  disengaged is not snapped back to a stale command;
+  :data:`MEASURED_BASE_T_EE_INPUT` supplies a pose on the engage frame, so an arm that sagged or
+  was pushed while disengaged is not snapped back to a stale command;
 * the home **orientation** is *always* the last commanded rotation, never the measurement. The
   5-DOF SO-101 tracks orientation only softly, so its measured wrist orientation persistently
   differs from the command; latching the measurement would inject that offset into the commanded
@@ -48,7 +48,7 @@ does *not* move the arm should keep the configured home up to date with
 That "never from live arm state" scopes to the **re-seed**, not to the whole frame. A frame that
 carries ``reset`` can also latch the clutch, and the latch is unchanged by the re-seed having just
 happened: the normal engage rule still applies, so on such a frame the home **position** comes from
-:data:`MEASURED_BASE_T_EE_INPUT` when it is connected, not from the re-seed. Note that this does
+:data:`MEASURED_BASE_T_EE_INPUT` when it supplies a pose, not from the re-seed. Note that this does
 not escape the ordering problem above -- ``GRIP_IS_VALID`` and the squeeze qualify the *controller*
 pose, and say nothing about whether the arm has been teleported yet, so on a reset-before-teleport
 ordering that measurement is the previous episode's arm state. No consumer wires both today. One

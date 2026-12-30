@@ -37,31 +37,13 @@ cudaError_t sine_warp_nv12(const Nv12Planes& source,
                            cudaStream_t stream);
 
 /**
- * @brief The sine warp as a GpuStep: the template to copy for a real step.
+ * @brief The sine warp as a GpuStep: the template to copy for a step that computes its mapping per pixel.
  *
- * HOW LENS RECTIFICATION WOULD BE WRITTEN AS A STEP (this class is the same shape, with a different mapping):
- *
- *  - Every pixel of the output picture asks "where in the distorted camera image does this pixel come from?". For
- *    rectification that answer comes from the camera calibration: for the output pixel (u, v) build the ray of the
- *    ideal pinhole camera (the new camera matrix), distort it with the lens model (for example the fisheye or
- *    Brown-Conrady coefficients stored with the camera's intrinsics), project it with the real intrinsics, and you
- *    have the source position (sx, sy). The sine warp replaces exactly this mapping with
- *    `sx = x + A*sin(2*pi*y/L + phase), sy = y`.
- *  - The mapping depends only on the calibration and the picture size, never on the pixels, so do it ONCE:
- *    in prepare(), compute (sx, sy) for every output pixel on the host, cudaMalloc a float2 table of that size
- *    and upload it. Keep the table as a member and free it in the destructor. The per-frame kernel is then only
- *    "read the table entry, bilinear-sample the source" and costs about the same as the sine warp.
- *  - Chroma: the NV12 chroma plane is half size. Either keep a second half-size table, or evaluate the table of
- *    the luma position of each chroma sample ((2*cx, 2*cy + 0.5) here) and halve the result. Samples whose source
- *    position falls outside the image get the fill: video-range black (luma 16, chroma 128).
- *  - Calibration is per camera and per resolution. Give the step its calibration as arguments (a file path, via
- *    make_gpu_step), refuse in prepare() a picture size the calibration was not made for, and remember that a
- *    stream shrunk by `--stream NAME=TRACK:DIV` is shrunk AFTER the steps, so a step always sees the source size.
- *    Rectify at full resolution, then let the downscale shrink the result.
- *  - Rectification usually crops or scales the field of view: that is output_size() (a different size than the
- *    input is allowed; the encoder is created for the last step's output size).
- *  - Several cameras: one pipeline exists per stream, so each stream can get its own calibration; pass the stream
- *    name or a per-stream argument if the steps differ.
+ * A step whose mapping comes from a table is RectifyStep in rectify.hpp, which does lens rectification: it uploads
+ * the table in prepare(), frees it in its destructor and changes the picture size. Either way a stream shrunk by
+ * `--stream NAME=TRACK:DIV` is shrunk after the steps, so a step never sees the shrunk size. This step's fill is
+ * video-range black whatever the range; a step whose fill follows the range overrides set_full_range(), as
+ * RectifyStep does.
  */
 class SineWarpStep final : public GpuStep
 {

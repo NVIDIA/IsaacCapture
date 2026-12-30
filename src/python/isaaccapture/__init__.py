@@ -33,8 +33,7 @@ _reserved_standard_fds = _reserve_closed_standard_fds()
 try:
     from importlib.metadata import PackageNotFoundError, distribution, version
 
-    # The transition distribution owns no code; legacy wheels still own isaacteleop/.
-    # Wheel installers do not execute this import-time check.
+    # Wheels from before the rename own isaacteleop/.
     try:
         _legacy_files = distribution("isaacteleop").files or ()
     except PackageNotFoundError:
@@ -42,8 +41,7 @@ try:
     if any(path.parts[0] == "isaacteleop" for path in _legacy_files):
         raise ImportError(
             "The legacy 'isaacteleop' distribution is still installed in this environment. "
-            "Run `python -m pip install --upgrade isaaccapture` "
-            "with your intended version and extras to replace it."
+            "Run `python -m pip uninstall isaacteleop` to remove it."
         )
 
     try:

@@ -32,7 +32,6 @@ export const MAX_RECORDING_COMMAND_BYTES = 8 * 1024;
 
 export const BINARY_HEADER_SIZE = 32;
 export const BINARY_KIND_TRACKING = 1;
-export const BINARY_KIND_IMAGE = 2;
 
 export const WireDType = { UINT8: 1, FLOAT32_LE: 2, FLOAT64_LE: 3 } as const;
 export type WireDTypeValue = (typeof WireDType)[keyof typeof WireDType];
@@ -41,7 +40,8 @@ export type WireDTypeValue = (typeof WireDType)[keyof typeof WireDType];
 // capture_server/protocol.py -- not guessed widths or representations.
 // A descriptor advertising anything else is an unsupported-protocol error,
 // not something to silently ignore and keep showing "connected" for.
-export const StreamKind = { TRACKING: 1, IMAGE: 2, LIVEKIT_IMAGE: 3 } as const;
+// Stream kind 2 is reserved.
+export const StreamKind = { TRACKING: 1, LIVEKIT_IMAGE: 3 } as const;
 export const TrackingSchema = { IC_TRACKING_V1: 1 } as const;
 export const PoseRepresentation = { POSITION_QUATERNION: 1 } as const;
 export const QuaternionOrder = { XYZW: 1 } as const;
@@ -57,7 +57,6 @@ const MAX_PAYLOAD_SIZE = 1_000_000;
 const MAX_FIELD_COUNT = 128;
 const MAX_SHAPE_DIMS = 8;
 const MAX_SHAPE_PRODUCT = 100_000;
-const MAX_CAMERA_DIMENSION = 16_384;
 
 /** Validates a positive integer no greater than `max`. */
 function expectBoundedPositiveInt(value: unknown, field: string, max: number): number {
@@ -127,6 +126,11 @@ const KNOWN_TRACKING_FIELDS: Record<string, { dtype: WireDTypeValue; shape: numb
     fields[`${prefix}.joint_orientations`] = { dtype: WireDType.FLOAT32_LE, shape: [26, 4] };
     fields[`${prefix}.joint_radii`] = { dtype: WireDType.FLOAT32_LE, shape: [26] };
     fields[`${prefix}.joint_valid`] = { dtype: WireDType.UINT8, shape: [26] };
+  }
+  for (const prefix of ["manus_left", "manus_right"]) {
+    fields[`${prefix}.sensor_present`] = { dtype: WireDType.UINT8, shape: [] };
+    fields[`${prefix}.sensor_positions`] = { dtype: WireDType.FLOAT32_LE, shape: [5, 3] };
+    fields[`${prefix}.sensor_orientations`] = { dtype: WireDType.FLOAT32_LE, shape: [5, 4] };
   }
   return fields;
 })();
@@ -245,15 +249,6 @@ export interface TrackingStreamDescriptor {
   handJointOrder: typeof HandJointOrder.OPENXR_26;
 }
 
-export interface CameraStreamDescriptor {
-  kind: "camera";
-  stream_id: number;
-  name: string;
-  width: number;
-  height: number;
-  fps: number;
-}
-
 /** A camera CaptureServer offers through a LiveKit room: where the video is, not frames it sends. */
 export interface LiveKitStreamDescriptor {
   kind: "livekit_camera";
@@ -279,7 +274,7 @@ export const MONOTONIC_TIMESTAMP_BASES: readonly number[] = [
   TIMESTAMP_BASIS_CAPTURE_MONOTONIC_US,
 ];
 
-export type StreamDescriptor = TrackingStreamDescriptor | CameraStreamDescriptor | LiveKitStreamDescriptor;
+export type StreamDescriptor = TrackingStreamDescriptor | LiveKitStreamDescriptor;
 
 /** Validates every field's extent is within payload_size and that no two
  * fields overlap. This is the one authoritative check for a descriptor's
@@ -310,7 +305,7 @@ function validateFieldExtents(fields: FieldDescriptor[], payloadSize: number, fi
   }
 }
 
-/** Validates one advertised stream descriptor (tracking or camera), including
+/** Validates one advertised stream descriptor (tracking or LiveKit camera), including
  * the supported native contract enums for a tracking stream. */
 function parseStreamDescriptor(value: unknown, field: string): StreamDescriptor {
   if (!isObject(value)) throw new CapturePreviewParseError(`${field} must be an object`);
@@ -352,27 +347,16 @@ function parseStreamDescriptor(value: unknown, field: string): StreamDescriptor 
       handJointOrder: HandJointOrder.OPENXR_26,
     };
   }
-  if (kind === StreamKind.LIVEKIT_IMAGE) {
-    return {
-      kind: "livekit_camera",
-      stream_id: expectBoundedPositiveInt(value.stream_id, `${field}.stream_id`, 255),
-      name: expectString(value.name, `${field}.name`),
-      url: expectString(value.url, `${field}.url`),
-      room: expectString(value.room, `${field}.room`),
-      publisher: expectString(value.publisher, `${field}.publisher`),
-      track: expectString(value.track, `${field}.track`),
-      timestamp_basis: expectBoundedNonnegativeInt(value.timestamp_basis, `${field}.timestamp_basis`, 255),
-    };
-  }
-  // kind === StreamKind.IMAGE (the only remaining value expectEnum(StreamKind, ...) allows)
-  const streamId = expectBoundedPositiveInt(value.stream_id, `${field}.stream_id`, 3);
+  // kind === StreamKind.LIVEKIT_IMAGE (the only remaining value expectEnum(StreamKind, ...) allows)
   return {
-    kind: "camera",
-    stream_id: streamId,
+    kind: "livekit_camera",
+    stream_id: expectBoundedPositiveInt(value.stream_id, `${field}.stream_id`, 255),
     name: expectString(value.name, `${field}.name`),
-    width: expectBoundedPositiveInt(value.width, `${field}.width`, MAX_CAMERA_DIMENSION),
-    height: expectBoundedPositiveInt(value.height, `${field}.height`, MAX_CAMERA_DIMENSION),
-    fps: expectNumber(value.fps, `${field}.fps`),
+    url: expectString(value.url, `${field}.url`),
+    room: expectString(value.room, `${field}.room`),
+    publisher: expectString(value.publisher, `${field}.publisher`),
+    track: expectString(value.track, `${field}.track`),
+    timestamp_basis: expectBoundedNonnegativeInt(value.timestamp_basis, `${field}.timestamp_basis`, 255),
   };
 }
 
@@ -454,17 +438,6 @@ export interface TrackingSample {
   diagnostic: string | null;
 }
 
-export interface CameraSample {
-  stream_id: number;
-  name: string;
-  url: string;
-  sequence: string | null;
-  age_ms: number | null;
-  /** Why no/an old sample is being served, e.g. an oversized sample the
-   * backend dropped -- distinct from "no sample received yet". */
-  diagnostic: string | null;
-}
-
 /** The backend's 3D tracking view, advertised in each snapshot. `ready` means a usable Viser server, not fresh
  * tracking or a connected browser; `url` is what the page embeds. */
 export interface VisualizationInfo {
@@ -487,7 +460,6 @@ export interface PreviewSnapshot {
   error_message: string | null;
   binary_generation: number | null;
   tracking: TrackingSample | null;
-  cameras: CameraSample[];
   /** Null when the backend sends no `visualization` member (a backend without the 3D view). */
   visualization: VisualizationInfo | null;
 }
@@ -516,19 +488,6 @@ function parseTrackingSample(value: unknown): TrackingSample {
   };
 }
 
-/** Validates one `samples.cameras` entry. */
-function parseCameraSample(value: unknown, field: string): CameraSample {
-  if (!isObject(value)) throw new CapturePreviewParseError(`${field} must be an object`);
-  return {
-    stream_id: expectNumber(value.stream_id, `${field}.stream_id`),
-    name: expectString(value.name, `${field}.name`),
-    url: expectString(value.url, `${field}.url`),
-    sequence: expectDecimalStringOrNull(value.sequence, `${field}.sequence`),
-    age_ms: expectNullableNumber(value.age_ms, `${field}.age_ms`),
-    diagnostic: expectNullableString(value.diagnostic, `${field}.diagnostic`),
-  };
-}
-
 /** Validates one parsed WS JSON message as a SNAPSHOT=3 message. Throws
  * CapturePreviewParseError for anything else -- an unsupported version/type
  * is a protocol error, not a value to coerce or ignore. */
@@ -543,8 +502,6 @@ export function parseSnapshot(body: unknown): PreviewSnapshot {
   if (!isObject(capture)) throw new CapturePreviewParseError("capture must be an object");
   const samples = body.samples;
   if (!isObject(samples)) throw new CapturePreviewParseError("samples must be an object");
-  const camerasRaw = samples.cameras;
-  if (!Array.isArray(camerasRaw)) throw new CapturePreviewParseError("samples.cameras must be an array");
   return {
     version,
     type,
@@ -559,7 +516,6 @@ export function parseSnapshot(body: unknown): PreviewSnapshot {
     error_message: expectNullableString(capture.error_message, "capture.error_message"),
     binary_generation: expectNullableNumber(capture.binary_generation, "capture.binary_generation"),
     tracking: samples.tracking === null ? null : parseTrackingSample(samples.tracking),
-    cameras: camerasRaw.map((c, i) => parseCameraSample(c, `samples.cameras[${i}]`)),
     visualization: body.visualization === undefined ? null : parseVisualization(body.visualization),
   };
 }

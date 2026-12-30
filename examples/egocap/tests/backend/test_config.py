@@ -2,10 +2,19 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+import logging
+
 import pytest
 
 from capture_server import protocol as p
-from egocap_web.config import PluginConfigError, SourceConfigError, _parse_plugins, _parse_sources, config_from_env
+from egocap_web.config import (
+    MANUS_DATASETS,
+    PluginConfigError,
+    SourceConfigError,
+    _parse_plugins,
+    _parse_sources,
+    config_from_env,
+)
 
 
 @pytest.mark.parametrize("raw", [None, "", "   "])
@@ -50,6 +59,39 @@ def test_config_from_env_fails_at_startup_on_a_bad_plugin_name(monkeypatch):
     monkeypatch.setenv("EGOCAP_CAPTURE_PLUGINS", "gloves")
     with pytest.raises(PluginConfigError):
         config_from_env()
+
+
+def test_manus_raw_sensors_are_always_requested_with_the_plugin(monkeypatch):
+    monkeypatch.setenv("EGOCAP_CAPTURE_PLUGINS", "manus")
+    monkeypatch.delenv("EGOCAP_MANUS_DATASETS", raising=False)
+    assert MANUS_DATASETS == (p.ManusDataset.HUMAN, p.ManusDataset.SENSORS)
+    assert config_from_env().manus_plugin
+
+    monkeypatch.delenv("EGOCAP_CAPTURE_PLUGINS")
+    assert not config_from_env().manus_plugin, "no Manus plugin, no sensors"
+
+
+@pytest.mark.parametrize(
+    "raw", ["human", " Human, sensors ", "sensors", "human,tips", "human,", "sensors,sensors"]
+)
+def test_manus_datasets_selects_nothing_and_no_value_of_it_stops_the_start(monkeypatch, caplog, raw):
+    monkeypatch.setenv("EGOCAP_CAPTURE_PLUGINS", "manus")
+    monkeypatch.setenv("EGOCAP_MANUS_DATASETS", raw)
+    with caplog.at_level(logging.WARNING, logger="isaaccapture.egocap.backend.config"):
+        config = config_from_env()
+    assert config.manus_plugin and not hasattr(config, "manus_datasets")
+    (warned,) = caplog.records
+    assert "EGOCAP_MANUS_DATASETS is ignored" in warned.getMessage() and "removed" in warned.getMessage()
+
+
+@pytest.mark.parametrize("raw", [None, "", "  "])
+def test_manus_datasets_unset_or_blank_is_not_remarked_on(monkeypatch, caplog, raw):
+    monkeypatch.delenv("EGOCAP_MANUS_DATASETS", raising=False)
+    if raw is not None:
+        monkeypatch.setenv("EGOCAP_MANUS_DATASETS", raw)
+    with caplog.at_level(logging.WARNING, logger="isaaccapture.egocap.backend.config"):
+        config_from_env()
+    assert caplog.text == ""
 
 
 @pytest.mark.parametrize("raw", [None, "", "  "])

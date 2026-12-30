@@ -108,11 +108,10 @@ def surface_frame(origin, normal) -> np.ndarray:
 
 
 def realign(document: Document, alignment: np.ndarray) -> np.ndarray:
-    old = np.asarray(document.alignment, dtype=float)
-    delta = alignment @ np.linalg.inv(old)
+    delta = alignment @ np.linalg.inv(matrix(document.alignment))
     for value in (*document.segments, *document.taxels):
         value.pose = pose(delta @ matrix(value.pose))
-    document.alignment = alignment.tolist()
+    document.alignment = pose(alignment)
     return delta
 
 

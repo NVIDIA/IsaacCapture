@@ -22,11 +22,13 @@ Follow the necessary one-time steps to set up your environment and hardware:
 #. A **LeRobot source checkout**, since that is where the example scripts live. Clone it and
    change into its root — the installs below and every later command run from there, except where
    a step is explicitly scoped to another checkout (the ``so101_leader`` plugin is built from an
-   Isaac Capture checkout):
+   Isaac Capture checkout). Clone the ``v0.6.0`` tag, because later LeRobot releases require
+   draccus 0.11, which makes these scripts reject ``--teleop.type`` with
+   ``error: unrecognized arguments``:
 
    .. code-block:: bash
 
-      git clone https://github.com/huggingface/lerobot.git
+      git clone --branch v0.6.0 https://github.com/huggingface/lerobot.git
       cd lerobot
 
 #. A working **SO-101 follower** — assembled, motors set up, and calibrated. See
@@ -35,8 +37,10 @@ Follow the necessary one-time steps to set up your environment and hardware:
 #. The example dependencies, installed into an environment created at that checkout root. The
    LeRobot extras cover the SO-101 motor bus (``feetech``), the IK solver for the XR path
    (``kinematics``), and dataset recording (``dataset``). For Isaac Teleop, ``cloudxr`` brings the
-   CloudXR runtime bindings and ``retargeters-lite`` is the default retargeter path on both
-   x86_64 and aarch64; the full ``retargeters`` extra is optional. The ``isaaccapture`` pin follows
+   CloudXR runtime bindings and ``retargeters-lite`` covers both teleop devices on x86_64 and
+   aarch64. Do not add the full ``retargeters`` extra here: its Pinocchio dependencies need
+   ``cmeel-urdfdom`` 6.x, and LeRobot's ``kinematics`` extra needs 4.x, so the two cannot be
+   installed together. The ``isaaccapture`` pin follows
    the release series this page documents — see :ref:`install-isaaccapture-pip-package` for the
    other install options:
 
@@ -48,9 +52,8 @@ Follow the necessary one-time steps to set up your environment and hardware:
       uv pip install "isaaccapture[cloudxr,retargeters-lite]\ |pip_version_pin|\ " "scipy>=1.14" \\
             --extra-index-url https://pypi.nvidia.com --prerelease=allow
 
-   The upstream ``isaac_teleop_to_so101`` scripts still import ``isaacteleop``.
-   Installing ``isaaccapture`` includes that compatibility alias automatically
-   -- see :doc:`/development/migration`.
+   The upstream ``isaac_teleop_to_so101`` scripts still import ``isaacteleop``,
+   which ``isaaccapture`` provides only before 1.9 -- see :doc:`/development/migration`.
 
 #. Log in to the Hugging Face Hub — recorded datasets are pushed to the Hub by default (pass
    ``--dataset.push_to_hub=false`` to keep them local):
@@ -60,11 +63,14 @@ Follow the necessary one-time steps to set up your environment and hardware:
       hf auth login
 
 #. Accept the CloudXR EULA once and start the runtime. The EULA prompts on stdin, which would hang
-   a headless run, so do both ahead of time; the service outlives each script you run below:
+   a headless run, so do both ahead of time; the service outlives each script you run below.
+   ``--host-client`` serves the web client at ``https://<host>:48322/client/``. The scripts ask for
+   that hosted client by default, so a service started without it makes them print a
+   stop-and-rerun notice when they attach:
 
    .. code-block:: bash
 
-      python -m isaaccapture.cloudxr.service start --accept-eula
+      python -m isaaccapture.cloudxr.service start --accept-eula --host-client
 
 Teleop and data recording
 -------------------------

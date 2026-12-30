@@ -18,7 +18,7 @@
 const { merge } = require('webpack-merge');
 const common = require('./webpack.common.js');
 const path = require('path');
-const { chunkFilename, chunkOptimization, msdfInlineRules } = require('./webpack.chunkNames.js');
+const { chunkFilename, chunkOptimization } = require('./webpack.chunkNames.js');
 
 // Check if HTTPS mode is enabled via environment variable
 const useHttps = process.env.HTTPS === 'true';
@@ -32,7 +32,6 @@ module.exports = merge(common, {
     clean: true,
     chunkFilename,
   },
-  module: msdfInlineRules,
   optimization: chunkOptimization,
   devServer: {
     allowedHosts: 'all',

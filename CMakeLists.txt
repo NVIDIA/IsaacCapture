@@ -64,19 +64,45 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 # Options
+option(BUILD_MEDIA_CODEC_ENCODER "Build the NVIDIA hardware video encoder" OFF)
+option(BUILD_MEDIA_CODEC_DECODER "Build the NVIDIA NVDEC decoder" OFF)
+set(MEDIA_CODEC_ENCODER_BACKEND "AUTO" CACHE STRING "Hardware encoder: AUTO, NVENC or V4L2")
+set_property(CACHE MEDIA_CODEC_ENCODER_BACKEND PROPERTY STRINGS AUTO NVENC V4L2)
+set(MEDIA_CODEC_DECODER_BACKEND "AUTO" CACHE STRING "Hardware decoder: AUTO, NVDEC or V4L2")
+set_property(CACHE MEDIA_CODEC_DECODER_BACKEND PROPERTY STRINGS AUTO NVDEC V4L2)
 option(BUILD_PLUGINS "Build plugins" ON)
+option(BUILD_PLUGIN_MEDIA_BRIDGE_SENDER "Build the NVIDIA hardware video sender" OFF)
+option(BUILD_PLUGIN_MEDIA_BRIDGE_RECEIVER "Build the NVDEC camera receiver" OFF)
+if(BUILD_PLUGINS AND BUILD_PLUGIN_MEDIA_BRIDGE_SENDER)
+    set(BUILD_MEDIA_CODEC_ENCODER ON)
+endif()
+if(BUILD_PLUGINS AND BUILD_PLUGIN_MEDIA_BRIDGE_RECEIVER)
+    set(BUILD_MEDIA_CODEC_DECODER ON)
+endif()
+
 option(BUILD_PYTHON_BINDINGS "Build Python bindings" ON)
 option(BUILD_PLUGIN_OAK_CAMERA "Build OAK camera plugin (requires vcpkg for DepthAI v3.x)" OFF)
 option(BUILD_PLUGIN_NOITOM_MOCAP "Build Noitom mocap plugin (downloads MocapApi SDK)" OFF)
 option(BUILD_PLUGIN_OGLO "Build OGLO tactile glove plugin (BLE, Linux only; fetches SimpleBLE + nlohmann/json)" OFF)
 option(BUILD_PLUGIN_WUJI_GLOVE "Build Wuji glove plugin (requires the wuji_sdk C SDK)" OFF)
+option(BUILD_PLUGIN_OMNIGLOVE "Build AgiLink OmniGlove plugin (fetches a pinned SDK)" OFF)
 option(BUILD_PLUGIN_SHARPA_AVATAR "Build Sharpa AvatarExo Glove plugin (Linux; skips if the Avatar SDK is missing)" OFF)
 option(BUILD_PLUGIN_JMEX "Build j-mex AgileMaster plugin (Linux x86_64; skips without the MOXI Receiver SDK, stops if MOXIReceiverSDK_DIR holds none)" OFF)
+option(BUILD_PLUGIN_REVOHUMAN "Build RevoHuman glove plugin (Linux only; downloads the RevoHuman C SDK)" OFF)
+option(BUILD_PLUGIN_REALHAND_FFG_GLOVE "Build RealHand FFG Glove USB serial plugin (Linux only)" OFF)
+option(BUILD_PLUGIN_CAMERA_ZED "Build the ZED camera plugin (Linux; skips without the ZED SDK or the CUDA Toolkit)" OFF)
+option(BUILD_PLUGIN_CAMERA_ARGUS "Build the Argus camera plugin of the camera interface (a Jetson; skips without the Jetson Multimedia API)" OFF)
+option(BUILD_PLUGIN_CAMERA_SIPL "Build the SIPL camera plugin of the camera interface (a Jetson; skips without the Jetson SIPL API)" OFF)
+option(BUILD_PLUGIN_CAMERA_OAK "Build the OAK camera plugin of the camera interface (Linux; skips without an installed DepthAI 3)" OFF)
+option(BUILD_PLUGIN_REMOTE_DEVICE_BRIDGE "Build the remote device bridge (app and server), the RemotePluginSession library and its manual test tools; enables manus --remote (POSIX sockets, Linux only)" ON)
+option(BUILD_PLUGIN_POSE_PROVIDER "Build the Pose Provider plugin, engine interface and stub adapter" OFF)
 option(BUILD_EXAMPLES "Build examples" ON)
+option(BUILD_EXAMPLE_REALHAND_HANDS "Build the optional RealHand L6/O6/L20 hand example and tests" OFF)
+option(BUILD_EXAMPLE_REALHAND_P7 "Build the optional RealHand P7 dual-arm example and tests" OFF)
 option(BUILD_EXAMPLE_TELEOP_ROS2 "Build only the teleop_ros2 ROS 2 reference integration (e.g. for Docker)" OFF)
 option(BUILD_TESTING "Build unit tests" ON)
 option(BUILD_OVXR_CAMERA_QUADS "Build optional application-owned OVXR camera quad support" OFF)
-# Televiz (src/viz) needs Vulkan, the CUDA Toolkit, and glslangValidator.
+# The viz module (src/viz) needs Vulkan, the CUDA Toolkit, and glslangValidator.
 # Only Vulkan and CUDA gate the default -- without them the machine cannot build
 # viz at all, so a core-only source build still configures. glslangValidator is
 # an apt package, not a GPU stack, so CheckBuildDeps fails on a missing one
@@ -88,7 +114,7 @@ if(Vulkan_FOUND AND CUDAToolkit_FOUND)
 else()
     set(_viz_default OFF)
 endif()
-option(BUILD_VIZ "Build Televiz visualization module (auto-ON when Vulkan + CUDA are found)" ${_viz_default})
+option(BUILD_VIZ "Build the visualization module (auto-ON when Vulkan + CUDA are found)" ${_viz_default})
 if(BUILD_VIZ AND NOT (Vulkan_FOUND AND CUDAToolkit_FOUND))
     message(WARNING "BUILD_VIZ=ON but Vulkan / the CUDA Toolkit were not detected; the viz build "
                     "may fail. Install the deps or pass -DBUILD_VIZ=OFF.")
@@ -164,7 +190,7 @@ endif()
 # Build interfaces (headers)
 add_subdirectory(deps/cloudxr/openxr_extensions)
 
-# Build the first-party tree: core modules, the Python package, Televiz, plugins.
+# Build the first-party tree: core modules, the Python package, the viz module, plugins.
 add_subdirectory(src)
 
 # Build examples if requested (examples/CMakeLists.txt honours both options).

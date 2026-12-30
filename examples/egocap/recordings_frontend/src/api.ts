@@ -8,11 +8,18 @@
  * it once for a same-site cookie, which the listing calls and the plain
  * download links then carry by themselves. */
 
+/** How a take's video of one camera was recorded, by the take's own records. */
+export type HowRecorded = "corrected" | "as_received" | "unknown";
+
 export interface RecordingEntry {
   name: string;
   is_dir: boolean;
   size: number | null;
   mtime: number;
+  /** For a folder that is a finished take: each camera whose video it holds, with how that video was recorded. */
+  cameras?: Array<{ name: string; recorded: string }>;
+  /** For a camera's video inside a take: how it was recorded. */
+  recorded?: string;
 }
 
 export interface RecordingListing {

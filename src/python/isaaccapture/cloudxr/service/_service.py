@@ -170,6 +170,7 @@ class CloudXRService:
         self._device_profile = device_profile
         self._accept_eula = accept_eula
         self._setup_oob = setup_oob
+        self._control_token: str | None = None
         self._usb_local = usb_local
         self._host_client = host_client
 
@@ -179,13 +180,6 @@ class CloudXRService:
                 "host preflight: checking web client assets",
                 level=logging.DEBUG,
             )
-        if self._usb_local or self._host_client:
-            from ..oob_teleop_env import require_web_client_static_dir  # noqa: PLC0415
-
-            require_web_client_static_dir(
-                require_health_probe=setup_oob and not os.getenv("TELEOP_OOB_HUB_ONLY")
-            )
-
         self._runtime_proc: subprocess.Popen | None = None
         self._wss_thread: threading.Thread | None = None
         self._wss_loop: asyncio.AbstractEventLoop | None = None
@@ -194,6 +188,10 @@ class CloudXRService:
         self._atexit_registered = False
         self._stopping = False
         self._stop_lock = threading.RLock()
+        # Reaping releases the PID used as the runtime's process-group ID.
+        # Keep this separate: stopping the proxy can wait on its health checks.
+        self._runtime_lock = threading.RLock()
+        self._runtime_query = threading.local()
         self._oob_lock = threading.Lock()
         self._oob_publish_lock = asyncio.Lock()
         self._oob_snapshot: dict | None = None
@@ -275,6 +273,16 @@ class CloudXRService:
             self._env_config,
             launcher_defaults={"NV_DEVICE_PROFILE": self._device_profile},
         )
+        if self._usb_local or self._host_client:
+            # After EnvConfig: an env file may override TELEOP_WEB_CLIENT_STATIC_DIR,
+            # and the bundle that is validated must be the one that is served.
+            from ..oob_teleop_env import require_web_client_static_dir  # noqa: PLC0415
+
+            require_web_client_static_dir(
+                require_health_probe=self._setup_oob
+                and not os.getenv("TELEOP_OOB_HUB_ONLY"),
+                require_fragment_token=self._setup_oob,
+            )
         try:
             check_eula(accept_eula=self._accept_eula or None)
         except SystemExit as exc:
@@ -385,10 +393,15 @@ class CloudXRService:
         Safe to call multiple times or when nothing is running.
 
         Raises:
-            RuntimeError: If the WSS proxy or runtime could not be stopped.
-                Their handles are retained so callers can retry or inspect
-                the still-running component.
+            RuntimeError: If teardown fails or stop() is called from an active
+                same-thread runtime poll. Handles are retained. A custom signal
+                handler that catches the reentrant error must retry after the status
+                query unwinds, or propagate it to normal context cleanup.
         """
+        # Check before taking the stop lock: another stop may already be waiting
+        # for this thread's poll to finish under the runtime lock.
+        if getattr(self._runtime_query, "active", False):
+            raise RuntimeError("Cannot stop CloudXR during a reentrant runtime poll")
         # Restore handlers only after teardown; _stopping blocks re-entrant stop().
         with self._stop_lock:
             if self._stopping:
@@ -414,7 +427,8 @@ class CloudXRService:
                             self._runtime_proc.pid,
                         )
                         raise
-                    self._runtime_proc = None
+                    with self._runtime_lock:
+                        self._runtime_proc = None
                     logger.info("CloudXR runtime process stopped")
                 if self._fatal_error is None and self._oob_snapshot is not None:
                     try:
@@ -587,10 +601,20 @@ class CloudXRService:
             raise RuntimeError(
                 f"{self._fatal_error}; see {self._oob_status_path}"
             ) from self._fatal_error
-        if self._runtime_proc is None:
+        if self._stopping:
+            raise RuntimeError(
+                "CloudXR service is stopping; runtime liveness is unchecked"
+            )
+        if getattr(self._runtime_query, "active", False):
+            raise RuntimeError("CloudXR runtime status query is already in progress")
+        proc, exit_code = self._runtime_status()
+        if self._stopping:
+            raise RuntimeError(
+                "CloudXR service is stopping; runtime liveness is unchecked"
+            )
+        if proc is None or self._runtime_proc is not proc:
             raise RuntimeError("CloudXR service is not running")
 
-        exit_code = self._runtime_proc.poll()
         if exit_code is not None:
             raise RuntimeError(
                 f"CloudXR runtime process exited unexpectedly (exit code {exit_code})"
@@ -605,6 +629,17 @@ class CloudXRService:
     def wss_log_path(self) -> Path | None:
         """Path to the WSS proxy log file, or ``None`` if not yet started."""
         return self._wss_log_path
+
+    @property
+    def control_token(self) -> str | None:
+        """OOB hub control token, or ``None`` without *setup_oob*.
+
+        The exact value the running hub enforces, fixed when the proxy starts:
+        later ``CONTROL_TOKEN`` changes do not alter it. A secret, so never
+        logged; embedded owners read it here to authenticate or build a headset
+        URL.
+        """
+        return self._control_token
 
     # ------------------------------------------------------------------
     # Private helpers
@@ -696,9 +731,8 @@ class CloudXRService:
         """
         _MAX_LOG_BYTES = 4096
         parts: list[str] = []
-        proc = self._runtime_proc
+        proc, exit_code = self._runtime_status()
         if proc is not None:
-            exit_code = proc.poll()
             if exit_code is not None:
                 parts.append(f"Process exited with code {exit_code}.")
             else:
@@ -744,9 +778,29 @@ class CloudXRService:
 
         return result
 
+    def _runtime_status(self) -> tuple[subprocess.Popen | None, int | None]:
+        """Poll under ownership; withhold unchecked shutdown snapshots."""
+        if getattr(self._runtime_query, "active", False):
+            proc = None if self._stopping else self._runtime_proc
+            return proc, proc.returncode if proc is not None else None
+        # Cover lock entry and exit too: a signal callback may run at either boundary.
+        try:
+            self._runtime_query.active = True
+            with self._runtime_lock:
+                proc = self._runtime_proc
+                if proc is None:
+                    return None, None
+                if self._stopping:
+                    # A failed stop can clear its flag before this snapshot is consumed.
+                    return None, None
+                return proc, proc.poll()
+        finally:
+            self._runtime_query.active = False
+
     def _is_runtime_alive(self) -> bool:
         """Return whether the runtime subprocess is still running."""
-        return self._runtime_proc is not None and self._runtime_proc.poll() is None
+        proc, exit_code = self._runtime_status()
+        return proc is not None and exit_code is None
 
     def _terminate_runtime(self) -> None:
         """Terminate the runtime subprocess and all its children.
@@ -756,39 +810,29 @@ class CloudXRService:
         other children.  Windows is not supported (see
         :meth:`_terminate_runtime_windows`).
         """
-        proc = self._runtime_proc
-        if proc is None or proc.poll() is not None:
-            return
-
-        if sys.platform == "win32":
-            self._terminate_runtime_windows(proc)
-            return
-
-        try:
-            pgid = os.getpgid(proc.pid)
-        except ProcessLookupError:
-            return
-
-        try:
-            os.killpg(pgid, signal.SIGTERM)
-        except ProcessLookupError:
-            return
-        try:
-            proc.wait(timeout=RUNTIME_TERMINATE_TIMEOUT_SEC)
-        except subprocess.TimeoutExpired:
-            pass
-
-        if proc.poll() is None:
-            try:
-                os.killpg(pgid, signal.SIGKILL)
-            except ProcessLookupError:
+        with self._runtime_lock:
+            proc = self._runtime_proc
+            if proc is None or proc.poll() is not None:
                 return
-            try:
-                proc.wait(timeout=RUNTIME_TERMINATE_TIMEOUT_SEC)
-            except subprocess.TimeoutExpired:
-                pass
 
-        if proc.poll() is None:
+            if sys.platform == "win32":
+                self._terminate_runtime_windows(proc)
+                return
+
+            # start_new_session=True makes our child the leader of this exact group.
+            pgid = proc.pid
+
+            for sig in (signal.SIGTERM, signal.SIGKILL):
+                try:
+                    os.killpg(pgid, sig)
+                except ProcessLookupError:
+                    pass  # An exit still needs to be reaped below.
+                try:
+                    proc.wait(timeout=RUNTIME_TERMINATE_TIMEOUT_SEC)
+                except subprocess.TimeoutExpired:
+                    pass  # Exit is unconfirmed; poll before escalating.
+                if proc.poll() is not None:
+                    return
             raise RuntimeError("Failed to terminate or kill runtime process group")
 
     @staticmethod
@@ -841,6 +885,12 @@ class CloudXRService:
         setup_oob = self._setup_oob
         usb_local = self._usb_local
         host_client = self._host_client
+        if setup_oob:
+            # Resolved once and handed to the hub, so the accessor cannot drift
+            # from what the hub enforces if CONTROL_TOKEN changes later.
+            from ..oob_teleop_env import resolve_control_token  # noqa: PLC0415
+
+            self._control_token = resolve_control_token()
 
         def _run_wss() -> None:
             asyncio.set_event_loop(loop)
@@ -864,6 +914,7 @@ class CloudXRService:
                         on_oob_status=self._publish_oob_status,
                         on_oob_fatal=self._on_oob_fatal,
                         connect_requested=self._connect_requested,
+                        control_token=self._control_token,
                     )
                 )
                 if (

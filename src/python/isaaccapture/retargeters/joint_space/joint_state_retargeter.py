@@ -74,14 +74,15 @@ class JointStateRetargeterConfig:
         urdf_path: ``ee_pose`` mode only -- path to the device URDF used for forward kinematics.
         ee_link: ``ee_pose`` mode only -- URDF frame/link name of the end-effector (tool) frame.
         gripper_joint: ``ee_pose`` mode only -- device DOF name treated as the gripper.
-        gripper_open: ``ee_pose`` mode only -- gripper DOF value at fully open. When both
-            ``gripper_open`` and ``gripper_close`` are set, the emitted gripper command is the
+        gripper_open: ``ee_pose`` mode only -- gripper DOF value at fully open. When
+            ``gripper_open`` and ``gripper_close`` are both set and differ, the emitted command is
             normalized closedness in ``[0, 1]``; otherwise the raw value is passed through.
         gripper_close: ``ee_pose`` mode only -- gripper DOF value at fully closed.
         clutch: ``ee_pose`` mode only -- when true, rebase the EE position around an origin
-            captured on the first ``RUNNING`` frame so engaging teleop does not jump the robot;
-            the home is the live ``robot_ee_pos`` input when connected, else the FK pose at
-            engage. When false (default) the absolute FK pose is emitted.
+            captured on the first ``RUNNING`` frame with a joint sample. The home is the live
+            ``robot_ee_pos`` position if that frame has a sample, else the FK position.
+            Orientation is not rebased: it always comes from FK and can jump on engagement.
+            When false (default) the absolute FK pose is emitted.
     """
 
     device_joints: list[str]
@@ -107,7 +108,7 @@ class JointStateRetargeter(BaseRetargeter):
 
     Input (``ee_pose`` mode, only when ``config.clutch``):
         - :data:`ROBOT_EE_POS_INPUT` -- Optional ``world_T_ee`` 4x4 transform of the robot's
-          current end-effector, used to latch the clutch home on engage.
+          current end-effector, whose position is latched as the clutch home on engage.
 
     Output (``joint`` mode):
         - :data:`JOINT_TARGETS_KEY` -- one ``FloatType`` per ``config.target_joints`` entry.
@@ -119,9 +120,9 @@ class JointStateRetargeter(BaseRetargeter):
     Note:
         The :data:`JOINTS` input is read positionally in ``config.device_joints`` order, so the
         upstream producer (e.g. ``JointStateSource``) must declare the same names in the same
-        order; a name mismatch is rejected by the graph's type check at ``connect`` time.
-        ``ee_pose`` mode ignores the schema's ``ee_pose`` field and always computes forward
-        kinematics from the joint positions.
+        order. ``connect()`` checks the joint count and tensor types. It does not check joint
+        names or their order. ``ee_pose`` mode ignores the schema's ``ee_pose`` field and always
+        computes forward kinematics from the joint positions.
     """
 
     JOINTS = "joints"
@@ -274,7 +275,7 @@ class JointStateRetargeter(BaseRetargeter):
         grip_out[0] = self._last_gripper
 
     def _latch_home(self, inputs: RetargeterIO, fk_pose: np.ndarray) -> np.ndarray:
-        """Home for clutch rebasing: live robot EE position if connected, else the FK pose."""
+        """Home for clutch rebasing: live robot EE position if sampled, else the FK position."""
         ee_inp = inputs.get(self.ROBOT_EE_POS_INPUT)
         if ee_inp is not None and not ee_inp.is_none:
             world_T_ee = np.from_dlpack(ee_inp[_MATRIX_INDEX]).astype(np.float64)

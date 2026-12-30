@@ -4,7 +4,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen } from "@testing-library/react";
-import { LiveKitCameraTile, displayedFps } from "./LiveKitCameraTile";
+import { LiveKitCameraTile, displayedFps, sightOf } from "./LiveKitCameraTile";
 import { fakeTrack } from "./livekitTestDoubles";
 
 type FrameMetadata = { presentedFrames: number; [field: string]: number };
@@ -103,6 +103,75 @@ describe("LiveKitCameraTile placeholders", () => {
       container.querySelector("video")!.dispatchEvent(new Event("timeupdate"));
     });
     expect(screen.queryByText("Waiting for video")).toBeNull();
+  });
+});
+
+describe("what a LiveKitCameraTile reports seeing of its stream", () => {
+  it("says nothing while the room connects, and that the page is not in the room once that failed", () => {
+    expect(sightOf("connecting", null, false, false, false)).toBeNull();
+    expect(sightOf("reconnecting", fakeTrack(), true, false, false)).toBeNull();
+    expect(sightOf("idle", null, false, false, false)).toBeNull();
+    expect(sightOf("error", null, false, false, false)).toBe("not_connected");
+  });
+
+  it("follows the tile from no track, through the wait for a first frame, to frames arriving and stopping", () => {
+    const onSight = vi.fn();
+    const track = fakeTrack();
+    const { rerender } = render(<LiveKitCameraTile name="Head" track={null} phase="connected" primary={false} onSight={onSight} />);
+    expect(onSight).toHaveBeenLastCalledWith("no_track");
+    rerender(<LiveKitCameraTile name="Head" track={track} phase="connected" primary={false} onSight={onSight} />);
+    // Just subscribed: its first frame may still come, so the tile does not call it silent yet.
+    expect(onSight).toHaveBeenLastCalledWith(null);
+    presentFrame();
+    expect(onSight).toHaveBeenLastCalledWith("receiving");
+    act(() => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(onSight).toHaveBeenLastCalledWith("silent");
+    presentFrame();
+    expect(onSight).toHaveBeenLastCalledWith("receiving");
+    expect(onSight.mock.calls.map(([sight]) => sight)).toEqual(["no_track", null, "receiving", "silent", "receiving"]);
+  });
+
+  it("calls a subscribed track silent once its first frame has not come in the time a frozen picture is given", () => {
+    const onSight = vi.fn();
+    render(<LiveKitCameraTile name="Head" track={fakeTrack()} phase="connected" primary={false} onSight={onSight} />);
+    act(() => {
+      vi.advanceTimersByTime(3000);
+    });
+    expect(onSight).toHaveBeenLastCalledWith(null);
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+    expect(onSight).toHaveBeenLastCalledWith("silent");
+    // The picture keeps saying it is waiting; only the report changes.
+    expect(screen.getByText("Waiting for video")).not.toBeNull();
+    presentFrame();
+    expect(onSight).toHaveBeenLastCalledWith("receiving");
+  });
+
+  it("gives a replacement track its own wait, and says nothing more once the tile is gone", () => {
+    const onSight = vi.fn();
+    const { rerender, unmount } = render(<LiveKitCameraTile name="Head" track={fakeTrack()} phase="connected" primary={false} onSight={onSight} />);
+    act(() => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(onSight).toHaveBeenLastCalledWith("silent");
+    rerender(<LiveKitCameraTile name="Head" track={fakeTrack()} phase="connected" primary={false} onSight={onSight} />);
+    expect(onSight).toHaveBeenLastCalledWith(null);
+    unmount();
+    expect(onSight).toHaveBeenLastCalledWith(null);
+  });
+
+  it("does not report the same sight again when its parent passes a new callback", () => {
+    const first = vi.fn();
+    const second = vi.fn();
+    const { rerender } = render(<LiveKitCameraTile name="Head" track={null} phase="connected" primary={false} onSight={first} />);
+    rerender(<LiveKitCameraTile name="Head" track={null} phase="connected" primary={false} onSight={second} />);
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).not.toHaveBeenCalled();
+    rerender(<LiveKitCameraTile name="Head" track={null} phase="error" primary={false} onSight={second} />);
+    expect(second).toHaveBeenCalledWith("not_connected");
   });
 });
 

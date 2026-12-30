@@ -25,8 +25,7 @@ fi
 if [[ ! -x .venv/bin/python ]]; then
   uv venv --python 3.12 .venv
 fi
-# Resolve the wheel's isaacteleop dependency from the same directory.
-uv pip install --python .venv/bin/python --find-links "$(dirname "$WHEEL")" "$WHEEL" \
+uv pip install --python .venv/bin/python "$WHEEL" \
   -r requirements.txt
 
 # The checker is read from its src/ rather than installed.

@@ -341,9 +341,8 @@ export class MockCloudXR implements CloudXR.Session {
         gl.enable(gl.SCISSOR_TEST);
         scene.renderEye(mat4InvertRigid(view.transform.matrix), view.projectionMatrix);
       }
-      // Real GL state we touched above is captured/restored by the caller's own
-      // onWebGLStateChangeBegin/End save/restore (see webglMockScene.ts's header comment) - no
-      // separate cached-renderer cleanup needed here, unlike the earlier three.js version.
+      // Real GL state we touched above is handed back by the caller's onWebGLStateChangeBegin/End
+      // (see webglMockScene.ts's header comment) - no separate cached-renderer cleanup needed here.
       this.delegates.onWebGLStateChangeEnd?.();
     }
 
