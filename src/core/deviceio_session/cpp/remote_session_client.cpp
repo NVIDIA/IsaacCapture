@@ -51,6 +51,7 @@ std::chrono::milliseconds remaining(std::chrono::milliseconds timeout, std::chro
 struct RemoteSessionClient::State
 {
     std::shared_ptr<TrackerSampleStreamReader> stream;
+    uint64_t connection = 0;
     mutable std::mutex mutex;
     std::condition_variable cv;
     std::optional<std::string> hello_ack;
@@ -76,6 +77,7 @@ RemoteSessionClient::RemoteSessionClient(std::unique_ptr<ITransport> transport,
     link_options.name = "RemoteSessionClient";
     link_ = std::make_unique<Link>(std::move(transport), std::move(link_options),
                                    [this](ReceivedLinkMessage&& message) { handle(std::move(message)); });
+    state_->connection = state_->stream->begin_connection();
 }
 
 RemoteSessionClient::~RemoteSessionClient()
@@ -218,7 +220,7 @@ void RemoteSessionClient::handle(ReceivedLinkMessage&& message)
     switch (message.type)
     {
     case LinkMessageType::Setup:
-        state_->stream->add_setup(message.payload);
+        state_->stream->add_setup(message.payload, state_->connection);
         return;
     case LinkMessageType::Samples:
     {
@@ -234,8 +236,8 @@ void RemoteSessionClient::handle(ReceivedLinkMessage&& message)
         {
             throw std::overflow_error("remote session: tick time out of range");
         }
-        state_->stream->add_samples(
-            std::span<const uint8_t>(message.payload).subspan(kSamplesPrefixSize), prefix.tick_seq, tick_time_ns);
+        state_->stream->add_samples(std::span<const uint8_t>(message.payload).subspan(kSamplesPrefixSize),
+                                    prefix.tick_seq, tick_time_ns, state_->connection);
         return;
     }
     case LinkMessageType::HelloAck:

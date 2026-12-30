@@ -36,6 +36,8 @@ public:
 /*!
  * @brief The robot end of a remote session: a Link to a Teleop Session Server that feeds a sample stream.
  *
+ * A new client on the same stream takes over its input. The next snapshot reads only the new connection.
+ *
  * SETUP and SAMPLES link messages go into `stream`, which a RemoteSession reads; tick times are mapped onto this
  * machine's clock. Every method is thread-safe. Once the server's ERROR text arrived, every failure reports it,
  * even after the link died for another reason. The link's peer timeout applies from the server's first message, so
