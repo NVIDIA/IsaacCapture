@@ -114,7 +114,9 @@ class GripperRetargeter(BaseRetargeter):
             hand_group = inputs[hand_key]
 
             if hand_group.is_none:
-                gripper_out[0] = 1.0  # Default open
+                # Nothing tracked this frame: hold the last command, as for
+                # untracked fingertips below (open until the first input).
+                gripper_out[0] = -1.0 if self._previous_gripper_command else 1.0
                 return
 
             # Get joint positions
