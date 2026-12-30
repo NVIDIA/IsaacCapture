@@ -229,8 +229,8 @@ def test_connect_times_out_without_hello_ack():
 
 def test_close_ends_a_wait_ready_on_another_thread():
     _, session = _robot()
-    server = _Server(ready=False)
-    session.connect(server.endpoint, _hello(session), WAIT_MS)
+    server = _Server(websocket=True, ready=False)
+    session.start(server.endpoint, _hello(session), WAIT_MS)
     outcome = []
 
     def wait():
@@ -241,13 +241,21 @@ def test_close_ends_a_wait_ready_on_another_thread():
 
     waiter = threading.Thread(target=wait)
     waiter.start()
-    time.sleep(0.1)
-    start = time.monotonic()
-    session.close()
-    waiter.join()
-    assert time.monotonic() - start < 2.0
-    assert isinstance(outcome[0], RuntimeError)
-    server.stop()
+    try:
+        # Only wait_ready() can complete this WebSocket upgrade and send HELLO.
+        assert _wait_for(session.hello_ack)
+        assert waiter.is_alive()
+        start = time.monotonic()
+        session.close()
+        waiter.join(timeout=2)
+        assert not waiter.is_alive()
+        assert time.monotonic() - start < 2.0
+        assert isinstance(outcome[0], RuntimeError)
+        assert str(outcome[0]) == "Remote session lost: closed"
+    finally:
+        session.close()
+        waiter.join(timeout=WAIT_MS / 1000)
+        server.stop()
 
 
 def test_host_refuses_work_after_close():
@@ -442,37 +450,42 @@ def test_a_listener_refuses_an_empty_host():
         RemoteSessionListener("", 0)
 
 
-def _runs_alongside(call):
-    """True when this thread keeps running while `call` blocks for about 1.5 s on another thread."""
+@contextmanager
+def _check_gil_release(min_duration_s=1.4):
+    """Require a blocking call and Python progress on another thread throughout it."""
+    stop = threading.Event()
+    samples = []
 
-    def target():
-        try:
-            call()
-        except (RuntimeError, TimeoutError):
-            pass
+    def sample():
+        while not stop.wait(0.01):
+            samples.append(time.monotonic())
 
-    thread = threading.Thread(target=target)
-    # Each step here needs the GIL (start() included), so a call that holds it shows up as one long gap.
-    longest = 0.0
-    last = time.monotonic()
+    thread = threading.Thread(target=sample)
     thread.start()
-    while thread.is_alive():
-        time.sleep(0.01)
-        now = time.monotonic()
-        longest = max(longest, now - last)
-        last = now
-    thread.join()
-    return longest < 0.75
+    start = time.monotonic()
+    try:
+        yield
+    finally:
+        end = time.monotonic()
+        stop.set()
+        thread.join()
+    assert end - start >= min_duration_s
+    during = [t for t in samples if start < t < end]
+    assert during
+    times = [start, *during, end]
+    assert max(b - a for a, b in zip(times, times[1:])) < 0.75
 
 
 def test_blocking_calls_release_the_gil():
     listener = RemoteSessionListener("127.0.0.1", 0)
-    assert _runs_alongside(lambda: listener.accept(1500))
+    with _check_gil_release():
+        assert listener.accept(1500) is None
 
     # A robot that never sends HELLO.
     with socket.create_connection(("127.0.0.1", listener.port)):
         with RemoteSessionHost.adopt(listener.accept(WAIT_MS), False) as host:
-            assert _runs_alongside(lambda: host.wait_hello(1500))
+            with _check_gil_release():
+                assert host.wait_hello(1500) is None
 
     # A server that never answers HELLO.
     accepted = []
@@ -482,9 +495,8 @@ def test_blocking_calls_release_the_gil():
     acceptor.start()
     _, session = _robot()
     with session:
-        assert _runs_alongside(
-            lambda: session.connect(_endpoint(listener, False), "{}", 1500)
-        )
+        with _check_gil_release(), pytest.raises(TimeoutError, match="HELLO_ACK"):
+            session.connect(_endpoint(listener, False), "{}", 1500)
     acceptor.join()
     accepted[0].close()
 
@@ -492,7 +504,8 @@ def test_blocking_calls_release_the_gil():
     server = _Server(ready=False)
     with session:
         session.connect(server.endpoint, _hello(session), WAIT_MS)
-        assert _runs_alongside(lambda: session.wait_ready(1500))
+        with _check_gil_release():
+            assert session.wait_ready(1500) is False
     server.stop()
 
 
@@ -501,9 +514,8 @@ def test_dropping_an_open_host_releases_the_gil():
     # The robot stays connected, so the host's teardown lingers for it to close.
     with socket.create_connection(("127.0.0.1", listener.port)):
         hosts = [RemoteSessionHost.adopt(listener.accept(WAIT_MS), False)]
-        start = time.monotonic()
-        assert _runs_alongside(hosts.clear)
-        assert time.monotonic() - start >= 0.5
+        with _check_gil_release(min_duration_s=0.5):
+            hosts.clear()
 
 
 def test_start_session_waits_for_a_closing_host_without_the_gil():
@@ -516,14 +528,16 @@ def test_start_session_waits_for_a_closing_host_without_the_gil():
         robot.settimeout(WAIT_MS / 1000)
         while robot.recv(4096):
             pass
-        assert _runs_alongside(
-            lambda: host.start_session(
+        with (
+            _check_gil_release(min_duration_s=0.5),
+            pytest.raises(RuntimeError, match="closed"),
+        ):
+            host.start_session(
                 [(KeyboardTracker(), "0")],
                 oxr.OpenXRSessionHandles(1, 1, 1, 1),
                 VendorConfig(),
                 [],
             )
-        )
         closer.join()
 
 
@@ -570,34 +584,33 @@ def test_start_then_wait_ready_joins_a_server(websocket):
 
 def test_start_racing_close_on_another_thread_leaves_no_connection():
     """A start() that runs while close() releases the GIL must not connect the closed session."""
-    with socket.socket() as busy, socket.socket() as other:
-        for listener in (busy, other):
-            listener.bind(("127.0.0.1", 0))
-            listener.listen(8)
+    with socket.socket() as busy:
+        busy.bind(("127.0.0.1", 0))
+        busy.listen(8)
         _, session = _robot()
         # Nothing reads this HELLO, so close() spends a while draining it without the GIL.
         session.start(
             f"tcp://127.0.0.1:{busy.getsockname()[1]}", "x" * 15_000_000, WAIT_MS
         )
-        other_endpoint = f"tcp://127.0.0.1:{other.getsockname()[1]}"
-        connected = []
-        done = threading.Event()
+        other = RemoteSessionListener("127.0.0.1", 0)
 
-        def race():
-            while not done.is_set():
-                try:
-                    session.start(other_endpoint, "{}", 1000)
-                    connected.append(True)
-                except RuntimeError:
-                    pass  # already connected, or closed
+        def start_during_close():
+            with pytest.raises(RuntimeError) as raised:
+                session.start(_endpoint(other, False), "{}", 1000)
+            if "already connected" in str(raised.value):
+                return False  # close() has not detached the client yet.
+            assert "closed" in str(raised.value)
+            return True
 
-        racer = threading.Thread(target=race)
-        racer.start()
-        time.sleep(0.05)
-        session.close()
-        done.set()
-        racer.join()
-        assert connected == []
+        closer = threading.Thread(target=session.close)
+        closer.start()
+        try:
+            assert _wait_for(start_during_close)
+            assert closer.is_alive(), "start() ran only after close() returned"
+        finally:
+            closer.join(timeout=WAIT_MS / 1000)
+        assert not closer.is_alive()
+        assert other.accept(0) is None
 
 
 @contextmanager
@@ -751,6 +764,24 @@ def test_a_server_that_closes_unanswered_raises_remote_peer_closed_error(
             finally:
                 session.close()
                 server.stop()
+
+
+def test_update_allows_restart_after_an_unanswered_tcp_close():
+    keyboard, session = _robot()
+    with session, _closing_listener() as port:
+        session.start(f"tcp://127.0.0.1:{port}", _hello(session), WAIT_MS)
+        with pytest.raises(RemotePeerClosedError, match="Remote session lost"):
+            _wait_for(session.update)
+        with pytest.raises(RuntimeError, match="not connected"):
+            session.update()
+        server = _Server()
+        try:
+            session.start(server.endpoint, _hello(session), WAIT_MS)
+            assert session.wait_ready(WAIT_MS)
+            assert _wait_for(lambda: _holds_w(keyboard, session))
+        finally:
+            session.close()
+            server.stop()
 
 
 def test_failed_connect_leaves_a_replacement_connection_open():

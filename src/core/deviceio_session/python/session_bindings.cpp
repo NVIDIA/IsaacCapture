@@ -262,7 +262,8 @@ PYBIND11_MODULE(_deviceio_session, m)
         .def("update", &core::PyRemoteSession::update,
              "Publish the newest received samples to every tracker. Never waits for data. Raises RuntimeError "
              "with the server's ERROR text, once the link is lost, or while a ws:// connection waits for "
-             "wait_hello_ack() or wait_ready() to complete its upgrade.")
+             "wait_hello_ack() or wait_ready() to complete its upgrade. A RemotePeerClosedError drops the "
+             "unanswered connection so start() can connect again.")
         .def_property_readonly(
             "is_fresh", &core::PyRemoteSession::is_fresh, "Whether the last update() published fresh samples.")
         .def_property_readonly("tick_age_ns", &core::PyRemoteSession::tick_age_ns,

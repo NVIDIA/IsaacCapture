@@ -523,9 +523,14 @@ def test_running_status_is_periodic_and_follows_headset_changes(world):
     ]
     # Otherwise once per STATUS_PERIOD_S.
     period = _session.STATUS_PERIOD_S
-    for (now, at), (before, before_at) in zip(running[1:], running):
-        if now == before:
-            assert period <= at - before_at < period + 2 * TICK_S
+    intervals = [
+        at - before_at
+        for (now, at), (before, before_at) in zip(running[1:], running)
+        if now == before
+    ]
+    assert intervals, "no periodic STATUS while the headset state was unchanged"
+    for interval in intervals:
+        assert period <= interval < period + 2 * TICK_S
 
 
 def test_placeholder_mode_is_ready_at_once_without_openxr(world):
