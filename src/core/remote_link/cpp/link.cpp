@@ -156,36 +156,64 @@ void Link::send_latest(LinkMessageType type, std::vector<uint8_t> payload, Merge
         throw std::invalid_argument("remote link: payload of " + std::to_string(payload.size()) +
                                     " bytes exceeds the limit");
     }
+    std::unique_lock<std::mutex> lock(m_mutex);
+    if (!m_alive || m_closing)
     {
-        std::lock_guard<std::mutex> lock(m_mutex);
-        if (!m_alive || m_closing)
+        return;
+    }
+    const uint8_t raw_type = static_cast<uint8_t>(type);
+    auto it =
+        std::find_if(m_latest.begin(), m_latest.end(), [raw_type](const LatestSlot& s) { return s.type == raw_type; });
+    LatestSlot& slot = it == m_latest.end() ? m_latest.emplace_back(LatestSlot{ raw_type, std::nullopt }) : *it;
+
+    // A merge must never wait for itself or form a cycle with a merge on another slot.
+    static thread_local bool in_merge = false;
+    if (slot.merging && in_merge)
+    {
+        throw std::logic_error("remote link: nested send_latest would wait for a merge");
+    }
+    m_cv.wait(lock, [&] { return !slot.merging || !m_alive || m_closing; });
+    if (!m_alive || m_closing)
+    {
+        return;
+    }
+    if (slot.payload)
+    {
+        ++m_stats.latest_replaced;
+        if (merge)
         {
-            return;
-        }
-        const uint8_t raw_type = static_cast<uint8_t>(type);
-        auto slot = std::find_if(
-            m_latest.begin(), m_latest.end(), [raw_type](const LatestSlot& s) { return s.type == raw_type; });
-        if (slot == m_latest.end())
-        {
-            m_latest.push_back(LatestSlot{ raw_type, std::nullopt });
-            slot = std::prev(m_latest.end());
-        }
-        if (slot->payload)
-        {
-            ++m_stats.latest_replaced;
-            if (merge)
+            // The sender sees an empty slot until the result is ready. Only writers of this type wait.
+            auto queued = std::move(*slot.payload);
+            slot.payload.reset();
+            slot.merging = true;
+            lock.unlock();
+            const bool nested = std::exchange(in_merge, true);
+            try
             {
-                std::vector<uint8_t> queued = std::move(*slot->payload);
-                slot->payload.reset();
                 payload = merge(std::move(queued), std::move(payload));
                 if (payload.size() > kMaxPayloadSize)
                 {
                     throw std::invalid_argument("remote link: merged payload exceeds the limit");
                 }
             }
+            catch (...)
+            {
+                in_merge = nested;
+                lock.lock();
+                slot.merging = false;
+                m_cv.notify_all();
+                throw;
+            }
+            in_merge = nested;
+            lock.lock();
+            slot.merging = false;
         }
-        slot->payload = std::move(payload);
     }
+    if (m_alive && !m_closing)
+    {
+        slot.payload = std::move(payload);
+    }
+    lock.unlock();
     m_cv.notify_all();
 }
 

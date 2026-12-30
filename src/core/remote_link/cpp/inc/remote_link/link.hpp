@@ -48,7 +48,8 @@ struct ReceivedLinkMessage
 
 //! Runs on the receive thread; must not block or call into Python. An exception kills the link.
 using LinkMessageHandler = std::function<void(ReceivedLinkMessage&&)>;
-//! Combines an unsent queued payload with a newer one; runs on the send_latest() caller's thread.
+//! Combines unsent and incoming payloads on the caller's thread, outside the link mutex.
+//! Other writers of this type wait. A nested send_latest() that would wait throws std::logic_error.
 using MergeFn = std::function<std::vector<uint8_t>(std::vector<uint8_t> queued, std::vector<uint8_t> incoming)>;
 
 struct ClockEstimate
@@ -120,6 +121,7 @@ private:
     {
         uint8_t type;
         std::optional<std::vector<uint8_t>> payload;
+        bool merging = false;
     };
 
     void sender_loop();
@@ -142,7 +144,8 @@ private:
     std::condition_variable m_cv;
     std::deque<std::vector<uint8_t>> m_reliable;
     size_t m_reliable_bytes = 0; //!< in m_reliable, not yet taken by the sender
-    std::vector<LatestSlot> m_latest;
+    // Slots are only appended. References must survive another type being added during a merge.
+    std::deque<LatestSlot> m_latest;
     size_t m_latest_cursor = 0;
     bool m_started = false;
     bool m_ready = false; //!< transport handshake done
