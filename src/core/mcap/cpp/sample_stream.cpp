@@ -274,9 +274,25 @@ void TrackerSampleStreamWriter::consume_records()
 // TrackerSampleStreamReader
 // ============================================================================
 
-void TrackerSampleStreamReader::add_setup(std::span<const uint8_t> records)
+uint64_t TrackerSampleStreamReader::begin_connection()
 {
     std::lock_guard<std::mutex> lock(mutex_);
+    schemas_.clear();
+    channel_topics_.clear();
+    pending_ = {};
+    newest_tick_seq_.reset();
+    newest_tick_time_ns_.reset();
+    // Viewers cache records by next_sequence_ across snapshots, even when the peer starts at tick 1 again.
+    return ++connection_;
+}
+
+void TrackerSampleStreamReader::add_setup(std::span<const uint8_t> records, uint64_t connection)
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (connection != connection_)
+    {
+        return;
+    }
     const size_t consumed =
         for_each_record(records,
                         [this](mcap::OpCode opcode, std::span<const uint8_t> record)
@@ -316,7 +332,10 @@ void TrackerSampleStreamReader::add_setup(std::span<const uint8_t> records)
     }
 }
 
-bool TrackerSampleStreamReader::add_samples(std::span<const uint8_t> records, uint64_t tick_seq, int64_t tick_time_ns)
+bool TrackerSampleStreamReader::add_samples(std::span<const uint8_t> records,
+                                            uint64_t tick_seq,
+                                            int64_t tick_time_ns,
+                                            uint64_t connection)
 {
     // Check every Message before changing pending records. Only a newer tick needs to report a parse error.
     mcap::Status message_status;
@@ -334,7 +353,7 @@ bool TrackerSampleStreamReader::add_samples(std::span<const uint8_t> records, ui
     }
 
     std::lock_guard<std::mutex> lock(mutex_);
-    if (newest_tick_seq_ && tick_seq <= *newest_tick_seq_)
+    if (connection != connection_ || (newest_tick_seq_ && tick_seq <= *newest_tick_seq_))
     {
         return false;
     }
