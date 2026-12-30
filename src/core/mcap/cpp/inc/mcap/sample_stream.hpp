@@ -105,21 +105,29 @@ public:
     };
 
     /*!
-     * @brief Takes Schema and Channel records.
+     * @brief Starts a new source of ticks. Keeps subscriptions and the current snapshot.
+     * Pass the returned ID to add_setup() and add_samples(). Earlier connections can no longer write.
+     * A standalone stream uses the default ID until its first begin_connection().
+     */
+    uint64_t begin_connection();
+
+    /*!
+     * @brief Takes Schema and Channel records from the current connection.
      * @throws std::runtime_error when the bytes are not a sequence of complete records.
      */
-    void add_setup(std::span<const uint8_t> records);
+    void add_setup(std::span<const uint8_t> records, uint64_t connection = 0);
 
     /*!
      * @brief Takes the Message records of one tick.
      * @param tick_seq The sender's tick counter. Ticks are ordered by it alone.
      * @param tick_time_ns The tick time, mapped onto this machine's monotonic clock. Used only
      *                     for the tick age.
-     * @return False, ignoring the records, when `tick_seq` is not newer than every tick taken.
+     * @param connection ID from begin_connection(), or zero for a standalone stream.
+     * @return False for an earlier connection or a tick no newer than the last one taken.
      * @throws std::runtime_error for incomplete records or a malformed MCAP Message in a new tick.
      *         In either case the reader keeps its previous state.
      */
-    bool add_samples(std::span<const uint8_t> records, uint64_t tick_seq, int64_t tick_time_ns);
+    bool add_samples(std::span<const uint8_t> records, uint64_t tick_seq, int64_t tick_time_ns, uint64_t connection = 0);
 
     //! Adds `topic` to subscribed_topics(). Thread-safe.
     void subscribe(std::string topic);
@@ -160,6 +168,7 @@ private:
     mutable std::mutex mutex_;
     std::unordered_map<uint16_t, mcap::SchemaPtr> schemas_;
     std::unordered_map<uint16_t, std::string> channel_topics_;
+    uint64_t connection_ = 0;
     State pending_;
     std::optional<uint64_t> newest_tick_seq_;
     std::optional<int64_t> newest_tick_time_ns_;

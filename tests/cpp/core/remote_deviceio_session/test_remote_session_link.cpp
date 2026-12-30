@@ -422,6 +422,48 @@ TEST_CASE("RemoteSessionClient: a RemoteSession reads the server's keyboard over
     CHECK(server.error().empty());
 }
 
+TEST_CASE("RemoteSessionClient: a reused reader accepts the first tick of a new connection", "[remote][session][network]")
+{
+    const bool websocket = GENERATE(false, true);
+    Robot robot(1, 5'000'000'000);
+    const auto topics = robot.topics();
+    std::atomic<bool> send_tick{ true };
+    const auto serve_one_tick = [&](uint16_t key)
+    {
+        return [&, key](core::RemoteSessionHost& host, const std::atomic<bool>& stop)
+        {
+            KeyboardServer keyboard;
+            keyboard.start(host, robot.topics());
+            keyboard.provider->key_up(KEY_W);
+            keyboard.provider->key_down(key);
+            if (wait_until([&] { return send_tick || stop; }) && !stop)
+            {
+                host.tick();
+                wait_until([&] { return stop || !host.alive(); });
+            }
+        };
+    };
+
+    {
+        Server first(websocket, serve_one_tick(KEY_W));
+        robot.connect(first.endpoint());
+        REQUIRE(robot.wait_for_keys(0, { KEY_W }));
+        robot.client.reset();
+    }
+    send_tick = false;
+    Server second(websocket, serve_one_tick(KEY_A));
+    robot.connect(second.endpoint());
+    CHECK(robot.topics() == topics);
+    CHECK_FALSE(robot.stream->newest_tick_time_ns());
+    CHECK(robot.stream->published_tick_time_ns());
+
+    // Both servers send tick 1. No empty update separates the two reads of the same topic.
+    send_tick = true;
+    REQUIRE(wait_until([&] { return robot.stream->newest_tick_time_ns().has_value(); }));
+    robot.session->update();
+    CHECK(held_keys(*robot.keyboards[0], *robot.session) == std::vector<uint16_t>{ KEY_A });
+}
+
 TEST_CASE("RemoteSessionClient: wait_ready reports Pending until READY arrives", "[remote][session][network]")
 {
     Robot robot;
