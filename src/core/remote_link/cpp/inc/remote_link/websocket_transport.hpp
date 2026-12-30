@@ -42,8 +42,9 @@ std::unique_ptr<ITransport> adopt_transport(TcpSocket socket, bool websocket);
 /*!
  * @brief RFC 6455 transport: one link message per binary WebSocket message. No TLS, no extensions.
  *
- * Clients mask, servers reject unmasked WebSocket frames (and clients masked ones). Pings are answered, a CLOSE is
- * echoed and then reported as Closed (Truncated between the fragments of a message), fragments are reassembled.
+ * Clients mask, servers reject unmasked WebSocket frames (and clients masked ones). Until shutdown_write(), the
+ * transport answers PING and echoes CLOSE. It reassembles fragments and reports CLOSE as Closed (Truncated between
+ * fragments).
  */
 class WebSocketTransport final : public ITransport
 {
@@ -71,11 +72,11 @@ public:
     //! refusal, malformed response or stall after the first byte.
     bool wait_upgraded(std::chrono::milliseconds timeout);
 
-    //! False until the upgrade completed.
+    //! False before the upgrade completes or after shutdown_write().
     bool send(const uint8_t* message, size_t size) override;
     ReceiveResult receive(std::vector<uint8_t>& message, std::chrono::milliseconds first_byte_timeout) override;
     void shutdown() override;
-    //! Half-closes the TCP stream; no CLOSE frame is sent, the peer sees end of stream.
+    //! Half-closes the TCP stream. The peer sees end of stream without a CLOSE frame.
     void shutdown_write() override;
     //! Server: answers the HTTP upgrade if receive() has not yet. Client: wait_upgraded(), with a PeerClosedError
     //! reported as Closed and any other failed upgrade as Malformed.
@@ -99,6 +100,7 @@ private:
     Role m_role;
     std::atomic<bool> m_open{ false };
     std::mutex m_send_mutex; // receive() answers PING and CLOSE concurrently with send()
+    bool m_write_closed = false; // protected by m_send_mutex
     std::vector<uint8_t> m_send_buffer;
     std::mt19937 m_mask_rng;
     std::string m_upgrade_head;

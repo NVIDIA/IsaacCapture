@@ -386,13 +386,19 @@ void WebSocketTransport::shutdown()
 
 void WebSocketTransport::shutdown_write()
 {
-    std::lock_guard<std::mutex> lock(m_send_mutex); // not in the middle of a PONG from receive()
+    std::lock_guard<std::mutex> lock(m_send_mutex);
+    m_write_closed = true;
     m_socket->shutdown_write();
 }
 
 bool WebSocketTransport::send_frame(uint8_t opcode, const uint8_t* data, size_t size)
 {
     std::lock_guard<std::mutex> lock(m_send_mutex);
+    if (m_write_closed)
+    {
+        // Skip control replies while draining input. A failed write would shut down both directions.
+        return opcode == kPong || opcode == kClose;
+    }
     std::vector<uint8_t>& out = m_send_buffer;
     out.assign(1, static_cast<uint8_t>(0x80 | opcode)); // FIN: never fragmented on send
     const uint8_t mask_bit = m_role == Role::Client ? 0x80 : 0x00;
