@@ -46,6 +46,13 @@ message cut short or stalled after it starts ends the link. Both transports
 use `BackpressureTcpSocket` to wait for space and close the write side while
 the read side remains open.
 
+Once a send starts, the socket has three seconds to write the whole
+message. Partial writes do not restart the timer. The receiver has three
+seconds from the first byte to read the rest of the message, including
+all WebSocket fragments. Either deadline can end the link even while
+bytes are moving. Choose a message size that fits the sustained data rate
+of the connection.
+
 ## Timing and shutdown
 
 The link sends a heartbeat when it has nothing else to send. A peer that

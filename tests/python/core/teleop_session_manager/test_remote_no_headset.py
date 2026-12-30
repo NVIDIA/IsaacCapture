@@ -358,6 +358,24 @@ MALFORMED_IDS = [
 
 
 class TestStatusSnapshot:
+    @pytest.mark.parametrize("text", ["{", "[]", "null"])
+    def test_malformed_status_does_not_replace_the_last_valid_status(self, text):
+        session = _no_headset()
+        status = _remote.RemoteStatus(session)
+        provider = _remote.RemoteOpenXRSession(status, no_headset_before_openxr=True)
+        assert provider.get_provider_snapshot().headset_state == (
+            oxr.OpenXRHeadsetState.DISCONNECTED
+        )
+        session.status = _status("running")
+        valid = status.latest()
+        with patch.object(session, "latest_status", return_value=text):
+            # A second poll of the same text must report the parse error, not the cached headset.
+            for _ in range(2):
+                with pytest.raises(ValueError, match="must be a JSON object"):
+                    provider.get_provider_snapshot()
+        session.status = None
+        assert status.latest() is valid
+
     def test_the_empty_entry_is_the_one_the_server_sends(self):
         assert _remote.NO_HEADSET_ENTRY == server_session._NO_HEADSET == NO_HEADSET
         sent = json.loads(
@@ -428,6 +446,17 @@ class TestStatusSnapshot:
 
 
 class TestStatus:
+    @pytest.mark.parametrize("text", ["{", "[]"])
+    def test_malformed_status_before_ready_is_a_provider_error(self, text):
+        fake = _no_headset()
+        with mock_remote_dependencies(fake), TeleopSession(_early()) as session:
+            with patch.object(fake, "latest_status", return_value=text):
+                session.step()
+            provider = session.get_provider_status("openxr/runtime")
+            assert provider.status == ProviderState.FAILED
+            assert provider.reason == StatusReason.OPENXR_POLL_ERROR
+            assert _headset(session).status == DeviceState.UNAVAILABLE
+
     def test_the_headset_is_disconnected_until_the_server_tracks_one(self):
         fake = _no_headset()
         with mock_remote_dependencies(fake), TeleopSession(_early()) as session:
