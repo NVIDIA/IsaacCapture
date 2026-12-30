@@ -39,6 +39,7 @@ from inspect import isawaitable
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
+from tempfile import mkdtemp
 from .oob_teleop_env import (
     default_web_client_origin,
     parse_env_port,
@@ -1017,27 +1018,34 @@ def require_turn_port_free(port: int) -> None:
     )
 
 
+def _coturn_directory() -> Path:
+    """Allocate a private launch directory under the trusted system temp root."""
+    root = Path("/tmp").resolve(strict=True)
+    for parent in (*reversed(root.parents), root):
+        info = parent.stat()
+        if info.st_uid not in (0, os.geteuid()) or (
+            info.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
+            and not info.st_mode & stat.S_ISVTX
+        ):
+            raise OSError(f"unsafe coturn temporary-root ancestor: {parent}")
+    # Keep logs after exit; path isolation must not change diagnostic retention.
+    return Path(mkdtemp(prefix="cloudxr-coturn-", dir=root))
+
+
+class _CoturnProcess(subprocess.Popen):
+    """Carry the launch-specific log path through monitoring and restarts."""
+
+    def __init__(self, command: list[str], log_path: str):
+        self.log_path = log_path
+        super().__init__(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
 def _open_private(path: str) -> int:
-    """Create *path* fresh and owner-only, reusing nothing already there.
-
-    These are predictable ``/tmp`` names, so another local user can get there
-    first. ``O_NOFOLLOW`` alone only refuses a symlink; a plain file they created
-    would be written through, which for the config file means handing them the
-    TURN credential it carries. Unlinking first is what makes the ``O_EXCL``
-    create meaningful, and under ``/tmp``'s sticky bit that unlink fails on a
-    file owned by someone else, so a planted path is refused rather than reused.
-
-    Raises:
-        OSError: if the path cannot be cleared or created safely.
-    """
-    try:
-        os.unlink(path)
-    except FileNotFoundError:
-        pass
+    """Create an owner-only file in our fresh private directory."""
     return os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
 
 
-def start_coturn(turn_port: int, user: str, credential: str) -> subprocess.Popen | None:
+def start_coturn(turn_port: int, user: str, credential: str) -> _CoturnProcess | None:
     """Start a coturn TURN server for USB-local ICE relay.
 
     coturn listens on ``127.0.0.1:turn_port`` (TCP + UDP).  ``adb reverse``
@@ -1067,8 +1075,13 @@ def start_coturn(turn_port: int, user: str, credential: str) -> subprocess.Popen
 
     # Write a config file — easier to maintain than a long arg list and avoids
     # shell quoting issues with special characters in credentials.
-    conf_path = f"/tmp/turnserver-cloudxr-{turn_port}.conf"
-    log_path = f"/tmp/coturn-cloudxr-{turn_port}.log"
+    try:
+        directory = _coturn_directory()
+    except OSError as exc:
+        log.warning("coturn: failed to create private directory: %s", exc)
+        return None
+    conf_path = str(directory / "turnserver.conf")
+    log_path = str(directory / "coturn.log")
     conf_content = f"""\
 listening-port={turn_port}
 listening-ip=127.0.0.1
@@ -1087,8 +1100,7 @@ no-stdout-log
 log-file={log_path}
 simple-log
 """
-    # 0600 and O_EXCL/O_NOFOLLOW: this file carries the TURN credential and its
-    # name is predictable under a world-writable /tmp.
+    # Coturn reopens the config by name; keep its credential inside a private parent.
     try:
         with os.fdopen(_open_private(conf_path), "w", encoding="utf-8") as f:
             f.write(conf_content)
@@ -1096,20 +1108,14 @@ simple-log
         log.warning("coturn: failed to write config file %s: %s", conf_path, exc)
         return None
 
-    # Truncate the log so operators only see lines from this run. Not fatal: the
-    # relay is still worth starting without it, and coturn opens the path itself
-    # from `log-file=` above.
+    # Reserve this launch's log; coturn may still create it if reservation fails.
     try:
         os.close(_open_private(log_path))
     except OSError as exc:
         log.warning("coturn: failed to prepare log file %s: %s", log_path, exc)
 
     try:
-        proc = subprocess.Popen(
-            [coturn_bin, "-c", conf_path],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
+        proc = _CoturnProcess([coturn_bin, "-c", conf_path], log_path)
     except OSError as exc:
         log.warning("coturn failed to start (%s): %s", coturn_bin, exc)
         return None
@@ -1179,7 +1185,7 @@ def _tail_file(path: str, lines: int) -> str:
 
 
 async def watch_coturn(
-    proc_box: list[subprocess.Popen | None],
+    proc_box: list[_CoturnProcess | None],
     *,
     turn_port: int,
     user: str,
@@ -1203,7 +1209,7 @@ async def watch_coturn(
         if proc is None or proc.poll() is None:
             continue
         rc = proc.returncode
-        log_path = f"/tmp/coturn-cloudxr-{turn_port}.log"
+        log_path = proc.log_path
         log.warning(
             "coturn died (rc=%d). Tail of %s:\n%s",
             rc,

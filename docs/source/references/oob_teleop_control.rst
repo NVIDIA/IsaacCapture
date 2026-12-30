@@ -353,9 +353,12 @@ Install the relay with ``sudo apt-get install -y coturn``. The launcher
 starts its own ``turnserver`` process on 127.0.0.1:3478. No systemd service
 is needed. Stop the system ``coturn.service`` if enabled to avoid a conflict.
 
-Inspect ``/tmp/coturn-cloudxr-3478.log`` for bind errors or credential
-mismatches. The launcher truncates this file on every start so only the
-current session's output is present.
+Each launch uses a private directory and reports its log path, for example::
+
+   coturn TURN server started (pid=12345) at 127.0.0.1:3478 (log: /tmp/cloudxr-coturn-a1b2c3/coturn.log)
+
+Inspect that file for bind errors or credential mismatches. Logs remain after
+shutdown for troubleshooting; each restart reports a new path.
 
 Tab not found within timeout
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
