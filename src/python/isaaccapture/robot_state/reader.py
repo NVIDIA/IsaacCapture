@@ -184,7 +184,7 @@ class RobotState:
         store: RobotStateStore,
         *,
         client: LocalClient | None = None,
-        auto_refresh: bool = True,
+        auto_refresh: bool = False,
         robot: str | None = None,
     ) -> None:
         self._store = store
@@ -209,14 +209,14 @@ class RobotState:
         *,
         robot: str | None = None,
         timeout_s: float = 1.0,
-        auto_refresh: bool = True,
+        auto_refresh: bool = False,
     ) -> RobotState:
-        """Read from a local robot state service.
+        """Request an initial snapshot from a local robot state service.
 
-        If the service is unavailable, `server_reachable` is False. Each refresh
-        tries again for up to `timeout_s` seconds. Set `robot` to accept only a
-        matching `RobotDescription.robot`. With `auto_refresh=False`, call
-        `refresh()` to update the initial snapshot.
+        Call `refresh()` once per iteration, including when the service is unavailable.
+        Set `auto_refresh=True` to request a snapshot on every read instead.
+        Each request waits up to `timeout_s` seconds. Set `robot` to accept only
+        a matching `RobotDescription.robot`.
         """
         state = cls(
             RobotStateStore(),
@@ -253,7 +253,7 @@ class RobotState:
 
     @property
     def connected(self) -> bool:
-        """True while the store has an active publisher.
+        """True if the snapshot or in-process store has an active publisher.
 
         A reader configured with `connect(robot=...)` also requires a matching description.
         """

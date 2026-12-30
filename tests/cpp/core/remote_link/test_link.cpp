@@ -23,9 +23,11 @@
 #include <cstdlib>
 #include <deque>
 #include <functional>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -432,6 +434,106 @@ TEST_CASE("RemoteLink: Link merges a latest-wins payload with the unsent one", "
     REQUIRE(samples);
     REQUIRE(text(samples->payload) == "a+b+c");
     REQUIRE_FALSE(f.peer.next(LinkMessageType::Samples, std::chrono::milliseconds{ 100 }));
+}
+
+TEST_CASE("RemoteLink: a merge can inspect the link but cannot wait on its own slot", "[remote_link][unit]")
+{
+    Fixture f;
+    f.link->send_latest(LinkMessageType::Samples, bytes("a"));
+    const MergeFn recursive = [&](const auto&, auto incoming)
+    {
+        CHECK(f.link->stats().messages_sent == 0);
+        f.link->send_latest(LinkMessageType::Samples, bytes("nested"));
+        return incoming;
+    };
+    REQUIRE_THROWS_AS(f.link->send_latest(LinkMessageType::Samples, bytes("b"), recursive), std::logic_error);
+    f.link->send_latest(LinkMessageType::Samples, bytes("c"));
+    f.link->start();
+    const auto samples = f.peer.next(LinkMessageType::Samples);
+    REQUIRE(samples);
+    CHECK(text(samples->payload) == "c");
+}
+
+TEST_CASE("RemoteLink: a merge reserves only its own latest-wins slot", "[remote_link][unit]")
+{
+    Fixture f;
+    f.link->send_latest(LinkMessageType::Samples, bytes("a"));
+    std::promise<void> entered;
+    std::promise<void> resume;
+    const MergeFn merge = [&](const auto& queued, const auto& incoming)
+    {
+        entered.set_value();
+        // Bound the wait even if a regression leaves the link mutex locked during the callback.
+        if (resume.get_future().wait_for(2 * kWait) != std::future_status::ready)
+        {
+            throw std::runtime_error("link blocked during merge");
+        }
+        return bytes(text(queued) + text(incoming));
+    };
+    auto merging =
+        std::async(std::launch::async, [&] { f.link->send_latest(LinkMessageType::Samples, bytes("b"), merge); });
+    REQUIRE(entered.get_future().wait_for(kWait) == std::future_status::ready);
+
+    SECTION("the sender skips the reserved slot while other messages pass")
+    {
+        CHECK(f.link->stats().messages_sent == 0);
+        f.link->start();
+        f.link->send_reliable(LinkMessageType::Hello, bytes("hello"));
+        f.link->send_latest(LinkMessageType::Status, bytes("status"));
+        const auto hello = f.peer.next(std::nullopt);
+        REQUIRE(hello);
+        CHECK(text(hello->payload) == "hello");
+        const auto status = f.peer.next(std::nullopt);
+        REQUIRE(status);
+        CHECK(text(status->payload) == "status");
+
+        resume.set_value();
+        merging.get();
+        const auto samples = f.peer.next(std::nullopt);
+        REQUIRE(samples);
+        CHECK(text(samples->payload) == "ab");
+    }
+
+    SECTION("a later writer of the same type waits for the merge or close")
+    {
+        std::promise<void> writing;
+        auto writer = std::async(std::launch::async,
+                                 [&]
+                                 {
+                                     writing.set_value();
+                                     f.link->send_latest(LinkMessageType::Samples, bytes("c"),
+                                                         [](const auto& queued, const auto& incoming)
+                                                         { return bytes(text(queued) + text(incoming)); });
+                                 });
+        REQUIRE(writing.get_future().wait_for(kWait) == std::future_status::ready);
+        CHECK(writer.wait_for(std::chrono::milliseconds{ 50 }) == std::future_status::timeout);
+
+        SECTION("the later writer merges with the completed result")
+        {
+            resume.set_value();
+            merging.get();
+            if (writer.wait_for(kWait) != std::future_status::ready)
+            {
+                f.link->close();
+                FAIL("merge did not wake the next writer");
+            }
+            writer.get();
+            f.link->start();
+            const auto samples = f.peer.next(LinkMessageType::Samples);
+            REQUIRE(samples);
+            CHECK(text(samples->payload) == "abc");
+        }
+
+        SECTION("close releases the writer before the merge finishes")
+        {
+            f.link->close();
+            CHECK(writer.wait_for(kWait) == std::future_status::ready);
+            resume.set_value();
+            merging.get();
+            writer.get();
+            CHECK_FALSE(f.link->alive());
+        }
+    }
 }
 
 TEST_CASE("RemoteLink: Link reliable messages pass a blocked latest-wins slot", "[remote_link][unit]")
