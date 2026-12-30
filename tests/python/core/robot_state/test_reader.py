@@ -7,6 +7,7 @@ import logging
 import math
 import threading
 from collections.abc import Mapping
+from dataclasses import replace
 
 import pytest
 from repo_paths import repo_root
@@ -1081,6 +1082,45 @@ def test_readings_compare_by_value_and_can_be_kept_in_a_set(store, robot):
     )
     assert unread.joints == robot.joints("mast").joints
     assert hash(unread.joints) == hash(robot.joints("mast").joints)
+
+
+def test_invalid_joint_measurements_compare_by_value():
+    joint = JointReading("jaw", math.nan, math.nan, math.nan, False)
+    again = JointReading("jaw", float("nan"), float("nan"), float("nan"), False)
+    assert joint == again
+    assert len({joint, again}) == 1
+    assert joint != replace(joint, name="thumb")
+    assert joint != replace(joint, velocity=None)
+    assert joint != replace(joint, effort=None)
+    measured = JointReading("jaw", 0.01, 0.0, None, True)
+    assert measured == replace(measured)
+    assert measured != replace(measured, position=0.02)
+
+
+def test_invalid_gripper_measurements_keep_the_reading_comparison_fields(store, robot):
+    description = rover()
+    start_robot(store, description)
+    put(
+        store,
+        description,
+        "arm",
+        [0.25, 0.0, -0.5],
+        velocities=[0.1, 0.0, -0.2],
+        valid=[True, False, True],
+    )
+    jaw = robot.gripper("jaw")
+    again = replace(
+        jaw,
+        position=float("nan"),
+        opening=float("nan"),
+        publish_time_ns=0,
+        receive_time_ns=0,
+    )
+    assert jaw == again
+    assert len({jaw, again}) == 1
+    assert jaw != replace(jaw, name="pinch")
+    assert jaw != replace(jaw, sequence=jaw.sequence + 1)
+    assert jaw != replace(jaw, receive_age_s=jaw.receive_age_s + 1.0)
 
 
 def test_a_reader_is_read_from_several_threads_while_the_store_changes(store, robot):
