@@ -256,7 +256,7 @@ private:
  * Constructed on a sample stream instead, the viewers subscribe to their topics on it, and
  * read() returns each channel's newest record as of the stream's last snapshot, and the same
  * record again until a newer one arrives. A channel's schema is checked by the first read() after
- * the stream declares it, whether or not a record has arrived.
+ * the stream declares it or changes its declaration, whether or not a record has arrived.
  */
 template <typename RecordT>
 class McapTrackerViewers
@@ -332,7 +332,7 @@ private:
         //! Stream mode: the record last returned, and the stream sequence it came with.
         Serialized<RecordT> stream_record;
         uint64_t stream_sequence = 0;
-        bool stream_schema_checked = false;
+        std::optional<RecordedSchemas::Channel> checked_declaration;
     };
 
     void open_file(const RecordedSchemas& recorded)
@@ -370,14 +370,14 @@ private:
 
     Serialized<RecordT> read_stream(ChannelBuffer& channel)
     {
-        if (!channel.stream_schema_checked)
+        const auto* declared = stream_->channel(channel.topic);
+        auto& checked = channel.checked_declaration;
+        if (declared &&
+            (!checked || checked->schema != declared->schema || checked->message_encoding != declared->message_encoding))
         {
-            if (const RecordedSchemas::Channel* declared = stream_->channel(channel.topic))
-            {
-                enforce_schema_compat(check_message_encoding(*declared), channel.topic);
-                enforce_schema_compat(compare_schema(*declared), channel.topic);
-                channel.stream_schema_checked = true;
-            }
+            enforce_schema_compat(check_message_encoding(*declared), channel.topic);
+            enforce_schema_compat(compare_schema(*declared), channel.topic);
+            checked = *declared;
         }
 
         const TrackerSampleStreamReader::Record record = stream_->latest(channel.topic);
@@ -391,7 +391,7 @@ private:
         {
             return channel.stream_record;
         }
-        if (!channel.stream_schema_checked)
+        if (!declared)
         {
             throw std::runtime_error("McapTrackerViewers: stream record on undeclared channel " + channel.topic);
         }
