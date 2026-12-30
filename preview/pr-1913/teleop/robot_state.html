@@ -686,7 +686,7 @@ the process that serves it. The reader can start before the robot
 application. This example reads one snapshot for the six-joint arm.</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">isaaccapture.robot_state</span><span class="w"> </span><span class="kn">import</span> <span class="n">RobotState</span>
 
-<span class="k">with</span> <span class="n">RobotState</span><span class="o">.</span><span class="n">connect</span><span class="p">(</span><span class="n">robot</span><span class="o">=</span><span class="s2">"rebot_b601"</span><span class="p">,</span> <span class="n">auto_refresh</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span> <span class="k">as</span> <span class="n">robot</span><span class="p">:</span>
+<span class="k">with</span> <span class="n">RobotState</span><span class="o">.</span><span class="n">connect</span><span class="p">(</span><span class="n">robot</span><span class="o">=</span><span class="s2">"rebot_b601"</span><span class="p">)</span> <span class="k">as</span> <span class="n">robot</span><span class="p">:</span>
     <span class="n">current</span> <span class="o">=</span> <span class="n">robot</span><span class="o">.</span><span class="n">description</span><span class="p">()</span>
     <span class="k">if</span> <span class="n">current</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
         <span class="nb">print</span><span class="p">(</span><span class="n">current</span><span class="o">.</span><span class="n">robot</span><span class="p">,</span> <span class="nb">list</span><span class="p">(</span><span class="n">current</span><span class="o">.</span><span class="n">series</span><span class="p">))</span>
@@ -706,23 +706,42 @@ application. This example reads one snapshot for the six-joint arm.</p>
 </pre></div>
 </div>
 <p><code class="docutils literal notranslate"><span class="pre">RobotState.connect(socket_path=None,</span> <span class="pre">*,</span> <span class="pre">robot=None,</span> <span class="pre">timeout_s=1.0,</span>
-<span class="pre">auto_refresh=True)</span></code> creates a reader and attempts an initial refresh. If
+<span class="pre">auto_refresh=False)</span></code> creates a reader and attempts an initial refresh. If
 no process answers, the reader remains available. The next refresh tries
 again. Use a context manager or call <code class="docutils literal notranslate"><span class="pre">robot.close()</span></code> to close the socket.</p>
+<p>By default, all reads use the same snapshot until you call <code class="docutils literal notranslate"><span class="pre">robot.refresh()</span></code>.
+In a loop, refresh once per iteration before checking <code class="docutils literal notranslate"><span class="pre">robot.connected</span></code> or
+reading any series. This loop reads the arm and gripper from each snapshot.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">time</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">isaaccapture.robot_state</span><span class="w"> </span><span class="kn">import</span> <span class="n">RobotState</span>
+
+<span class="k">with</span> <span class="n">RobotState</span><span class="o">.</span><span class="n">connect</span><span class="p">(</span><span class="n">robot</span><span class="o">=</span><span class="s2">"rebot_b601"</span><span class="p">)</span> <span class="k">as</span> <span class="n">robot</span><span class="p">:</span>
+    <span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">10</span><span class="p">):</span>
+        <span class="n">time</span><span class="o">.</span><span class="n">sleep</span><span class="p">(</span><span class="mf">0.1</span><span class="p">)</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">robot</span><span class="o">.</span><span class="n">refresh</span><span class="p">()</span> <span class="ow">or</span> <span class="ow">not</span> <span class="n">robot</span><span class="o">.</span><span class="n">connected</span><span class="p">:</span>
+            <span class="k">continue</span>
+        <span class="n">arm</span> <span class="o">=</span> <span class="n">robot</span><span class="o">.</span><span class="n">joints</span><span class="p">(</span><span class="s2">"arm"</span><span class="p">)</span>
+        <span class="n">gripper</span> <span class="o">=</span> <span class="n">robot</span><span class="o">.</span><span class="n">gripper</span><span class="p">(</span><span class="s2">"gripper"</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">arm</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">gripper</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">gripper</span><span class="o">.</span><span class="n">valid</span><span class="p">:</span>
+            <span class="nb">print</span><span class="p">(</span><span class="n">arm</span><span class="o">.</span><span class="n">sample_time_ns</span><span class="p">,</span> <span class="n">gripper</span><span class="o">.</span><span class="n">opening</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>Records in a snapshot can have different sample times. The reader
+evaluates age and freshness when you read each record.</p>
 <ul class="simple">
 <li><p>Set <code class="docutils literal notranslate"><span class="pre">robot</span></code> to the name in the description to select the expected robot.
 If the name differs, <code class="docutils literal notranslate"><span class="pre">server_reachable</span></code> can be <code class="docutils literal notranslate"><span class="pre">True</span></code> while
 <code class="docutils literal notranslate"><span class="pre">connected</span></code> is <code class="docutils literal notranslate"><span class="pre">False</span></code>. The reader returns no description or readings,
 even with <code class="docutils literal notranslate"><span class="pre">allow_stale=True</span></code>. Omit <code class="docutils literal notranslate"><span class="pre">robot</span></code> to read any robot served
 at that path.</p></li>
-<li><p>By default each read fetches a new snapshot. For multiple reads in one
-loop iteration, set <code class="docutils literal notranslate"><span class="pre">auto_refresh=False</span></code> and call <code class="docutils literal notranslate"><span class="pre">robot.refresh()</span></code>
-once per iteration. The records in a snapshot can have different sample
-times. Ages and freshness are evaluated when you read each record.</p></li>
+<li><p>Set <code class="docutils literal notranslate"><span class="pre">auto_refresh=True</span></code> to request a snapshot on every read, including
+checks of <code class="docutils literal notranslate"><span class="pre">server_reachable</span></code> and <code class="docutils literal notranslate"><span class="pre">connected</span></code>.</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">timeout_s</span></code> sets the socket timeout in seconds. A failed refresh
-returns <code class="docutils literal notranslate"><span class="pre">False</span></code> and clears the previous snapshot. You can share one
-reader across threads.</p></li>
+returns <code class="docutils literal notranslate"><span class="pre">False</span></code> and clears the previous snapshot.</p></li>
 </ul>
+<p>If you share a reader across threads, a refresh in any thread updates the
+snapshot for all of them.</p>
 <section id="reader-api">
 <h3>Reader API<a class="headerlink" href="#reader-api" title="Link to this heading">#</a></h3>
 <div class="pst-scrollable-table-container"><table class="table">
@@ -736,37 +755,41 @@ reader across threads.</p></li>
 </tr>
 </thead>
 <tbody>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">robot.server_reachable</span></code></p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">robot.refresh()</span></code></p></td>
+<td><p>Requests a new snapshot. Returns <code class="docutils literal notranslate"><span class="pre">True</span></code> if the service supplied one,
+even if no robot application is connected.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">robot.server_reachable</span></code></p></td>
 <td><p>Whether the service answered the last refresh.</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">robot.connected</span></code></p></td>
-<td><p>Whether the robot application is connected. If you specified
-<code class="docutils literal notranslate"><span class="pre">robot</span></code>, the reader also requires a matching description.</p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">robot.connected</span></code></p></td>
+<td><p>Whether the robot application was connected at the last refresh.
+If you specified <code class="docutils literal notranslate"><span class="pre">robot</span></code>, the reader also requires a matching description.</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">robot.description()</span></code></p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">robot.description()</span></code></p></td>
 <td><p>A <code class="docutils literal notranslate"><span class="pre">RobotDescription</span></code> with <code class="docutils literal notranslate"><span class="pre">robot</span></code>, <code class="docutils literal notranslate"><span class="pre">series</span></code>, <code class="docutils literal notranslate"><span class="pre">grippers</span></code>,
 and <code class="docutils literal notranslate"><span class="pre">attributes</span></code>, or <code class="docutils literal notranslate"><span class="pre">None</span></code> if unavailable.</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">robot.series()</span></code></p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">robot.series()</span></code></p></td>
 <td><p>A dictionary of <code class="docutils literal notranslate"><span class="pre">SeriesDescription</span></code> objects keyed by name in
 description order. Empty until a description is available.</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">robot.joints(series)</span></code></p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">robot.joints(series)</span></code></p></td>
 <td><p>A mapping from joint names to readings with <code class="docutils literal notranslate"><span class="pre">position</span></code>,
 <code class="docutils literal notranslate"><span class="pre">velocity</span></code>, <code class="docutils literal notranslate"><span class="pre">effort</span></code>, and <code class="docutils literal notranslate"><span class="pre">valid</span></code>. The result also provides
 <code class="docutils literal notranslate"><span class="pre">names</span></code> and <code class="docutils literal notranslate"><span class="pre">positions</span></code> in description order. Undeclared
 velocities and efforts are <code class="docutils literal notranslate"><span class="pre">None</span></code>.</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">robot.gripper(name)</span></code></p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">robot.gripper(name)</span></code></p></td>
 <td><p>A gripper’s <code class="docutils literal notranslate"><span class="pre">position</span></code>, <code class="docutils literal notranslate"><span class="pre">valid</span></code>, and <code class="docutils literal notranslate"><span class="pre">opening</span></code>. The opening
 ranges from 0 (closed) to 1 (open).</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">robot.status(series=&quot;status&quot;)</span></code></p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">robot.status(series=&quot;status&quot;)</span></code></p></td>
 <td><p>A mapping from reading names to values, plus a <code class="docutils literal notranslate"><span class="pre">faults</span></code> tuple
 of <code class="docutils literal notranslate"><span class="pre">Fault(code,</span> <span class="pre">text,</span> <span class="pre">source,</span> <span class="pre">severity)</span></code> objects. An unavailable
 status value is <code class="docutils literal notranslate"><span class="pre">None</span></code>.</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">robot.record(series)</span></code></p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">robot.record(series)</span></code></p></td>
 <td><p>The same reading as <code class="docutils literal notranslate"><span class="pre">joints()</span></code> or <code class="docutils literal notranslate"><span class="pre">status()</span></code> for those shapes.
 For custom shapes, <code class="docutils literal notranslate"><span class="pre">values</span></code> contains the decoded JSON fields
 or <code class="docutils literal notranslate"><span class="pre">None</span></code> if decoding fails. The raw bytes are in <code class="docutils literal notranslate"><span class="pre">data</span></code>.</p></td>
@@ -775,7 +798,7 @@ or <code class="docutils literal notranslate"><span class="pre">None</span></cod
 </table>
 </div>
 <p><code class="docutils literal notranslate"><span class="pre">joints()</span></code>, <code class="docutils literal notranslate"><span class="pre">gripper()</span></code>, <code class="docutils literal notranslate"><span class="pre">status()</span></code>, and <code class="docutils literal notranslate"><span class="pre">record()</span></code> return <code class="docutils literal notranslate"><span class="pre">None</span></code>
-when there is no fresh reading or the robot application has disconnected.
+when there is no fresh reading or the snapshot shows a disconnected robot.
 Pass <code class="docutils literal notranslate"><span class="pre">allow_stale=True</span></code> to inspect the last available reading. Check
 <code class="docutils literal notranslate"><span class="pre">fresh</span></code> and <code class="docutils literal notranslate"><span class="pre">age_s</span></code> before using it. A fresh record can contain invalid
 joints. Check <code class="docutils literal notranslate"><span class="pre">valid</span></code> on each joint or gripper before using its values.
@@ -795,7 +818,7 @@ and <code class="docutils literal notranslate"><span class="pre">has_effort</spa
 <p>A reader can list the valid joints of any robot without hard-coding names.</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">isaaccapture.robot_state</span><span class="w"> </span><span class="kn">import</span> <span class="n">RobotState</span>
 
-<span class="k">with</span> <span class="n">RobotState</span><span class="o">.</span><span class="n">connect</span><span class="p">(</span><span class="n">auto_refresh</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span> <span class="k">as</span> <span class="n">robot</span><span class="p">:</span>
+<span class="k">with</span> <span class="n">RobotState</span><span class="o">.</span><span class="n">connect</span><span class="p">()</span> <span class="k">as</span> <span class="n">robot</span><span class="p">:</span>
     <span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">series</span> <span class="ow">in</span> <span class="n">robot</span><span class="o">.</span><span class="n">series</span><span class="p">()</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
         <span class="k">if</span> <span class="n">series</span><span class="o">.</span><span class="n">shape</span> <span class="o">==</span> <span class="s2">"joints"</span><span class="p">:</span>
             <span class="n">arm</span> <span class="o">=</span> <span class="n">robot</span><span class="o">.</span><span class="n">joints</span><span class="p">(</span><span class="n">name</span><span class="p">)</span>
@@ -823,9 +846,9 @@ to estimate the number of seconds since the measurement. <code class="docutils l
 measures the time since receipt and excludes network delay. The estimated
 age is at least <code class="docutils literal notranslate"><span class="pre">receive_age_s</span></code>. If the record has no clock estimate,
 <code class="docutils literal notranslate"><span class="pre">age_s</span></code> is <code class="docutils literal notranslate"><span class="pre">None</span></code> and the store uses <code class="docutils literal notranslate"><span class="pre">receive_age_s</span></code> for freshness.</p>
-<p>A reading is <code class="docutils literal notranslate"><span class="pre">fresh</span></code> while the robot application is connected and the
-age is within the series’ <code class="docutils literal notranslate"><span class="pre">stale_after_s</span></code> limit. A zero limit keeps the
-reading fresh until the application disconnects.</p>
+<p>A reading is <code class="docutils literal notranslate"><span class="pre">fresh</span></code> if the snapshot shows a connected robot application
+and the age is within the series’ <code class="docutils literal notranslate"><span class="pre">stale_after_s</span></code> limit. A zero limit
+disables expiry by age. Refresh the snapshot to detect a disconnection.</p>
 <p>The <code class="docutils literal notranslate"><span class="pre">clock_two_way</span></code> flag indicates whether a two-way clock estimate was
 available for the reading.</p>
 </section>
@@ -1008,7 +1031,7 @@ the robot application.</p>
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 29, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 30, 2026.
       <br/>
     
   </p>
