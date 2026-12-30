@@ -60,4 +60,6 @@ add_dependencies(camera_replay_tests camera_replay_plugin)
 set_target_properties(camera_replay_tests PROPERTIES ISAACTELEOP_NEEDS_SOURCE_TREE TRUE)
 
 message(STATUS "camera_replay_tests target enabled with Catch2")
-catch_discover_tests(camera_replay_tests ADD_TAGS_AS_LABELS)
+# The cases are listed when the tests run, not when the executable is built: it links the
+# NVIDIA driver's library, which a machine that only builds need not have.
+catch_discover_tests(camera_replay_tests ADD_TAGS_AS_LABELS DISCOVERY_MODE PRE_TEST)

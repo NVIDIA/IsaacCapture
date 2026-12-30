@@ -108,9 +108,25 @@ public:
      * error while the decoder sets itself up, such as no memory or no free decoder session.
      * @throws std::invalid_argument when the decoder does not take a recording: that is the
      * recording's doing, and looking again does not change it.
+     * A camera that is not opened keeps no decoder: a decoder is a session of the device,
+     * which has few, and a camera that waits would hold one it cannot use.
      */
     void discover()
     {
+        try
+        {
+            start_decoders();
+        }
+        catch (...)
+        {
+            release_decoders();
+            throw;
+        }
+    }
+
+    void start_decoders()
+    {
+        release_decoders();
         m_group.streams.clear();
         for (std::size_t i = 0; i < m_recordings.size(); ++i)
         {
@@ -172,7 +188,8 @@ public:
 
     void start(FrameOutput& output) override
     {
-        if (m_thread.joinable())
+        // A camera that ended or failed has given its decoders back, and plays no more.
+        if (m_thread.joinable() || m_decoders.empty() || !m_decoders.front())
         {
             return;
         }
@@ -208,6 +225,20 @@ private:
         catch (const std::exception& error)
         {
             m_logger->error("camera '{}' stopped delivering frames: {}", m_group.id, error.what());
+        }
+        // Stopped, at its end or failed, the camera decodes no more, and this thread was
+        // the decoders' only user: their sessions go back to the device.
+        if (!m_stopping)
+        {
+            release_decoders();
+        }
+    }
+
+    void release_decoders()
+    {
+        for (std::unique_ptr<Decoder>& decoder : m_decoders)
+        {
+            decoder.reset();
         }
     }
 
