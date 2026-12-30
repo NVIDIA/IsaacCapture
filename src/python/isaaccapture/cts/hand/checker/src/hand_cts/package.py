@@ -6,73 +6,32 @@
 
 from __future__ import annotations
 
-import argparse
-import hashlib
-import io
-import json
+from dataclasses import replace
 from pathlib import Path
-import zipfile
 
-from cts_common.panel.bundle import companions
+from cts_common.panel import package
 
 from hand_cts.labels import StepTimeline
 from hand_cts.mcap_source import McapFrameSource
 from hand_cts.panel import bundle
 from hand_cts.panel.track import HandTee
-from hand_cts.report import run
+from hand_cts.report import Report, run
+
+
+def build(recording: Path, shown_as: str) -> tuple[Report, str, bytes]:
+    """The report, archive name and archive bytes for ``recording``.
+
+    The report names ``shown_as`` as its source.
+    """
+    timeline = StepTimeline.beside(recording)
+    source = HandTee(McapFrameSource(recording), timeline)
+    report = replace(run(source, timeline=timeline), source=shown_as)
+    name, data = bundle.build(report, source.tracks(), recording, timeline)
+    return report, name, data
 
 
 def main(argv: list[str] | None = None) -> None:
-    """Build and verify one complete take without overwriting an existing archive."""
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("recording", type=Path)
-    parser.add_argument("--output-dir", type=Path)
-    args = parser.parse_args(argv)
-    recording = args.recording.resolve()
-    sidecars, missing = companions(recording)
-    required = [recording, *sidecars]
-    if not recording.is_file():
-        missing.insert(0, str(recording))
-    if missing:
-        parser.error("missing take files: " + ", ".join(missing))
-
-    before = {path: hashlib.sha256(path.read_bytes()).hexdigest() for path in required}
-    timeline = StepTimeline.beside(recording)
-    source = HandTee(McapFrameSource(recording), timeline)
-    report = run(source, timeline=timeline)
-    name, data = bundle.build(report, source.tracks(), recording, timeline)
-    with zipfile.ZipFile(io.BytesIO(data)) as archive:
-        root = name.removesuffix(".zip")
-        manifest = json.loads(archive.read(f"{root}/report.json"))
-        for item in manifest["inputs"]["files"]:
-            path = recording.parent / item["name"]
-            if item["sha256"] != before[path]:
-                raise RuntimeError(f"take changed during packaging: {path}")
-    if any(
-        hashlib.sha256(path.read_bytes()).hexdigest() != digest
-        for path, digest in before.items()
-    ):
-        raise RuntimeError(
-            "take changed during packaging; finish recording before packaging"
-        )
-
-    output_dir = args.output_dir or recording.parent
-    output_dir.mkdir(parents=True, exist_ok=True)
-    output = output_dir / name
-    with output.open("xb") as destination:
-        destination.write(data)
-    print(
-        json.dumps(
-            {
-                "archive": str(output),
-                "verdict": report.verdict,
-                "bytes": len(data),
-                "sha256": hashlib.sha256(data).hexdigest(),
-                "checker": manifest["tool"],
-            },
-            indent=2,
-        )
-    )
+    package.main(__doc__, build, argv)
 
 
 if __name__ == "__main__":

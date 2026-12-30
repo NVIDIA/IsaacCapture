@@ -347,7 +347,7 @@ class Panel:
                 name, len(data), hashlib.sha256(data).hexdigest()
             )
         except OSError as unreadable:
-            # The take moved or became unreadable since the panel started.
+            # A file became unreadable, or two would share a name in the archive.
             self._package_note.content = render.package_failed(unreadable)
         finally:
             time.sleep(REENABLE_DELAY_S)

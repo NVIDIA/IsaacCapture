@@ -66,10 +66,10 @@ they could not be answered, and the rest are judged as usual.
 .venv/bin/python -m hand_cts.package /path/to/take-hand.mcap --output-dir /path/to/output
 ```
 
-This uses the viewer's bundle builder, reruns all checks, verifies the original
-recording and companion files, and prints the archive's verdict and SHA-256.
-It does not require the optional panel dependencies. Existing archives are never
-overwritten.
+This uses the viewer's bundle builder: it reruns all checks on a private copy of the
+take's four files, packs that same copy, and prints the archive's verdict and SHA-256.
+It stops without an archive when a file is missing or the take changes meanwhile. It does
+not require the optional panel dependencies. Existing archives are never overwritten.
 
 ## Read the report
 

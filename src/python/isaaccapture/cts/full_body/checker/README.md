@@ -158,8 +158,19 @@ The recording and its sidecars are the evidence; the packed report is a convenie
 checker is deterministic, so re-running it on the archive reproduces the verdict exactly
 — at the same commit, which is why `tool.commit` is in there. **The labels sidecar cannot
 be regenerated** from the recording: without it every posture check reports unanswered and the
-verdict changes, which is why the archive holds more than one file. A companion that was
-never there is not an error; `inputs.missing` names it.
+verdict changes, which is why the archive holds more than one file. The panel packs a take
+with a companion missing and names it in `inputs.missing`; the command below refuses it.
+
+### Package without the viewer
+
+```bash
+.venv/bin/python -m full_body_cts.package /path/to/take-body.mcap --output-dir /path/to/output
+```
+
+This uses the viewer's bundle builder: it reruns all checks on a private copy of the
+take's four files, packs that same copy, and prints the archive's verdict and SHA-256.
+It stops without an archive when a file is missing or the take changes meanwhile. It does
+not require the optional panel dependencies. Existing archives are never overwritten.
 
 ## Check groups
 
