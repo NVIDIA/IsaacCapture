@@ -153,7 +153,7 @@ print(rows.slice(0, 3))
 
 ## Handle a recording problem
 
-A validation callback can run on any thread while the shard is open or closing. The queue in this example lets the application handle findings on its workflow thread. Route each finding by its `code` and `effect`. Use `episode_index`, `frame_index`, `field` and `video_id` to locate the problem. An advisory permits recording to continue. A rejected input can be corrected. A publication-blocking finding tells the workflow to hold the shard.
+The validation callback runs on a writer-owned delivery thread, one finding at a time and never on your capture thread, while the shard is open or closing. The queue in this example lets the application handle findings on its workflow thread. Route each finding by its `code` and `effect`. Use `episode_index`, `frame_index`, `field` and `video_id` to locate the problem. An advisory permits recording to continue. A rejected input can be corrected. A publication-blocking finding tells the workflow to hold the shard.
 
 If an encoder fails, close it and report the reason on the reserved video. For example, `episode.submit_video_file(camera, failure_reason="Encoder stopped: disk full")` sends that exact reason in the validation finding’s message. To abandon the entire open shard, stop producers, close their encoders and call `shard.discard()`. After successful cleanup you can open the same destination again.
 
@@ -170,7 +170,7 @@ Some findings say what to do:
 - `subtask.no_observations` (`capture`): an annotated occurrence that no stored row falls in. Correct its interval.
 - `audit.index_mismatch` and `audit.reference_mismatch` (`audit`): the written files disagree with each other and publication is blocked. Copy the finding and the staging directory first, because `discard()` deletes staging, then discard the shard and report it.
 
-A check that lacks the evidence it needs usually does not run silently; when the writer knows the evidence is missing, a `validation.skipped` finding of severity `info` says which check was not evaluated and why. Checks that depend on timing you did not supply (see the validation API guide) simply do not run and raise nothing.
+A check that lacks the evidence it needs usually does not run silently; when the writer knows the evidence is missing, a `validation.skipped` finding of severity `info` says which check was not evaluated and why. Checks that depend on timing you did not supply (see the validation guide) simply do not run and raise nothing.
 
 ## A complete caller
 

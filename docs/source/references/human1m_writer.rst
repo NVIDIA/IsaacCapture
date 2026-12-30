@@ -14,7 +14,7 @@ Human-1M shard writer
 ``data_quality_toolkit.human1m`` writes Human-1M v1.7.1 shards on LeRobot v3.0. The application encodes each
 camera's MP4 at a path the writer reserves and submits observations frame by frame. The writer builds the
 Parquet tables, verifies the closed videos against the observations and publishes the shard with an atomic
-rename. Install the optional dependencies with ``uv sync --extra human1m`` in ``data_quality_toolkit``.
+rename. Install the optional dependencies with ``uv sync --extra human1m`` in ``data_quality_toolkit``. ``ffprobe`` must be on ``PATH``: without it every video is reported as ``video.interval`` and the shard is not published.
 
 Call sequence
 -------------
