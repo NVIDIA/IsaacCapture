@@ -59,6 +59,27 @@ identifiers.
 - Source hosting grants no wheel inclusion rights. Keep discovery explicit
   and verify license metadata and notices in every artifact before shipping.
 
+## End-user skills
+
+Recording skills use the supplied Lab checkout and its locked public SDK by
+default. Ask for a missing checkout path; preserve supplied choices through
+retries. An explicit SDK version constrains the Lab lock rather than replacing
+it. Do not select, resolve or clone Lab on the user's behalf. Preserve installed
+identity, import and native checks.
+
+For headset-free Franka recording, use
+[`skills/record-synthetic-xr/SKILL.md`](skills/record-synthetic-xr/SKILL.md).
+Keep instructions canonical in `skills/`; `.agents/skills/` and `.claude/skills/`
+provide discovery. Skills should invoke the example launcher rather than duplicate
+its setup, readiness, verification and cleanup. Keep SDK/Lab compatibility failures
+visible; do not patch Lab or substitute an SDK to turn a failed recording into PASS.
+The Synthetic XR feature client and example can consume Lab's locked public SDK;
+do not replace that dependency with the feature checkout merely to launch it.
+Observe the selected Lab recorder implementation, including its packaged CLI
+entrypoint; a thin script wrapper is not the native recording implementation.
+For the public recorder, select the task's documented Isaac Sim physics preset
+with Kit XR; do not assume it also declares a named renderer preset. Installing the Isaac Sim extra alone does not select its backends.
+
 ## CMake & include structure
 
 Read and follow [cmake/cmake-structure.md](cmake/cmake-structure.md) before

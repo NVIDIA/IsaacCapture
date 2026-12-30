@@ -1,0 +1,7 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+interface:
+  display_name: "Record a Synthetic XR episode"
+  short_description: "Record and verify a headset-free Franka stacking episode"
+  default_prompt: "Use $record-synthetic-xr to record one automated Franka stacking episode and return the native HDF5 dataset and result."

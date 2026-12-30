@@ -63,14 +63,30 @@ def wait_steps(count=3, timeout=20, client=browser_command):
     raise TimeoutError("Native simulation did not advance")
 
 
-def play(client=browser_command):
-    # Start through the existing client handler, not a layout-dependent controller ray.
+def play(client=browser_command, timeout=20):
+    if not np.isfinite(timeout) or not 0 < timeout <= 300:
+        raise ValueError("Startup timeout must be in (0, 300] wall-clock seconds")
+    # Capture the counter before start: the initial native reset can pause feedback.
+    deadline = time.monotonic() + timeout
+    first = client.state()["steps"]
     client.command("start")
-    return wait_steps(client=client)
+    while time.monotonic() < deadline:
+        current = client.state()
+        if current["steps"] >= first + 3 or current.get(
+            "exported_successful_episodes", 0
+        ):
+            return current
+        time.sleep(0.05)
+    raise TimeoutError("Native simulation did not advance within startup deadline")
 
 
 class XRControllerBridge:
-    def __init__(self, client=browser_command, acknowledgement_path=None):
+    def __init__(
+        self, client=browser_command, acknowledgement_path=None, ack_timeout=30
+    ):
+        if not np.isfinite(ack_timeout) or not 0 < ack_timeout <= 300:
+            raise ValueError("ACK timeout must be in (0, 300] wall-clock seconds")
+        self.ack_timeout = ack_timeout
         self.client = client
         initial = self.client.state()
         self.base_to_world = (
@@ -136,7 +152,10 @@ class XRControllerBridge:
             return result
         wanted_q = Rotation.from_matrix(rot).as_quat()
         gripper = -1.0 if self.trigger > 0.5 else 1.0
-        deadline = time.monotonic() + 8
+        # Valid native receipts can arrive after eight seconds on a slow browser path.
+        deadline = time.monotonic() + self.ack_timeout
+        action = None
+        observed = before
         while time.monotonic() < deadline:
             observed = self.client.state()
             if observed.get("exported_successful_episodes", 0):
@@ -172,7 +191,11 @@ class XRControllerBridge:
                 return result
             time.sleep(0.025)
         raise TimeoutError(
-            f"XR target did not reach native Franka action: expected={p.tolist()}, {wanted_q.tolist()}, {gripper}; actual={action.tolist()}"
+            f"XR target did not reach native Franka action within {self.ack_timeout}s: "
+            f"native_step_before_send={step_at_send}, last_native_step={observed['steps']}, "
+            f"feedback_age={time.time() - observed['timestamp']:.3f}s; "
+            f"expected={p.tolist()}, {wanted_q.tolist()}, {gripper}; "
+            f"actual={None if action is None else action.tolist()}"
         )
 
     def move_world(self, position, rotation=None, trigger=None, seconds=2):
