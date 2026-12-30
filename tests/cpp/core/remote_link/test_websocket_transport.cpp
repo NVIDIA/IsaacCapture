@@ -332,6 +332,17 @@ TEST_CASE("RemoteLink: WebSocket control frames", "[remote_link][unit]")
     }
 }
 
+TEST_CASE("RemoteLink: an idle WebSocket honors a 1 ms receive timeout", "[remote_link][unit]")
+{
+    auto [raw, server_end] = socket_pair();
+    auto server = upgraded_server(std::move(server_end), raw);
+    std::vector<uint8_t> message;
+    constexpr auto timeout = std::chrono::milliseconds{ 1 };
+    const auto start = std::chrono::steady_clock::now();
+    REQUIRE(server->receive(message, timeout) == ReceiveResult::Timeout);
+    CHECK(std::chrono::steady_clock::now() - start >= timeout);
+}
+
 TEST_CASE("RemoteLink: buffered WebSocket control frames cannot extend an expired poll", "[remote_link][unit]")
 {
     const uint8_t opcode = GENERATE(0x9, 0xA);

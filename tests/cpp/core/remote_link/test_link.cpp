@@ -842,14 +842,23 @@ TEST_CASE("RemoteLink: Link dies on a malformed message or a throwing handler", 
     }
     SECTION("handler throws")
     {
+        const bool standard_exception = GENERATE(true, false);
         auto pipe = std::make_shared<Pipe>();
         Peer peer(pipe);
         Link link(std::make_unique<BlockingTransport>(pipe, 0), Fixture::quiet_options(),
-                  [](ReceivedLinkMessage&&) { throw std::runtime_error("boom"); });
+                  [standard_exception](ReceivedLinkMessage&&)
+                  {
+                      if (standard_exception)
+                      {
+                          throw std::runtime_error("boom");
+                      }
+                      throw 42;
+                  });
         link.start();
         peer.send(LinkMessageType::Status);
         REQUIRE(wait_until([&] { return !link.alive(); }));
-        REQUIRE(link.close_reason() == "receive failed: boom");
+        REQUIRE(link.close_reason() ==
+                (standard_exception ? "receive failed: boom" : "receive failed: unknown exception"));
     }
 }
 
