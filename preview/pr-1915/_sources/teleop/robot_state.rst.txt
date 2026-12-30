@@ -564,7 +564,7 @@ application. This example reads one snapshot for the six-joint arm.
 
    from isaaccapture.robot_state import RobotState
 
-   with RobotState.connect(robot="rebot_b601", auto_refresh=False) as robot:
+   with RobotState.connect(robot="rebot_b601") as robot:
        current = robot.description()
        if current is not None:
            print(current.robot, list(current.series))
@@ -583,22 +583,45 @@ application. This example reads one snapshot for the six-joint arm.
            print(status["fault"], status.faults)
 
 ``RobotState.connect(socket_path=None, *, robot=None, timeout_s=1.0,
-auto_refresh=True)`` creates a reader and attempts an initial refresh. If
+auto_refresh=False)`` creates a reader and attempts an initial refresh. If
 no process answers, the reader remains available. The next refresh tries
 again. Use a context manager or call ``robot.close()`` to close the socket.
+
+By default, all reads use the same snapshot until you call ``robot.refresh()``.
+In a loop, refresh once per iteration before checking ``robot.connected`` or
+reading any series. This loop reads the arm and gripper from each snapshot.
+
+.. code-block:: python
+
+   import time
+
+   from isaaccapture.robot_state import RobotState
+
+   with RobotState.connect(robot="rebot_b601") as robot:
+       for _ in range(10):
+           time.sleep(0.1)
+           if not robot.refresh() or not robot.connected:
+               continue
+           arm = robot.joints("arm")
+           gripper = robot.gripper("gripper")
+           if arm is not None and gripper is not None and gripper.valid:
+               print(arm.sample_time_ns, gripper.opening)
+
+Records in a snapshot can have different sample times. The reader
+evaluates age and freshness when you read each record.
 
 - Set ``robot`` to the name in the description to select the expected robot.
   If the name differs, ``server_reachable`` can be ``True`` while
   ``connected`` is ``False``. The reader returns no description or readings,
   even with ``allow_stale=True``. Omit ``robot`` to read any robot served
   at that path.
-- By default each read fetches a new snapshot. For multiple reads in one
-  loop iteration, set ``auto_refresh=False`` and call ``robot.refresh()``
-  once per iteration. The records in a snapshot can have different sample
-  times. Ages and freshness are evaluated when you read each record.
+- Set ``auto_refresh=True`` to request a snapshot on every read, including
+  checks of ``server_reachable`` and ``connected``.
 - ``timeout_s`` sets the socket timeout in seconds. A failed refresh
-  returns ``False`` and clears the previous snapshot. You can share one
-  reader across threads.
+  returns ``False`` and clears the previous snapshot.
+
+If you share a reader across threads, a refresh in any thread updates the
+snapshot for all of them.
 
 Reader API
 ^^^^^^^^^^
@@ -609,11 +632,14 @@ Reader API
 
    * - Call or property
      - Result
+   * - ``robot.refresh()``
+     - Requests a new snapshot. Returns ``True`` if the service supplied one,
+       even if no robot application is connected.
    * - ``robot.server_reachable``
      - Whether the service answered the last refresh.
    * - ``robot.connected``
-     - Whether the robot application is connected. If you specified
-       ``robot``, the reader also requires a matching description.
+     - Whether the robot application was connected at the last refresh.
+       If you specified ``robot``, the reader also requires a matching description.
    * - ``robot.description()``
      - A ``RobotDescription`` with ``robot``, ``series``, ``grippers``,
        and ``attributes``, or ``None`` if unavailable.
@@ -638,7 +664,7 @@ Reader API
        or ``None`` if decoding fails. The raw bytes are in ``data``.
 
 ``joints()``, ``gripper()``, ``status()``, and ``record()`` return ``None``
-when there is no fresh reading or the robot application has disconnected.
+when there is no fresh reading or the snapshot shows a disconnected robot.
 Pass ``allow_stale=True`` to inspect the last available reading. Check
 ``fresh`` and ``age_s`` before using it. A fresh record can contain invalid
 joints. Check ``valid`` on each joint or gripper before using its values.
@@ -664,7 +690,7 @@ A reader can list the valid joints of any robot without hard-coding names.
 
    from isaaccapture.robot_state import RobotState
 
-   with RobotState.connect(auto_refresh=False) as robot:
+   with RobotState.connect() as robot:
        for name, series in robot.series().items():
            if series.shape == "joints":
                arm = robot.joints(name)
@@ -692,9 +718,9 @@ measures the time since receipt and excludes network delay. The estimated
 age is at least ``receive_age_s``. If the record has no clock estimate,
 ``age_s`` is ``None`` and the store uses ``receive_age_s`` for freshness.
 
-A reading is ``fresh`` while the robot application is connected and the
-age is within the series' ``stale_after_s`` limit. A zero limit keeps the
-reading fresh until the application disconnects.
+A reading is ``fresh`` if the snapshot shows a connected robot application
+and the age is within the series' ``stale_after_s`` limit. A zero limit
+disables expiry by age. Refresh the snapshot to detect a disconnection.
 
 In a remote session, Isaac Capture estimates the offset between the robot
 machine and workstation clocks. The initial one-way estimate can make the
