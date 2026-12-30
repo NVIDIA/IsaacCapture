@@ -426,7 +426,13 @@ bool WebSocketTransport::send_frame(uint8_t opcode, const uint8_t* data, size_t 
             out[payload_at + i] ^= mask[i % 4];
         }
     }
-    return m_socket->send_all(out.data(), out.size());
+    if (!m_socket->send_all(out.data(), out.size()))
+    {
+        // A partial frame must not be followed by a write from another thread.
+        m_socket->shutdown();
+        return false;
+    }
+    return true;
 }
 
 ReceiveResult WebSocketTransport::receive(std::vector<uint8_t>& message, std::chrono::milliseconds first_byte_timeout)
@@ -540,9 +546,9 @@ ReceiveResult WebSocketTransport::receive(std::vector<uint8_t>& message, std::ch
 
         if (opcode == kPing || opcode == kPong)
         {
-            if (opcode == kPing)
+            if (opcode == kPing && !send_frame(kPong, control_payload.data(), control_payload.size()))
             {
-                send_frame(kPong, control_payload.data(), control_payload.size());
+                return in_message ? ReceiveResult::Truncated : ReceiveResult::Closed;
             }
             // Even a zero-time poll can read buffered control frames indefinitely.
             if (!in_message && std::chrono::steady_clock::now() >= deadline)
