@@ -530,10 +530,12 @@ class RobotStateLocalService:
         if len(snapshot) > MAX_ANSWER_BYTES:
             self._report_once(
                 "size",
-                "Robot state of %d bytes is above the %d a reader program takes at %s",
+                "Cannot send robot state at %s: snapshot of %d bytes exceeds the "
+                "reader socket limit of %d bytes. Reduce the combined size of the "
+                "latest records and declarations.",
+                self._path,
                 len(snapshot),
                 MAX_ANSWER_BYTES,
-                self._path,
             )
             return None
         return ANSWER.pack(MAGIC, VERSION, OP_ANSWER, 0, len(snapshot)) + snapshot
