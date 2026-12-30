@@ -305,7 +305,8 @@ PYBIND11_MODULE(_deviceio_session, m)
         .def("start_robot_state", &core::PyRemoteSession::start_robot_state,
              "Send ROBOT_STATE_SETUP for the declared series. Call it once the HELLO_ACK agreed robot state; a "
              "server that did not agree is sent no robot-state link message. Idempotent. Raises RuntimeError when "
-             "not connected.")
+             "not connected or ValueError if the setup exceeds the link's payload limit. The series stay "
+             "declared and can be replaced before retrying.")
         .def_property_readonly("robot_state_active", &core::PyRemoteSession::robot_state_active,
                                "True from start_robot_state() until the connection is closed.")
         .def("publish_robot_record", &core::PyRemoteSession::publish_robot_record, py::arg("series"), py::arg("data"),
