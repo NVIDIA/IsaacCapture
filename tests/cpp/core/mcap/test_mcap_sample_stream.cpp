@@ -312,10 +312,17 @@ TEST_CASE("TrackerSampleStreamReader: refuses bytes that end inside a record", "
     auto samples = rec.out.take_samples();
     reader.add_setup(setup);
 
+    REQUIRE(reader.add_samples(samples, 2, 100));
     samples.pop_back();
-    CHECK_THROWS_AS(reader.add_samples(samples, 1, 100), std::runtime_error);
+    CHECK_FALSE(reader.add_samples(samples, 1, 200));
+    CHECK_FALSE(reader.add_samples(samples, 2, 200));
+    CHECK_THROWS_WITH(reader.add_samples(samples, 3, 200), Catch::Matchers::ContainsSubstring("samples end inside"));
+    REQUIRE(reader.snapshot(200, kMaxAge));
+    CHECK(reader.published_tick_time_ns() == 100);
     setup.pop_back();
     CHECK_THROWS_AS(reader.add_setup(setup), std::runtime_error);
+    reader.begin_connection();
+    CHECK_FALSE(reader.add_samples(samples, 3, 200));
 }
 
 TEST_CASE("TrackerSampleStreamReader: a malformed Message leaves the entire tick unapplied", "[mcap][sample_stream]")
