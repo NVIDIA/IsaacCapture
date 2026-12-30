@@ -5,6 +5,7 @@
 
 import json
 import math
+from decimal import Decimal
 
 import numpy as np
 import pytest
@@ -739,6 +740,37 @@ class TestCustom:
             "extra": True,
         }
 
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [
+            (2**53 + 1, 2**53 + 1),
+            (np.int64(-(2**53 + 1)), -(2**53 + 1)),
+            (np.uint64(2**64 - 1), 2**64 - 1),
+            (np.float32(1.5), 1.5),
+            (np.array([1, 2**53 + 1], dtype=np.int64), [1, 2**53 + 1]),
+            (np.array([[1.5, -2.0]], dtype=np.float32), [[1.5, -2.0]]),
+            (Decimal("1.5"), 1.5),
+            (
+                {"raw": [1, "ok", True, None, [np.bool_(False), np.float32(2.5)]]},
+                {"raw": [1, "ok", True, None, [False, 2.5]]},
+            ),
+        ],
+    )
+    def test_any_field_preserves_json_types_and_integer_precision(
+        self, full, value, expected
+    ):
+        data = records.encode_reading(
+            full, "probe", [1, False, "", [], value], time_ns=1
+        )
+        assert json.dumps(records.decode_custom(data)["extra"]) == json.dumps(expected)
+
+    def test_any_field_rejects_a_decimal_that_would_be_rounded(self, full):
+        values = [1, False, "", [], Decimal("1.0000000000000000000001")]
+        with pytest.raises(
+            ValueError, match="convert the Decimal to a string or float"
+        ):
+            records.encode_reading(full, "probe", values, time_ns=1)
+
     def test_a_sequence_that_converts_to_float_stays_a_sequence(self, full):
         class Trace(list):
             def __float__(self):
@@ -1101,7 +1133,20 @@ class TestRefusedReadings:
             lambda: records.encode_reading(full, "probe", record, time_ns=1)
         ) == (f"series 'probe': '{field}' is not a finite number")
 
-    @pytest.mark.parametrize("value", [math.nan, {1, 2}, b"raw", object()])
+    @pytest.mark.parametrize(
+        "value",
+        [
+            math.nan,
+            {1, 2},
+            b"raw",
+            object(),
+            np.float32(math.inf),
+            np.array([math.nan]),
+            np.array([1j]),
+            np.array([1], dtype=object),
+            Decimal("Infinity"),
+        ],
+    )
     def test_a_custom_value_json_cannot_carry(self, full, value):
         record = {
             "depth": 1.0,
