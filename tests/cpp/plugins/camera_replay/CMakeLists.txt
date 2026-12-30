@@ -31,12 +31,22 @@ target_link_libraries(camera_replay_tests PRIVATE
 #       -frames:v 12 -c:v libx265 -preset medium -x265-params bframes=0:keyint=12:info=0 \
 #       -f hevc single.h265
 # They are copied beside the executable, where the cases look for them: the GPU cases also
-# run on a machine the binaries were copied to, away from the build and the source tree.
-# Copied when the build is configured, which CMake does again when a recording changes.
-foreach(_recording pair_left.h264 pair_right.h264 single.h265)
-    configure_file("recordings/${_recording}"
-        "${CMAKE_CURRENT_BINARY_DIR}/camera_replay_recordings/${_recording}" COPYONLY)
-endforeach()
+# run on a machine the binaries were copied to, away from the build and the source tree. That
+# is the executable's own directory, which a multi-configuration generator has one of per
+# configuration. A recording that changes is copied again, without a relink.
+set(_recordings pair_left.h264 pair_right.h264 single.h265)
+list(TRANSFORM _recordings PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/recordings/")
+set(_recordings_copied "${CMAKE_CURRENT_BINARY_DIR}/camera_replay_recordings_$<CONFIG>.stamp")
+add_custom_command(OUTPUT "${_recordings_copied}"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:camera_replay_tests>/camera_replay_recordings"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${_recordings}
+            "$<TARGET_FILE_DIR:camera_replay_tests>/camera_replay_recordings/"
+    COMMAND ${CMAKE_COMMAND} -E touch "${_recordings_copied}"
+    DEPENDS ${_recordings}
+    COMMENT "Putting the camera_replay recordings beside camera_replay_tests"
+    VERBATIM)
+add_custom_target(camera_replay_test_recordings DEPENDS "${_recordings_copied}")
+add_dependencies(camera_replay_tests camera_replay_test_recordings)
 
 # One case starts the plugin as a process of its own: the one beside this executable when
 # there is one, and otherwise the build's.

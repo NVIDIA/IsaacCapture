@@ -83,6 +83,20 @@ std::int64_t due_ns(std::uint64_t frame, std::uint64_t fps)
     return static_cast<std::int64_t>(frame * 1'000'000'000 / fps);
 }
 
+// The `count` frame numbers that end with `last`, in order: what a reader gets of a camera
+// that plays up to `last`, from whichever frame the reader was first there for. Empty for a
+// count that is none or more than there are frames, which no reading equals.
+std::vector<std::uint64_t> run_to(std::uint64_t last, std::size_t count)
+{
+    if (count == 0 || count > last + 1)
+    {
+        return {};
+    }
+    std::vector<std::uint64_t> run(count);
+    std::iota(run.begin(), run.end(), last + 1 - count);
+    return run;
+}
+
 // The frame's flat color, give or take what the encoder lost: the luma the recording has for
 // the frame, and its chroma, U before V.
 void require_flat(const ImageView& image, int luma)
@@ -246,7 +260,6 @@ TEST_CASE("a recording that is not looped ends its camera, which stays away", "[
     {
         SKIP(cuda_unavailable());
     }
-    // Slow enough for the reader to be there before the second frame: it gets every frame.
     const Backend backend = replay_backend();
     const std::string camera = "tail:file=" + recording("single.h265") + ",fps=10,loop=off";
     std::vector<OpenedCamera> opened = open_replay(backend, camera);
@@ -266,17 +279,20 @@ TEST_CASE("a recording that is not looped ends its camera, which stays away", "[
     CameraReader reader = CameraReader::open(
         "tail", { .window = 2, .order = DeliveryOrder::IN_ORDER }, { .endpoint = directory.socket_path() });
 
-    // Every frame comes once, in order, and then none.
+    // From the frame the reader was there for, every frame comes once, in order, up to the
+    // last, and then none. Frames published before the reader subscribed are not kept for it.
     std::vector<std::uint64_t> came;
     while (const std::optional<FrameSet> frames = reader.next(1s))
     {
         const std::uint64_t frame = frames->image(0).info.device_frame_id;
         REQUIRE(frame < FRAMES);
         REQUIRE(frames->generation() == 0);
+        REQUIRE(frames->skipped() == 0);
         require_flat(frames->image(0), 40 + 16 * static_cast<int>(frame));
         came.push_back(frame);
     }
-    REQUIRE(came == std::vector<std::uint64_t>{ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 });
+    REQUIRE_FALSE(came.empty());
+    REQUIRE(came == run_to(FRAMES - 1, came.size()));
 
     // The camera is gone: the host lets go of it, and the backend does not play it again.
     std::vector<std::string> gone;
@@ -338,11 +354,11 @@ TEST_CASE("a recording the decoder does not take is refused, and one that fails 
     }
     // The decoder gives no image for that frame, or refuses it: the camera stops there and
     // is not lost. A decoder that conceals the damage gives an image, and then the
-    // recording plays to its end. What must not happen is a frame passed over.
-    std::vector<std::uint64_t> to_the_damage(DAMAGED);
-    std::vector<std::uint64_t> to_the_end(FRAMES + 1);
-    std::iota(to_the_damage.begin(), to_the_damage.end(), 0);
-    std::iota(to_the_end.begin(), to_the_end.end(), 0);
+    // recording plays to its end. What must not happen is a frame passed over: either way
+    // the frames come once each, in order, from the one the reader was there for.
+    REQUIRE_FALSE(came.empty());
+    const std::vector<std::uint64_t> to_the_damage = run_to(DAMAGED - 1, came.size());
+    const std::vector<std::uint64_t> to_the_end = run_to(FRAMES, came.size());
     REQUIRE((came == to_the_damage || came == to_the_end));
     if (came == to_the_damage)
     {

@@ -5,8 +5,10 @@
 #include <camera_replay_recording/recording.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
+#include <sys/stat.h>
 #include <test_support/temporary_directory.hpp>
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -107,6 +109,12 @@ TEST_CASE("options and recordings the replay backend does not accept are refused
     const std::string folder = (directory.path() / "folder.h264").string();
     std::filesystem::create_directory(folder);
     REQUIRE_THROWS_WITH(read("head:file=" + folder), ContainsSubstring(folder) && ContainsSubstring("cannot be read"));
+    // A pipe nobody writes is refused at once: opening it must not wait for a writer.
+    const std::string pipe = (directory.path() / "pipe.h264").string();
+    REQUIRE(::mkfifo(pipe.c_str(), 0600) == 0);
+    const auto asked = std::chrono::steady_clock::now();
+    REQUIRE_THROWS_WITH(read("head:file=" + pipe), ContainsSubstring(pipe) && ContainsSubstring("cannot be read"));
+    REQUIRE(std::chrono::steady_clock::now() - asked < std::chrono::seconds(2));
     const std::string container = write(directory.path() / "clip.mp4", stream_of(3));
     REQUIRE_THROWS_WITH(
         read("head:file=" + container), ContainsSubstring(container) && ContainsSubstring("raw H.264 stream"));

@@ -26,7 +26,9 @@ using core::camera::UniqueFd;
 
 MappedFile::MappedFile(const std::string& path)
 {
-    const UniqueFd fd(::open(path.c_str(), O_RDONLY | O_CLOEXEC));
+    // Without blocking: a FIFO that nobody writes would hold the open, and the plugin, for good.
+    // It is refused below as what is no regular file; for one the flag changes nothing.
+    const UniqueFd fd(::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK));
     struct stat status = {};
     if (fd.get() < 0 || ::fstat(fd.get(), &status) != 0)
     {
