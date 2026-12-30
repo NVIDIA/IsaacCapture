@@ -1,0 +1,25 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: Apache-2.0
+-->
+
+# Agent notes — `camera_replay` plugin
+
+**CRITICAL (non-optional):** Before editing this package, complete the mandatory **`AGENTS.md` preflight** in [`../../../AGENTS.md`](../../../AGENTS.md) (read every applicable `AGENTS.md` on your paths, not just this file).
+
+The rules every camera plugin follows are under "Publishing cameras" in [`../../core/camera/AGENTS.md`](../../core/camera/AGENTS.md). Read them first; what follows is this plugin's own.
+
+- **The repository's decoder and nothing else.** A recording is a raw Annex-B stream, decoded by `core::media_codec::Decoder`, which the plugin's build option turns on. No FFmpeg, no GStreamer, no container format. The plugin is not bundled into the Python wheel.
+- **The plugin publishes what the decoder writes:** `nv12` in CUDA memory. The decoder copies each picture from its own surface into the slot readers look at, on the GPU; the plugin adds no copy and no color conversion, and nothing passes through host memory. The decoder has finished its writes when `decode()` returns, which is when a slot may be published.
+- **A stream is described from its recording's first frame,** decoded when the camera is opened: size, layout and color are not options. A recording whose images change later stops its camera.
+- **`recording/` links no CUDA and no codec.** Options, files and `annexb` are there, and what is wrong with them throws before a decoder exists. Their cases are `camera_replay_recording_tests`, which must keep starting without the NVIDIA driver: CI runs it where there is none. A case that decodes goes into `camera_replay_tests`.
+- **What the recording is to blame for throws; only a device that fails is absence.** That is a decoder that cannot be started, and a first-frame error that names a CUDA error (`CUDA_ERROR_`): a busy GPU gives those for any recording, and blaming the file would stop the plugin or leave the camera out for good. A first frame the decoder does not take (B-frames, 10-bit, interlaced) is `std::invalid_argument`, as a mistake in the configuration is. Do not return it as an absent camera: the plugin would start a decoder for it every two seconds for good. A camera that had waited for its decoder and is then refused is remembered and left out, so that the plugin's other cameras go on.
+- **`annexb` depends on the standard library only.** It tells NAL units by their type and by the first bit of a slice's header, and decodes nothing: keep the parsing of parameter sets and slice headers out of it. A stream with units of a further layer or view is refused, not split: each view's slices would count as a picture. Its cases are hand-made byte strings.
+- **Every frame is decoded, also one that is not published,** because the frames after it refer to it. A frame set without a slot for every stream is dropped whole and keeps its `device_frame_id`.
+- **A frame without an image, or with another frame's, ends the camera at once.** The decoder keeps an entry for every packet until its image comes, and a loop never clears them, so a frame that is passed over fails the camera many loops later under another frame's name. The image's `sequence` is checked against its packet's: a decoder that lags would pair the wrong frames of a pair.
+- **Frames are due on one schedule.** Frame n is due n periods after the first, on the host's monotonic clock, and that time is its `capture_ns`. Do not wait a period after the frame before: the time a frame takes to decode would add up. Playback more than a second behind starts its schedule again instead of catching up.
+- **A loop is a restart for readers, and no new decoder.** With `loop=on` the source calls `FrameOutput::restart()`, so readers see a new generation; `loop=seamless` leaves that call out and lets `device_time_ns` go on, for a recording that ends where it starts. The decoder is given the recording's first frame, a keyframe with its parameter sets, after the last one without a gap in `Packet::sequence`: a discontinuity there makes NVDEC build a new session, which held the first frame of each loop back by 57 to 91 ms on a workstation (December 2026).
+- **A recording that is not looped ends its camera.** The source says `lost()`, and the backend keeps the camera away when the plugin looks for it again. An error of the camera's thread is logged and ends delivery without `lost()`: opened again, the recording would play to the same error, and one that is not looped would play twice.
+- **A recording is mapped read-only, not copied.** A camera that waits for its decoder keeps the mapping, which costs no memory of the process.
+- **The recordings the GPU cases play are found beside the test executable,** where the build copies them, and the plugin for the integration case with `test_executable`: the cases run away from the build and the source tree.
+- **The recordings of a pair have the same number of frames.** Frames of the same index are one frame set. Do not pair by time: a raw stream has none.

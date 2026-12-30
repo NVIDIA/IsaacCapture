@@ -58,6 +58,12 @@ endif()
 if(TARGET camera_sipl_core)
     add_subdirectory(camera_sipl)
 endif()
+# The replay camera plugin plays files: defined where its build option is on. The cases that
+# need no decoder are an executable of their own, which runs without the NVIDIA driver.
+if(TARGET camera_replay_core)
+    add_subdirectory(camera_replay_recording)
+    add_subdirectory(camera_replay)
+endif()
 
 if(TARGET Teleop::remote_plugin_session)
     add_subdirectory(remote_device_bridge)

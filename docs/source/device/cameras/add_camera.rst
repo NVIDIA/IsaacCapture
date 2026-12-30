@@ -14,7 +14,7 @@ A camera plugin combines its capture code, the **backend**, with the camera libr
 the command line, the configuration file, the shared buffers, the readers,
 and opening a camera again that went away. Readers work with the new plugin as they are, so
 nothing changes in an application. Existing plugins include ``camera_v4l2``, ``camera_zed``,
-``camera_oak``, ``camera_argus`` and ``camera_sipl``; see :doc:`index`.
+``camera_oak``, ``camera_argus``, ``camera_sipl`` and ``camera_replay``; see :doc:`index`.
 
 Use one plugin per vendor or SDK, with one backend and at most one external camera SDK.
 ``camera_v4l2`` uses the Linux kernel interface. The **synthetic camera plugin** generates
