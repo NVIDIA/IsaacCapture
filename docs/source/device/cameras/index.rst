@@ -75,6 +75,14 @@ Supported cameras
       +++
       ``camera_oak``
 
+   .. grid-item-card:: Orbbec EGO cameras
+      :link: orbbec_ego
+      :link-type: doc
+
+      Stereo colour images in ``nv12`` with optional inertial samples.
+      +++
+      ``camera_orbbec_ego``
+
 Without a camera, ``camera_synthetic`` publishes a test pattern whose every byte follows
 from the frame number. It needs no SDK and ships in the Python package, and the
 :ref:`quick start <cameras-quick-start>` below uses it. For a camera that has no plugin yet,
@@ -550,5 +558,6 @@ files. To add camera input to an application, paste this into a coding agent:
    jetson
    zed
    oak
+   orbbec_ego
    calibration
    add_camera

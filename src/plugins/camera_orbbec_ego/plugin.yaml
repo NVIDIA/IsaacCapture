@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 ORBBEC INC. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+name: camera_orbbec_ego
+description: "Orbbec EGO stereo cameras, served to readers in other processes"
+command: "./camera_orbbec_ego_plugin"
+version: "0.1.0"
+# Releasing the SDK and restoring image controls can take longer than two seconds.
+shutdown_timeout_seconds: 15
+devices:
+  - path: "/camera"
+    type: "camera"
+    description: "Orbbec EGO stereo frames and optional IMU samples"
