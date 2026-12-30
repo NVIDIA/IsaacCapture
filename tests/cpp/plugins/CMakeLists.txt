@@ -44,6 +44,11 @@ if(BUILD_PLUGIN_REVOHUMAN AND TARGET revohuman_plugin::revohuman_core)
     add_subdirectory(revohuman)
 endif()
 
+# Skipped with the plugin: off Linux x86_64.
+if(BUILD_PLUGIN_KAVANA AND TARGET kavana_plugin::kavana_core)
+    add_subdirectory(kavana)
+endif()
+
 # The camera plugins for real cameras: each is defined where its build option is on and its SDK
 # was found.
 if(TARGET camera_zed_core)
