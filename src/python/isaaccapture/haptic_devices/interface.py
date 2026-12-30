@@ -41,8 +41,8 @@ class IHapticDevice(ABC):
     1. ``HapticSink._compute_fn`` calls :meth:`apply` for each endpoint present
        in the graph this frame. :meth:`apply` only *stores* the values -- the
        active session is not in scope inside the retargeting graph.
-    2. ``TeleopSession`` calls :meth:`flush` once, after the graph, with the
-       active session. :meth:`flush` performs the actual device write.
+    2. After the graph, ``TeleopSession`` calls :meth:`flush` to write to the
+       device or :meth:`discard_pending` in REMOTE mode.
 
     :meth:`flush` must be non-throwing on hardware errors
     (log-once-and-no-op) so a transient device hiccup never tears down the
@@ -77,6 +77,10 @@ class IHapticDevice(ABC):
         Called from inside the retargeting graph, where no session is available;
         the stored value is emitted later by :meth:`flush`.
         """
+
+    def discard_pending(self) -> None:
+        """Override to clear buffered endpoints without device I/O. Stateless adapters do nothing."""
+        return None
 
     @abstractmethod
     def flush(self, deviceio_session: Any) -> None:

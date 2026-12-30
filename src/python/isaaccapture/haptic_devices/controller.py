@@ -100,6 +100,9 @@ class ControllerHapticDevice(IHapticDevice):
             )
         self._pending[endpoint] = (float(arr[0]), float(arr[1]), float(arr[2]))
 
+    def discard_pending(self) -> None:
+        self._pending.clear()
+
     def flush(self, deviceio_session: Any) -> None:
         pending, self._pending = self._pending, {}
         for endpoint, (amplitude, frequency_hz, duration_s) in pending.items():

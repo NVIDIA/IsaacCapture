@@ -15,6 +15,7 @@ The behaviour we lock down here is:
 * the sink delegating ``get_tracker`` / ``flush_to_device`` to the device.
 """
 
+from types import SimpleNamespace
 from typing import List, Tuple
 
 import numpy as np
@@ -186,6 +187,19 @@ class TestDispatch:
 
 
 class TestSinkContract:
+    def test_discard_is_optional_for_existing_adapters(self) -> None:
+        device = _RecordingDevice()
+        legacy = SimpleNamespace(
+            accepted_type=device.accepted_type,
+            endpoints=device.endpoints,
+            apply=device.apply,
+            flush=device.flush,
+            get_tracker=device.get_tracker,
+        )
+        HapticSink("sink", device).discard_pending()
+        HapticSink("legacy", legacy).discard_pending()
+        assert device.flushed_with == []
+
     def test_sink_has_no_graph_outputs(self) -> None:
         sink = HapticSink("sink", _RecordingDevice())
         assert sink.output_spec() == {}
