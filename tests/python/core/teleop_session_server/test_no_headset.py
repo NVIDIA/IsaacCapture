@@ -290,6 +290,7 @@ class _Robot:
         assert self.session.step() == {}
         self.published += 1
         assert self.session.publish_robot_state("arm", _reading(self.published))
+        self.reader.refresh()
         arm = self.reader.joints("arm")
         now = time.monotonic()
         if arm is None:
@@ -323,7 +324,8 @@ class _Robot:
         newest = _reading(self.published)[0]
         return _wait_for(
             lambda: (
-                (arm := self.reader.joints("arm")) is not None
+                self.reader.refresh()
+                and (arm := self.reader.joints("arm")) is not None
                 and arm["joint1"].position == newest
             )
         )
@@ -419,7 +421,7 @@ def test_readings_flow_from_entry_through_every_change_of_the_headset(
             assert len(openxr.attempts) == attempts
 
         # The robot app is gone; the server, its OpenXR session and the reader stay.
-        assert _wait_for(lambda: not reader.connected)
+        assert _wait_for(lambda: reader.refresh() and not reader.connected)
         assert reader.server_reachable
         assert reader.description() == DESCRIPTION
         assert reader.joints("arm") is None
@@ -445,7 +447,7 @@ def test_with_the_default_the_same_server_is_not_ready(server, openxr, logs):
             f"connecting_openxr ({WAITING})"
         )
         assert time.monotonic() - started >= 0.5
-        assert _wait_for(lambda: not reader.connected)
+        assert _wait_for(lambda: reader.refresh() and not reader.connected)
         assert reader.joints("arm", allow_stale=True) is None
         assert openxr.opened == 0
 
@@ -483,7 +485,7 @@ def test_a_robot_app_entering_while_a_headset_is_tracked_is_ready_each_time(
             assert logs().count(ready) == entry
             assert robot.newest_shows()
             assert robot.longest_wait_s < MAX_WAIT_S
-        assert _wait_for(lambda: not reader.connected)
+        assert _wait_for(lambda: reader.refresh() and not reader.connected)
 
     with RobotState.connect(robot=ROBOT) as reader:
         enter(reader, 1)
@@ -521,7 +523,7 @@ def test_a_tracker_start_failure_once_a_headset_arrives_ends_the_session_in_step
             provider = session.get_provider_status("openxr/runtime")
             assert provider.status == ProviderState.FAILED
             # Robot state ended with the session; the last reading stays readable as stale.
-            assert _wait_for(lambda: not reader.connected)
+            assert _wait_for(lambda: reader.refresh() and not reader.connected)
             assert reader.server_reachable
             assert reader.description() == DESCRIPTION
             assert reader.joints("arm") is None
@@ -554,6 +556,7 @@ def test_a_server_that_stops_on_an_openxr_failure_ends_the_session_in_step(
 
         assert server.wait() == 1
         # The server is gone, and its reader socket with it.
+        assert not reader.refresh()
         assert not reader.server_reachable
         assert reader.joints("arm", allow_stale=True) is None
     assert not os.path.exists(default_socket_path())

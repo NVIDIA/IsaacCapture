@@ -606,23 +606,33 @@ def test_the_server_program_hosts_the_robot_state_of_its_robot_app(
 
         with _robot_app(program, robot_description=DESCRIPTION) as session:
             assert session.robot_state_active, program.log()
-            assert _wait_for(lambda: reader.description()), program.log()
+            assert _wait_for(lambda: reader.refresh() and reader.description()), (
+                program.log()
+            )
             assert reader.server_reachable
             assert reader.connected
             assert reader.description() == DESCRIPTION
             assert session.publish_robot_state("arm", [0.25, 1.0])
             assert session.publish_robot_state("status", [True])
-            arm = _wait_for(lambda: reader.joints("arm"))
-            assert arm is not None, program.log()
+            assert _wait_for(
+                lambda: (
+                    reader.refresh()
+                    and reader.joints("arm") is not None
+                    and reader.status() is not None
+                )
+            ), program.log()
+            arm = reader.joints("arm")
             assert arm.names == ("joint1", "gripper")
             assert arm["joint1"].position == 0.25
             assert 0.0 <= arm.age_s < 2.0
             assert reader.gripper("gripper").opening == 1.0
-            assert _wait_for(lambda: reader.status())["motors_on"] is True
+            assert reader.status()["motors_on"] is True
             session.step()
 
         # The robot app left; the server and the reader stay.
-        assert _wait_for(lambda: not reader.connected), program.log()
+        assert _wait_for(lambda: reader.refresh() and not reader.connected), (
+            program.log()
+        )
         assert reader.server_reachable
         assert reader.status() is None
         assert reader.status(allow_stale=True)["motors_on"] is True
@@ -630,11 +640,11 @@ def test_the_server_program_hosts_the_robot_state_of_its_robot_app(
         # Another robot takes its place on the same server, for the same reader.
         with _robot_app(program, robot_description=OTHER_DESCRIPTION) as session:
             assert _wait_for(
-                lambda: (reader.description() or DESCRIPTION).robot == "other_arm"
+                lambda: reader.refresh() and reader.description() == OTHER_DESCRIPTION
             ), program.log()
             assert reader.joints("arm") is None
             assert session.publish_robot_state("arm", [-0.5, 0.0])
-            arm = _wait_for(lambda: reader.joints("arm"))
+            arm = _wait_for(lambda: reader.refresh() and reader.joints("arm"))
             assert arm.names == ("base", "gripper")
             assert arm.positions == (-0.5, 0.0)
 
@@ -736,11 +746,13 @@ def test_the_server_program_refuses_a_robot_while_another_process_serves_the_pat
     with RobotState.connect(socket_path, robot="test_arm") as reader:
         with refused as session:
             assert session.robot_state_active, program.log()
-            assert _wait_for(lambda: reader.connected), program.log()
+            assert _wait_for(lambda: reader.refresh() and reader.connected), (
+                program.log()
+            )
             assert reader.description() == DESCRIPTION
             assert session.publish_robot_state("arm", [0.25, 1.0])
-            arm = _wait_for(lambda: reader.joints("arm"))
-            assert arm is not None, program.log()
+            arm = _wait_for(lambda: reader.refresh() and reader.joints("arm"))
+            assert arm, program.log()
             assert arm["joint1"].position == 0.25
             session.step()
     assert program.stop() == 0, program.log()
@@ -766,11 +778,14 @@ def test_the_server_program_serves_a_robot_whose_reader_socket_cannot_be_opened(
 
         os.unlink(socket_path)
         with RobotState.connect(socket_path, robot="test_arm") as reader:
-            assert _wait_for(lambda: reader.connected), program.log()
+            assert _wait_for(lambda: reader.refresh() and reader.connected), (
+                program.log()
+            )
             assert session.publish_robot_state("arm", [0.5, 1.0])
             assert _wait_for(
                 lambda: (
-                    (arm := reader.joints("arm")) is not None
+                    reader.refresh()
+                    and (arm := reader.joints("arm")) is not None
                     and arm["joint1"].position == 0.5
                 )
             ), program.log()
@@ -821,7 +836,7 @@ def test_a_local_robot_app_is_refused_while_the_server_program_keeps_the_path(
             assert _wait_for(lambda: _robot_at() == "test_arm"), program.log()
 
         with RobotState.connect() as reader, _local_backends() as backends:
-            assert _wait_for(lambda: reader.server_reachable and not reader.connected)
+            assert _wait_for(lambda: reader.refresh() and not reader.connected)
             local = _local_robot_app(mode, robot_description=OTHER_DESCRIPTION)
             for _ in range(2):
                 with pytest.raises(RuntimeError) as raised:
@@ -834,6 +849,7 @@ def test_a_local_robot_app_is_refused_while_the_server_program_keeps_the_path(
             assert [backend.call_count for backend in backends] == [0, 0, 0]
             # The server and its reader are undisturbed.
             assert program.proc.poll() is None
+            assert reader.refresh()
             assert reader.server_reachable
             assert reader.joints("arm", allow_stale=True)["joint1"].position == 0.25
 
