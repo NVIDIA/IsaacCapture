@@ -17,6 +17,8 @@ target_include_directories(robot_state_publisher
 )
 
 target_link_libraries(robot_state_publisher
+    PUBLIC
+        robot_state::robot_state_limits
     PRIVATE
         log_bridge::log_bridge_core
 )

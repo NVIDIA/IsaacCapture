@@ -265,6 +265,11 @@ void RobotStatePublisher::declare_series(RobotSeriesDeclaration declaration)
     {
         throw refused(quoted + " is above the limit of " + std::to_string(kMaxRobotSeries) + " series");
     }
+    if (declaration.schema_data.size() > kMaxRobotSchemaBytes)
+    {
+        throw refused(quoted + ": schema data of " + std::to_string(declaration.schema_data.size()) +
+                      " bytes is above the limit of " + std::to_string(kMaxRobotSchemaBytes));
+    }
     if (declaration.stale_after_ns < 0)
     {
         throw refused(quoted + ": stale_after_ns must be zero or above");

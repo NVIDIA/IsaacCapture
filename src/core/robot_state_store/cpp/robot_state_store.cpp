@@ -4,6 +4,7 @@
 #include "inc/robot_state_store/robot_state_store.hpp"
 
 #include <log_bridge/logger.hpp>
+#include <robot_state_limits/robot_state_limits.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -27,8 +28,6 @@ namespace
 {
 
 constexpr size_t kMaxSeries = 256;
-//! Largest record data and largest schema data taken.
-constexpr size_t kMaxBlobBytes = size_t{ 1 } << 20;
 
 //! MCAP record opcodes; each record is the opcode, a u64 body length and the body.
 constexpr uint8_t kOpSchema = 0x03;
@@ -223,10 +222,10 @@ SchemaDeclaration parse_schema(std::span<const uint8_t> body)
     {
         throw std::runtime_error("RobotStateStore: a Schema record with id 0");
     }
-    if (data.size() > kMaxBlobBytes)
+    if (data.size() > kMaxRobotSchemaBytes)
     {
         throw std::runtime_error("RobotStateStore: schema '" + schema.name + "' of " + std::to_string(data.size()) +
-                                 " bytes is above the limit of " + std::to_string(kMaxBlobBytes));
+                                 " bytes is above the limit of " + std::to_string(kMaxRobotSchemaBytes));
     }
     schema.data.assign(data.begin(), data.end());
     return schema;
@@ -539,10 +538,10 @@ void RobotStateStore::add_samples(std::span<const uint8_t> payload, int64_t rece
         message.sample_time_ns = static_cast<int64_t>(body.number<uint64_t>());
         message.publish_time_ns = static_cast<int64_t>(body.number<uint64_t>());
         const auto data = body.rest();
-        if (data.size() > kMaxBlobBytes)
+        if (data.size() > kMaxRobotRecordBytes)
         {
             throw std::runtime_error("RobotStateStore: a record of " + std::to_string(data.size()) +
-                                     " bytes is above the limit of " + std::to_string(kMaxBlobBytes));
+                                     " bytes is above the limit of " + std::to_string(kMaxRobotRecordBytes));
         }
         message.data = copy_bytes(data);
         messages.push_back(std::move(message));
@@ -604,11 +603,11 @@ void RobotStateStore::declare_series(const RobotSeriesInfo& info)
     {
         throw std::invalid_argument("RobotStateStore: a series needs a name");
     }
-    if (info.schema_data.size() > kMaxBlobBytes)
+    if (info.schema_data.size() > kMaxRobotSchemaBytes)
     {
         throw std::invalid_argument("RobotStateStore: series '" + info.name + "': schema data of " +
                                     std::to_string(info.schema_data.size()) + " bytes is above the limit of " +
-                                    std::to_string(kMaxBlobBytes));
+                                    std::to_string(kMaxRobotSchemaBytes));
     }
     if (info.stale_after_ns < 0 || !std::isfinite(info.rate_hz) || info.rate_hz < 0.0)
     {
@@ -632,11 +631,11 @@ void RobotStateStore::put_record(std::string_view name,
                                  int64_t receive_time_ns,
                                  const RobotClockSample& clock)
 {
-    if (data.size() > kMaxBlobBytes)
+    if (data.size() > kMaxRobotRecordBytes)
     {
         throw std::invalid_argument("RobotStateStore: series '" + std::string(name) + "': a record of " +
                                     std::to_string(data.size()) + " bytes is above the limit of " +
-                                    std::to_string(kMaxBlobBytes));
+                                    std::to_string(kMaxRobotRecordBytes));
     }
     auto bytes = copy_bytes(data);
     RobotClockSample taken = clock;

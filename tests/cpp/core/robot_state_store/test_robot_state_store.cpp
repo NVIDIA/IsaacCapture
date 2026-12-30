@@ -698,6 +698,20 @@ TEST_CASE("RobotStateStore: a malformed payload is refused and changes nothing",
     CHECK(text(store.latest("arm", 6)) == "newer angles");
 }
 
+TEST_CASE("RobotStateStore: the schema limit applies to the data alone", "[robot_state_store][unit]")
+{
+    core::RobotStateStore store;
+    store.begin_session();
+    std::string data(1u << 20, 'x');
+    store.add_setup(concat({ schema_record(1, "s", "flatbuffer", data), channel_record(1, 1, "arm", "flatbuffer", {}) }));
+    const auto arm = store.series_info("arm");
+    REQUIRE(arm);
+    CHECK(arm->schema_data.size() == data.size());
+
+    data.push_back('x');
+    CHECK_THROWS_WITH(store.add_setup(schema_record(2, "s", "flatbuffer", data)), ContainsSubstring("1048577"));
+}
+
 TEST_CASE("RobotStateStore: the series limit is reached exactly", "[robot_state_store][unit]")
 {
     core::RobotStateStore store;

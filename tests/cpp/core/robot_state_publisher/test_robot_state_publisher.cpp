@@ -839,6 +839,26 @@ TEST_CASE("RobotStatePublisher: refuses a bad declaration", "[robot_state][publi
     CHECK(parse_channel(records[1]).id == 2);
 }
 
+TEST_CASE("RobotStatePublisher: an oversized schema leaves setup and channel ids intact", "[robot_state][publisher]")
+{
+    core::RobotStatePublisher publisher;
+    publisher.declare_series(joints_series("arm"));
+    auto wrist = force_series("wrist");
+    wrist.schema_data.resize(core::kMaxRobotSchemaBytes + 1, ' ');
+    REQUIRE_THROWS_AS(publisher.declare_series(wrist), std::invalid_argument);
+    CHECK_THROWS_WITH(publisher.declare_series(wrist), ContainsSubstring("'wrist'") && ContainsSubstring("1048577"));
+    CHECK_FALSE(publisher.has_series("wrist"));
+
+    wrist.schema_data.pop_back();
+    publisher.declare_series(wrist);
+    const Bytes setup = publisher.take_setup();
+    const auto records = split_records(setup);
+    REQUIRE(records.size() == 4);
+    CHECK(parse_channel(records[1]).topic == "arm");
+    CHECK(schema_data_of(parse_schema(records[2])) == wrist.schema_data);
+    CHECK(parse_channel(records[3]).id == 2);
+}
+
 TEST_CASE("RobotStatePublisher: refuses more series than the limit", "[robot_state][publisher]")
 {
     core::RobotStatePublisher publisher;

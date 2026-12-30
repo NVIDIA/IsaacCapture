@@ -80,7 +80,7 @@ public:
     /*!
      * @brief Takes the payload of ROBOT_STATE_SETUP. A series declared again with other values loses its record.
      * @throws std::runtime_error, changing nothing, on bytes that are not complete Schema and Channel records, a
-     *         Channel without a topic or with an undeclared Schema, or above 256 series.
+     *         Channel without a topic or with an undeclared Schema, schema data above 1 MiB, or above 256 series.
      */
     void add_setup(std::span<const uint8_t> payload);
 
