@@ -67,9 +67,14 @@ wire order:
      ee_pose_valid: bool (id: 5);
    }
 
-The gripper is just another named DOF (conventionally ``"gripper"``). ``velocity``, ``effort``,
-and ``ee_pose`` are optional/reserved: the reference plugin and ``JointStateSource`` populate and
-surface joint **positions** only.
+The gripper is just another named DOF (conventionally ``"gripper"``). By default,
+``JointStateSource`` exposes only ``JOINTS``: positions in the configured ``joint_names``
+order. Missing joints map to zero, and the source does not filter positions by ``valid``.
+
+Pass ``include_raw=True`` to also expose the original ``JointStateOutput`` from the same
+tracker poll. When the source is the session pipeline, read ``session.step()[JointStateSource.RAW][0]``.
+The sample is ``None`` when inactive. Otherwise, read ``sample.device_id`` and look up each
+joint in ``sample.joints`` by name to check ``joint.valid`` before using its position.
 
 .. _so101-leader-plugin:
 

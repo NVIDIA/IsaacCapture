@@ -74,6 +74,10 @@ inline void bind_joint_state(py::module& m)
              py::arg("joints") = std::vector<Serialized<JointState>>{}, py::arg("device_id") = std::string{},
              py::arg("has_velocity") = false, py::arg("has_effort") = false, py::arg("ee_pose") = nullptr,
              py::arg("ee_pose_valid") = false, "Encode a joint-space device state.")
+        // All fields are read-only. Copying the owning handle keeps even a nested replay sample alive.
+        .def(
+            "create_snapshot", [](const Serialized<JointStateOutput>& self) { return self; },
+            "Retain the encoded sample for a pipelined retargeting frame.")
         .def_property_readonly("joints", [](const Serialized<JointStateOutput>& self)
                                { return narrow_vector(self, self ? self->joints() : nullptr); })
         .def_property_readonly("device_id", string_field(&JointStateOutput::device_id))
