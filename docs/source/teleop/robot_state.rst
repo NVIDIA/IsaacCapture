@@ -421,8 +421,24 @@ Only one process can serve a given path. A lock file named
 ``<socket path>.lock`` can remain after the process exits. Leave it in
 place while the service runs.
 
-A service accepts up to 16 simultaneous reader connections and limits a
-snapshot to 32 MiB. Additional readers can retry after a connection closes.
+A service accepts up to 16 simultaneous reader connections. Additional
+readers can retry after a connection closes.
+
+Each snapshot sent over the socket must fit in 32 MiB. Count the latest
+record of every series, the snapshot headers and any declarations and
+schemas included in the reply. A new reader needs all declarations.
+Individual records can fit the 1 MiB record limit and still exceed the
+snapshot limit together.
+
+If the snapshot is too large, the service logs a warning and closes that
+reader's connection. ``refresh()`` returns ``False`` and clears the reader's
+snapshot. The store remains available to in-process readers. Call
+``refresh()`` again after reducing the snapshot size.
+
+For large sensor data such as camera frames or point clouds, use a
+separate stream. Include a frame identifier or timestamp in robot state
+to match a reading to the corresponding frame.
+
 Use the same Isaac Capture version for all processes. The socket protocol
 is private and can change between versions.
 

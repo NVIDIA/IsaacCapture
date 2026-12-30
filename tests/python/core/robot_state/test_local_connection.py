@@ -1058,6 +1058,38 @@ def test_a_request_in_another_format_closes_that_connection_only(
     assert reader.description().robot == "rover"
 
 
+def test_a_reader_recovers_when_the_whole_snapshot_fits_again(
+    socket_path, store, serve, connect, logs, monkeypatch
+):
+    store.begin_session()
+    for name in ("first", "second"):
+        store.declare_series(name, "blob", f"vendor.{name}", "vendor", b"", "vendor")
+    data = b"x" * 4096
+    store.put_record("first", data, 1)
+    store.put_record("second", b"y", 1)
+    # Exercise the exact boundary without allocating a 32 MiB snapshot.
+    limit = len(store.export_snapshot(0))
+    monkeypatch.setattr(_local, "MAX_ANSWER_BYTES", limit)
+    serve(store, socket_path)
+    reader = connect(socket_path)
+    assert reader.server_reachable
+
+    store.put_record("second", data, 2)
+    size = len(store.export_snapshot(store.setup_generation))
+    assert len(data) < limit < size
+    assert not reader.refresh()
+    assert not reader.server_reachable
+    assert store.latest("second").data == data
+    [warning] = messages(logs, logging.WARNING, _local.__name__)
+    assert socket_path in warning
+    assert f"snapshot of {size} bytes" in warning
+    assert f"limit of {limit} bytes" in warning
+
+    store.put_record("second", b"z", 3)
+    assert reader.refresh()
+    assert reader._store.latest("second").data == b"z"
+
+
 def test_readers_above_the_limit_are_closed(socket_path, store, serve, connect, logs):
     start_robot(store, rover())
     serve(store, socket_path)
