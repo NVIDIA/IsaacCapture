@@ -7,6 +7,8 @@ Both ends run in one process over loopback, the server on a thread. No tracker r
 """
 
 import json
+import socket
+import struct
 import sys
 import threading
 import time
@@ -226,22 +228,63 @@ def test_nothing_is_sent_to_a_server_that_did_not_agree():
 
 
 def test_a_host_without_a_store_drops_robot_state():
-    server = _Server()
-    with RemoteSession.create([]) as session:
-        session.set_robot_state(SERIES)
-        session.connect(server.endpoint, HELLO, WAIT_MS)
-        session.start_robot_state()
-        assert session.publish_robot_record("arm", b"joints 1", _now_ns())
+    header = struct.Struct("<4sBBHIIq")
+    hello, hello_ack, heartbeat, ping, pong = 1, 2, 11, 13, 14
+    robot_state_setup, robot_state_samples = 40, 41
+
+    def link_message(kind, seq, payload):
+        return header.pack(b"RTS0", kind, 0, 0, seq, len(payload), _now_ns()) + payload
+
+    def expect_reply(stream, expected):
+        deadline = time.monotonic() + WAIT_MS / 1000
+        while True:
+            assert time.monotonic() < deadline
+            magic, kind, _, _, _, size, _ = header.unpack(stream.read(header.size))
+            assert magic == b"RTS0"
+            assert len(stream.read(size)) == size
+            if kind != heartbeat:
+                assert kind == expected
+                return
+
+    # MCAP Channel 1 (arm, no schema) and a Message on it with the robot samples prefix.
+    channel = struct.pack("<HHI3sII", 1, 0, 3, b"arm", 0, 0)
+    setup = struct.pack("<BQ", 0x04, len(channel)) + channel
+    message = struct.pack("<HIQQ", 1, 1, _now_ns(), _now_ns()) + b"joints"
+    samples = (
+        struct.pack("<QqqII", 1, _now_ns(), 0, 0, 0)
+        + struct.pack("<BQ", 0x05, len(message))
+        + message
+    )
+
+    listener = RemoteSessionListener("127.0.0.1", 0)
+    with (
+        socket.create_connection(("127.0.0.1", listener.port), WAIT_MS / 1000) as robot,
+        robot.makefile("rb") as replies,
+        RemoteSessionHost.adopt(listener.accept(WAIT_MS), False) as host,
+    ):
+        robot.sendall(link_message(hello, 0, HELLO.encode()))
+        assert host.wait_hello(WAIT_MS) == HELLO
+        host.send_hello_ack(json.dumps({**HELLO_ACK, "robot_state": {"version": 1}}))
+        expect_reply(replies, hello_ack)
+
+        robot.sendall(link_message(robot_state_setup, 1, setup))
+        robot.sendall(link_message(robot_state_samples, 2, samples))
+        # The host answers PING only after handling both messages without a store.
+        robot.sendall(link_message(ping, 3, b""))
+        expect_reply(replies, pong)
+
         store = RobotStateStore()
-        # The SETUP went by unread, so the next record is on a channel the store does not know.
-        time.sleep(0.1)
-        server.host.attach_robot_state(store)
-        assert session.publish_robot_record("arm", b"joints 2", _now_ns())
+        host.attach_robot_state(store)
+        robot.sendall(link_message(robot_state_samples, 4, samples))
         assert _wait_for(lambda: store.dropped_records == 1)
         assert store.series() == []
-        assert server.host.alive
-        session.update()
-    server.stop()
+
+        # The same setup and sample are accepted with the store attached.
+        robot.sendall(link_message(robot_state_setup, 5, setup))
+        robot.sendall(link_message(robot_state_samples, 6, samples))
+        assert _wait_for(lambda: _text(store, "arm") == "joints")
+        assert host.alive
+        robot.shutdown(socket.SHUT_WR)
 
 
 def test_publishing_returns_false_once_the_link_is_down():

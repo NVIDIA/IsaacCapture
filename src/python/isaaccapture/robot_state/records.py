@@ -489,9 +489,10 @@ def _kind_of(value: Any) -> str | None:
         return "text"
     if isinstance(value, (bytes, Mapping)):
         return None
-    if _is_convertible(value):
-        return "number"
-    return "numbers" if _is_iterable(value) else None
+    # Some NumPy versions also accept float(array([x])).
+    if _is_iterable(value):
+        return "numbers"
+    return "number" if _is_convertible(value) else None
 
 
 _READING_KINDS = {

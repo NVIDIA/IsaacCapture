@@ -64,6 +64,7 @@ struct RemoteSessionClient::State
     //! publish order. Never taken on the link's threads.
     mutable std::mutex robot_mutex;
     RobotStatePublisher robot_publisher;
+    std::vector<uint8_t> robot_setup;
     bool robot_active = false; //!< start_robot_state() ran, close() did not
     uint64_t robot_samples_seq = 0; //!< ROBOT_STATE_SAMPLES payloads made
     uint64_t robot_records_seq = 0; //!< ROBOT_STATE_RECORDS payloads made
@@ -374,6 +375,7 @@ void RemoteSessionClient::set_robot_state(std::vector<RobotSeriesDeclaration> se
     {
         throw std::logic_error("RemoteSessionClient: set_robot_state() after start_robot_state()");
     }
+    state_->robot_setup = publisher.take_setup();
     state_->robot_publisher = std::move(publisher);
 }
 
@@ -391,10 +393,11 @@ void RemoteSessionClient::start_robot_state()
             return;
         }
     }
-    std::vector<uint8_t> setup = state_->robot_publisher.take_setup();
-    if (!setup.empty())
+    if (!state_->robot_setup.empty())
     {
-        link_->send_reliable(LinkMessageType::RobotStateSetup, std::move(setup));
+        // Keep the declarations for a retry if the link refuses the setup.
+        link_->send_reliable(LinkMessageType::RobotStateSetup, state_->robot_setup);
+        state_->robot_setup = std::vector<uint8_t>{};
     }
     state_->robot_active = true;
 }

@@ -156,8 +156,8 @@ def _opening(gripper: GripperDescription, joint: JointReading) -> float:
 def _joint_reading(joint: records.JointValue) -> JointReading:
     if joint.valid:
         return JointReading(*joint)
-    # The record holds 0.0 there, a believable angle. `math.nan` itself, so that two readings
-    # of one record compare equal.
+    # The record holds 0.0, a believable angle. Sharing math.nan does not make two
+    # invalid readings compare equal with Python 3.13's field-by-field dataclass comparison.
     return JointReading(
         name=joint.name,
         position=math.nan,
@@ -284,17 +284,17 @@ class RobotState:
         """
         with self._lock:
             self._update()
-            sessions = self._store.session_count
+            setup = self._store_setup()
             description = self._describe()
             if description is None:
                 return None
-            return self._joints(description, series, allow_stale, sessions)
+            return self._joints(description, series, allow_stale, setup)
 
     def gripper(self, name: str, *, allow_stale: bool = False) -> GripperReading | None:
         """The newest reading of a gripper. KeyError for a gripper the robot does not have."""
         with self._lock:
             self._update()
-            sessions = self._store.session_count
+            setup = self._store_setup()
             description = self._describe()
             if description is None:
                 return None
@@ -304,7 +304,7 @@ class RobotState:
                     f"robot '{description.robot}' has no gripper '{name}' "
                     f"(it has: {_names(description.grippers)})"
                 )
-            joints = self._joints(description, gripper.series, allow_stale, sessions)
+            joints = self._joints(description, gripper.series, allow_stale, setup)
             if joints is None or not gripper.joints:
                 return None
             joint = joints.get(gripper.joints[0])
@@ -335,12 +335,12 @@ class RobotState:
         """
         with self._lock:
             self._update()
-            sessions = self._store.session_count
+            setup = self._store_setup()
             description = self._describe()
             if description is None:
                 return None
             self._entry(description, series, "status")
-            reading = self._read(series, allow_stale, sessions)
+            reading = self._read(series, allow_stale, setup)
             if reading is not None and not isinstance(reading, StatusReading):
                 raise ValueError(f"series '{series}' does not carry status records")
             return reading
@@ -350,12 +350,12 @@ class RobotState:
         other shape as a `RecordReading`. KeyError for a series the robot does not have."""
         with self._lock:
             self._update()
-            sessions = self._store.session_count
+            setup = self._store_setup()
             description = self._describe()
             if description is None:
                 return None
             self._entry(description, series, None)
-            return self._read(series, allow_stale, sessions)
+            return self._read(series, allow_stale, setup)
 
     def close(self) -> None:
         """Leave the server. Reads of `connect()` give None afterwards; a store given to
@@ -443,6 +443,9 @@ class RobotState:
         self._description = None
         self._undecodable.clear()
 
+    def _store_setup(self) -> tuple[int, int]:
+        return self._store.session_count, self._store.setup_generation
+
     def _describe(self) -> RobotDescription | None:
         """The served description; None without one, and while it names another robot than
         the one this reader expects."""
@@ -506,18 +509,20 @@ class RobotState:
         description: RobotDescription,
         series: str,
         allow_stale: bool,
-        sessions: int,
+        setup: tuple[int, int],
     ) -> JointsReading | None:
         self._entry(description, series, "joints")
-        reading = self._read(series, allow_stale, sessions)
+        reading = self._read(series, allow_stale, setup)
         if reading is not None and not isinstance(reading, JointsReading):
             raise ValueError(f"series '{series}' does not carry joints records")
         return reading
 
-    def _read(self, series: str, allow_stale: bool, sessions: int) -> Reading | None:
+    def _read(
+        self, series: str, allow_stale: bool, setup: tuple[int, int]
+    ) -> Reading | None:
         """The series' newest record, decoded by the shape and encoding it was declared with.
 
-        `sessions` is the store's session number from before the caller read the description.
+        `setup` identifies the session and declarations before the caller read the description.
         """
         store = self._store
         record = store.latest(series)
@@ -530,11 +535,11 @@ class RobotState:
         info = store.series_info(series)
         if info is None:
             return None
-        # Another thread may fill the store. A robot app that connected since `sessions` was
-        # read emptied it: the description, the record, `connected` and the declaration may
-        # then belong to two robot apps.
-        if store.session_count != sessions:
+        # Even within one session a new declaration can replace the encoding after
+        # latest() returned the previous record. Skip a read spanning either change.
+        if self._store_setup() != setup:
             return None
+        sessions, _ = setup
         common = {
             "series": series,
             "sequence": record.sequence,

@@ -269,8 +269,8 @@ PYBIND11_MODULE(_deviceio_session, m)
         .def("connect", &core::PyRemoteSession::connect, py::arg("endpoint"), py::arg("hello"), py::arg("timeout_ms"),
              "start(), then wait_hello_ack(): connect to endpoint, send the HELLO JSON and wait for HELLO_ACK, all "
              "within timeout_ms (negative: no limit). Raises TimeoutError without HELLO_ACK in time, RuntimeError "
-             "(incl. RemotePeerClosedError) as start() and wait_hello_ack() do; a failed connect leaves the session "
-             "unconnected. Ctrl-C takes effect as in start() and wait_hello_ack(). Releases the GIL.")
+             "(incl. RemotePeerClosedError) as start() and wait_hello_ack() do. A failed connect closes only its "
+             "own connection. Ctrl-C takes effect as in start() and wait_hello_ack(). Releases the GIL.")
         .def("start", &core::PyRemoteSession::start, py::arg("endpoint"), py::arg("hello"), py::arg("connect_timeout_ms"),
              "Connect to endpoint ('host:port', 'tcp://host:port' or 'ws://host:port[/path]') and queue the HELLO "
              "JSON without waiting for the answer; over ws:// it is sent once wait_hello_ack() or wait_ready() "
@@ -284,8 +284,8 @@ PYBIND11_MODULE(_deviceio_session, m)
              "completes its WebSocket upgrade here first. Until the server's first message the connection is not "
              "timed out. Raises RuntimeError with the server's ERROR text, a failed upgrade ('WebSocket upgrade "
              "to ...') or the lost connection; RemotePeerClosedError when the server closed or reset the "
-             "connection before sending any message or part of one, which leaves the session unconnected for "
-             "another start(). Releases the GIL.")
+             "connection before sending any message or part of one. This drops that connection so start() can "
+             "connect again. Releases the GIL.")
         .def("wait_ready", &core::PyRemoteSession::wait_ready, py::arg("timeout_ms"),
              "True once the server reported READY, False after timeout_ms (negative: no limit); a ws:// endpoint "
              "completes its WebSocket upgrade here first, as in wait_hello_ack(), RemotePeerClosedError included. "
@@ -305,7 +305,8 @@ PYBIND11_MODULE(_deviceio_session, m)
         .def("start_robot_state", &core::PyRemoteSession::start_robot_state,
              "Send ROBOT_STATE_SETUP for the declared series. Call it once the HELLO_ACK agreed robot state; a "
              "server that did not agree is sent no robot-state link message. Idempotent. Raises RuntimeError when "
-             "not connected.")
+             "not connected or ValueError if the setup exceeds the link's payload limit. The series stay "
+             "declared and can be replaced before retrying.")
         .def_property_readonly("robot_state_active", &core::PyRemoteSession::robot_state_active,
                                "True from start_robot_state() until the connection is closed.")
         .def("publish_robot_record", &core::PyRemoteSession::publish_robot_record, py::arg("series"), py::arg("data"),

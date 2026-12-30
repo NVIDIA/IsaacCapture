@@ -340,6 +340,31 @@ TEST_CASE("RemoteSessionClient: robot state calls refuse what the publisher refu
     CHECK(session.still_up());
 }
 
+TEST_CASE("RemoteSessionClient: a refused robot state setup stays pending on retry", "[remote][session][robot_state]")
+{
+    const auto store = std::make_shared<core::RobotStateStore>();
+    Session session(store);
+    // Each schema fits. Together with the Channel records they exceed one link payload.
+    std::vector<core::RobotSeriesDeclaration> declarations{ series("arm"), series("leg") };
+    for (auto& declaration : declarations)
+    {
+        declaration.schema_data.resize(core::kMaxPayloadSize / 2);
+    }
+    session.client->set_robot_state(std::move(declarations));
+    for (int attempt = 0; attempt < 2; ++attempt)
+    {
+        REQUIRE_THROWS_AS(session.client->start_robot_state(), std::invalid_argument);
+        CHECK_FALSE(session.client->robot_state_active());
+        CHECK_FALSE(session.client->publish_robot_record("arm", bytes("early"), core::os_monotonic_now_ns()));
+    }
+
+    session.client->set_robot_state({ series("arm") });
+    session.client->start_robot_state();
+    REQUIRE(session.client->publish_robot_record("arm", bytes("joints"), core::os_monotonic_now_ns()));
+    REQUIRE(wait_until([&] { return latest_text(*store, "arm") == "joints"; }));
+    CHECK(store->dropped_records() == 0);
+}
+
 TEST_CASE("RemoteSessionClient: robot state without declared series starts and sends nothing",
           "[remote][session][robot_state]")
 {
@@ -485,22 +510,54 @@ TEST_CASE("RemoteSessionClient: robot state published on two threads arrives in 
 
 TEST_CASE("RemoteSessionHost: robot state is dropped without a store", "[remote][session][robot_state]")
 {
-    Session session;
-    session.client->set_robot_state({ series("robot_description", true), series("arm") });
-    session.client->start_robot_state();
-    CHECK(session.client->publish_robot_record("robot_description", bytes("what"), core::os_monotonic_now_ns()));
-    CHECK(session.client->publish_robot_record("arm", bytes("joints 1"), core::os_monotonic_now_ns()));
-    REQUIRE(wait_until([&] { return session.link->robot_state_sent().size() == 3; }));
-    REQUIRE(session.still_up());
+    int fds[2];
+    REQUIRE(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, fds) == 0);
+    const auto host = core::RemoteSessionHost::adopt(std::make_unique<core::TcpTransport>(core::TcpSocket(fds[1])));
+    core::TcpTransport robot{ core::TcpSocket(fds[0]) };
+    const auto expect_reply = [&](core::LinkMessageType type)
+    {
+        std::vector<uint8_t> reply;
+        const auto deadline = std::chrono::steady_clock::now() + kWait;
+        do
+        {
+            REQUIRE(std::chrono::steady_clock::now() < deadline);
+            REQUIRE(robot.receive(reply, kWait) == core::ReceiveResult::Ok);
+        } while (core::decode_header(reply.data()).type == static_cast<uint8_t>(core::LinkMessageType::Heartbeat));
+        REQUIRE(core::decode_header(reply.data()).type == static_cast<uint8_t>(type));
+    };
+    send_raw(robot, core::LinkMessageType::Hello, bytes(kHello));
+    REQUIRE(host->wait_hello(kWait) == kHello);
+    host->send_hello_ack(kHelloAck);
+    expect_reply(core::LinkMessageType::HelloAck);
+
+    core::RobotStatePublisher publisher;
+    publisher.declare_series(series("robot_description", true));
+    publisher.declare_series(series("arm"));
+    send_raw(robot, core::LinkMessageType::RobotStateSetup, publisher.take_setup());
+    const int64_t now_ns = core::os_monotonic_now_ns();
+    publisher.publish("robot_description", bytes("what"), now_ns, now_ns);
+    publisher.publish("arm", bytes("joints 1"), now_ns, now_ns);
+    const core::RobotSamplesPrefix prefix{ 1, now_ns, 0, true, true };
+    send_raw(robot, core::LinkMessageType::RobotStateRecords,
+             core::encode_robot_samples_payload(prefix, publisher.take_in_order_records()));
+    send_raw(robot, core::LinkMessageType::RobotStateSamples,
+             core::encode_robot_samples_payload(prefix, publisher.take_latest_records()));
+
+    // The host handles this PING on the same receive thread, after the three robot-state messages.
+    send_raw(robot, core::LinkMessageType::Ping, {});
+    expect_reply(core::LinkMessageType::Pong);
 
     // A store attached afterwards never saw the SETUP: its records are on channels it does not know.
     const auto store = std::make_shared<core::RobotStateStore>();
-    session.host->attach_robot_state(store);
+    host->attach_robot_state(store);
     CHECK(store->connected());
-    CHECK(session.client->publish_robot_record("arm", bytes("joints 2"), core::os_monotonic_now_ns()));
+    publisher.publish("arm", bytes("joints 2"), now_ns, now_ns);
+    send_raw(robot, core::LinkMessageType::RobotStateSamples,
+             core::encode_robot_samples_payload(
+                 core::RobotSamplesPrefix{ 2, now_ns, 0, true, true }, publisher.take_latest_records()));
     REQUIRE(wait_until([&] { return store->dropped_records() == 1; }));
     CHECK(store->series().empty());
-    CHECK(session.still_up());
+    CHECK(host->alive());
 }
 
 TEST_CASE("RemoteSessionHost: robot state a malformed payload does not end the session", "[remote][session][robot_state]")

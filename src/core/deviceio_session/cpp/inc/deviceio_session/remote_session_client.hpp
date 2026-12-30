@@ -118,7 +118,8 @@ public:
     //! series it had.
     void set_robot_state(std::vector<RobotSeriesDeclaration> series);
     //! Sends ROBOT_STATE_SETUP for the declared series. Call once HELLO_ACK agreed robot state: a server that did
-    //! not agree is sent no robot-state link message. Idempotent.
+    //! not agree is sent no robot-state link message. Idempotent. Throws std::invalid_argument if the setup
+    //! exceeds the link's payload limit. The series stay declared and can be replaced before retrying.
     void start_robot_state();
     //! True from start_robot_state() until close().
     bool robot_state_active() const;

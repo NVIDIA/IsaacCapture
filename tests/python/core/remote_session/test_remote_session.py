@@ -820,6 +820,45 @@ def test_a_server_that_closes_unanswered_raises_remote_peer_closed_error(
                 server.stop()
 
 
+def test_failed_connect_leaves_a_replacement_connection_open():
+    """Replace the client while connect() is still waiting for its first HELLO_ACK."""
+    _, session = _robot()
+    listener = RemoteSessionListener("127.0.0.1", 0)
+    server = _Server()
+
+    def waiting_for_ack():
+        try:
+            return not session.wait_hello_ack(0)
+        except RuntimeError:  # start() has not installed the client yet
+            return False
+
+    def interrupt_wait():
+        if _wait_for(waiting_for_ack):
+            os.kill(os.getpid(), signal.SIGINT)
+
+    # Python runs this handler between wait slices. A second waiter can now drop
+    # the original client and reconnect before the outer connect() unwinds.
+    def reconnect(signum, frame):
+        listener.accept(WAIT_MS).close()
+        with pytest.raises(RemotePeerClosedError):
+            session.wait_hello_ack(WAIT_MS)
+        session.connect(server.endpoint, _hello(session), WAIT_MS)
+        raise KeyboardInterrupt
+
+    previous = signal.signal(signal.SIGINT, reconnect)
+    thread = threading.Thread(target=interrupt_wait)
+    thread.start()
+    try:
+        with session:
+            with pytest.raises(KeyboardInterrupt):
+                session.connect(_endpoint(listener, False), _hello(session), WAIT_MS)
+            assert session.wait_ready(WAIT_MS)
+    finally:
+        thread.join()
+        signal.signal(signal.SIGINT, previous)
+        server.stop()
+
+
 def test_a_refusal_is_no_remote_peer_closed_error():
     listener = RemoteSessionListener("127.0.0.1", 0)
     refusal = "busy: another robot app is connected to this Teleop Session Server"

@@ -7,6 +7,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <remote_link/message_header.hpp>
 #include <remote_link/websocket_transport.hpp>
+#include <sys/socket.h>
 
 #include <atomic>
 #include <chrono>
@@ -285,6 +286,19 @@ TEST_CASE("RemoteLink: WebSocket control frames", "[remote_link][unit]")
         raw_send(raw, raw_frame(0x9, true, { 'h', 'i' }));
         REQUIRE(server->receive(message, std::chrono::milliseconds{ 100 }) == ReceiveResult::Timeout);
         REQUIRE(raw_recv(raw, 4) == std::vector<uint8_t>{ 0x8A, 0x02, 'h', 'i' });
+    }
+    SECTION("a failed PONG stops reception before the next data frame")
+    {
+        const bool fragmented = GENERATE(false, true);
+        REQUIRE(::shutdown(raw.fd(), SHUT_RD) == 0);
+        if (fragmented)
+        {
+            raw_send(raw, raw_frame(0x2, false, { 1 }));
+        }
+        raw_send(raw, raw_frame(0x9, true, { 2 }));
+        raw_send(raw, raw_frame(fragmented ? 0x0 : 0x2, true, message_of_size(kHeaderSize)));
+        const auto expected = fragmented ? ReceiveResult::Truncated : ReceiveResult::Closed;
+        REQUIRE(server->receive(message, kWait) == expected);
     }
     SECTION("an unsolicited PONG is ignored")
     {
