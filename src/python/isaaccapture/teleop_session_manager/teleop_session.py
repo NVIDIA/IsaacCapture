@@ -81,8 +81,8 @@ def _resolve_sink(entry: GraphExecutable) -> tuple[GraphExecutable, IDeviceIOSin
 
     ``entry`` is either a bare :class:`IDeviceIOSink` or the
     :class:`RetargeterSubgraph` returned by ``sink.connect({...})`` (whose
-    ``target_module`` is the sink). The executable is what the session runs each
-    frame; the sink node is what it flushes to the device afterwards.
+    ``target_module`` is the sink). Each frame the session runs the executable,
+    then asks the sink to flush or discard its output.
     """
     target = entry.target_module if isinstance(entry, RetargeterSubgraph) else entry
     if not isinstance(target, IDeviceIOSink):
@@ -235,8 +235,6 @@ class TeleopSession:
         self._sink_leaf_names: set[str] = set()
 
         # Output sinks discovered from config: (executable, sink node) pairs.
-        # The executable is run each frame (after the main pipeline); the sink
-        # node is then flushed to its device with the active session.
         self._sinks: list[tuple[GraphExecutable, IDeviceIOSink]] = []
 
         # Runtime state
@@ -692,14 +690,15 @@ class TeleopSession:
         cache = ExecutionCache(graph_inputs, context)
         main_outputs = self.pipeline.execute_pipeline_with_cache(cache)
 
-        # Output phase: run each sink subgraph (its _compute_fn stores this
-        # frame's per-endpoint values on the device), then flush every sink to
-        # hardware with the active session. The IDeviceIOSink/IHapticDevice
-        # contract is non-throwing, so a device hiccup cannot tear down the loop.
-        for executable, _sink_node in self._sinks:
-            executable.execute_pipeline_with_cache(cache)
-        # A RemoteSession has no sink trackers; their data is dropped in REMOTE mode.
-        if self._remote_session is None:
+        # A caller can reuse the same sink in LIVE mode, even after a failed REMOTE step.
+        remote = self._remote_session is not None
+        for executable, sink_node in self._sinks:
+            try:
+                executable.execute_pipeline_with_cache(cache)
+            finally:
+                if remote:
+                    sink_node.discard_pending()
+        if not remote:
             for _executable, sink_node in self._sinks:
                 sink_node.flush_to_device(self.deviceio_session)
 
