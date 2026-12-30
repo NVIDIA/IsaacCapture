@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <robot_state_limits/robot_state_limits.hpp>
+
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -17,8 +19,6 @@ namespace core
 
 //! Series one publisher takes.
 constexpr size_t kMaxRobotSeries = 256;
-//! Largest record one publish() takes.
-constexpr size_t kMaxRobotRecordBytes = 1u << 20;
 //! Bytes of a RobotSamplesPrefix on the wire.
 constexpr size_t kRobotSamplesPrefixSize = 32;
 
@@ -68,8 +68,8 @@ std::vector<uint8_t> merge_robot_samples_payloads(const std::vector<uint8_t>& ol
 class RobotStatePublisher
 {
 public:
-    //! Throws std::invalid_argument: empty name, a name declared twice, more than kMaxRobotSeries, a negative
-    //! stale_after_ns, a rate_hz that is negative or not finite.
+    //! Throws std::invalid_argument for an empty or duplicate name, more than kMaxRobotSeries, schema data
+    //! above kMaxRobotSchemaBytes, negative stale_after_ns, or negative or non-finite rate_hz.
     void declare_series(RobotSeriesDeclaration declaration);
 
     bool has_series(std::string_view name) const;

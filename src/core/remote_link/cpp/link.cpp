@@ -545,6 +545,11 @@ void Link::receiver_loop()
             fail(std::string("receive failed: ") + e.what());
             return;
         }
+        catch (...)
+        {
+            fail("receive failed: unknown exception");
+            return;
+        }
     }
 }
 

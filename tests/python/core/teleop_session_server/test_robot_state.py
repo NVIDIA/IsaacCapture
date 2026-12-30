@@ -22,6 +22,7 @@ import sys
 import threading
 import time
 from contextlib import contextmanager
+from types import ModuleType
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -381,6 +382,12 @@ def _robot_hello(session, **fields):
 
 
 def test_no_server_in_this_process_hosts_no_robot_state():
+    assert server_package.hosted_robot_state() is None
+
+
+def test_hosted_robot_state_during_session_import(monkeypatch):
+    name = f"{server_package.__name__}._session"
+    monkeypatch.setitem(sys.modules, name, ModuleType(name))
     assert server_package.hosted_robot_state() is None
 
 

@@ -193,10 +193,19 @@ def own_commands():
         elif do == "serving":
             answer = str(service is not None and service.serving)
         elif do == "fork_and_sleep":
+            # The parent can return from fork before the child's cleanup hook runs.
+            read_fd, write_fd = os.pipe()
             pid = os.fork()
             if pid == 0:
+                os.close(read_fd)
+                os.write(write_fd, b"1")
+                os.close(write_fd)
                 time.sleep(command["seconds"])
                 os._exit(0)
+            os.close(write_fd)
+            with os.fdopen(read_fd, "rb") as ready:
+                if ready.read(1) != b"1":
+                    raise RuntimeError("child exited before signaling readiness")
             answer = str(pid)
         elif do == "fork_and_check":
             pid = os.fork()

@@ -224,6 +224,48 @@ def test_reader_rejects_a_service_owned_by_another_user(socket_path, monkeypatch
             client.close()
 
 
+def test_reader_without_peer_credentials_checks_directory_on_reconnect(
+    socket_path, monkeypatch
+):
+    directory = Path(socket_path).parent
+    monkeypatch.delattr(socket, "SO_PEERCRED", raising=False)
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+        listener.bind(socket_path)
+        listener.listen()
+        client = _local.LocalClient(socket_path)
+        try:
+            client.open()
+            assert client.is_open
+            directory.chmod(0o750)
+            with pytest.raises(PermissionError, match="open to group"):
+                client.open()
+            assert not client.is_open
+
+            directory.chmod(0o700)
+            uid = os.getuid()
+            with monkeypatch.context() as patched:
+                patched.setattr(_local.os, "getuid", lambda: uid + 1)
+                with pytest.raises(PermissionError, match="another user"):
+                    client.open()
+            assert not client.is_open
+            client.open()
+            assert client.is_open
+        finally:
+            client.close()
+
+
+def test_reader_without_peer_credentials_rejects_directory_symlinks(
+    tmp_path_factory, monkeypatch
+):
+    base = tmp_path_factory.mktemp("rs")
+    (base / "service").mkdir(mode=0o700)
+    alias = base / "alias"
+    alias.symlink_to(base / "service", target_is_directory=True)
+    monkeypatch.delattr(socket, "SO_PEERCRED", raising=False)
+    with pytest.raises(NotADirectoryError):
+        _local.LocalClient(alias / "rs.sock").open()
+
+
 def test_a_reader_that_starts_before_the_server_sees_it_once_it_serves(
     socket_path, store, serve, connect, logs
 ):

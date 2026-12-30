@@ -35,8 +35,11 @@ SPDX-License-Identifier: Apache-2.0
   device record.
 - `get_elapsed_time() -> float` — Get elapsed time since session started.
 - `publish_robot_state(series, values, *, velocities=None, efforts=None, valid=None, faults=None, time_ns=None) -> bool`
-  — Publish a reading of a declared series. Returns `False` when publishing is
-  inactive or the link is down. See [Publish Robot State](../../../../docs/source/teleop/robot_state.rst#publish-robot-state).
+  — Publish a reading of a declared series. Call this inside a session configured
+  with `robot_description`. Otherwise the call raises `RuntimeError`. Invalid
+  readings raise `ValueError`. The call returns `False` if the session cannot
+  publish the reading, for example when the link is down.
+  See [Publish Robot State](../../../../docs/source/teleop/robot_state.rst#publish-robot-state).
 - `publish_robot_record(series, record, *, time_ns=None) -> bool` — Publish
   a reading of a custom series. Pass a mapping of field names to values.
 

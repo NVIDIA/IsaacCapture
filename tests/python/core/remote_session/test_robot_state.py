@@ -393,15 +393,16 @@ def test_a_record_the_publisher_refuses_raises():
 
 
 def test_a_start_after_a_refused_connection_still_sends_the_series():
-    closed = RemoteSessionListener("127.0.0.1", 0)
-    nobody = f"tcp://127.0.0.1:{closed.port}"
-    closed.close()
     store = RobotStateStore()
     server = _Server(store)
     with RemoteSession.create([]) as session:
         session.set_robot_state(SERIES)
-        with pytest.raises(RuntimeError, match=r"^cannot connect to "):
-            session.start(nobody, HELLO, 1000)
+        # Keep the port reserved without listening until the connection is refused.
+        with socket.socket() as reserved:
+            reserved.bind(("127.0.0.1", 0))
+            nobody = f"tcp://127.0.0.1:{reserved.getsockname()[1]}"
+            with pytest.raises(RuntimeError, match=r"^cannot connect to "):
+                session.start(nobody, HELLO, 1000)
         assert not session.robot_state_active
         session.start(server.endpoint, HELLO, WAIT_MS)
         assert session.wait_hello_ack(WAIT_MS)
