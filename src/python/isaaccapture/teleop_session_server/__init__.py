@@ -23,7 +23,8 @@ def hosted_robot_state() -> RobotState | None:
     """
     # The server's loop imports the module that holds its store.
     session = sys.modules.get(f"{__name__}._session")
-    store = None if session is None else session._hosted_robot_state
+    # Another thread may still be importing the module.
+    store = getattr(session, "_hosted_robot_state", None)
     if store is None:
         return None
     from isaaccapture.robot_state import RobotState

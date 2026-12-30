@@ -392,8 +392,8 @@ class TeleopSession:
             time_ns: ``time.monotonic_ns()`` of the reading on this machine; None is now.
 
         Returns:
-            False when robot state is not active (see ``robot_state_active``) or the link
-            is down.
+            True if the local store or remote link accepted the reading. False if
+            publication is unavailable in the active session or the link is down.
 
         Raises:
             RuntimeError: Without ``config.robot_description``, or outside the session.

@@ -338,12 +338,13 @@ and detect session errors.
 
 The remote link sends the description reliably and keeps only the latest
 pending reading of each series. Under load, newer readings can replace
-unsent readings. A record can contain up to 1 MiB of encoded data. The
-pending readings and their headers must fit in one 16 MiB message. If
-merging a reading would exceed this limit, the publish call raises
-``ValueError`` and the previous readings stay queued. The server also limits
-the text and schema data in the schema cache and expanded series
-declarations to 32 MiB, counting each copy of a shared schema.
+unsent readings. Each series schema and each encoded record can contain
+up to 1 MiB of data. The pending readings and their headers must fit in
+one 16 MiB message. If merging a reading would exceed this limit, the
+publish call raises ``ValueError`` and the previous readings stay queued.
+The server also limits the text and schema data in the schema cache and
+expanded series declarations to 32 MiB, counting each copy of a shared
+schema.
 
 Once a message starts sending, the link allows 3 seconds to send it in full.
 Exceeding that timeout closes the link.
