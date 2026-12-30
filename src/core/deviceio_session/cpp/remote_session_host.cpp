@@ -9,6 +9,7 @@
 #include <deviceio_trackers/full_body_tracker.hpp>
 #include <deviceio_trackers/hand_tracker.hpp>
 #include <deviceio_trackers/head_tracker.hpp>
+#include <deviceio_trackers/keyboard_tracker.hpp>
 #include <log_bridge/logger.hpp>
 #include <mcap/recording_traits.hpp>
 #include <mcap/sample_stream.hpp>
@@ -21,6 +22,7 @@
 #include <schema/full_body_generated.h>
 #include <schema/hand_generated.h>
 #include <schema/head_generated.h>
+#include <schema/keyboard_generated.h>
 #include <schema/timestamp_generated.h>
 
 #include <algorithm>
@@ -47,7 +49,7 @@ std::span<const uint8_t> samples_records(const std::vector<uint8_t>& payload)
 }
 
 /*!
- * @brief One output of a tracker type whose live output can go away without a record saying so.
+ * @brief A tracker output the host must clear when the session stops.
  *
  * Plugin-fed trackers record only new samples, and the trackers that read the headset record nothing while the
  * OpenXR session is stopped, as it is while the headset sleeps. When the plugin's collection goes away or the
@@ -61,10 +63,11 @@ struct OutputWatch
     //! The absent payload, as the channel replay reads records it.
     std::vector<uint8_t> (*no_data_record)(int64_t time_ns);
     const char* channel;
+    bool records_absence; //!< The live tracker already writes a record when its input goes away during a tick.
 };
 
 template <typename TrackerT, typename RecordT, auto Get>
-OutputWatch output_watch(const char* channel)
+OutputWatch output_watch(const char* channel, bool records_absence = false)
 {
     return OutputWatch{
         [](const ITracker& tracker) { return dynamic_cast<const TrackerT*>(&tracker) != nullptr; },
@@ -76,6 +79,7 @@ OutputWatch output_watch(const char* channel)
             return std::vector<uint8_t>(record.buffer().begin(), record.buffer().end());
         },
         channel,
+        records_absence,
     };
 }
 
@@ -91,6 +95,8 @@ const OutputWatch kOutputWatches[] = {
         ControllerRecordingTraits::replay_channels[1]),
     output_watch<FullBodyTracker, FullBodyPoseRecord, &FullBodyTracker::get_body_pose>(
         FullBodyRecordingTraits::replay_channels[0]),
+    output_watch<KeyboardTracker, KeyboardOutputRecord, &KeyboardTracker::get_data>(
+        KeyboardRecordingTraits::replay_channels[0], /*records_absence=*/true),
 #include "generated_output_watches.inc"
 };
 
@@ -341,7 +347,7 @@ void RemoteSessionHost::tick()
     for (WatchedOutput& watched : watched_)
     {
         const bool has_output = watched.watch->has_output(*watched.tracker, *session_);
-        if (watched.had_output && !has_output)
+        if (watched.had_output && !has_output && !watched.watch->records_absence)
         {
             writer_->add_record(
                 watched.topic, watched.watch->no_data_record(tick_time_ns), static_cast<uint64_t>(tick_time_ns));
@@ -401,6 +407,9 @@ void RemoteSessionHost::stop_session()
                                encode_samples_payload(SamplesPrefix{ next_tick_seq_++, tick_time_ns }, records),
                                merge_samples_payloads);
         }
+        // A previous tick may already have queued the last no-data record. Order it before the next SETUP
+        // even when this stop added nothing, since a new writer can reuse the same channel IDs.
+        link_->flush_latest(LinkMessageType::Samples);
     }
     catch (const std::exception& error)
     {

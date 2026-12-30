@@ -82,8 +82,9 @@ public:
      * @brief Ends the DeviceIOSession and its stream. The link, the robot-state store and the tick numbering stay,
      *        and start_session() may be called again.
      *
-     * A head, hand, controller, full-body or plugin-fed tracker that had data first gets a record without data, sent
-     * as one last SAMPLES link message. If queuing it fails, the link closes. Does nothing without a session.
+     * A head, hand, controller, full-body, keyboard or plugin-fed tracker that had data gets a record without
+     * data. The last SAMPLES precedes the next session's SETUP. If queuing it fails, the link closes.
+     * Does nothing without a session.
      */
     void stop_session();
 

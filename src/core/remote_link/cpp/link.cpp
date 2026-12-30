@@ -20,6 +20,9 @@ namespace core
 namespace
 {
 
+// A merge must never wait for itself or form a cycle with a merge on another slot.
+thread_local bool in_merge = false;
+
 // Upper bound on a sender wait while latest-wins messages wait for the transport to drain.
 constexpr std::chrono::milliseconds kWritablePoll{ 2 };
 // How long a failed send leaves the receiver to end the link: on a broken connection it does so at once.
@@ -124,32 +127,57 @@ void Link::start()
 
 void Link::send_reliable(LinkMessageType type, std::vector<uint8_t> payload)
 {
-    enqueue_reliable(encode_link_message(static_cast<uint8_t>(type), payload));
+    auto message = encode_link_message(static_cast<uint8_t>(type), payload);
+    enqueue_reliable(std::move(message), std::unique_lock(m_mutex));
 }
 
-void Link::enqueue_reliable(std::vector<uint8_t> message)
+void Link::enqueue_reliable(std::vector<uint8_t> message, std::unique_lock<std::mutex> lock)
 {
-    bool over_limit = false;
+    if (!m_alive || m_closing)
     {
-        std::lock_guard<std::mutex> lock(m_mutex);
-        if (!m_alive || m_closing)
-        {
-            return;
-        }
-        over_limit = m_reliable_bytes + message.size() > m_options.max_queued_reliable_bytes;
-        if (!over_limit)
-        {
-            m_reliable_bytes += message.size();
-            m_reliable.push_back(std::move(message));
-        }
+        return;
     }
-    if (over_limit)
+    if (message.size() > m_options.max_queued_reliable_bytes - m_reliable_bytes)
     {
+        lock.unlock();
         fail("more than " + std::to_string(m_options.max_queued_reliable_bytes) +
              " bytes of reliable messages unsent: the peer is not reading");
         return;
     }
+    m_reliable.push_back(std::move(message));
+    m_reliable_bytes += m_reliable.back().size();
+    lock.unlock();
     m_cv.notify_all();
+}
+
+Link::LatestSlot* Link::find_latest(uint8_t type, std::unique_lock<std::mutex>& lock)
+{
+    auto it = std::find_if(m_latest.begin(), m_latest.end(), [type](const LatestSlot& s) { return s.type == type; });
+    if (it == m_latest.end() || !m_alive || m_closing)
+    {
+        return nullptr;
+    }
+    LatestSlot& slot = *it;
+    if (slot.merging && in_merge)
+    {
+        throw std::logic_error("remote link: nested call would wait for a merge");
+    }
+    m_cv.wait(lock, [&] { return !slot.merging || !m_alive || m_closing; });
+    return &slot;
+}
+
+void Link::flush_latest(LinkMessageType type)
+{
+    std::unique_lock<std::mutex> lock(m_mutex);
+    LatestSlot* slot = find_latest(static_cast<uint8_t>(type), lock);
+    if (!slot || !slot->payload || !m_alive || m_closing)
+    {
+        return;
+    }
+    // Remove and enqueue under the same lock so the sender cannot take a newer payload first.
+    auto message = encode_link_message(slot->type, *slot->payload);
+    slot->payload.reset();
+    enqueue_reliable(std::move(message), std::move(lock));
 }
 
 void Link::send_latest(LinkMessageType type, std::vector<uint8_t> payload, MergeFn merge)
@@ -160,26 +188,13 @@ void Link::send_latest(LinkMessageType type, std::vector<uint8_t> payload, Merge
                                     " bytes exceeds the limit");
     }
     std::unique_lock<std::mutex> lock(m_mutex);
-    if (!m_alive || m_closing)
-    {
-        return;
-    }
     const uint8_t raw_type = static_cast<uint8_t>(type);
-    auto it =
-        std::find_if(m_latest.begin(), m_latest.end(), [raw_type](const LatestSlot& s) { return s.type == raw_type; });
-    LatestSlot& slot = it == m_latest.end() ? m_latest.emplace_back(LatestSlot{ raw_type, std::nullopt }) : *it;
-
-    // A merge must never wait for itself or form a cycle with a merge on another slot.
-    static thread_local bool in_merge = false;
-    if (slot.merging && in_merge)
-    {
-        throw std::logic_error("remote link: nested send_latest would wait for a merge");
-    }
-    m_cv.wait(lock, [&] { return !slot.merging || !m_alive || m_closing; });
+    LatestSlot* existing = find_latest(raw_type, lock);
     if (!m_alive || m_closing)
     {
         return;
     }
+    LatestSlot& slot = existing ? *existing : m_latest.emplace_back(LatestSlot{ raw_type, std::nullopt });
     if (slot.payload)
     {
         if (merge)
@@ -588,8 +603,7 @@ void Link::handle(std::vector<uint8_t>& message, int64_t now_ns)
     switch (static_cast<LinkMessageType>(header.type))
     {
     case LinkMessageType::Ping:
-        enqueue_reliable(encode_link_message(
-            static_cast<uint8_t>(LinkMessageType::Pong), encode_pong(PongPayload{ header.t_send_ns, now_ns })));
+        send_reliable(LinkMessageType::Pong, encode_pong(PongPayload{ header.t_send_ns, now_ns }));
         return;
     case LinkMessageType::Pong:
     {

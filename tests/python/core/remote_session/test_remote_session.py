@@ -479,7 +479,7 @@ def test_stop_session_keeps_the_connection_and_start_session_streams_again():
             host.stop_session()
             with pytest.raises(RuntimeError, match="start_session"):
                 host.tick()
-            # Without SAMPLES the stream goes stale; the connection stays.
+            # The final no-data tick eventually goes stale. The connection stays open.
             assert _wait_for(robot_is_stale)
             assert session.tick_age_ns is None
             assert keyboard.get_keyboard_data(session) is None

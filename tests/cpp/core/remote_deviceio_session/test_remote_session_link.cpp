@@ -29,6 +29,8 @@
 #include <remote_link/reject.hpp>
 #include <remote_link/tcp_transport.hpp>
 #include <remote_link/websocket_transport.hpp>
+#include <robot_state_publisher/robot_state_publisher.hpp>
+#include <robot_state_store/robot_state_store.hpp>
 #include <schema/controller_generated.h>
 #include <schema/full_body_generated.h>
 #include <schema/keyboard_generated.h>
@@ -1154,7 +1156,7 @@ struct HostOnSocketPair
 TEST_CASE("RemoteSessionHost: stop_session ends the trackers, keeps the link, and start_session streams again",
           "[remote][session][network]")
 {
-    Robot robot;
+    Robot robot(1, 5'000'000'000);
     HostOnSocketPair pair(robot.stream);
     core::RemoteSessionHost& host = *pair.host;
     auto keyboard = std::make_shared<core::KeyboardTracker>();
@@ -1179,22 +1181,25 @@ TEST_CASE("RemoteSessionHost: stop_session ends the trackers, keeps the link, an
 
     start();
     REQUIRE(robot_reads({ KEY_W }));
+    provider->key_up(KEY_W);
+    REQUIRE(robot_reads({}));
+    provider->key_down(KEY_W);
+    REQUIRE(robot_reads({ KEY_W }));
     REQUIRE(pair.sent_up_to(ticks));
     const std::vector<uint64_t> sent = pair.link->samples_sent();
 
     host.stop_session();
     CHECK_THROWS_AS(host.tick(), std::logic_error);
-    // Without new SAMPLES the stream goes stale, and the keyboard reports no data.
+    // A stopped keyboard reports no data while the final tick is still fresh.
+    ++ticks;
+    REQUIRE(pair.sent_up_to(ticks));
     REQUIRE(wait_until(
         [&]
         {
             robot.session->update();
-            return !robot.session->is_fresh();
+            return robot.session->is_fresh() && !held_keys(*robot.keyboards[0], *robot.session);
         }));
-    CHECK_FALSE(held_keys(*robot.keyboards[0], *robot.session));
-    CHECK_FALSE(robot.session->tick_age_ns().has_value());
-    // The stop sent no SAMPLES: one would make the keyboard's last record fresh again.
-    CHECK(pair.link->samples_sent() == sent);
+    CHECK(pair.link->samples_sent().size() == sent.size() + 1);
     CHECK(host.alive());
     CHECK(pair.client->alive());
     CHECK_NOTHROW(pair.client->throw_if_failed());
@@ -1206,7 +1211,7 @@ TEST_CASE("RemoteSessionHost: stop_session ends the trackers, keeps the link, an
     host.tick();
     ++ticks;
     REQUIRE(pair.sent_up_to(ticks));
-    CHECK(pair.link->samples_sent().size() == sent.size() + 1);
+    CHECK(pair.link->samples_sent().size() == sent.size() + 2);
     REQUIRE(robot_reads({ KEY_A }));
     CHECK(robot.stream->dropped_messages() == 0);
     CHECK(pair.client->alive());
@@ -1251,6 +1256,8 @@ TEST_CASE("RemoteSessionHost: stop_session does nothing without a session, twice
         REQUIRE(pair.sent_up_to(ticks));
         sent = pair.link->samples_sent();
         host.stop_session();
+        sent.push_back(++ticks);
+        REQUIRE(pair.sent_up_to(ticks));
         host.stop_session();
     }
     SECTION("after a failed start")
@@ -1264,17 +1271,99 @@ TEST_CASE("RemoteSessionHost: stop_session does nothing without a session, twice
         host.stop_session();
         host.stop_session();
     }
-    // Long enough for the link to send a SAMPLES, had a stop queued one.
-    std::this_thread::sleep_for(50ms);
     CHECK(pair.link->samples_sent() == sent);
     CHECK(host.alive());
     CHECK(pair.client->alive());
 
     start();
     REQUIRE(robot_reads_w());
-    // No stop took a tick number.
+    // Only the stop of a running session took a tick number.
     CHECK(pair.sent_up_to(ticks));
     CHECK(robot.stream->dropped_messages() == 0);
+}
+
+TEST_CASE("RemoteSessionHost: pending keyboard samples end before a new channel map", "[remote][session][network]")
+{
+    Robot robot(2, 5'000'000'000);
+    HostOnSocketPair pair(robot.stream);
+    auto keyboard = std::make_shared<core::KeyboardTracker>();
+    const auto provider = keyboard->create_provider();
+    provider->key_down(KEY_W);
+    pair.host->start_session({ keyboard }, { { keyboard.get(), "0" } }, placeholder_handles(), {}, robot.topics());
+    pair.host->tick();
+    REQUIRE(robot.wait_for_keys(0, { KEY_W }));
+
+    pair.link->hold(true);
+    SECTION("a held key when the session stops")
+    {
+        pair.host->tick();
+    }
+    SECTION("the provider already went away but its last update is still queued")
+    {
+        provider->close();
+        pair.host->tick(); // releases
+        pair.host->tick(); // no provider
+    }
+    pair.host->stop_session();
+
+    // Both writers allocate the first channel ID, but the new one names a different keyboard.
+    auto next = std::make_shared<core::KeyboardTracker>();
+    const auto next_provider = next->create_provider();
+    next_provider->key_down(KEY_K);
+    pair.host->start_session({ next }, { { next.get(), "1" } }, placeholder_handles(), {}, robot.topics());
+    pair.host->tick();
+    pair.link->hold(false);
+
+    REQUIRE(robot.wait_for_keys(1, { KEY_K }));
+    CHECK(robot.session->is_fresh());
+    CHECK_FALSE(held_keys(*robot.keyboards[0], *robot.session));
+    CHECK(pair.link->samples_sent() == std::vector<uint64_t>{ 1, 3, 4 });
+    CHECK(robot.stream->dropped_messages() == 0);
+}
+
+TEST_CASE("RemoteSessionHost: robot state continues across a tracker restart", "[remote][session][robot_state]")
+{
+    Robot robot;
+    HostOnSocketPair pair(robot.stream);
+    auto store = std::make_shared<core::RobotStateStore>();
+    pair.host->attach_robot_state(store);
+    core::RobotSeriesDeclaration arm;
+    arm.name = "arm";
+    arm.shape = "test";
+    arm.message_encoding = "json";
+    pair.client->set_robot_state({ arm });
+    pair.client->start_robot_state();
+    const auto publish = [&](uint8_t value)
+    {
+        const std::vector<uint8_t> reading{ value };
+        REQUIRE(pair.client->publish_robot_record("arm", reading, core::os_monotonic_now_ns()));
+        REQUIRE(wait_until(
+            [&]
+            {
+                const auto received = store->latest("arm", core::os_monotonic_now_ns()).data;
+                return received && *received == reading;
+            }));
+    };
+
+    auto keyboard = std::make_shared<core::KeyboardTracker>();
+    const auto provider = keyboard->create_provider();
+    const auto start = [&]
+    {
+        pair.host->start_session({ keyboard }, { { keyboard.get(), "0" } }, placeholder_handles(), {}, robot.topics());
+        pair.host->tick();
+    };
+    provider->key_down(KEY_W);
+    start();
+    REQUIRE(robot.wait_for_keys(0, { KEY_W }));
+    publish('1');
+    pair.host->stop_session();
+    publish('2');
+    provider->key_up(KEY_W);
+    start();
+    REQUIRE(robot.wait_for_keys(0, {}));
+    publish('3');
+    CHECK(store->session_count() == 1);
+    CHECK(store->dropped_records() == 0);
 }
 
 #if defined(XR_USE_TIMESPEC)
