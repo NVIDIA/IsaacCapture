@@ -11,6 +11,7 @@
 #include <mcap/writer.hpp>
 #include <robot_state_store/robot_state_store.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <initializer_list>
@@ -1061,6 +1062,35 @@ TEST_CASE("RobotStateStore: bytes that are no snapshot of this build are refused
     CHECK(reader.connected());
     CHECK(names(reader) == std::vector<std::string>{ "robot_description", "arm", "status" });
     CHECK(text(reader.latest("arm", 5)) == "angles");
+}
+
+TEST_CASE("RobotStateStore: snapshots enforce the schema and record limits independently", "[robot_state_store][unit]")
+{
+    constexpr size_t kLimit = 1u << 20;
+    core::RobotStateStore server;
+    server.begin_session();
+    server.declare_series(core::RobotSeriesInfo{ .name = "arm", .schema_data = Bytes(kLimit, 's') });
+    server.put_record("arm", Bytes(kLimit, 'r'), 1, 1, 1, {});
+    const Bytes good = server.export_snapshot();
+    core::RobotStateStore reader;
+    reader.import_snapshot(good);
+    REQUIRE(reader.export_snapshot() == good);
+
+    // Extend just one blob and its little-endian length so the snapshot is otherwise complete.
+    for (const uint8_t marker : { 's', 'r' })
+    {
+        CAPTURE(marker);
+        Bytes oversized = good;
+        Bytes prefix;
+        put<uint32_t>(prefix, kLimit);
+        prefix.push_back(marker);
+        const auto length = std::search(oversized.begin(), oversized.end(), prefix.begin(), prefix.end());
+        REQUIRE(length != oversized.end());
+        ++*length;
+        oversized.insert(length + sizeof(uint32_t), marker);
+        CHECK_THROWS_AS(reader.import_snapshot(oversized), std::runtime_error);
+        CHECK(reader.export_snapshot() == good);
+    }
 }
 
 TEST_CASE("RobotStateStore: many threads read while one writes", "[robot_state_store][unit]")
