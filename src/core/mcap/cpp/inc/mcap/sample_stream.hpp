@@ -90,8 +90,8 @@ std::vector<uint8_t> merge_samples_records(std::span<const uint8_t> older, std::
  * add_setup() and add_samples() take what TrackerSampleStreamWriter produced and may run on a receive
  * thread. snapshot() publishes what has arrived to the session thread, which reads it through
  * latest() and channel(), so every tracker read during one session update sees the same state.
- * A topic keeps its newest record across ticks, as a tracker keeps its last sample until a new
- * one arrives.
+ * A topic keeps its newest record across ticks. A change to its schema or message encoding
+ * clears that record on the next snapshot.
  */
 class TrackerSampleStreamReader
 {
