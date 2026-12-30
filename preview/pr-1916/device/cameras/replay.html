@@ -464,12 +464,11 @@
                   
   <section id="replay-cameras">
 <h1>Replay cameras<a class="headerlink" href="#replay-cameras" title="Link to this heading">#</a></h1>
-<p><code class="docutils literal notranslate"><span class="pre">camera_replay</span></code> is the camera plugin that plays recorded video files as cameras. A reader
-gets their frames as it gets any camera’s, so a viewer, a tracker or a recorder can be
-developed and tested without the camera, and gets the same frames in the same order, from
-wherever in the recording it joins. A recording
-is a raw H.264 or HEVC stream. A camera plays one recording, or the left and the right
-recording of a stereo pair, whose frames of the same index are published as one frame set.</p>
+<p><code class="docutils literal notranslate"><span class="pre">camera_replay</span></code> is the camera plugin that plays recorded video files as cameras, so a
+viewer, a tracker or a recorder can be developed and tested without the camera. A recording
+is a raw H.264 or HEVC file. A camera plays one recording, or the left and the right
+recording of a stereo pair as one frame set. The frames are decoded on the GPU and stay
+there.</p>
 <div class="pst-scrollable-table-container"><table class="table">
 <colgroup>
 <col style="width: 28.0%" />
@@ -483,8 +482,8 @@ recording of a stereo pair, whose frames of the same index are published as one 
 <td><p><code class="docutils literal notranslate"><span class="pre">camera_replay_plugin</span></code>, <code class="docutils literal notranslate"><span class="pre">camera-replay.sock</span></code></p></td>
 </tr>
 <tr class="row-odd"><td><p>Needs</p></td>
-<td><p>CUDA Toolkit to build. At run time the NVIDIA driver and a GPU with a hardware video
-decoder, and the CUDA runtime library (<code class="docutils literal notranslate"><span class="pre">libcudart</span></code>) where the build links it in. Tested on x86_64 with NVDEC; the Jetson decoder path is untested.</p></td>
+<td><p>CUDA Toolkit to build, and an NVIDIA GPU with a hardware video decoder at run time.
+Tested on x86_64; the Jetson decoder is untested.</p></td>
 </tr>
 <tr class="row-even"><td><p>Source</p></td>
 <td><p><a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/tree/main/src/plugins/camera_replay" rel="noopener noreferrer" target="_blank">src/plugins/camera_replay</a></p></td>
@@ -492,53 +491,59 @@ decoder, and the CUDA runtime library (<code class="docutils literal notranslate
 </tbody>
 </table>
 </div>
-<section id="how-it-works">
-<h2>How it works<a class="headerlink" href="#how-it-works" title="Link to this heading">#</a></h2>
-<p>The plugin maps each recording when its camera is opened and splits it into access units,
-one coded picture each. It decodes the first one to learn the image’s size. From then on it
-hands the hardware video decoder one access unit per frame period. The decoder copies each
-picture, in <code class="docutils literal notranslate"><span class="pre">nv12</span></code>, from its own surface into a buffer of the camera’s pool on the GPU,
-and readers look at that buffer in place. Nothing passes through host memory, the plugin
-converts nothing, and no reader is told that the frames come from a file. Playback starts
-when the camera is opened, with the plugin, not when a reader connects.</p>
-</section>
 <section id="build">
 <h2>Build<a class="headerlink" href="#build" title="Link to this heading">#</a></h2>
-<p>The plugin has its own build option, which also turns on the hardware video decoder of the
-repository. Without the CUDA Toolkit the plugin is skipped with a warning. It is not part
-of the Python package. <code class="docutils literal notranslate"><span class="pre">camera_bench</span></code>, the reader used below, is a target of its own.</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>cmake<span class="w"> </span>-B<span class="w"> </span>build<span class="w"> </span>-DBUILD_PLUGIN_CAMERA_REPLAY<span class="o">=</span>ON
-cmake<span class="w"> </span>--build<span class="w"> </span>build<span class="w"> </span>--target<span class="w"> </span>camera_replay_plugin<span class="w"> </span>camera_bench<span class="w"> </span>--parallel
+cmake<span class="w"> </span>--build<span class="w"> </span>build<span class="w"> </span>--target<span class="w"> </span>camera_replay_plugin<span class="w"> </span>--parallel
 </pre></div>
 </div>
-<div class="pst-scrollable-table-container"><table class="table">
-<colgroup>
-<col style="width: 18.0%" />
-<col style="width: 82.0%" />
-</colgroup>
-<thead>
-<tr class="row-odd"><th class="head"><p>Machine</p></th>
-<th class="head"><p>What the build and the plugin need</p></th>
-</tr>
-</thead>
-<tbody>
-<tr class="row-even"><td><p>Workstation</p></td>
-<td><p>The CUDA Toolkit, and the headers of the NVIDIA Video Codec SDK, which the configure
-step downloads unless <code class="docutils literal notranslate"><span class="pre">MEDIA_CODEC_SDK_ROOT</span></code> names a directory that has them. At
-run time, the NVIDIA driver and a GPU that decodes the recording’s format (NVDEC).</p></td>
-</tr>
-<tr class="row-odd"><td><p>Jetson</p></td>
-<td><p>NVDEC where the board’s driver has it, and otherwise the board’s V4L2 decoder, built
-from the Jetson Multimedia API (<code class="docutils literal notranslate"><span class="pre">JETSON_MMAPI_ROOT</span></code>). This path is untested.</p></td>
-</tr>
-</tbody>
-</table>
+<p>The configure step downloads the headers of the NVIDIA Video Codec SDK, unless
+<code class="docutils literal notranslate"><span class="pre">MEDIA_CODEC_SDK_ROOT</span></code> names a directory that has them. Without the CUDA Toolkit the
+plugin is skipped with a warning. It is not part of the Python package.</p>
+</section>
+<section id="make-a-recording">
+<h2>Make a recording<a class="headerlink" href="#make-a-recording" title="Link to this heading">#</a></h2>
+<p>A recording is the video alone, as a raw stream: an MP4 or another container is not
+played. The video is H.264 or HEVC, 8-bit 4:2:0, progressive, without B-frames, and its
+first frame is a keyframe. FFmpeg writes such a file from any video it reads: <code class="docutils literal notranslate"><span class="pre">-bf</span> <span class="pre">0</span></code>
+leaves B-frames out, and <code class="docutils literal notranslate"><span class="pre">-g</span> <span class="pre">30</span></code> makes every thirtieth frame a keyframe.</p>
+<div class="sd-tab-set docutils">
+<input checked="checked" id="sd-tab-item-0" name="sd-tab-set-0" type="radio">
+<label class="sd-tab-label" for="sd-tab-item-0">
+One stream</label><div class="sd-tab-content docutils">
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="c1"># H.264</span>
+ffmpeg<span class="w"> </span>-i<span class="w"> </span>input.mp4<span class="w"> </span>-an<span class="w"> </span>-c:v<span class="w"> </span>libx264<span class="w"> </span>-bf<span class="w"> </span><span class="m">0</span><span class="w"> </span>-g<span class="w"> </span><span class="m">30</span><span class="w"> </span>-pix_fmt<span class="w"> </span>yuv420p<span class="w"> </span>-f<span class="w"> </span>h264<span class="w"> </span>head.h264
+
+<span class="c1"># HEVC</span>
+ffmpeg<span class="w"> </span>-i<span class="w"> </span>input.mp4<span class="w"> </span>-an<span class="w"> </span>-c:v<span class="w"> </span>libx265<span class="w"> </span>-x265-params<span class="w"> </span><span class="nv">bframes</span><span class="o">=</span><span class="m">0</span>:keyint<span class="o">=</span><span class="m">30</span><span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>-pix_fmt<span class="w"> </span>yuv420p<span class="w"> </span>-f<span class="w"> </span>hevc<span class="w"> </span>head.h265
+</pre></div>
 </div>
-<p>There is no software decoder, and no option for frames in host memory: the decoder writes
-CUDA memory. The executable links the NVIDIA driver’s CUDA library (<code class="docutils literal notranslate"><span class="pre">libcuda.so.1</span></code>) and
-does not start without it. The decoder library also asks for the CUDA runtime library
-(<code class="docutils literal notranslate"><span class="pre">libcudart</span></code>): a linker that drops libraries nothing refers to, as Ubuntu’s does, leaves
-it out, and with another the plugin needs it at run time too.</p>
+</div>
+<input id="sd-tab-item-1" name="sd-tab-set-0" type="radio">
+<label class="sd-tab-label" for="sd-tab-item-1">
+A stereo pair</label><div class="sd-tab-content docutils">
+<p>A stereo video with the two eyes side by side, cut into its left and its right half:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>ffmpeg<span class="w"> </span>-i<span class="w"> </span>stereo.mp4<span class="w"> </span>-an<span class="w"> </span>-vf<span class="w"> </span><span class="s2">"crop=iw/2:ih:0:0"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>-c:v<span class="w"> </span>libx264<span class="w"> </span>-bf<span class="w"> </span><span class="m">0</span><span class="w"> </span>-g<span class="w"> </span><span class="m">30</span><span class="w"> </span>-pix_fmt<span class="w"> </span>yuv420p<span class="w"> </span>-f<span class="w"> </span>h264<span class="w"> </span>left.h264
+ffmpeg<span class="w"> </span>-i<span class="w"> </span>stereo.mp4<span class="w"> </span>-an<span class="w"> </span>-vf<span class="w"> </span><span class="s2">"crop=iw/2:ih:iw/2:0"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>-c:v<span class="w"> </span>libx264<span class="w"> </span>-bf<span class="w"> </span><span class="m">0</span><span class="w"> </span>-g<span class="w"> </span><span class="m">30</span><span class="w"> </span>-pix_fmt<span class="w"> </span>yuv420p<span class="w"> </span>-f<span class="w"> </span>h264<span class="w"> </span>right.h264
+</pre></div>
+</div>
+</div>
+<input id="sd-tab-item-2" name="sd-tab-set-0" type="radio">
+<label class="sd-tab-label" for="sd-tab-item-2">
+A test pattern</label><div class="sd-tab-content docutils">
+<p>Ten seconds of a pattern with a frame counter, for a first try without a video:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>ffmpeg<span class="w"> </span>-f<span class="w"> </span>lavfi<span class="w"> </span>-i<span class="w"> </span><span class="nv">testsrc2</span><span class="o">=</span><span class="nv">size</span><span class="o">=</span>1280x720:rate<span class="o">=</span><span class="m">30</span><span class="w"> </span>-t<span class="w"> </span><span class="m">10</span><span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>-c:v<span class="w"> </span>libx264<span class="w"> </span>-bf<span class="w"> </span><span class="m">0</span><span class="w"> </span>-g<span class="w"> </span><span class="m">30</span><span class="w"> </span>-pix_fmt<span class="w"> </span>yuv420p<span class="w"> </span>-f<span class="w"> </span>h264<span class="w"> </span>head.h264
+</pre></div>
+</div>
+</div>
+</div>
+<p>The file’s name says what it is: <code class="docutils literal notranslate"><span class="pre">.h264</span></code> or <code class="docutils literal notranslate"><span class="pre">.264</span></code> for H.264, and <code class="docutils literal notranslate"><span class="pre">.h265</span></code>, <code class="docutils literal notranslate"><span class="pre">.hevc</span></code>
+or <code class="docutils literal notranslate"><span class="pre">.265</span></code> for HEVC. Do not overwrite a recording while it plays: write the new one beside
+it and start the plugin again.</p>
 </section>
 <section id="configure">
 <h2>Configure<a class="headerlink" href="#configure" title="Link to this heading">#</a></h2>
@@ -575,45 +580,40 @@ it out, and with another the plugin needs it at run time too.</p>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">left</span></code>, <code class="docutils literal notranslate"><span class="pre">right</span></code></p></td>
 <td><p>none</p></td>
-<td><p>The two recordings of a pair. They are given together, and instead of <code class="docutils literal notranslate"><span class="pre">file</span></code>.</p></td>
+<td><p>The two recordings of a pair, with the same number of frames. The two go together,
+and replace <code class="docutils literal notranslate"><span class="pre">file</span></code>.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">fps</span></code></p></td>
 <td><p>30</p></td>
-<td><p>1 to 1000: the frames played each second. A raw stream carries no times, so give the
-rate the video was recorded at, as a whole number.</p></td>
+<td><p>1 to 1000, a whole number. A raw stream carries no times, so give the rate the video
+was recorded at.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">loop</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">on</span></code></p></td>
-<td><p>What follows the last frame. <code class="docutils literal notranslate"><span class="pre">on</span></code>: the recording starts again, and readers are
-told the camera restarted. <code class="docutils literal notranslate"><span class="pre">seamless</span></code>: it starts again as if the first frame
-followed the last. <code class="docutils literal notranslate"><span class="pre">off</span></code>: the camera ends. See <a class="reference internal" href="#loops-and-the-end">Loops and the end</a>.</p></td>
+<td><p>What follows the last frame. <code class="docutils literal notranslate"><span class="pre">on</span></code>: the recording starts again, and readers see
+<code class="docutils literal notranslate"><span class="pre">generation</span></code> go up, as for a camera that was plugged in again. <code class="docutils literal notranslate"><span class="pre">seamless</span></code>: it
+starts again as if the first frame followed the last, for a recording that ends
+where it starts. <code class="docutils literal notranslate"><span class="pre">off</span></code>: the camera ends.</p></td>
 </tr>
 </tbody>
 </table>
 </div>
-<p>An option the plugin does not know is an error. A recording’s name says what it is, in
-either case: <code class="docutils literal notranslate"><span class="pre">.h264</span></code> or <code class="docutils literal notranslate"><span class="pre">.264</span></code> for H.264, and <code class="docutils literal notranslate"><span class="pre">.h265</span></code>, <code class="docutils literal notranslate"><span class="pre">.hevc</span></code> or <code class="docutils literal notranslate"><span class="pre">.265</span></code> for HEVC.</p>
-<div class="admonition important">
-<p class="admonition-title">Important</p>
-<p><strong>Name recordings by absolute paths.</strong> A relative path is taken from the plugin’s
-working directory. When an application starts the plugin through the plugin manager,
-that is the folder of the plugin’s <code class="docutils literal notranslate"><span class="pre">plugin.yaml</span></code>, not the application’s. A camera’s
-<code class="docutils literal notranslate"><span class="pre">calibration</span></code> in the same file is different: it is looked for beside the
-configuration file.</p>
-</div>
+<p>An option the plugin does not know is an error. Name recordings by absolute paths: a
+relative path is taken from the plugin’s working directory, which for a plugin the plugin
+manager starts is the folder of its <code class="docutils literal notranslate"><span class="pre">plugin.yaml</span></code>.</p>
 </section>
 <section id="run">
 <h2>Run<a class="headerlink" href="#run" title="Link to this heading">#</a></h2>
 <div class="sd-tab-set docutils">
-<input checked="checked" id="sd-tab-item-0" name="sd-tab-set-0" type="radio">
-<label class="sd-tab-label" for="sd-tab-item-0">
+<input checked="checked" id="sd-tab-item-3" name="sd-tab-set-1" type="radio">
+<label class="sd-tab-label" for="sd-tab-item-3">
 Configuration file</label><div class="sd-tab-content docutils">
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>./build/src/plugins/camera_replay/app/camera_replay_plugin
 </pre></div>
 </div>
 </div>
-<input id="sd-tab-item-1" name="sd-tab-set-0" type="radio">
-<label class="sd-tab-label" for="sd-tab-item-1">
+<input id="sd-tab-item-4" name="sd-tab-set-1" type="radio">
+<label class="sd-tab-label" for="sd-tab-item-4">
 Command line</label><div class="sd-tab-content docutils">
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>./build/src/plugins/camera_replay/app/camera_replay_plugin<span class="w"> </span><span class="se">\</span>
 <span class="w">    </span>--camera<span class="o">=</span>head:left<span class="o">=</span>/data/recordings/left.h264,right<span class="o">=</span>/data/recordings/right.h264,fps<span class="o">=</span><span class="m">30</span><span class="w"> </span><span class="se">\</span>
@@ -622,17 +622,9 @@ Command line</label><div class="sd-tab-content docutils">
 </div>
 </div>
 </div>
-<p>The other arguments are those of every camera plugin: see
-<a class="reference internal" href="index.html"><span class="doc">Run a camera plugin</span></a>. The plugin does not look for recordings: with <code class="docutils literal notranslate"><span class="pre">--auto</span></code>
-it finds no camera and stops with an error. A path with a comma in it is named in the
-configuration file, because a comma ends an option of <code class="docutils literal notranslate"><span class="pre">--camera</span></code>.</p>
-<p>The decoder works on the first GPU the plugin’s process sees, and the frames are on that
-GPU. To use another, set <code class="docutils literal notranslate"><span class="pre">CUDA_VISIBLE_DEVICES</span></code> for the plugin.</p>
-<p>To check what is played, read the camera with <code class="docutils literal notranslate"><span class="pre">camera_bench</span></code>, which prints the streams and
-the rate it reads them at:</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>./build/src/plugins/camera_synthetic/tools/camera_bench<span class="w"> </span>--group<span class="o">=</span>head<span class="w"> </span>--frames<span class="o">=</span><span class="m">300</span>
-</pre></div>
-</div>
+<p>The plugin does not look for recordings: with <code class="docutils literal notranslate"><span class="pre">--auto</span></code> it finds no camera and stops.
+Playback starts with the plugin, not when a reader connects. The decoder uses the first GPU
+the plugin’s process sees; set <code class="docutils literal notranslate"><span class="pre">CUDA_VISIBLE_DEVICES</span></code> to choose another.</p>
 </section>
 <section id="what-a-camera-publishes">
 <h2>What a camera publishes<a class="headerlink" href="#what-a-camera-publishes" title="Link to this heading">#</a></h2>
@@ -651,193 +643,50 @@ the rate it reads them at:</p>
 <tbody>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">file</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">head/0</span></code></p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">nv12</span></code>, on the GPU</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">nv12</span></code></p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">left</span></code>, <code class="docutils literal notranslate"><span class="pre">right</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">head/left</span></code> and <code class="docutils literal notranslate"><span class="pre">head/right</span></code></p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">nv12</span></code>, on the GPU</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">nv12</span></code></p></td>
 </tr>
 </tbody>
 </table>
 </div>
 <ul class="simple">
-<li><p><strong>Memory.</strong> The frames are on the GPU, in the memory of a CUDA device, and a reader gets
-them on the device: see <a class="reference internal" href="index.html#cameras-frames-on-a-gpu"><span class="std std-ref">Frames on a GPU</span></a>. There is no
-option for frames in host memory.</p></li>
-<li><p><strong>Size.</strong> A stream has the size of its recording, which the plugin learns from the first
-frame. <code class="docutils literal notranslate"><span class="pre">frame_rate</span></code> is <code class="docutils literal notranslate"><span class="pre">fps</span></code>.</p></li>
-<li><p><strong>A pair.</strong> Frame <code class="docutils literal notranslate"><span class="pre">n</span></code> of <code class="docutils literal notranslate"><span class="pre">left</span></code> and frame <code class="docutils literal notranslate"><span class="pre">n</span></code> of <code class="docutils literal notranslate"><span class="pre">right</span></code> are one frame set, so a
-reader has both images of a frame or neither. The two recordings have the same number of
-frames.</p></li>
+<li><p><strong>Memory.</strong> The frames are on the GPU, and a reader gets them on the device: see
+<a class="reference internal" href="index.html#cameras-frames-on-a-gpu"><span class="std std-ref">Frames on a GPU</span></a>. There is no option for host memory.</p></li>
+<li><p><strong>Size.</strong> A stream has the size of its recording. <code class="docutils literal notranslate"><span class="pre">frame_rate</span></code> is <code class="docutils literal notranslate"><span class="pre">fps</span></code>.</p></li>
 <li><p><strong>Frame number.</strong> <code class="docutils literal notranslate"><span class="pre">device_frame_id</span></code> counts the frames the camera played since it was
-opened, across loops. A frame that was not published, because a stream’s pool had no free
-slot, leaves a gap.</p></li>
-<li><p><strong>Times.</strong> Frame <code class="docutils literal notranslate"><span class="pre">n</span></code> of a camera is due <code class="docutils literal notranslate"><span class="pre">n</span></code> frame periods after its first frame, on
-the host’s monotonic clock. <code class="docutils literal notranslate"><span class="pre">capture_ns</span></code> is that time, so the rate does not drift
-however long the camera plays. <code class="docutils literal notranslate"><span class="pre">sdk_ready_ns</span></code> is when the frame set’s images were
-decoded. <code class="docutils literal notranslate"><span class="pre">device_time_ns</span></code> is the recording’s own clock: the frame’s index in the
-recording times the frame period, and 0 again at every loop. With <code class="docutils literal notranslate"><span class="pre">loop:</span> <span class="pre">seamless</span></code> it
-goes on counting.</p></li>
-<li><p><strong>Parameters.</strong> A recording says nothing of its lens, so a stream has no intrinsics and no
-pose, and its <code class="docutils literal notranslate"><span class="pre">shutter</span></code> and <code class="docutils literal notranslate"><span class="pre">capture_moment</span></code> are unknown. A calibration file gives
-the camera its lens and pose: see <a class="reference internal" href="#add-a-calibration">Add a calibration</a>.</p></li>
-<li><p><strong>Color.</strong> A stream’s <code class="docutils literal notranslate"><span class="pre">color_range</span></code> and <code class="docutils literal notranslate"><span class="pre">color_matrix</span></code> are what the recording’s video
-signal information says, and the limited range and BT.601 for a recording that has none.</p></li>
+opened, across loops.</p></li>
+<li><p><strong>Times.</strong> <code class="docutils literal notranslate"><span class="pre">capture_ns</span></code> is the time the frame was due: frames are played on a fixed
+schedule, so the rate does not drift. <code class="docutils literal notranslate"><span class="pre">sdk_ready_ns</span></code> is when the frame was decoded.
+<code class="docutils literal notranslate"><span class="pre">device_time_ns</span></code> is the frame’s time in the recording, and starts from 0 again at
+every loop, except with <code class="docutils literal notranslate"><span class="pre">loop:</span> <span class="pre">seamless</span></code>.</p></li>
+<li><p><strong>Parameters.</strong> A recording says nothing of its lens, so a stream has no intrinsics and
+no pose, and its <code class="docutils literal notranslate"><span class="pre">shutter</span></code> and <code class="docutils literal notranslate"><span class="pre">capture_moment</span></code> are unknown. A calibration file,
+named by the camera’s <code class="docutils literal notranslate"><span class="pre">calibration</span></code> setting, gives it its lens and pose: see
+<a class="reference internal" href="calibration.html"><span class="doc">Add a Camera’s Calibration</span></a>. Its streams are <code class="docutils literal notranslate"><span class="pre">left</span></code> and <code class="docutils literal notranslate"><span class="pre">right</span></code> for a pair and <code class="docutils literal notranslate"><span class="pre">0</span></code> for one
+recording, measured at the recording’s size.</p></li>
+<li><p><strong>Colour.</strong> A stream’s <code class="docutils literal notranslate"><span class="pre">color_range</span></code> and <code class="docutils literal notranslate"><span class="pre">color_matrix</span></code> are what the recording says,
+and limited range and BT.601 when it says nothing.</p></li>
 </ul>
-</section>
-<section id="loops-and-the-end">
-<h2>Loops and the end<a class="headerlink" href="#loops-and-the-end" title="Link to this heading">#</a></h2>
-<div class="pst-scrollable-table-container"><table class="table">
-<colgroup>
-<col style="width: 16.0%" />
-<col style="width: 42.0%" />
-<col style="width: 42.0%" />
-</colgroup>
-<thead>
-<tr class="row-odd"><th class="head"><p><code class="docutils literal notranslate"><span class="pre">loop</span></code></p></th>
-<th class="head"><p>After the last frame</p></th>
-<th class="head"><p>What a reader sees</p></th>
-</tr>
-</thead>
-<tbody>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">on</span></code></p></td>
-<td><p>The recording starts again, as a restart of the camera</p></td>
-<td><p>Frame sets go on in the next <code class="docutils literal notranslate"><span class="pre">generation</span></code>, as after a camera was unplugged and
-came back, and <code class="docutils literal notranslate"><span class="pre">device_time_ns</span></code> is 0 again. A reader that follows what moves from
-one frame to the next, such as a tracker, starts again there and is not shown a
-jump. A recording of one frame is a still picture and does not restart.</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">seamless</span></code></p></td>
-<td><p>The recording starts again as if its first frame followed its last</p></td>
-<td><p>Nothing: the generation stays and <code class="docutils literal notranslate"><span class="pre">device_time_ns</span></code> goes on. For a recording that
-ends where it starts, such as a rendered scene whose camera moves in a closed path;
-a reader such as a tracker then sees continuous motion. A recording that does not
-end where it starts shows such a reader a jump.</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">off</span></code></p></td>
-<td><p>The camera ends</p></td>
-<td><p>No further frame set: <code class="docutils literal notranslate"><span class="pre">next</span></code> returns nothing, also for a reader that opens the
-camera afterwards. Readers stay connected.</p></td>
-</tr>
-</tbody>
-</table>
+<details class="sd-sphinx-override sd-dropdown sd-card sd-mb-3">
+<summary class="sd-summary-title sd-card-header">
+<span class="sd-summary-text">When a recording ends</span><span class="sd-summary-state-marker sd-summary-chevron-right"><svg version="1.1" width="1.5em" height="1.5em" class="sd-octicon sd-octicon-chevron-right" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.72 18.78a.75.75 0 0 1 0-1.06L14.44 12 8.72 6.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018l6.25 6.25a.75.75 0 0 1 0 1.06l-6.25 6.25a.75.75 0 0 1-1.06 0Z"></path></svg></span></summary><div class="sd-summary-content sd-card-body docutils">
+<p class="sd-card-text">With <code class="docutils literal notranslate"><span class="pre">loop:</span> <span class="pre">off</span></code> the camera ends after the last frame. Readers stay connected and get
+no further frame set. The plugin logs <code class="docutils literal notranslate"><span class="pre">played</span> <span class="pre">its</span> <span class="pre">recording</span> <span class="pre">to</span> <span class="pre">the</span> <span class="pre">end</span></code> and then
+<code class="docutils literal notranslate"><span class="pre">is</span> <span class="pre">not</span> <span class="pre">served:</span> <span class="pre">its</span> <span class="pre">recording</span> <span class="pre">has</span> <span class="pre">played</span> <span class="pre">to</span> <span class="pre">the</span> <span class="pre">end</span></code>, and keeps running with its other
+cameras. To play the recording again, start the plugin again.</p>
 </div>
-<p>With <code class="docutils literal notranslate"><span class="pre">loop:</span> <span class="pre">off</span></code> the plugin logs <code class="docutils literal notranslate"><span class="pre">played</span> <span class="pre">its</span> <span class="pre">recording</span> <span class="pre">to</span> <span class="pre">the</span> <span class="pre">end</span></code> and lets go of the
-camera as it does of one that was unplugged, which shows as two warnings, <code class="docutils literal notranslate"><span class="pre">is</span> <span class="pre">gone</span></code> and
-<code class="docutils literal notranslate"><span class="pre">is</span> <span class="pre">not</span> <span class="pre">served:</span> <span class="pre">its</span> <span class="pre">recording</span> <span class="pre">has</span> <span class="pre">played</span> <span class="pre">to</span> <span class="pre">the</span> <span class="pre">end</span></code>. Nothing else says that playback
-finished: the plugin keeps running, with its other cameras, until it is stopped. To play
-the recording again, start the plugin again.</p>
-<p>A reader that needs a recording from its first frame to its last opens the camera in order,
-with <code class="docutils literal notranslate"><span class="pre">loop:</span> <span class="pre">on</span></code>, and takes the frames of one generation that begins with
-<code class="docutils literal notranslate"><span class="pre">device_time_ns</span></code> 0. That is a complete pass only for a reader that keeps up: one that
-falls behind its window skips frame sets, which <code class="docutils literal notranslate"><span class="pre">skipped</span></code> counts.</p>
-</section>
-<section id="make-a-recording">
-<h2>Make a recording<a class="headerlink" href="#make-a-recording" title="Link to this heading">#</a></h2>
-<p>A recording is the video alone, as a raw Annex-B stream. An MP4 or another container is not
-played. What the decoder takes:</p>
-<ul class="simple">
-<li><p>H.264 or HEVC, 8 bits, 4:2:0, progressive, with an even width and height.</p></li>
-<li><p>No B-frames: every frame is stored in the order it is shown.</p></li>
-<li><p>One layer and one view. Layered video, such as MV-HEVC spatial video, is refused.</p></li>
-<li><p>A keyframe as the first frame. Keyframes at regular intervals after it keep a damaged
-frame from showing for long.</p></li>
-</ul>
-<p>FFmpeg writes such a stream from any video it reads. <code class="docutils literal notranslate"><span class="pre">-bf</span> <span class="pre">0</span></code> leaves B-frames out, and
-<code class="docutils literal notranslate"><span class="pre">-g</span> <span class="pre">30</span></code> makes every thirtieth frame a keyframe.</p>
-<div class="sd-tab-set docutils">
-<input checked="checked" id="sd-tab-item-2" name="sd-tab-set-1" type="radio">
-<label class="sd-tab-label" for="sd-tab-item-2">
-One stream</label><div class="sd-tab-content docutils">
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="c1"># H.264</span>
-ffmpeg<span class="w"> </span>-i<span class="w"> </span>input.mp4<span class="w"> </span>-an<span class="w"> </span>-c:v<span class="w"> </span>libx264<span class="w"> </span>-bf<span class="w"> </span><span class="m">0</span><span class="w"> </span>-g<span class="w"> </span><span class="m">30</span><span class="w"> </span>-pix_fmt<span class="w"> </span>yuv420p<span class="w"> </span>-f<span class="w"> </span>h264<span class="w"> </span>head.h264
-
-<span class="c1"># HEVC</span>
-ffmpeg<span class="w"> </span>-i<span class="w"> </span>input.mp4<span class="w"> </span>-an<span class="w"> </span>-c:v<span class="w"> </span>libx265<span class="w"> </span>-x265-params<span class="w"> </span><span class="nv">bframes</span><span class="o">=</span><span class="m">0</span>:keyint<span class="o">=</span><span class="m">30</span><span class="w"> </span><span class="se">\</span>
-<span class="w">    </span>-pix_fmt<span class="w"> </span>yuv420p<span class="w"> </span>-f<span class="w"> </span>hevc<span class="w"> </span>head.h265
-</pre></div>
-</div>
-</div>
-<input id="sd-tab-item-3" name="sd-tab-set-1" type="radio">
-<label class="sd-tab-label" for="sd-tab-item-3">
-A stereo pair</label><div class="sd-tab-content docutils">
-<p>A stereo video with the two eyes side by side is cut into the two recordings of a
-pair with <code class="docutils literal notranslate"><span class="pre">crop</span></code>, the left half and the right half:</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>ffmpeg<span class="w"> </span>-i<span class="w"> </span>stereo.mp4<span class="w"> </span>-an<span class="w"> </span>-vf<span class="w"> </span><span class="s2">"crop=iw/2:ih:0:0"</span><span class="w"> </span><span class="se">\</span>
-<span class="w">    </span>-c:v<span class="w"> </span>libx264<span class="w"> </span>-bf<span class="w"> </span><span class="m">0</span><span class="w"> </span>-g<span class="w"> </span><span class="m">30</span><span class="w"> </span>-pix_fmt<span class="w"> </span>yuv420p<span class="w"> </span>-f<span class="w"> </span>h264<span class="w"> </span>left.h264
-ffmpeg<span class="w"> </span>-i<span class="w"> </span>stereo.mp4<span class="w"> </span>-an<span class="w"> </span>-vf<span class="w"> </span><span class="s2">"crop=iw/2:ih:iw/2:0"</span><span class="w"> </span><span class="se">\</span>
-<span class="w">    </span>-c:v<span class="w"> </span>libx264<span class="w"> </span>-bf<span class="w"> </span><span class="m">0</span><span class="w"> </span>-g<span class="w"> </span><span class="m">30</span><span class="w"> </span>-pix_fmt<span class="w"> </span>yuv420p<span class="w"> </span>-f<span class="w"> </span>h264<span class="w"> </span>right.h264
-</pre></div>
-</div>
-</div>
-<input id="sd-tab-item-4" name="sd-tab-set-1" type="radio">
-<label class="sd-tab-label" for="sd-tab-item-4">
-A test pattern</label><div class="sd-tab-content docutils">
-<p>Ten seconds of a pattern with a frame counter, for a first try without a video:</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>ffmpeg<span class="w"> </span>-f<span class="w"> </span>lavfi<span class="w"> </span>-i<span class="w"> </span><span class="nv">testsrc2</span><span class="o">=</span><span class="nv">size</span><span class="o">=</span>1280x720:rate<span class="o">=</span><span class="m">30</span><span class="w"> </span>-t<span class="w"> </span><span class="m">10</span><span class="w"> </span><span class="se">\</span>
-<span class="w">    </span>-c:v<span class="w"> </span>libx264<span class="w"> </span>-bf<span class="w"> </span><span class="m">0</span><span class="w"> </span>-g<span class="w"> </span><span class="m">30</span><span class="w"> </span>-pix_fmt<span class="w"> </span>yuv420p<span class="w"> </span>-f<span class="w"> </span>h264<span class="w"> </span>head.h264
-</pre></div>
-</div>
-</div>
-</div>
-<p>A recording is mapped, not copied into the plugin’s memory. Do not shorten or overwrite one
-while it plays: when the plugin reaches a part of the file that is no longer there, the
-kernel ends the whole process with <code class="docutils literal notranslate"><span class="pre">SIGBUS</span></code>, and every camera of the plugin with it.
-Write the new recording beside the old one and start the plugin again.</p>
-</section>
-<section id="add-a-calibration">
-<h2>Add a calibration<a class="headerlink" href="#add-a-calibration" title="Link to this heading">#</a></h2>
-<p>A camera of this plugin has no lens parameters of its own. Name a calibration file in the
-camera’s configuration, and readers get the intrinsics and the poses it holds, as for any
-camera: <a class="reference internal" href="calibration.html"><span class="doc">Add a Camera’s Calibration</span></a> describes the file. Its streams are <code class="docutils literal notranslate"><span class="pre">left</span></code> and <code class="docutils literal notranslate"><span class="pre">right</span></code> for a
-pair and <code class="docutils literal notranslate"><span class="pre">0</span></code> for one recording, and <code class="docutils literal notranslate"><span class="pre">width</span></code> and <code class="docutils literal notranslate"><span class="pre">height</span></code> are the recording’s size.</p>
-<div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="c1"># ~/.config/isaaccapture/cameras.yaml</span>
-<span class="nt">cameras</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">head</span><span class="p">:</span>
-<span class="w">    </span><span class="nt">backend</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">replay</span>
-<span class="w">    </span><span class="nt">left</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/data/recordings/left.h264</span>
-<span class="w">    </span><span class="nt">right</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/data/recordings/right.h264</span>
-<span class="w">    </span><span class="nt">calibration</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">head.yaml</span>
-</pre></div>
-</div>
-<div class="highlight-yaml notranslate"><div class="highlight"><pre><span></span><span class="c1"># ~/.config/isaaccapture/head.yaml</span>
-<span class="nt">streams</span><span class="p">:</span>
-<span class="w">  </span><span class="nt">left</span><span class="p">:</span>
-<span class="w">    </span><span class="nt">width</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">1280</span>
-<span class="w">    </span><span class="nt">height</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">720</span>
-<span class="w">    </span><span class="nt">intrinsics</span><span class="p">:</span>
-<span class="w">      </span><span class="nt">fx</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">701.5</span>
-<span class="w">      </span><span class="nt">fy</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">702.25</span>
-<span class="w">      </span><span class="nt">cx</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">640.5</span>
-<span class="w">      </span><span class="nt">cy</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">361.25</span>
-<span class="w">      </span><span class="nt">distortion_model</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">opencv</span>
-<span class="w">      </span><span class="nt">distortion</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">-0.041</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.012</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.0003</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">-0.0002</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.0</span><span class="p p-Indicator">]</span>
-<span class="w">    </span><span class="nt">pose</span><span class="p">:</span>
-<span class="w">      </span><span class="nt">position</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">0.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.0</span><span class="p p-Indicator">]</span>
-<span class="w">      </span><span class="nt">orientation</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">0.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">1.0</span><span class="p p-Indicator">]</span>
-<span class="w">  </span><span class="nt">right</span><span class="p">:</span>
-<span class="w">    </span><span class="nt">width</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">1280</span>
-<span class="w">    </span><span class="nt">height</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">720</span>
-<span class="w">    </span><span class="nt">intrinsics</span><span class="p">:</span>
-<span class="w">      </span><span class="nt">fx</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">699.75</span>
-<span class="w">      </span><span class="nt">fy</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">700.5</span>
-<span class="w">      </span><span class="nt">cx</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">638.25</span>
-<span class="w">      </span><span class="nt">cy</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">359.5</span>
-<span class="w">      </span><span class="nt">distortion_model</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">opencv</span>
-<span class="w">      </span><span class="nt">distortion</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">-0.039</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.010</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.0001</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">-0.0004</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.0</span><span class="p p-Indicator">]</span>
-<span class="w">    </span><span class="nt">pose</span><span class="p">:</span>
-<span class="w">      </span><span class="nt">position</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">0.12</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.0</span><span class="p p-Indicator">]</span>
-<span class="w">      </span><span class="nt">orientation</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">0.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">0.0</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">1.0</span><span class="p p-Indicator">]</span>
-</pre></div>
-</div>
-<p>On the command line the file is <code class="docutils literal notranslate"><span class="pre">calibration=FILE</span></code> among the camera’s options.</p>
-</section>
+</details></section>
 <section id="troubleshooting">
 <h2>Troubleshooting<a class="headerlink" href="#troubleshooting" title="Link to this heading">#</a></h2>
+<p>A recording the plugin cannot play stops the plugin when it starts, with the file’s name
+and the reason.</p>
 <div class="pst-scrollable-table-container"><table class="table">
 <colgroup>
-<col style="width: 40.0%" />
-<col style="width: 60.0%" />
+<col style="width: 42.0%" />
+<col style="width: 58.0%" />
 </colgroup>
 <thead>
 <tr class="row-odd"><th class="head"><p>What the plugin says</p></th>
@@ -845,77 +694,47 @@ pair and <code class="docutils literal notranslate"><span class="pre">0</span></
 </tr>
 </thead>
 <tbody>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">recording</span> <span class="pre">'...'</span> <span class="pre">is</span> <span class="pre">not</span> <span class="pre">named</span> <span class="pre">as</span> <span class="pre">a</span> <span class="pre">raw</span> <span class="pre">H.264</span> <span class="pre">stream</span> <span class="pre">...</span></code></p></td>
-<td><p>The plugin plays <code class="docutils literal notranslate"><span class="pre">.h264</span></code>, <code class="docutils literal notranslate"><span class="pre">.264</span></code>, <code class="docutils literal notranslate"><span class="pre">.h265</span></code>, <code class="docutils literal notranslate"><span class="pre">.hevc</span></code> and <code class="docutils literal notranslate"><span class="pre">.265</span></code> files. Write
-the video as a raw stream: see <a class="reference internal" href="#make-a-recording">Make a recording</a>.</p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">is</span> <span class="pre">not</span> <span class="pre">named</span> <span class="pre">as</span> <span class="pre">a</span> <span class="pre">raw</span> <span class="pre">H.264</span> <span class="pre">stream</span> <span class="pre">...</span></code></p></td>
+<td><p>Name the file <code class="docutils literal notranslate"><span class="pre">.h264</span></code> or <code class="docutils literal notranslate"><span class="pre">.h265</span></code>, and make sure it is a raw stream, not an MP4.</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">recording</span> <span class="pre">'...'</span> <span class="pre">does</span> <span class="pre">not</span> <span class="pre">begin</span> <span class="pre">with</span> <span class="pre">an</span> <span class="pre">Annex-B</span> <span class="pre">start</span> <span class="pre">code</span></code></p></td>
-<td><p>The file is a container or another format under a raw stream’s name. Write it again
-with <code class="docutils literal notranslate"><span class="pre">-f</span> <span class="pre">h264</span></code> or <code class="docutils literal notranslate"><span class="pre">-f</span> <span class="pre">hevc</span></code>.</p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">does</span> <span class="pre">not</span> <span class="pre">begin</span> <span class="pre">with</span> <span class="pre">an</span> <span class="pre">Annex-B</span> <span class="pre">start</span> <span class="pre">code</span></code></p></td>
+<td><p>The file is a container under a raw stream’s name. Write it again with <code class="docutils literal notranslate"><span class="pre">-f</span> <span class="pre">h264</span></code>
+or <code class="docutils literal notranslate"><span class="pre">-f</span> <span class="pre">hevc</span></code>.</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">recording</span> <span class="pre">'...'</span> <span class="pre">does</span> <span class="pre">not</span> <span class="pre">begin</span> <span class="pre">with</span> <span class="pre">a</span> <span class="pre">keyframe</span></code></p></td>
-<td><p>The first picture is not an IDR picture (H.264) or an IRAP picture (HEVC): the
-stream was cut in the middle, or it starts at a recovery point, as an open-GOP
-stream can. Encode it again, or cut it at an IDR picture.</p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">does</span> <span class="pre">not</span> <span class="pre">begin</span> <span class="pre">with</span> <span class="pre">a</span> <span class="pre">keyframe</span></code></p></td>
+<td><p>The stream was cut in the middle. Encode it again.</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">recording</span> <span class="pre">'...'</span> <span class="pre">is</span> <span class="pre">layered</span> <span class="pre">HEVC,</span> <span class="pre">which</span> <span class="pre">is</span> <span class="pre">not</span> <span class="pre">played</span></code> (or <code class="docutils literal notranslate"><span class="pre">layered</span> <span class="pre">H.264</span></code>)</p></td>
-<td><p>The stream has more than one layer or view, as spatial video has. Encode the view
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">is</span> <span class="pre">layered</span> <span class="pre">...,</span> <span class="pre">which</span> <span class="pre">is</span> <span class="pre">not</span> <span class="pre">played</span></code></p></td>
+<td><p>The video has more than one layer or view, as spatial video has. Encode the view
 you want as a stream of its own.</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">recording</span> <span class="pre">'...'</span> <span class="pre">has</span> <span class="pre">N</span> <span class="pre">frame(s)</span> <span class="pre">and</span> <span class="pre">'...'</span> <span class="pre">has</span> <span class="pre">M</span></code></p></td>
-<td><p>The two recordings of a pair differ in length. Make both from the same video, or
-stop both at the same frame with <code class="docutils literal notranslate"><span class="pre">-frames:v</span></code>.</p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">has</span> <span class="pre">N</span> <span class="pre">frame(s)</span> <span class="pre">and</span> <span class="pre">'...'</span> <span class="pre">has</span> <span class="pre">M</span></code></p></td>
+<td><p>The two recordings of a pair differ in length. Make both from the same video.</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">cannot</span> <span class="pre">be</span> <span class="pre">decoded:</span> <span class="pre">its</span> <span class="pre">first</span> <span class="pre">frame</span> <span class="pre">gave</span> <span class="pre">no</span> <span class="pre">image,</span> <span class="pre">as</span> <span class="pre">in</span> <span class="pre">a</span> <span class="pre">stream</span> <span class="pre">with</span> <span class="pre">B-frames</span></code></p></td>
-<td><p>Encode again with <code class="docutils literal notranslate"><span class="pre">-bf</span> <span class="pre">0</span></code>.</p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">cannot</span> <span class="pre">be</span> <span class="pre">decoded:</span> <span class="pre">...</span></code></p></td>
+<td><p>The video has B-frames, is 10-bit or interlaced, or has a size the GPU does not
+decode. Encode it again as <a class="reference internal" href="#make-a-recording">Make a recording</a> shows.</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">cannot</span> <span class="pre">be</span> <span class="pre">decoded:</span></code> with another reason</p></td>
-<td><p>The decoder does not take the video: 10-bit, interlaced, or a size or format the
-GPU does not decode. The reason is the decoder’s. Encode again as
-<a class="reference internal" href="#make-a-recording">Make a recording</a> says.</p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">is</span> <span class="pre">not</span> <span class="pre">served:</span> <span class="pre">the</span> <span class="pre">hardware</span> <span class="pre">video</span> <span class="pre">decoder</span> <span class="pre">...</span></code></p></td>
+<td><p>The plugin’s process has no usable GPU or decoder, or the GPU is out of memory or
+decoder sessions. Check the driver and <code class="docutils literal notranslate"><span class="pre">CUDA_VISIBLE_DEVICES</span></code>. The plugin looks
+again every two seconds.</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">camera</span> <span class="pre">'...'</span> <span class="pre">is</span> <span class="pre">not</span> <span class="pre">served:</span> <span class="pre">the</span> <span class="pre">hardware</span> <span class="pre">video</span> <span class="pre">decoder</span> <span class="pre">cannot</span> <span class="pre">be</span> <span class="pre">started</span></code></p></td>
-<td><p>No usable GPU or decoder in the plugin’s process; check <code class="docutils literal notranslate"><span class="pre">CUDA_VISIBLE_DEVICES</span></code>
-and the driver. The plugin runs on and looks again every two seconds.</p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">stopped</span> <span class="pre">delivering</span> <span class="pre">frames:</span> <span class="pre">frame</span> <span class="pre">N</span> <span class="pre">of</span> <span class="pre">...</span></code></p></td>
+<td><p>The decoder failed at that frame, most often because of B-frames or a size that
+changes. Encode the recording again.</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">camera</span> <span class="pre">'...'</span> <span class="pre">is</span> <span class="pre">not</span> <span class="pre">served:</span> <span class="pre">the</span> <span class="pre">hardware</span> <span class="pre">video</span> <span class="pre">decoder</span> <span class="pre">failed</span> <span class="pre">on</span> <span class="pre">the</span> <span class="pre">first</span> <span class="pre">frame</span></code></p></td>
-<td><p>The driver answered with a CUDA error, which the message names: most often a GPU
-without free memory or without a free decoder session. The plugin looks again
-every two seconds and serves the camera when the GPU has room. A video the GPU
-cannot decode at all can end here too, with an error that never goes away, such as
-<code class="docutils literal notranslate"><span class="pre">CUDA_</span><wbr><span class="pre">ERROR_</span><wbr><span class="pre">NOT_</span><wbr><span class="pre">SUPPORTED</span></code>: the plugin cannot tell the two apart. Check the video
-against <a class="reference internal" href="#make-a-recording">Make a recording</a>.</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">camera</span> <span class="pre">'...'</span> <span class="pre">stopped</span> <span class="pre">delivering</span> <span class="pre">frames:</span> <span class="pre">frame</span> <span class="pre">N</span> <span class="pre">of</span> <span class="pre">'...'</span></code></p></td>
-<td><p>The decoder refused that frame or gave no image for it, or the video changes its
-size there. The camera stops at that frame. Encode the recording again.</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">...</span> <span class="pre">frame</span> <span class="pre">N</span> <span class="pre">of</span> <span class="pre">'...':</span> <span class="pre">the</span> <span class="pre">decoder</span> <span class="pre">gave</span> <span class="pre">the</span> <span class="pre">image</span> <span class="pre">of</span> <span class="pre">another</span> <span class="pre">frame</span></code> (or
-<code class="docutils literal notranslate"><span class="pre">Expected</span> <span class="pre">one</span> <span class="pre">decoded</span> <span class="pre">image</span> <span class="pre">per</span> <span class="pre">access</span> <span class="pre">unit</span></code>)</p></td>
-<td><p>The stream stores frames in another order than they are shown: it has B-frames,
-and its first frame happened to decode. Encode again with <code class="docutils literal notranslate"><span class="pre">-bf</span> <span class="pre">0</span></code>.</p></td>
-</tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">camera</span> <span class="pre">'...'</span> <span class="pre">fell</span> <span class="pre">more</span> <span class="pre">than</span> <span class="pre">1</span> <span class="pre">s</span> <span class="pre">behind</span> <span class="pre">its</span> <span class="pre">N</span> <span class="pre">fps</span></code></p></td>
-<td><p>Decoding takes longer than a frame period, or the plugin’s process was stopped for a
-while. The schedule starts again from that moment. Lower <code class="docutils literal notranslate"><span class="pre">fps</span></code>, or use a smaller
-video.</p></td>
-</tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">its</span> <span class="pre">recording</span> <span class="pre">has</span> <span class="pre">played</span> <span class="pre">to</span> <span class="pre">the</span> <span class="pre">end;</span> <span class="pre">with</span> <span class="pre">loop=off</span> <span class="pre">that</span> <span class="pre">ends</span> <span class="pre">the</span> <span class="pre">camera</span></code></p></td>
-<td><p>Nothing: this is how a camera with <code class="docutils literal notranslate"><span class="pre">loop:</span> <span class="pre">off</span></code> ends.</p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">fell</span> <span class="pre">more</span> <span class="pre">than</span> <span class="pre">1</span> <span class="pre">s</span> <span class="pre">behind</span> <span class="pre">its</span> <span class="pre">N</span> <span class="pre">fps</span></code></p></td>
+<td><p>The GPU decodes slower than <code class="docutils literal notranslate"><span class="pre">fps</span></code>. Lower <code class="docutils literal notranslate"><span class="pre">fps</span></code>, or use a smaller video.</p></td>
 </tr>
 </tbody>
 </table>
 </div>
-<p>What is wrong with the configuration as written stops the plugin when it starts: an option
-it does not know, a recording that is missing or that it does not play, a pair of different
-lengths, a recording whose first frame the decoder does not take. Only a decoder that cannot
-be started leaves a camera out, with the reason in the log.</p>
 </section>
 <section id="reference">
 <h2>Reference<a class="headerlink" href="#reference" title="Link to this heading">#</a></h2>
-<p>Every detail, measurements and the tests are in
-<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/plugins/camera_replay/README.md" rel="noopener noreferrer" target="_blank">src/plugins/camera_replay/README.md</a>, and the plugin’s rules in
-<a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/plugins/camera_replay/AGENTS.md" rel="noopener noreferrer" target="_blank">src/plugins/camera_replay/AGENTS.md</a>.</p>
+<p>Every detail and the tests are in <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/plugins/camera_replay/README.md" rel="noopener noreferrer" target="_blank">src/plugins/camera_replay/README.md</a>, and the
+plugin’s rules in <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/plugins/camera_replay/AGENTS.md" rel="noopener noreferrer" target="_blank">src/plugins/camera_replay/AGENTS.md</a>.</p>
 </section>
 </section>
 
@@ -968,14 +787,11 @@ be started leaves a camera out, with the reason in the log.</p>
   </div>
   <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
     <ul class="pst-show_toc_level nav section-nav flex-column">
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#how-it-works">How it works</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#build">Build</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#make-a-recording">Make a recording</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#configure">Configure</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#run">Run</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#what-a-camera-publishes">What a camera publishes</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#loops-and-the-end">Loops and the end</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#make-a-recording">Make a recording</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#add-a-calibration">Add a calibration</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#troubleshooting">Troubleshooting</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#reference">Reference</a></li>
 </ul>
