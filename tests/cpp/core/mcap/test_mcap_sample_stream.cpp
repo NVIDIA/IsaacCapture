@@ -384,6 +384,74 @@ TEST_CASE("McapTrackerViewers: a stream source checks a declared schema before a
     CHECK_FALSE(right_viewers.read(0));
 }
 
+TEST_CASE("McapTrackerViewers: a stream viewer rechecks a changed declaration", "[mcap][sample_stream][tracker_viewers]")
+{
+    StreamRecorder rec;
+    HeadChannels head(rec.writer, "0", { "head" });
+    HeadChannels other_head(rec.writer, "1", { "head" });
+    head.write(0, head_record(1.0f));
+    other_head.write(0, head_record(10.0f));
+    const auto setup = rec.out.take_setup();
+
+    core::TrackerSampleStreamReader reader;
+    HeadViewers viewer(core::TrackerSampleSource(reader), "0", { "head" });
+    reader.add_setup(setup);
+    REQUIRE(reader.add_samples(rec.out.take_samples(), 1, 100));
+    REQUIRE(reader.snapshot(100, kMaxAge));
+    const auto first = viewer.read(0);
+    REQUIRE(first);
+    const auto unaffected = reader.latest("1/head").bytes;
+    REQUIRE(unaffected);
+
+    SECTION("the same schema with another message encoding")
+    {
+        mcap::Channel changed("0/head", "json", reader.channel("0/head")->schema->id);
+        rec.writer.addChannel(changed);
+        mcap::Message message{};
+        message.channelId = changed.id;
+        message.data = reinterpret_cast<const std::byte*>(first.buffer().data());
+        message.dataSize = first.buffer().size();
+        REQUIRE(rec.writer.write(message).ok());
+        reader.add_setup(rec.out.take_setup());
+        REQUIRE(reader.snapshot(100, kMaxAge));
+        CHECK_FALSE(reader.latest("0/head").bytes);
+        CHECK(reader.latest("1/head").bytes == unaffected);
+        CHECK_THROWS_WITH(viewer.read(0), Catch::Matchers::ContainsSubstring("channel message encoding is 'json'"));
+    }
+
+    SECTION("an identical declaration followed by a different schema")
+    {
+        reader.add_setup(setup);
+        REQUIRE(reader.snapshot(100, kMaxAge));
+        CHECK(viewer.read(0).get() == first.get());
+
+        StreamRecorder other;
+        core::McapTrackerChannels<core::HandPoseRecord> hand(other.writer, "0", { "head" });
+        hand.write(0, core::pack_record<core::HandPoseRecord>(nullptr, core::DeviceDataTimestamp(2, 2, 2)));
+        reader.add_setup(other.out.take_setup());
+        CHECK(viewer.read(0).get() == first.get());
+        REQUIRE(reader.snapshot(100, kMaxAge));
+        CHECK_FALSE(reader.latest("0/head").bytes);
+        CHECK(reader.latest("1/head").bytes == unaffected);
+        const auto mismatch = Catch::Matchers::ContainsSubstring("MCAP schema mismatch on '0/head'");
+        CHECK_THROWS_WITH(viewer.read(0), mismatch);
+
+        // A record with no payload verifies structurally as either type.
+        REQUIRE(reader.add_samples(other.out.take_samples(), 2, 200));
+        REQUIRE(reader.snapshot(200, kMaxAge));
+        CHECK_THROWS_WITH(viewer.read(0), mismatch);
+
+        reader.add_setup(setup);
+        REQUIRE(reader.snapshot(200, kMaxAge));
+        CHECK_FALSE(viewer.read(0));
+        head.write(0, head_record(2.0f));
+        REQUIRE(reader.add_samples(rec.out.take_samples(), 3, 300));
+        REQUIRE(reader.snapshot(300, kMaxAge));
+        REQUIRE(viewer.read(0));
+        CHECK(viewer.read(0)->data()->pose()->position().x() == 2.0f);
+    }
+}
+
 TEST_CASE("merge_samples_records: keeps the last record per channel", "[mcap][sample_stream]")
 {
     StreamRecorder rec;
