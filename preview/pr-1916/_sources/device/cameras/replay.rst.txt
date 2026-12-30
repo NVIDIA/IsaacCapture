@@ -119,9 +119,9 @@ Configure
    * - ``loop``
      - ``on``
      - What follows the last frame. ``on``: the recording starts again, and readers see
-       ``generation`` go up, as for a camera that was plugged in again. ``seamless``: it
-       starts again as if the first frame followed the last, for a recording that ends
-       where it starts. ``off``: the camera ends.
+       ``generation`` go up, as for a camera that was plugged in again; a recording of one
+       frame does not restart. ``seamless``: it starts again as if the first frame followed
+       the last, for a recording that ends where it starts. ``off``: the camera ends.
 
 An option the plugin does not know is an error. Name recordings by absolute paths: a
 relative path is taken from the plugin's working directory, which for a plugin the plugin
