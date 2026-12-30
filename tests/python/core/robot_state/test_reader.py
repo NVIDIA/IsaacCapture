@@ -891,6 +891,35 @@ def test_a_record_read_while_the_next_robot_app_connects_is_not_handed_out(
     assert (arm.fresh, arm.sequence) == (True, 1)
 
 
+@pytest.mark.parametrize("during", [DESCRIPTION_TOPIC, "sonar"])
+@pytest.mark.parametrize("allow_stale", [False, True])
+def test_a_record_is_skipped_if_the_series_is_redeclared_during_the_read(
+    store, during, allow_stale
+):
+    description = rover()
+    start_robot(store, description)
+    put(store, description, "sonar", [0.75, "wall"])
+
+    def redeclare():
+        store.declare_series(
+            "sonar",
+            "range",
+            "vendor.Range",
+            "protobuf",
+            b"\x0a\x05Range",
+            "protobuf",
+            0,
+        )
+        store.put_record("sonar", b"\x08\x96\x01", monotonic_now_ns())
+
+    robot = RobotState.from_store(StoreFilledMeanwhile(store, during, redeclare))
+    assert robot.record("sonar", allow_stale=allow_stale) is None
+    assert store.session_count == 1
+    sonar = robot.record("sonar", allow_stale=allow_stale)
+    assert sonar.message_encoding == "protobuf"
+    assert sonar.data == b"\x08\x96\x01"
+
+
 def test_a_record_is_not_read_by_the_description_of_the_robot_app_before(store):
     first = rover()
     start_robot(store, first)
@@ -1058,32 +1087,43 @@ def test_a_reader_is_read_from_several_threads_while_the_store_changes(store, ro
     description = rover()
     start_robot(store, description)
     put(store, description, "mast", [0.0])
+    record_count = 300
     failures = []
     stop = threading.Event()
 
-    def read():
+    def read(checked):
         try:
             last = 0
             while not stop.is_set():
                 mast = robot.joints("mast")
                 assert mast.sequence >= last
                 assert mast["turn"].position == pytest.approx(mast.sequence - 1)
-                last = mast.sequence
                 assert robot.description().robot == "rover"
                 assert robot.gripper("jaw") is None
+                if last < 2 <= mast.sequence:
+                    checked.set()
+                last = mast.sequence
         except BaseException as error:
             failures.append(error)
+            checked.set()
 
-    threads = [threading.Thread(target=read) for _ in range(4)]
+    checks = [threading.Event() for _ in range(4)]
+    threads = [threading.Thread(target=read, args=(checked,)) for checked in checks]
     for thread in threads:
         thread.start()
-    for count in range(1, 300):
-        put(store, description, "mast", [float(count)])
-    stop.set()
-    for thread in threads:
-        thread.join(30.0)
-    assert failures == []
-    assert robot.joints("mast").sequence == 300
+    try:
+        for count in range(1, record_count):
+            put(store, description, "mast", [float(count)])
+            if count == record_count // 2:
+                assert all(checked.wait(30.0) for checked in checks)
+    finally:
+        stop.set()
+        for thread in threads:
+            thread.join(30.0)
+    assert not any(thread.is_alive() for thread in threads)
+    if failures:
+        raise failures[0]
+    assert robot.joints("mast").sequence == record_count
 
 
 # ---------------------------------------------------------------------------------------------

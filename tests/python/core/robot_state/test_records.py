@@ -720,12 +720,13 @@ class TestCustom:
             "extra": {"raw": [1, "a", None]},
         }
 
-    def test_numpy_flags(self, full):
+    @pytest.mark.parametrize("trace", [[1.0], [1.0, 2.5]])
+    def test_numpy_values(self, full, trace):
         record = {
             "depth": np.float64(2.0),
             "touching": np.bool_(True),
             "label": "probe 1",
-            "trace": np.array([1.0, 2.5]),
+            "trace": np.array(trace),
             "extra": np.float64(3.0) > 2.0,
         }
         data = records.encode_reading(full, "probe", record, time_ns=3)
@@ -734,9 +735,19 @@ class TestCustom:
             "depth": 2.0,
             "touching": True,
             "label": "probe 1",
-            "trace": [1.0, 2.5],
+            "trace": trace,
             "extra": True,
         }
+
+    def test_a_sequence_that_converts_to_float_stays_a_sequence(self, full):
+        class Trace(list):
+            def __float__(self):
+                return float(self[0])
+
+        values = [1.5, False, "", Trace([2.0]), None]
+        data = records.encode_reading(full, "probe", values, time_ns=3)
+
+        assert records.decode_custom(data)["trace"] == [2.0]
 
     def test_the_record_fits_the_schema_it_declares(self, full):
         declared = json.loads(records.declarations(full)[2].schema_data)

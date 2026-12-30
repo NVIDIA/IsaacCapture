@@ -20,6 +20,7 @@ message(STATUS "robot_state_store_tests target enabled with Catch2")
 # shell may be exporting. One value per property: catch_discover_tests re-splits a ';' list into further
 # property names, which also drops the SKIP_RETURN_CODE it appends, so a SKIP() would fail.
 catch_discover_tests(robot_state_store_tests
+    ADD_TAGS_AS_LABELS
     PROPERTIES
         ENVIRONMENT "ISAACCAPTURE_LOG_DIR=${CMAKE_CURRENT_BINARY_DIR}/logs"
         ENVIRONMENT_MODIFICATION "ISAACCAPTURE_LOG_SOCKET=unset:"
