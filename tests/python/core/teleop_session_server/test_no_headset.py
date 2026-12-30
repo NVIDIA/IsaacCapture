@@ -332,6 +332,7 @@ class _Robot:
         assert self.session.step() == {}
         self.published += 1
         assert self.session.publish_robot_state("arm", _reading(self.published))
+        self.reader.refresh()
         arm = self.reader.joints("arm")
         now = time.monotonic()
         if arm is None:
@@ -365,7 +366,8 @@ class _Robot:
         newest = _reading(self.published)[0]
         return _wait_for(
             lambda: (
-                (arm := self.reader.joints("arm")) is not None
+                self.reader.refresh()
+                and (arm := self.reader.joints("arm")) is not None
                 and arm["joint1"].position == newest
             )
         )
@@ -461,7 +463,7 @@ def test_readings_flow_from_entry_through_every_change_of_the_headset(
             assert len(openxr.attempts) == attempts
 
         # The robot app is gone; the server, its OpenXR session and the reader stay.
-        assert _wait_for(lambda: not reader.connected)
+        assert _wait_for(lambda: reader.refresh() and not reader.connected)
         assert reader.server_reachable
         assert reader.description() == DESCRIPTION
         assert reader.joints("arm") is None
@@ -487,7 +489,7 @@ def test_with_the_default_the_same_server_is_not_ready(server, openxr, logs):
             f"connecting_openxr ({WAITING})"
         )
         assert time.monotonic() - started >= 0.5
-        assert _wait_for(lambda: not reader.connected)
+        assert _wait_for(lambda: reader.refresh() and not reader.connected)
         assert reader.joints("arm", allow_stale=True) is None
         assert openxr.opened == 0
 
@@ -525,7 +527,7 @@ def test_a_robot_app_entering_while_a_headset_is_tracked_is_ready_each_time(
             assert logs().count(ready) == entry
             assert robot.newest_shows()
             assert robot.longest_wait_s < MAX_WAIT_S
-        assert _wait_for(lambda: not reader.connected)
+        assert _wait_for(lambda: reader.refresh() and not reader.connected)
 
     with RobotState.connect(robot=ROBOT) as reader:
         enter(reader, 1)

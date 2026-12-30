@@ -175,6 +175,7 @@ class TestLocalSession:
 
                 session.step()
                 assert session.publish_robot_state("status", [True, "none"])
+                assert robot.refresh()
                 assert robot.status()["motors_on"] is True
             assert mocks.oxr_cls.call_count == (mode == "live")
             assert mocks.replay_run.call_count == (mode == "replay")
@@ -201,19 +202,24 @@ class TestLocalSession:
             assert not robot.server_reachable
             with session:
                 assert session.publish_robot_state("arm", [0.25, 0.0, 0.0])
+                assert robot.refresh()
                 assert robot.joints("arm").positions == (0.25, 0.0, 0.0)
+            assert not robot.refresh()
             assert not robot.server_reachable
             assert not robot.connected
             assert robot.description() is None
 
             with session:
+                assert robot.refresh()
                 assert robot.connected
                 assert robot.description() == DESCRIPTION
                 # Nothing of the first entry is read as the second's.
                 assert robot.joints("arm") is None
                 assert robot.joints("arm", allow_stale=True) is None
                 assert session.publish_robot_state("arm", [0.5, 0.0, 1.0])
+                assert robot.refresh()
                 assert robot.joints("arm").positions == (0.5, 0.0, 1.0)
+            assert not robot.refresh()
             assert not robot.server_reachable
 
     def test_publishing_from_another_thread(self, mode):
@@ -748,6 +754,7 @@ class TestASecondRobotIsRefused:
 
             # The other program and its reader are undisturbed.
             assert other.do("publish", position=0.5) is True
+            assert kept.refresh()
             assert kept.connected
             waist = kept.joints("waist")
             assert (waist.positions, waist.sequence) == ((0.5,), 2)
@@ -760,6 +767,7 @@ class TestASecondRobotIsRefused:
 
             # The other program left: the same session enters, with all that belongs to it.
             other.do("leave")
+            assert not kept.refresh()
             assert not kept.server_reachable
             assert lock_is_free()
             with session:
@@ -772,6 +780,7 @@ class TestASecondRobotIsRefused:
                 with RobotState.connect(robot="test_arm") as robot:
                     assert robot.joints("arm").positions == (0.25, 0.0, 0.0)
                 # The reader that expects the other robot reads nothing of this one.
+                assert kept.refresh()
                 assert kept.server_reachable
                 assert not kept.connected
             assert robot_state_threads() == []

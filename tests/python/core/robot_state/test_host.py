@@ -343,6 +343,7 @@ def test_the_six_joint_arm_of_the_example_is_hosted(socket_path, hosts, connect)
 
     positions = [0.1, 1.204, 0.3, 0.4, 0.5, 0.6, 0.96]
     assert publish(host, description, "arm", positions) is True
+    assert reader.refresh() is True
     assert reader.joints("arm").positions == pytest.approx(positions)
 
 
@@ -389,6 +390,7 @@ def test_a_reading_reads_back_with_its_time_and_its_age(socket_path, hosts, conn
     )
     published_ns = time.monotonic_ns()
     before_s = (published_ns - taken_ns) / 1e9
+    assert reader.refresh() is True
     arm = reader.joints("arm")
     after_s = (time.monotonic_ns() - taken_ns) / 1e9
 
@@ -418,18 +420,21 @@ def test_a_reading_reads_back_with_its_time_and_its_age(socket_path, hosts, conn
         )
         is True
     )
+    assert reader.refresh() is True
     health = reader.status("health")
     assert dict(health) == {"ok": True, "volts": 24.5, "mode": "idle"}
     assert [(fault.code, fault.text) for fault in health.faults] == [("E1", "hot")]
     assert health.clock_two_way is True
 
     assert publish(host, description, "sonar", {"near": 0.75, "label": "wall"}) is True
+    assert reader.refresh() is True
     sonar = reader.record("sonar")
     assert sonar.values == {"near": 0.75, "label": "wall"}
     assert sonar.sequence == 1
 
     # Each publish is one record of its series.
     assert publish(host, description, "health", [False, 23.0, "fault"]) is True
+    assert reader.refresh() is True
     assert reader.status("health").sequence == 2
     assert reader.status("health")["ok"] is False
     assert reader.joints("arm").sequence == 1
@@ -448,6 +453,7 @@ def test_a_reading_stamped_in_the_future_ages_from_the_publish_call(
         publish(host, description, "mast", [0.5], time_ns=called_ns + 5 * SECOND)
         is True
     )
+    assert reader.refresh() is True
     mast = reader.joints("mast")
     after_s = (time.monotonic_ns() - called_ns) / 1e9
     assert mast.sample_time_ns == called_ns + 5 * SECOND
@@ -473,6 +479,7 @@ def test_a_reading_goes_stale_as_its_series_says(socket_path, hosts, connect):
     assert publish(host, description, "quick", [0.5]) is True
     assert publish(host, description, "mast", [0.25]) is True
     assert publish(host, description, "arm", [0.1, 0.02, 0.3], velocities=[0, 0, 0])
+    assert reader.refresh() is True
     assert reader.joints("quick").fresh is True
 
     wait_for(lambda: reader.joints("quick") is None)
@@ -488,6 +495,7 @@ def test_a_reading_goes_stale_as_its_series_says(socket_path, hosts, connect):
 
     # The next reading is fresh again.
     assert publish(host, description, "quick", [0.75]) is True
+    assert reader.refresh() is True
     assert reader.joints("quick").positions == (0.75,)
 
 
@@ -589,6 +597,7 @@ def test_close_ends_the_robot_s_session_and_frees_the_path(socket_path, connect,
     host.start(description)
     reader = connect(socket_path)
     assert publish(host, description, "mast", [0.5]) is True
+    assert reader.refresh() is True
     assert reader.joints("mast").positions == (0.5,)
     assert len(serving_threads()) == 1
     store = host._store
@@ -596,6 +605,7 @@ def test_close_ends_the_robot_s_session_and_frees_the_path(socket_path, connect,
     host.close()
     assert host.robot_state_active is False
     assert store.connected is False
+    assert reader.refresh() is False
     assert reader.server_reachable is False
     assert reader.connected is False
     assert reader.description() is None
@@ -614,6 +624,7 @@ def test_close_ends_the_robot_s_session_and_frees_the_path(socket_path, connect,
 
     # The path is free for the next owner, which the kept reader then reads.
     serve(other_store(), socket_path)
+    assert reader.refresh() is True
     assert reader.description().robot == "other"
 
 
@@ -663,6 +674,7 @@ def test_publishing_from_several_threads(socket_path, hosts, connect):
     for thread in threads:
         thread.join(60.0)
     assert [all(result) and len(result) for result in results] == [250] * 4
+    assert reader.refresh() is True
     assert reader.joints("mast").sequence == 1000
 
 
@@ -765,6 +777,7 @@ def test_a_host_does_not_start_at_a_path_another_program_serves(
     assert kept.refresh() is True
     assert kept.connected is True
     assert kept.description().robot == "other"
+    assert expecting.refresh() is True
     assert expecting.server_reachable is True
     assert expecting.connected is False
     assert files_beside(socket_path) == ["rs.sock", "rs.sock.lock"]
@@ -776,7 +789,9 @@ def test_a_host_does_not_start_at_a_path_another_program_serves(
         following.start(description)
         assert following.robot_state_active is True
         assert publish(following, description, "mast", [0.75]) is True
+        assert kept.refresh() is True
         assert kept.description() == description
+        assert expecting.refresh() is True
         assert expecting.connected is True
         assert expecting.joints("mast").positions == (0.75,)
     finally:
@@ -838,6 +853,7 @@ def test_a_host_whose_socket_cannot_be_opened_serves_once_it_can(
     assert host.robot_state_active is True
 
     # Readers at the path read this robot, with its description.
+    assert expecting.refresh() is True
     assert expecting.connected is True
     assert expecting.description() == description
     mast = expecting.joints("mast")
@@ -1088,6 +1104,7 @@ def test_a_host_whose_reader_thread_ended_serves_again(
     host.start(description)
     reader = connect(socket_path)
     assert publish(host, description, "mast", [0.5]) is True
+    assert reader.refresh() is True
     assert reader.joints("mast").sequence == 1
     assert retry_threads() == []
 
@@ -1114,6 +1131,7 @@ def test_a_host_whose_reader_thread_ended_serves_again(
     wait_for(lambda: len(serving_threads()) == 1)
 
     # The store is the same: the reader sees the robot's session go on.
+    assert reader.refresh() is True
     mast = reader.joints("mast")
     assert mast.positions == (0.75,)
     assert mast.sequence == 2
@@ -1213,6 +1231,7 @@ def test_another_service_is_refused_at_a_path_the_host_serves(
 
     assert host.robot_state_active is True
     assert publish(host, description, "mast", [0.5]) is True
+    assert reader.refresh() is True
     assert reader.description() == description
     assert reader.joints("mast").positions == (0.5,)
 

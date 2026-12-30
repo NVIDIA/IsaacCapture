@@ -633,13 +633,15 @@ def test_a_robot_app_with_robot_state_is_refused_while_another_process_serves_th
         with RemoteSession.create([]) as session:
             _send_robot_state(session, running.port)
             with RobotState.connect(socket_path, robot="test_arm") as reader:
-                assert _wait_for(lambda: reader.connected)
+                arm = _wait_for(lambda: reader.refresh() and reader.joints("arm"))
+                assert reader.connected
                 assert reader.description() == DESCRIPTION
-                assert _wait_for(lambda: reader.joints("arm"))["joint1"].position == 0.5
+                assert arm["joint1"].position == 0.5
                 _publish_arm(session, 0.25)
                 assert _wait_for(
                     lambda: (
-                        (arm := reader.joints("arm")) is not None
+                        reader.refresh()
+                        and (arm := reader.joints("arm")) is not None
                         and arm["joint1"].position == 0.25
                     )
                 )
@@ -686,7 +688,7 @@ def test_a_robot_app_that_is_served_stays_served_when_its_server_loses_the_path(
             # The other program left: the server takes its path again within a period.
             other.close()
             with RobotState.connect(socket_path, robot="test_arm") as reader:
-                assert _wait_for(lambda: reader.connected, 3.0)
+                assert _wait_for(lambda: reader.refresh() and reader.connected, 3.0)
                 arm = reader.joints("arm", allow_stale=True)
                 assert arm["joint1"].position == 0.25
     assert running.code == 0
