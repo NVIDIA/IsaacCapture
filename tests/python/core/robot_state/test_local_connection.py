@@ -246,6 +246,7 @@ def test_a_reader_that_starts_before_the_server_sees_it_once_it_serves(
     assert reader.joints("arm") is None
 
     serve(store, socket_path)
+    assert reader.server_reachable is False
     assert reader.refresh() is True
     assert reader.server_reachable is True
     assert reader.connected is True
@@ -279,6 +280,8 @@ def test_a_server_that_stops_takes_everything_it_served_with_it(
 
     service.close()
     assert not os.path.exists(socket_path)
+    assert reader.server_reachable is True
+    assert reader.status("health")["mode"] == "idle"
     assert reader.refresh() is False
     assert reader.server_reachable is False
     assert reader.connected is False
@@ -301,6 +304,7 @@ def test_a_server_that_stops_takes_everything_it_served_with_it(
     second = six_joint_arm()
     start_robot(again, second)
     put(again, second, "status", [True, ""])
+    assert reader.refresh() is True
     assert reader.connected is True
     assert reader.description().robot == "rebot_b601"
     assert reader.status(allow_stale=True)["motors_on"] is True
@@ -317,7 +321,7 @@ def test_a_server_that_stops_takes_everything_it_served_with_it(
     assert infos[4].endswith(": robot 'rebot_b601'")
 
 
-def test_a_server_that_restarts_between_two_reads_is_read_at_once(
+def test_a_server_that_restarts_is_read_on_the_next_refresh(
     socket_path, store, serve, connect
 ):
     description = rover()
@@ -345,6 +349,8 @@ def test_two_readers_at_once_read_the_same(socket_path, store, serve, connect):
 
     for lift in (0.05, 0.1, 0.15):
         put_arm(store, description, lift)
+        assert one.refresh() is True
+        assert other.refresh() is True
         first, second = one.joints("arm"), other.joints("arm")
         assert first["lift"].position == pytest.approx(lift)
         assert first.joints == second.joints
@@ -356,6 +362,7 @@ def test_two_readers_at_once_read_the_same(socket_path, store, serve, connect):
     assert one.server_reachable is False
     assert one.joints("arm", allow_stale=True) is None
     put_arm(store, description, 0.3)
+    assert other.refresh() is True
     assert other.joints("arm")["lift"].position == pytest.approx(0.3)
 
 
@@ -390,6 +397,7 @@ def test_a_robot_app_that_leaves_and_the_next_one_are_seen_by_the_same_reader(
     assert reader.joints("mast")["turn"].position == pytest.approx(3.0)
 
     store.end_session()
+    assert reader.refresh() is True
     assert reader.server_reachable is True
     assert reader.connected is False
     assert reader.joints("arm") is None
@@ -401,27 +409,30 @@ def test_a_robot_app_that_leaves_and_the_next_one_are_seen_by_the_same_reader(
 
     second = six_joint_arm()
     start_robot(store, second)
+    assert reader.refresh() is True
     assert reader.connected is True
     assert reader.description() == second
     assert reader.joints("arm") is None
     with pytest.raises(KeyError, match="has no series 'mast'"):
         reader.joints("mast")
     put(store, second, "arm", [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 1.0])
+    assert reader.refresh() is True
     arm = reader.joints("arm", allow_stale=True)
     assert arm.names[-1] == "gripper"
     assert arm.sequence == 1
 
 
-def test_without_auto_refresh_a_reader_keeps_one_snapshot_until_it_refreshes(
+def test_a_reader_keeps_one_snapshot_until_it_refreshes_by_default(
     socket_path, store, serve, connect
 ):
     serve(store, socket_path)
-    reader = connect(socket_path, auto_refresh=False)
+    reader = connect(socket_path)
     assert reader.server_reachable is True
 
     description = rover()
     start_robot(store, description)
     put_arm(store, description, 0.25)
+    put(store, description, "health", [True, 12.0, "idle"])
     assert reader.connected is False
     assert reader.description() is None
     assert reader.refresh() is True
@@ -430,6 +441,10 @@ def test_without_auto_refresh_a_reader_keeps_one_snapshot_until_it_refreshes(
     assert first["lift"].position == pytest.approx(0.25)
 
     put_arm(store, description, 0.3)
+    put(store, description, "health", [True, 12.0, "driving"])
+    assert reader.gripper("jaw").sequence == first.sequence
+    assert reader.status("health")["mode"] == "idle"
+    assert reader.record("arm").sequence == first.sequence
     store.end_session()
     again = reader.joints("arm")
     assert again.joints == first.joints
@@ -439,6 +454,24 @@ def test_without_auto_refresh_a_reader_keeps_one_snapshot_until_it_refreshes(
     assert reader.refresh() is True
     assert reader.connected is False
     assert reader.joints("arm", allow_stale=True)["lift"].position == pytest.approx(0.3)
+    assert reader.status("health", allow_stale=True)["mode"] == "driving"
+
+
+def test_auto_refresh_requests_a_snapshot_on_each_read(
+    socket_path, store, serve, connect
+):
+    serve(store, socket_path)
+    reader = connect(socket_path, auto_refresh=True)
+    assert reader.connected is False
+
+    description = rover()
+    start_robot(store, description)
+    assert reader.connected is True
+    for lift in (0.25, 0.3):
+        put_arm(store, description, lift)
+        assert reader.joints("arm")["lift"].position == pytest.approx(lift)
+    store.end_session()
+    assert reader.connected is False
 
 
 def test_a_snapshot_that_is_not_refreshed_goes_stale(
@@ -447,7 +480,7 @@ def test_a_snapshot_that_is_not_refreshed_goes_stale(
     description = rover()
     start_robot(store, description)
     serve(store, socket_path)
-    reader = connect(socket_path, auto_refresh=False)
+    reader = connect(socket_path)
     # "quick" goes stale after half a second; this reading already is two seconds old.
     put(store, description, "quick", [1.5], age_s=2.0)
     put(store, description, "mast", [3.0], age_s=2.0)
@@ -477,18 +510,21 @@ def test_a_kept_reader_fetches_the_declarations_once(
     reader = connect(socket_path)
     for lift in (0.1, 0.2, 0.3):
         put_arm(store, description, lift)
+        assert reader.refresh() is True
         assert reader.joints("arm")["lift"].position == pytest.approx(lift)
     known = store.setup_generation
-    assert asked[0] == 0
-    assert asked[1:] == [known] * (len(asked) - 1)
-    assert len(asked) >= 4
+    assert asked == [0, known, known, known]
 
     # The next robot app declares its series anew: the reader takes them and asks with the new number.
     second = six_joint_arm()
     start_robot(store, second)
     assert store.setup_generation > known
     del asked[:]
+    assert reader.description() == description
+    assert asked == []
+    assert reader.refresh() is True
     assert reader.description() == second
+    assert reader.refresh() is True
     assert reader.description() == second
     assert asked == [known, store.setup_generation]
 
@@ -586,6 +622,7 @@ def test_a_reader_that_expects_another_robot_reads_nothing(
     start_robot(store, second)
     put(store, second, "arm", [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 1.0])
     put(store, second, "status", [True, ""])
+    assert reader.refresh() is True
     assert reader.connected is True
     assert reader.description() == second
     assert list(reader.series()) == list(second.series)
@@ -598,6 +635,7 @@ def test_a_reader_that_expects_another_robot_reads_nothing(
     # The other robot again: nothing is read, and it is said again.
     start_robot(store, description)
     put_arm(store, description, 0.3)
+    assert reader.refresh() is True
     assert reader.server_reachable is True
     assert reader.connected is False
     assert reader.description() is None
@@ -619,6 +657,7 @@ def test_a_reader_that_expects_the_robot_served_reads_it(
 
     start_robot(store, description)
     put_arm(store, description, 0.25)
+    assert reader.refresh() is True
     assert reader.connected is True
     assert reader.description() == description
     assert reader.joints("arm")["lift"].position == pytest.approx(0.25)
@@ -633,9 +672,11 @@ def test_one_wrong_robot_is_reported_once_however_often_it_returns(
     reader = connect(socket_path, robot="rebot_b601")
     for _ in range(3):
         start_robot(store, description)
+        assert reader.refresh() is True
         assert reader.connected is False
         assert reader.description() is None
         store.end_session()
+        assert reader.refresh() is True
         assert reader.description() is None
     warnings = messages(logs, logging.WARNING)
     assert len(warnings) == 1
@@ -659,14 +700,17 @@ def test_the_robot_that_is_read_is_logged_once_per_description(
     assert named() == []  # nothing asked for the description yet
     for lift in (0.1, 0.2, 0.3):
         put_arm(store, first, lift)
+        assert reader.refresh() is True
         assert reader.description() == first
         assert reader.joints("arm") is not None
     assert named() == [f"Robot state at {socket_path}: robot 'rover'"]
 
     # The next robot app's description is another one, also of the same robot.
     start_robot(store, first)
+    assert reader.refresh() is True
     assert reader.description() == first
     start_robot(store, six_joint_arm())
+    assert reader.refresh() is True
     assert reader.description().robot == "rebot_b601"
     assert reader.description().robot == "rebot_b601"
     assert named() == [
@@ -677,8 +721,10 @@ def test_the_robot_that_is_read_is_logged_once_per_description(
 
     # Read again after the program that serves it was away.
     service.close()
+    assert reader.refresh() is False
     assert reader.description() is None
     serve(store, socket_path)
+    assert reader.refresh() is True
     assert reader.description().robot == "rebot_b601"
     assert len(named()) == 4
 
@@ -1059,7 +1105,7 @@ def test_a_reader_asks_for_the_declarations_again_when_its_own_do_not_fit(
         return ANSWER.pack(MAGIC, 1, 2, 0, len(snapshot)) + snapshot
 
     fake_server(socket_path, answer)
-    reader = connect(socket_path, auto_refresh=False)
+    reader = connect(socket_path)
     assert reader.description().robot == "rover"
     assert asked == [0]
     assert reader.refresh() is True
@@ -1086,11 +1132,11 @@ def test_a_server_that_does_not_answer_in_time_counts_as_not_running(
     assert reader.server_reachable is False
     assert reader.refresh() is False
     elapsed = time.monotonic() - started
-    assert 0.5 <= elapsed < 20.0  # three refreshes of 0.2 s each
+    assert 0.3 <= elapsed < 20.0  # connect() and refresh() each wait 0.2 s
     assert reader.connected is False
     assert reader.description() is None
-    # Each refresh closed its connection and made a new one.
-    wait_for(lambda: server.accepted == 5)
+    # Each failed request closes its connection. Reading the snapshot does not retry.
+    wait_for(lambda: server.accepted == 2)
     infos = messages(logs, logging.INFO, READER_LOGGER)
     assert len(infos) == 1
     assert "no answer within 0.2 s" in infos[0]
@@ -1110,7 +1156,7 @@ def test_a_server_that_stops_answering_is_waited_for_once(
         return ANSWER.pack(MAGIC, 1, 2, 0, len(snapshot)) + snapshot
 
     server = fake_server(socket_path, answer)
-    reader = connect(socket_path, timeout_s=0.2, auto_refresh=False)
+    reader = connect(socket_path, timeout_s=0.2)
     assert reader.description().robot == "rover"
     assert reader.refresh() is False
     assert reader.description() is None
@@ -1219,6 +1265,7 @@ def test_a_reader_and_a_server_in_two_programs(socket_path, server_program, conn
     assert reader.joints("arm") is None
 
     program.do("put", series="arm", values=[0.25, 0.02, 0.0], velocities=ZEROS)
+    assert reader.refresh() is True
     arm = reader.joints("arm")
     assert arm["lift"].position == pytest.approx(0.25)
     # Both programs read the same clock of this machine.
@@ -1233,12 +1280,14 @@ def test_a_reader_and_a_server_in_two_programs(socket_path, server_program, conn
     program.do("put", series="health", values=[True, 12.5, "driving"])
     program.do("put", series="sonar", values={"near": 0.75, "label": "wall"})
     for one in (reader, late):
+        assert one.refresh() is True
         assert one.status("health")["volts"] == pytest.approx(12.5)
         assert one.record("sonar").values == {"near": 0.75, "label": "wall"}
 
     # The robot app leaves; the next one is another robot.
     program.do("leave")
     for one in (reader, late):
+        assert one.refresh() is True
         assert one.connected is False
         assert one.joints("arm") is None
         assert one.joints("arm", allow_stale=True)["lift"].position == pytest.approx(
@@ -1247,6 +1296,7 @@ def test_a_reader_and_a_server_in_two_programs(socket_path, server_program, conn
     program.do("robot", name="six_joint_arm")
     program.do("put", series="status", values=[True, "overheated"])
     for one in (reader, late):
+        assert one.refresh() is True
         assert one.connected is True
         assert one.description() == six_joint_arm()
         assert one.status(allow_stale=True)["fault"] == "overheated"
@@ -1271,6 +1321,7 @@ def test_a_reader_and_a_server_in_two_programs(socket_path, server_program, conn
     again.do("robot", name="rover")
     again.do("put", series="mast", values=[3.0])
     for one in (reader, late):
+        assert one.refresh() is True
         assert one.description().robot == "rover"
         assert one.joints("mast")["turn"].position == pytest.approx(3.0)
 
@@ -1278,6 +1329,7 @@ def test_a_reader_and_a_server_in_two_programs(socket_path, server_program, conn
     again.do("close")
     assert not os.path.exists(socket_path)
     for one in (reader, late):
+        assert one.refresh() is False
         assert one.server_reachable is False
         assert one.joints("mast", allow_stale=True) is None
 
