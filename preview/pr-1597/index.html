@@ -391,9 +391,7 @@
 <li class="toctree-l1"><a class="reference internal" href="references/device_provider_monitoring.html">Device provider monitoring</a></li>
 <li class="toctree-l1"><a class="reference internal" href="references/televiz.html">Televiz</a></li>
 <li class="toctree-l1"><a class="reference internal" href="references/camera_streaming.html">Camera Streaming</a></li>
-<li class="toctree-l1"><a class="reference internal" href="references/human1m_user_guide.html">Writing a Human-1M dataset in Python</a></li>
-<li class="toctree-l1"><a class="reference internal" href="references/human1m_validation.html">Human-1M writer validation</a></li>
-<li class="toctree-l1"><a class="reference internal" href="references/human1m_writer.html">Human-1M shard writer</a></li>
+<li class="toctree-l1"><a class="reference internal" href="references/human1m.html">Human-1M</a></li>
 <li class="toctree-l1"><a class="reference internal" href="references/pose_provider.html">Pose Provider</a></li>
 <li class="toctree-l1"><a class="reference internal" href="references/mcap_record_replay.html">MCAP Recording &amp; Replay</a></li>
 <li class="toctree-l1"><a class="reference internal" href="references/cloudxr.html">CloudXR Service</a></li>
@@ -496,7 +494,6 @@ headset setup, and your first session. Existing users can consult
 <li class="toctree-l2"><a class="reference internal" href="teleop/teleop_session.html#configuration-classes">Configuration Classes</a></li>
 <li class="toctree-l2"><a class="reference internal" href="teleop/teleop_session.html#api-reference">API Reference</a></li>
 <li class="toctree-l2"><a class="reference internal" href="teleop/teleop_session.html#examples">Examples</a></li>
-<li class="toctree-l2"><a class="reference internal" href="teleop/teleop_session.html#benefits">Benefits</a></li>
 <li class="toctree-l2"><a class="reference internal" href="teleop/teleop_session.html#advanced-features">Advanced Features</a></li>
 </ul>
 </li>
@@ -558,10 +555,7 @@ headset setup, and your first session. Existing users can consult
 <li class="toctree-l1"><a class="reference internal" href="development/migration.html">Migrating to <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code></a><ul>
 <li class="toctree-l2"><a class="reference internal" href="development/migration.html#in-short">In short</a></li>
 <li class="toctree-l2"><a class="reference internal" href="development/migration.html#upgrading-an-existing-install">Upgrading an existing install</a></li>
-<li class="toctree-l2"><a class="reference internal" href="development/migration.html#imports">Imports</a></li>
-<li class="toctree-l2"><a class="reference internal" href="development/migration.html#installing">Installing</a></li>
-<li class="toctree-l2"><a class="reference internal" href="development/migration.html#logging">Logging</a></li>
-<li class="toctree-l2"><a class="reference internal" href="development/migration.html#the-asset-cache">The asset cache</a></li>
+<li class="toctree-l2"><a class="reference internal" href="development/migration.html#update-your-project">Update your project</a></li>
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="development/contributing.html">Contributing</a><ul>
@@ -633,19 +627,14 @@ headset setup, and your first session. Existing users can consult
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="references/build.html">Build System</a><ul>
-<li class="toctree-l2"><a class="reference internal" href="references/build.html#project-structure">Project structure</a></li>
-<li class="toctree-l2"><a class="reference internal" href="references/build.html#cmake-integration">CMake integration</a></li>
 <li class="toctree-l2"><a class="reference internal" href="references/build.html#using-the-python-wheel">Using the Python wheel</a></li>
 <li class="toctree-l2"><a class="reference internal" href="references/build.html#installing-from-source-with-pip-scikit-build-core">Installing from source with pip (scikit-build-core)</a></li>
 <li class="toctree-l2"><a class="reference internal" href="references/build.html#build-directory-layout-and-per-python-version-builds">Build directory layout and per-Python-version builds</a></li>
-<li class="toctree-l2"><a class="reference internal" href="references/build.html#output-locations">Output locations</a></li>
 <li class="toctree-l2"><a class="reference internal" href="references/build.html#troubleshooting">Troubleshooting</a></li>
 <li class="toctree-l2"><a class="reference internal" href="references/build.html#reference">Reference</a></li>
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="references/sbom.html">Wheel contents SBOM and license evidence</a><ul>
-<li class="toctree-l2"><a class="reference internal" href="references/sbom.html#what-a-wheel-carries">What a wheel carries</a></li>
-<li class="toctree-l2"><a class="reference internal" href="references/sbom.html#evidence-published-with-a-release">Evidence published with a release</a></li>
 <li class="toctree-l2"><a class="reference internal" href="references/sbom.html#verifying-a-wheel">Verifying a wheel</a></li>
 </ul>
 </li>
@@ -684,33 +673,7 @@ headset setup, and your first session. Existing users can consult
 <li class="toctree-l2"><a class="reference internal" href="references/camera_streaming.html#split-mode-robot-workstation-over-rtp">Split mode — robot → workstation over RTP</a></li>
 </ul>
 </li>
-<li class="toctree-l1"><a class="reference internal" href="references/human1m_user_guide.html">Writing a Human-1M dataset in Python</a><ul>
-<li class="toctree-l2"><a class="reference internal" href="references/human1m_user_guide.html#open-a-shard">Open a shard</a></li>
-<li class="toctree-l2"><a class="reference internal" href="references/human1m_user_guide.html#describe-one-episode">Describe one episode</a></li>
-<li class="toctree-l2"><a class="reference internal" href="references/human1m_user_guide.html#write-an-observation">Write an observation</a></li>
-<li class="toctree-l2"><a class="reference internal" href="references/human1m_user_guide.html#declare-an-unavailable-field">Declare an unavailable field</a></li>
-<li class="toctree-l2"><a class="reference internal" href="references/human1m_user_guide.html#close-the-video-and-publish">Close the video and publish</a></li>
-<li class="toctree-l2"><a class="reference internal" href="references/human1m_user_guide.html#handle-a-recording-problem">Handle a recording problem</a></li>
-<li class="toctree-l2"><a class="reference internal" href="references/human1m_user_guide.html#choose-how-much-to-validate">Choose how much to validate</a></li>
-<li class="toctree-l2"><a class="reference internal" href="references/human1m_user_guide.html#a-complete-caller">A complete caller</a></li>
-</ul>
-</li>
-<li class="toctree-l1"><a class="reference internal" href="references/human1m_validation.html">Human-1M writer validation</a><ul>
-<li class="toctree-l2"><a class="reference internal" href="references/human1m_validation.html#choose-a-validation-level">Choose a validation level</a></li>
-<li class="toctree-l2"><a class="reference internal" href="references/human1m_validation.html#errors-and-refused-data">Errors and refused data</a></li>
-<li class="toctree-l2"><a class="reference internal" href="references/human1m_validation.html#the-callback-and-its-finding">The callback and its finding</a></li>
-<li class="toctree-l2"><a class="reference internal" href="references/human1m_validation.html#camera-size-and-codec">Camera size and codec</a></li>
-<li class="toctree-l2"><a class="reference internal" href="references/human1m_validation.html#timing-evidence">Timing evidence</a></li>
-<li class="toctree-l2"><a class="reference internal" href="references/human1m_validation.html#worked-examples">Worked examples</a></li>
-<li class="toctree-l2"><a class="reference internal" href="references/human1m_validation.html#rules">Rules</a></li>
-<li class="toctree-l2"><a class="reference internal" href="references/human1m_validation.html#capture-policy-thresholds">Capture policy thresholds</a></li>
-</ul>
-</li>
-<li class="toctree-l1"><a class="reference internal" href="references/human1m_writer.html">Human-1M shard writer</a><ul>
-<li class="toctree-l2"><a class="reference internal" href="references/human1m_writer.html#call-sequence">Call sequence</a></li>
-<li class="toctree-l2"><a class="reference internal" href="references/human1m_writer.html#reference">Reference</a></li>
-</ul>
-</li>
+<li class="toctree-l1"><a class="reference internal" href="references/human1m.html">Human-1M</a></li>
 <li class="toctree-l1"><a class="reference internal" href="references/pose_provider.html">Pose Provider</a><ul>
 <li class="toctree-l2"><a class="reference internal" href="references/pose_provider.html#how-it-fits-together">How it fits together</a></li>
 <li class="toctree-l2"><a class="reference internal" href="references/pose_provider.html#requirements">Requirements</a></li>
@@ -746,14 +709,9 @@ headset setup, and your first session. Existing users can consult
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="references/oob_teleop_control.html">Out-of-Band Teleop Control</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="references/oob_teleop_control.html#architecture">Architecture</a></li>
 <li class="toctree-l2"><a class="reference internal" href="references/oob_teleop_control.html#quick-start">Quick start</a></li>
 <li class="toctree-l2"><a class="reference internal" href="references/oob_teleop_control.html#adb-automation">ADB automation</a></li>
-<li class="toctree-l2"><a class="reference internal" href="references/oob_teleop_control.html#architecture">Architecture</a></li>
-<li class="toctree-l2"><a class="reference internal" href="references/oob_teleop_control.html#websocket-protocol">WebSocket protocol</a></li>
-<li class="toctree-l2"><a class="reference internal" href="references/oob_teleop_control.html#http-api">HTTP API</a></li>
-<li class="toctree-l2"><a class="reference internal" href="references/oob_teleop_control.html#authentication">Authentication</a></li>
-<li class="toctree-l2"><a class="reference internal" href="references/oob_teleop_control.html#web-client-integration">Web client integration</a></li>
-<li class="toctree-l2"><a class="reference internal" href="references/oob_teleop_control.html#environment-variables">Environment variables</a></li>
 <li class="toctree-l2"><a class="reference internal" href="references/oob_teleop_control.html#usb-local-mode-setup-oob-usb-local">USB-local mode (<code class="docutils literal notranslate"><span class="pre">--setup-oob</span> <span class="pre">--usb-local</span></code>)</a></li>
 <li class="toctree-l2"><a class="reference internal" href="references/oob_teleop_control.html#troubleshooting">Troubleshooting</a></li>
 </ul>
@@ -913,7 +871,7 @@ headset setup, and your first session. Existing users can consult
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 17, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 30, 2026.
       <br/>
     
   </p>

@@ -392,9 +392,7 @@
 <li class="toctree-l1"><a class="reference internal" href="../references/device_provider_monitoring.html">Device provider monitoring</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../references/televiz.html">Televiz</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../references/camera_streaming.html">Camera Streaming</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../references/human1m_user_guide.html">Writing a Human-1M dataset in Python</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../references/human1m_validation.html">Human-1M writer validation</a></li>
-<li class="toctree-l1"><a class="reference internal" href="../references/human1m_writer.html">Human-1M shard writer</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../references/human1m.html">Human-1M</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../references/pose_provider.html">Pose Provider</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../references/mcap_record_replay.html">MCAP Recording &amp; Replay</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../references/cloudxr.html">CloudXR Service</a></li>
@@ -460,21 +458,20 @@
 <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code> wheel. <strong>The alias was removed in 1.9</strong>: <code class="docutils literal notranslate"><span class="pre">import</span> <span class="pre">isaacteleop</span></code>
 now fails with <code class="docutils literal notranslate"><span class="pre">ModuleNotFoundError</span></code>.</p>
 <p>Pin <code class="docutils literal notranslate"><span class="pre">isaaccapture&lt;1.9</span></code> if you need the alias while you migrate imports.</p>
-<p>Isaac Capture is the umbrella library; Isaac Teleop remains its teleoperation
+<p>Isaac Capture is the umbrella library. Isaac Teleop remains its teleoperation
 component. The package migration does not deprecate the Isaac Teleop brand.</p>
 <section id="in-short">
 <h2>In short<a class="headerlink" href="#in-short" title="Link to this heading">#</a></h2>
 <ol class="arabic simple">
 <li><p>Uninstall <code class="docutils literal notranslate"><span class="pre">isaacteleop</span></code> and upgrade with <code class="docutils literal notranslate"><span class="pre">pip</span> <span class="pre">install</span> <span class="pre">-U</span> <span class="pre">isaaccapture[...]</span></code>
-– see <a class="reference internal" href="#migration-upgrading"><span class="std std-ref">Upgrading an existing install</span></a>.</p></li>
-<li><p>Rewrite <code class="docutils literal notranslate"><span class="pre">isaacteleop</span></code> to <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code> in imports, <code class="docutils literal notranslate"><span class="pre">python</span> <span class="pre">-m</span></code> commands
-and dependency pins; <code class="docutils literal notranslate"><span class="pre">isaacteleop_examples</span></code> to <code class="docutils literal notranslate"><span class="pre">isaaccapture_examples</span></code>.</p></li>
+(see <a class="reference internal" href="#migration-upgrading"><span class="std std-ref">Upgrading an existing install</span></a>).</p></li>
+<li><p>Update imports, <code class="docutils literal notranslate"><span class="pre">python</span> <span class="pre">-m</span></code> commands, dependency pins and logging configuration.</p></li>
 </ol>
 </section>
 <section id="upgrading-an-existing-install">
 <span id="migration-upgrading"></span><h2>Upgrading an existing install<a class="headerlink" href="#upgrading-an-existing-install" title="Link to this heading">#</a></h2>
 <p><code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code> no longer depends on an <code class="docutils literal notranslate"><span class="pre">isaacteleop</span></code> distribution, so pip
-leaves an installed one in place. Remove it, then upgrade:</p>
+leaves an installed one in place. Remove it, then upgrade with the CloudXR extra:</p>
 <div class="highlight-console notranslate"><div class="highlight"><pre><span></span><span class="gp">$ </span>pip<span class="w"> </span>uninstall<span class="w"> </span>isaacteleop
 <span class="gp">$ </span>pip<span class="w"> </span>install<span class="w"> </span>-U<span class="w"> </span><span class="s2">"isaaccapture[cloudxr]"</span>
 </pre></div>
@@ -483,52 +480,30 @@ leaves an installed one in place. Remove it, then upgrade:</p>
 <code class="docutils literal notranslate"><span class="pre">isaacteleop</span></code> is installed beside it. <code class="docutils literal notranslate"><span class="pre">pip</span> <span class="pre">install</span> <span class="pre">-U</span> <span class="pre">isaacteleop[...]</span></code> stops
 at the 1.8 transition package, which requires <code class="docutils literal notranslate"><span class="pre">isaaccapture&lt;1.9</span></code>.</p>
 </section>
-<section id="imports">
-<h2>Imports<a class="headerlink" href="#imports" title="Link to this heading">#</a></h2>
-<div class="highlight-diff notranslate"><div class="highlight"><pre><span></span><span class="gd">-import isaacteleop</span>
-<span class="gd">-from isaacteleop.teleop_session_manager import DeviceState</span>
-<span class="gi">+import isaaccapture</span>
-<span class="gi">+from isaaccapture.teleop_session_manager import DeviceState</span>
-</pre></div>
-</div>
-<p>Every submodule keeps its name; only the top-level package changes.</p>
-<p>The same rename applies to <code class="docutils literal notranslate"><span class="pre">python</span> <span class="pre">-m</span></code> entry points, for example
-<code class="docutils literal notranslate"><span class="pre">python</span> <span class="pre">-m</span> <span class="pre">isaaccapture.cloudxr.service</span> <span class="pre">run</span></code>.</p>
-<div class="admonition warning">
-<p class="admonition-title">Warning</p>
-<p><code class="docutils literal notranslate"><span class="pre">isaacteleop_examples</span></code> became <code class="docutils literal notranslate"><span class="pre">isaaccapture_examples</span></code>. Every
-<code class="docutils literal notranslate"><span class="pre">python</span> <span class="pre">-m</span> <span class="pre">isaacteleop_examples.*</span></code> command fails with a bare
-<code class="docutils literal notranslate"><span class="pre">ModuleNotFoundError</span></code>. The example distributions renamed with it:
-<code class="docutils literal notranslate"><span class="pre">isaacteleop-examples-*</span></code> to <code class="docutils literal notranslate"><span class="pre">isaaccapture-examples-*</span></code>.</p>
-</div>
-</section>
-<section id="installing">
-<h2>Installing<a class="headerlink" href="#installing" title="Link to this heading">#</a></h2>
-<div class="highlight-diff notranslate"><div class="highlight"><pre><span></span><span class="gd">-pip install isaacteleop[cloudxr]</span>
-<span class="gi">+pip install isaaccapture[cloudxr]</span>
-</pre></div>
-</div>
-<p>Update dependency pins and extras to the new name:</p>
-<div class="highlight-diff notranslate"><div class="highlight"><pre><span></span><span class="gd">-isaacteleop[retargeters,ui,cloudxr]~=1.5.0</span>
-<span class="gi">+isaaccapture[retargeters,ui,cloudxr]~=1.6.0</span>
-</pre></div>
-</div>
-</section>
-<section id="logging">
-<h2>Logging<a class="headerlink" href="#logging" title="Link to this heading">#</a></h2>
-<p>Loggers are named after the module they live in, so the whole hierarchy moved
-to <code class="docutils literal notranslate"><span class="pre">isaaccapture.*</span></code>. A <code class="docutils literal notranslate"><span class="pre">dictConfig</span></code> or <code class="docutils literal notranslate"><span class="pre">getLogger</span></code> call naming
-<code class="docutils literal notranslate"><span class="pre">isaacteleop</span></code> silently stops matching – the logger is created, and nothing
-ever logs to it:</p>
-<div class="highlight-diff notranslate"><div class="highlight"><pre><span></span><span class="gd">-logging.getLogger("isaacteleop.cloudxr").setLevel(logging.DEBUG)</span>
-<span class="gi">+logging.getLogger("isaaccapture.cloudxr").setLevel(logging.DEBUG)</span>
-</pre></div>
-</div>
-</section>
-<section id="the-asset-cache">
-<h2>The asset cache<a class="headerlink" href="#the-asset-cache" title="Link to this heading">#</a></h2>
-<p>The SO101 and reBot asset-directory overrides have been removed. The
-<code class="docutils literal notranslate"><span class="pre">ISAAC_TELEOP_*</span></code> runtime switches keep their names.</p>
+<section id="update-your-project">
+<span id="imports"></span><h2>Update your project<a class="headerlink" href="#update-your-project" title="Link to this heading">#</a></h2>
+<p>The <a class="reference external" href="https://github.com/NVIDIA/IsaacCapture/blob/main/src/python/migration.md" rel="noopener noreferrer" target="_blank">Python migration guide</a> shows the old
+and new imports, example package and distribution names, install commands,
+extras, version pins and logger names. It also covers the asset cache and
+runtime switches.</p>
+<ul class="simple">
+<li><p>Change the top-level package to <code class="docutils literal notranslate"><span class="pre">isaaccapture</span></code> in imports and <code class="docutils literal notranslate"><span class="pre">python</span> <span class="pre">-m</span></code> commands.
+Submodule names stay the same. For example, start the CloudXR service with
+<code class="docutils literal notranslate"><span class="pre">python</span> <span class="pre">-m</span> <span class="pre">isaaccapture.cloudxr.service</span> <span class="pre">run</span></code>.</p></li>
+<li><p>In imports and <code class="docutils literal notranslate"><span class="pre">python</span> <span class="pre">-m</span></code> commands, replace <code class="docutils literal notranslate"><span class="pre">isaacteleop_examples</span></code> with
+<code class="docutils literal notranslate"><span class="pre">isaaccapture_examples</span></code>. Every <code class="docutils literal notranslate"><span class="pre">python</span> <span class="pre">-m</span> <span class="pre">isaacteleop_examples.*</span></code> command
+fails with a bare <code class="docutils literal notranslate"><span class="pre">ModuleNotFoundError</span></code>. For example distributions, replace
+<code class="docutils literal notranslate"><span class="pre">isaacteleop-examples-*</span></code> with <code class="docutils literal notranslate"><span class="pre">isaaccapture-examples-*</span></code>.</p></li>
+</ul>
+<ul class="simple" id="installing">
+<li><p>Change dependency pins and extras to the new distribution name.</p></li>
+</ul>
+<ul class="simple" id="logging">
+<li><p>Update logger names to match the new module names. A logger created under
+the old name silently receives no records.</p></li>
+</ul>
+<p id="the-asset-cache">The SO101 and reBot asset-directory overrides have been removed. Runtime switches
+keep their names.</p>
 </section>
 </section>
 
@@ -583,10 +558,7 @@ ever logs to it:</p>
     <ul class="pst-show_toc_level nav section-nav flex-column">
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#in-short">In short</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#upgrading-an-existing-install">Upgrading an existing install</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#imports">Imports</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#installing">Installing</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#logging">Logging</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#the-asset-cache">The asset cache</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#update-your-project">Update your project</a></li>
 </ul>
   </nav></div>
 
@@ -669,7 +641,7 @@ ever logs to it:</p>
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 17, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 30, 2026.
       <br/>
     
   </p>
