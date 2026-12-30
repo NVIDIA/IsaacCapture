@@ -10,7 +10,7 @@ import math
 import os
 import threading
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 
 from . import records
 from ._local import LocalClient, NotThisVersion
@@ -57,8 +57,31 @@ class Reading:
     receive_time_ns: int = field(default=0, kw_only=True, compare=False)
 
 
-@dataclass(frozen=True)
-class JointReading:
+_NAN = object()
+
+
+@dataclass(frozen=True, eq=False)
+class _Measurement:
+    # Python 3.13 compares dataclass fields directly, so even a shared NaN compares unequal.
+    # Use the same key for equality and hashing, keeping absent fields (None) distinct.
+    def _comparison_key(self) -> tuple[object, ...]:
+        values = (getattr(self, f.name) for f in fields(self) if f.compare)
+        return tuple(
+            _NAN if isinstance(value, float) and math.isnan(value) else value
+            for value in values
+        )
+
+    def __eq__(self, other: object) -> bool:
+        if type(self) is not type(other):
+            return NotImplemented
+        return self._comparison_key() == other._comparison_key()
+
+    def __hash__(self) -> int:
+        return hash(self._comparison_key())
+
+
+@dataclass(frozen=True, eq=False)
+class JointReading(_Measurement):
     """One joint. `velocity` and `effort` are None when the series has none; `valid` is False
     for a joint the robot could not read, and its numbers are then nan."""
 
@@ -122,8 +145,8 @@ class StatusReading(Reading, Mapping[str, float | bool | str | None]):
         return len(self.readings)
 
 
-@dataclass(frozen=True)
-class GripperReading(Reading):
+@dataclass(frozen=True, eq=False)
+class GripperReading(_Measurement, Reading):
     """A gripper's opening: 0 closed to 1 open, from the position of its first joint.
 
     `position` and `opening` are nan when `valid` is False.
@@ -156,8 +179,7 @@ def _opening(gripper: GripperDescription, joint: JointReading) -> float:
 def _joint_reading(joint: records.JointValue) -> JointReading:
     if joint.valid:
         return JointReading(*joint)
-    # The record holds 0.0, a believable angle. Sharing math.nan does not make two
-    # invalid readings compare equal with Python 3.13's field-by-field dataclass comparison.
+    # The record holds 0.0, which could be mistaken for a measured angle.
     return JointReading(
         name=joint.name,
         position=math.nan,
