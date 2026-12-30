@@ -464,9 +464,9 @@ ReceiveResult WebSocketTransport::receive(std::vector<uint8_t>& message, std::ch
         else
         {
             // The caller's timeout covers the wait for a message to start (WebSocket control frames included).
-            const auto remaining = std::max(
-                std::chrono::milliseconds{ 0 },
-                std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()));
+            const auto remaining =
+                std::max(std::chrono::milliseconds{ 0 },
+                         std::chrono::ceil<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()));
             // The first byte on its own, so that a WebSocket frame cut off after it is Truncated, not Closed.
             const RecvResult first = m_socket->recv_all(head, 1, remaining);
             if (first != RecvResult::Ok)
