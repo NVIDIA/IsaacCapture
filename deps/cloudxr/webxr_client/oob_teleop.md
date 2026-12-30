@@ -24,14 +24,18 @@ The client builds `wss://{serverIP}:{port}/oob/v1/ws` for the following steps.
 
 ## URL query parameter overrides
 
-The following URL parameters override their corresponding form fields (and
-`localStorage` values) so that bookmarked links always take priority over
-previously saved settings.
+On page load, URL parameters can override settings restored from
+`localStorage`. The client applies these values to the form without saving
+them. Examples:
 
 - `serverIP` — CloudXR server IP address
 - `port` — CloudXR server port
 - `codec` — video codec
 - `panelHiddenAtStart` — hide the control panel on load
+
+For the full list of form overrides, see the entries with an `elementId` in
+[`params.ts`](src/config/params.ts). The client skips values rejected by a
+parameter's validator.
 
 When no URL override is present, form fields restore from `localStorage`.
 A saved device profile other than `Custom` is re-applied from the current
