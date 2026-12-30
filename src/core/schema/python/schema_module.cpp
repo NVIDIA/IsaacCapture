@@ -30,6 +30,7 @@
 #include "spacemouse_bindings.h"
 #include "steering_wheel_bindings.h"
 #include "tactile_array_bindings.h"
+#include "tactile_layout_metadata_bindings.h"
 #include "tactile_metadata_bindings.h"
 #include "timestamp_bindings.h"
 #include "tracker_metadata_bindings.h"
@@ -64,9 +65,13 @@ PYBIND11_MODULE(_schema, m)
     // Bind OGLO tactile glove types (OgloGloveSample table).
     core::bind_oglo_tactile(m);
 
-    // Bind tactile types (TactileDataArray, TactileMetadata tables).
+    // The tactile layout and hand pose schemas share SomaHandSide.
+    core::bind_soma_common(m);
+
+    // Bind tactile arrays and both metadata roots.
     core::bind_tactile_array(m);
     core::bind_tactile_metadata(m);
+    core::bind_tactile_layout_metadata(m);
 
     // Bind the helpers for producers of tracker metadata.
     core::bind_tracker_metadata(m);
@@ -105,8 +110,7 @@ PYBIND11_MODULE(_schema, m)
     // Bind full body types (BodyJointPose, BodyJoints structs, FullBodyPose table).
     core::bind_full_body(m);
 
-    // Bind shared SOMA primitives, then the body and hand pose contracts.
-    core::bind_soma_common(m);
+    // Bind the SOMA body and hand pose contracts.
     core::bind_soma_body_joint_rotations(m);
     core::bind_soma_body_joint_poses(m);
     core::bind_soma_hand_joint_rotations(m);

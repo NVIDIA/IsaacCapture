@@ -4,32 +4,134 @@
 Tactile Metadata Editor
 =======================
 
-Use the editor to place taxels on a glove model, bind them to OpenXR hand joints,
-and check how they move before publishing a ``TactileMetadata`` layout. You can
-edit a layout offline and use live hand poses and forces to check it with hardware.
+Use the editor to bind ordered taxels to OpenXR hand joints or a SOMA hand
+mesh. Both modes save the layout only. Live connections, selections and
+preview frames last for the current session.
 
 Launch the editor
 -----------------
 
-Activate a Python 3.11 or newer environment. From the Isaac Capture checkout,
-run the following commands.
+Activate an environment with the Isaac Capture SDK from this checkout.
+Use Python 3.11 on Linux x86-64 for the prebuilt ImGui wheel. From the
+repository root, install the shared dependencies once for both modes.
 
 .. code-block:: bash
 
    cd scripts/tactile_metadata
    python -m pip install -r ../../src/core/python/requirements-ui.txt
-   python -m tactile_metadata_editor.cli
+
+Run ``python -m tactile_metadata_editor.cli`` to start with a SOMA mesh by default.
+Add ``--hand-skeleton`` to start in hand-skeleton mode.
 
 Open the HTTP URL that Viser prints in the terminal. The default port is
 ``8080``. Use ``--port`` to request a different port. If the requested port is
 in use, Viser tries the next port.
 
-Use ``--metadata`` to open an existing layout and ``--urdf`` to load a model
-on startup. ``--side left`` or ``--side right`` sets the initial **Hand Side**
-for new layouts and live tracking.
+In either mode, start the producer and its runtime before selecting
+**Preview** → **Connect Live**. The receiver uses an explicit OpenXR
+configuration if present. Otherwise it reads the running CloudXR service's
+environment from ``~/.cloudxr/run/cloudxr.env`` by default. The editor
+leaves the service running when you disconnect.
 
-Create and bind a layout
-------------------------
+In **General**, choose **Binding Type** and **Hand Side**, then **New**.
+Save current work first. **Load** detects the binding from the JSON fields
+or a ``.tlay`` file. Both bindings share **Edit**, **Preview**, **Selected
+Object**, the **URDF** reference and the paginated **Taxels** list.
+In **All Taxels**, **Select** replaces the current selection and **Add to
+Selection** extends it across pages. Use **Show Saved Binding Poses** to
+compare with the last load or save.
+
+SOMA mesh layouts
+-----------------
+
+Run ``python -m tactile_metadata_editor.cli --side right`` to create a
+right-hand layout. SOMA-X fetches v0.3.1 into the Hugging Face cache on
+first use. For a local installation, pass ``--soma-assets /path/to/assets``
+or set ``SOMA_ASSETS``. The command-line directory takes precedence.
+
+For offline use the directory must contain ``SOMAHand.npz``,
+``SOMA_neutral.npz``, ``SOMA_template_rig.usda`` and
+``SOMA_procedural_transforms.json`` from that release. The editor verifies
+the mesh before displaying it. New layouts use MID. Saved layouts select
+MID, LOW or XLO. The editor uses a hand scale of 1.12 for display and
+fitting. A loaded URDF is a visual reference.
+
+Use **Edit** → **SOMA** to select the version (v0.3.1) and LOD. The editor
+transfers taxels between reference meshes and updates the displayed hand.
+Switching back without editing restores the original bindings. The read-only
+**Geometry SHA-256** identifies the same ``SOMAHand.npz`` for all three LODs.
+
+The 26 gray OpenXR joint markers start in the default hand-skeleton pose.
+They remain visible through the triangle faces and cannot be selected.
+Use **Hand closure (%)** to move from fully open (0) to a fist (100).
+**Edit** and **Preview** share the pose.
+
+Author a grid or a single taxel
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+#. In **Edit** → **Taxels**, choose **Add one taxel to SOMA Surface** and
+   click the hand. **Width, height (mm)** under **Batch Add Taxels** sets
+   the footprint size for single taxels and grids.
+#. For a grid, select **Capture SOMA Surface Pose** and click the hand.
+   Set the row and column counts and the grid dimensions in meters. Select
+   **Add Taxels** to project all centers onto the connected surface in
+   row-major order. A boundary, fold or projection over 10 mm rejects the
+   operation as a whole. Reduce the area or capture another center.
+#. Click a rectangle, then Shift-click or Shift-drag to extend the selection.
+   **All Taxels** shows 25 channels per page.
+   Click empty space to clear.
+#. Drag the arrows in the 3D view to move the selection along the surface.
+   A single taxel stops at the mesh edge. A group stops together when one
+   taxel reaches a projection limit. Release to keep the displayed poses.
+   Use **Move on SOMA Surface** to place one taxel on another patch.
+   In **Selected Object**, rotate a group about its center or scale its spacing.
+#. In **Surface Taxel** or **All Taxels**, drag the **Rotation (deg)** slider
+   or type an angle from −180° to 180°. The angle sets the width axis relative
+   to the triangle's first edge. The force frame turns with the rectangle.
+   For a group, **Rotate tangents by (deg)** turns each taxel about its own
+   surface normal from its initial direction. Width, height and rotation
+   edits apply immediately and change only the edited field.
+#. Keep the taxel order identical to the force stream. Enter **Metadata Path**
+   and choose **Save** to write a JSON draft. Placing or moving a taxel
+   updates its triangle index and barycentric coordinates.
+
+Open a layout with ``--metadata right.json`` or ``--metadata right.tlay``.
+After opening ``right.tlay``, **Save** writes ``right.json`` and leaves the
+binary file unchanged. The open asset determines
+the tracked hand. **Hand Side** selects the side for the next **New**.
+
+Preview SOMA motion and import bindings
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+In **Preview**, set **Tactile Collection ID** and choose **Connect Live**
+with a compatible OpenXR runtime and HMD. The shared optimizer uses ten
+iterations per pose for static and live hands. Live tracking disables both
+sliders and updates the joint markers and mesh from the same frame.
+**Edit** and **Preview** share the last valid hand pose between frames and
+after disconnection. Switching views or changing LOD preserves the joint poses.
+When tracking expires or disconnects, move **Hand closure (%)** in either view
+to set a new pose, or choose **Reset Values** in Preview to restore the previous
+slider pose. A new valid fit resumes motion.
+
+**Metadata Source** starts on **Editor**. Select **Live** once
+the received layout passes validation and matches the open hand side and
+LOD. You can start with an empty layout and select the matching LOD
+under **Edit** → **SOMA**. Force colors require
+matching ordered bindings and one force per taxel. Colors clear after
+0.5 seconds without new force data or immediately on disconnection.
+
+**Apply Taxels** copies reference bindings into **Edit**. **Apply URDF**
+copies preview joint values. **Apply ALL** does both. Disconnecting
+preserves the verified layout for review until the next connection.
+Save the Edit layout to keep the bindings. Fitted hand poses
+remain local to the session.
+
+Create and bind a hand-skeleton layout
+--------------------------------------
+
+To open a hand-skeleton layout at startup, use ``--hand-skeleton --metadata glove.json``.
+Use ``--urdf`` to load a model. Set the hand side with
+``--side left`` or ``--side right``. Hand-skeleton JSON omits the side.
 
 Under **General**, choose **Hand Side** and select **New** to create one
 segment per OpenXR hand joint in a neutral pose. To edit an existing layout,
@@ -82,9 +184,14 @@ move the cube to the joint pivot and set its calibrated orientation.
 Place and bind taxels
 ~~~~~~~~~~~~~~~~~~~~~
 
-In **Taxels** → **Add Taxels**, set the grid dimensions. Enter **Center
-Position** and **Rotation** directly or capture a starting pose. Capturing
-a pose leaves the binding fields unchanged.
+To place one taxel, load a URDF, choose **Add one taxel to URDF Surface**
+and click the mesh. The editor aligns +Z with the surface normal and copies
+the **Binding** settings from **Batch Add Taxels**. If the fields are empty,
+use **Start Binding to Segments** to bind the selected taxel.
+
+For a grid, set the dimensions in **Taxels** → **Batch Add Taxels**.
+Enter **Center Position** and **Rotation** directly or capture a starting
+pose. Capturing a pose leaves the binding fields unchanged.
 
 * **Capture Segment Pose** copies the position and orientation of the cube
   you click. A finger joint's local +Z typically runs along the bone. Move
@@ -142,12 +249,13 @@ For an offline check, switch to **Preview** and select **Reset Values** under
 **Static** to copy the current editing segment poses and URDF joint values to
 the preview. Use the **Static** segment controls to move or rotate individual
 segments and check that the taxels follow the intended joints.
+**Show Binding Poses** overlays the reference poses from the selected source.
 
 To preview live data, use an environment with the Isaac Capture SDK, a
 compatible OpenXR runtime and an available HMD system. Start the hand and
 tactile streams, choose the matching **Hand Side**, enter the producer's
-**Tactile Collection ID**, and select **Connect Live**. Under **Binding Metadata
-Source**, choose **Editor** to test the layout you are editing, or **Live** to
+**Tactile Collection ID**, and select **Connect Live**. Under **Metadata Source**,
+choose **Editor** to test the layout you are editing, or **Live** to
 inspect the producer's layout once its metadata arrives. Both options use the
 same tracked hand poses. To compare an edited layout with live forces, match
 the stream's taxel count and order.
@@ -155,7 +263,7 @@ the stream's taxel count and order.
 Select **Disconnect Live** before returning to manual preview controls.
 If **Live** was selected, the preview continues to use the last metadata
 received from the producer. To preview your own bindings again, select
-**Editor** under **Binding Metadata Source**.
+**Editor** under **Metadata Source**.
 
 .. figure:: /_static/tactile-metadata-editor.jpg
    :alt: An operator touches a finger on a physical tactile hand beside the editor's

@@ -23,6 +23,7 @@ from dataclasses import dataclass
 import numpy as np
 from wuji_sdk import Handedness, retargeting
 
+from isaaccapture.hand_landmarks import OPENXR_LANDMARK_INDICES
 from isaaccapture.retargeting_engine.interface import (
     BaseRetargeter,
     OptionalType,
@@ -39,37 +40,9 @@ from isaaccapture.retargeting_engine.tensor_types import (
 
 logger = logging.getLogger(__name__)
 
-# OpenXR (26 joints) -> MediaPipe (21 joints) index mapping.
-# Skips OpenXR palm(0) and the non-thumb metacarpal joints. The MediaPipe
-# 21-landmark order (wrist, thumb 1-4, index 1-4, middle 1-4, ring 1-4,
-# pinky 1-4) is identical to the MANO 21-joint order.
-#
-# KEEP IN SYNC with the C++ table `kMpToXr` in
-# src/plugins/wuji_glove/wuji_glove_plugin.cpp — same 21 entries, applied in
-# the opposite direction (that one scatters MediaPipe -> OpenXR). A silent
-# divergence is a joint-permutation bug nothing catches at runtime.
+# Preserve the retargeter's public list of HandJointIndex values.
 OPENXR_TO_MEDIAPIPE_INDICES: list[int] = [
-    HandJointIndex.WRIST,
-    HandJointIndex.THUMB_METACARPAL,
-    HandJointIndex.THUMB_PROXIMAL,
-    HandJointIndex.THUMB_DISTAL,
-    HandJointIndex.THUMB_TIP,
-    HandJointIndex.INDEX_PROXIMAL,
-    HandJointIndex.INDEX_INTERMEDIATE,
-    HandJointIndex.INDEX_DISTAL,
-    HandJointIndex.INDEX_TIP,
-    HandJointIndex.MIDDLE_PROXIMAL,
-    HandJointIndex.MIDDLE_INTERMEDIATE,
-    HandJointIndex.MIDDLE_DISTAL,
-    HandJointIndex.MIDDLE_TIP,
-    HandJointIndex.RING_PROXIMAL,
-    HandJointIndex.RING_INTERMEDIATE,
-    HandJointIndex.RING_DISTAL,
-    HandJointIndex.RING_TIP,
-    HandJointIndex.LITTLE_PROXIMAL,
-    HandJointIndex.LITTLE_INTERMEDIATE,
-    HandJointIndex.LITTLE_DISTAL,
-    HandJointIndex.LITTLE_TIP,
+    HandJointIndex(i) for i in OPENXR_LANDMARK_INDICES
 ]
 
 # RetargetSession.step() returns 20 values in firmware joint order: finger-major

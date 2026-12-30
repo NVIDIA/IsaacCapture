@@ -291,7 +291,8 @@ not copied into the new output directory.
 | `__main__.py` | Commands and default settings |
 | `data.py`, `geometry.py` | Input validation, video loading and camera geometry |
 | `preprocess.py`, `segmentation.py` | Observations, masks and frame selection |
-| `model.py` | Asset download and adapter for the installed SOMA hand model |
+| `model.py` | v0.3.0 asset verification and trainable SOMA or MHR identity |
+| [`soma_hand_fitting`](../../soma_hand_fitting) | Shared pose prior, forward kinematics, landmark alignment and loss, included in the converter package |
 | `fitting.py`, `losses.py` | Optimization, size constraints and temporal objectives |
 | `render.py`, `fast_render.py` | Surface rendering and the optional Triton implementation |
 | `export.py`, `visualization.py` | Result files and skeleton comparisons |

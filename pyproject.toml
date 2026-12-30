@@ -52,9 +52,12 @@ ui = [
     # Dockable panels and Trimesh 5 compatibility require Viser >=1.1.1.
     # https://github.com/viser-project/viser/pull/769
     "viser>=1.1.1",
+    "websockets>=14",
     "yourdfpy",
     "trimesh",
     "rtree",
+    "py-soma-x==0.3.1",
+    "scipy>=1.15.0",
 ]
 ovxr = [
     "ovxr==0.2.0.1794933073",
@@ -135,8 +138,14 @@ exclude-dependencies = [{ package = { name = "viser" }, dependencies = ["websock
 cholespy = ["nanobind>=2,<3"]
 
 [tool.scikit-build]
-# EgoPost is hosted here but is not part of the Isaac Capture distribution.
-sdist.exclude = ["src/python/isaaccapture_egopost/**", "LICENSES/LicenseRef-OpenMDW-1.1.txt"]
+# Keep OpenMDW components out of the Apache-licensed Isaac Capture distribution.
+sdist.exclude = [
+    "src/python/isaaccapture_egopost/**",
+    "src/python/soma_hand_fitting/**",
+    "scripts/tactile_metadata/soma_hand_fitting",
+    "scripts/tactile_metadata/soma_hand_fitting/**",
+    "LICENSES/LicenseRef-OpenMDW-1.1.txt",
+]
 # SBOM file-API queries require CMake 3.27. scikit-build-core fetches a newer
 # CMake when the system copy is too old; keep that fetch on the 3.x line.
 cmake.version = ">=3.27,<4"

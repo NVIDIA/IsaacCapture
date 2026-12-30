@@ -7,10 +7,13 @@
 
 #include <flatbuffers/flatbuffers.h>
 #include <mcap/tracker_channels.hpp>
+#include <schema/metadata_validation.hpp>
 #include <schema/serialized.hpp>
 
 #include <memory>
 #include <optional>
+#include <stdexcept>
+#include <type_traits>
 
 namespace core
 {
@@ -65,26 +68,56 @@ public:
      * @param out Receives the final sample of this tick when any were read; left
      *            untouched when the collection is present but produced nothing (the
      *            last-known sample is retained); emptied when the collection is absent.
-     * @param record False reads the samples without writing them to MCAP.
-     * @throws std::runtime_error On critical OpenXR/tensor API failures propagated
-     *         from SchemaTrackerBase.
+     * @param record False suppresses MCAP writes without suppressing live output.
+     * @throws std::runtime_error On critical OpenXR/tensor API failures.
      * @note Missing collection, temporary collection loss, and "no new sample"
      *       are treated as common non-fatal conditions and do not throw.
      */
     void update(Serialized<DataTableT>& out, bool record = true)
     {
-        samples_.clear();
-        bool present = read_all_samples(samples_);
+        update_impl<void>(out, nullptr, record);
+    }
 
-        if (samples_.empty())
+    //! Validate the batch against the confirmed snapshot before publishing or recording.
+    //! A null snapshot drains the collection and clears live output.
+    template <typename MetadataT>
+    void update(Serialized<DataTableT>& out, const MetadataT* metadata)
+    {
+        update_impl(out, metadata, true);
+    }
+
+private:
+    template <typename MetadataT>
+    void update_impl(Serialized<DataTableT>& out, const MetadataT* metadata, bool record)
+    {
+        samples_.clear();
+        const bool present = read_all_samples(samples_);
+        const bool confirmed = std::is_void_v<MetadataT> || metadata != nullptr;
+        if (!confirmed || samples_.empty())
         {
-            if (!present)
+            if (!confirmed || !present)
             {
                 out.reset();
             }
             return;
         }
 
+        if constexpr (!std::is_void_v<MetadataT>)
+        {
+            // MCAP receives every sample, but live readers see only the last one.
+            // Validate the entire batch before either channel receives any of it.
+            out.reset();
+            for (const auto& sample : samples_)
+            {
+                flatbuffers::Verifier verifier(sample.buffer.data(), sample.buffer.size());
+                if (!verifier.VerifyBuffer<DataTableT>())
+                {
+                    throw std::runtime_error(config().collection_id + ": invalid data sample");
+                }
+                verify_frame_against_metadata(
+                    *metadata, *flatbuffers::GetRoot<DataTableT>(sample.buffer.data()), config().collection_id);
+            }
+        }
         if (mcap_channels_ && record)
         {
             Serialized<RecordT> last_record;
@@ -119,7 +152,6 @@ public:
         out = Serialized<DataTableT>::adopt(std::move(samples_.back().buffer));
     }
 
-private:
     Channels* mcap_channels_;
     size_t mcap_channel_index_;
     std::optional<size_t> mcap_channel_tracked_index_;

@@ -44,7 +44,7 @@ private:
     Serialized<@FB_TABLE@> tracked_;
     std::unique_ptr<@MCAP_VIEWERS_TYPE@> mcap_viewers_;
     std::shared_ptr<spdlog::logger> logger_;
-    std::string no_data_message_;
+    std::string base_name_;
     bool warned_no_data_ = false;
 #if @HAS_METADATA@
     Serialized<@METADATA@> metadata_;

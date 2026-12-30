@@ -8,10 +8,14 @@
 #include <deviceio_trackers/head_tracker.hpp>
 #include <live_trackers/live_deviceio_factory.hpp>
 #include <openxr/openxr_platform.h>
+#include <oxr/hand_injector.hpp>
 #include <oxr/oxr_session.hpp>
+#include <schema/hand_generated.h>
 #include <schema/head_generated.h>
 
 #include <XR_NVX1_action_context.h>
+#include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
@@ -171,9 +175,43 @@ extern "C"
     {
         return XR_SUCCESS;
     }
+    static XrHandEXT pushed_side;
+    static std::array<XrHandJointLocationEXT, XR_HAND_JOINT_COUNT_EXT> pushed_joints;
+    static int hand_samples, inactive_hands, destroyed_hands;
+
+    XrResult create_hand(XrSession, const XrPushDeviceCreateInfoNV* info, XrPushDeviceCreateResultNV*, XrPushDeviceNV* out)
+    {
+        pushed_side = static_cast<const XrPushDeviceHandTrackingInfoNV*>(info->next)->hand;
+        *out = reinterpret_cast<XrPushDeviceNV>(4);
+        return XR_SUCCESS;
+    }
+    XrResult push_hand(XrPushDeviceNV, const XrPushDeviceHandTrackingDataNV* data)
+    {
+        if (data->jointCount == 0)
+            ++inactive_hands;
+        else if (data->jointCount == pushed_joints.size() && data->timestamp > 0)
+        {
+            std::copy_n(data->jointLocations, data->jointCount, pushed_joints.begin());
+            ++hand_samples;
+        }
+        else
+            return XR_ERROR_VALIDATION_FAILURE;
+        return XR_SUCCESS;
+    }
+    XrResult destroy_hand(XrPushDeviceNV)
+    {
+        ++destroyed_hands;
+        return XR_SUCCESS;
+    }
     XrResult __wrap_xrGetInstanceProcAddr(XrInstance, const char* name, PFN_xrVoidFunction* p)
     {
-        if (std::strcmp(name, "xrConvertTimespecTimeToTimeKHR") == 0)
+        if (std::strcmp(name, "xrCreatePushDeviceNV") == 0)
+            *p = reinterpret_cast<PFN_xrVoidFunction>(create_hand);
+        else if (std::strcmp(name, "xrPushDevicePushHandTrackingNV") == 0)
+            *p = reinterpret_cast<PFN_xrVoidFunction>(push_hand);
+        else if (std::strcmp(name, "xrDestroyPushDeviceNV") == 0)
+            *p = reinterpret_cast<PFN_xrVoidFunction>(destroy_hand);
+        else if (std::strcmp(name, "xrConvertTimespecTimeToTimeKHR") == 0)
             *p = reinterpret_cast<PFN_xrVoidFunction>(to_time);
         else if (std::strcmp(name, "xrCreateReferenceSpace") == 0)
             *p = reinterpret_cast<PFN_xrVoidFunction>(__wrap_xrCreateReferenceSpace);
@@ -231,6 +269,7 @@ struct Runtime
     Runtime()
     {
         setenv("ISAAC_TELEOP_DISABLE_CXR_ENV_CHECKS", "1", 1);
+        hand_samples = inactive_hands = destroyed_hands = 0;
         begins = 0;
         ends = 0;
         running = false;
@@ -411,4 +450,35 @@ TEST_CASE_METHOD(Runtime, "focus changes retain a running session", "[unit][oxr]
     CHECK(owned.get_handles().is_running());
     CHECK(begins == 1);
     CHECK(ends == 0);
+}
+
+
+TEST_CASE_METHOD(Runtime, "SDK hand samples use OpenXR joint order and deactivate on close", "[unit][oxr]")
+{
+    core::OpenXRSession owned("test", core::HandInjector::get_required_extensions());
+    const auto handles = owned.get_handles();
+    {
+        core::HandInjector hand(handles.instance, handles.session, XR_HAND_LEFT_EXT, handles.space);
+        core::HandJoints joints;
+        const auto tip = core::HandJoint_LITTLE_TIP;
+        const core::Pose pose({ 0.01f, 0.02f, -0.1f }, { 0, 0, 0, 1 });
+        joints.mutable_poses()->Mutate(tip, core::HandJointPose(pose, true, 0.008f));
+        hand.push(joints);
+        CHECK(pushed_side == XR_HAND_LEFT_EXT);
+        CHECK(hand_samples == 1);
+        CHECK(pushed_joints[0].locationFlags == 0);
+        CHECK((pushed_joints[tip].locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) != 0);
+        CHECK((pushed_joints[tip].locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT) != 0);
+        CHECK(pushed_joints[tip].pose.position.z == -0.1f);
+        CHECK(pushed_joints[tip].pose.orientation.w == 1.0f);
+        CHECK(pushed_joints[tip].radius == 0.008f);
+
+        joints.mutable_poses()->Mutate(tip, core::HandJointPose(pose, true, -0.1f));
+        CHECK_THROWS_AS(hand.push(joints), std::invalid_argument);
+        joints.mutable_poses()->Mutate(tip, core::HandJointPose({}, true, 0));
+        CHECK_THROWS_AS(hand.push(joints), std::invalid_argument);
+        CHECK(hand_samples == 1);
+    }
+    CHECK(inactive_hands == 1);
+    CHECK(destroyed_hands == 1);
 }

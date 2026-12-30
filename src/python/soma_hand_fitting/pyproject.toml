@@ -1,0 +1,19 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-OpenMDW-1.1
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "soma-hand-fitting"
+version = "0.1.0"
+description = "Landmark fitting for a caller-prepared SOMA hand"
+requires-python = ">=3.10"
+license = "LicenseRef-OpenMDW-1.1"
+license-files = ["LICENSE"]
+dependencies = ["numpy", "scipy", "torch"]
+
+[tool.setuptools]
+packages = ["soma_hand_fitting"]
+package-dir = {soma_hand_fitting = "."}

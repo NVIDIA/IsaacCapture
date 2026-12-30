@@ -1,0 +1,1 @@
+../../../../../src/python/isaaccapture/cts/hand/oracle/hand_model.py

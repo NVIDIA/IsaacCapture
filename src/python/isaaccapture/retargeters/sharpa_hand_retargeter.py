@@ -28,6 +28,7 @@ from pink.limits import VelocityLimit
 from robotic_grounding.retarget.hand_kinematics import SharpaHandKinematics
 from scipy.spatial.transform import Rotation
 
+from isaaccapture.hand_landmarks import OPENXR_LANDMARK_INDICES
 from isaaccapture.retargeting_engine.interface import (
     BaseRetargeter,
     RetargeterIOType,
@@ -41,37 +42,9 @@ from isaaccapture.retargeting_engine.tensor_types import (
     HandInput,
     FloatType,
     HandInputIndex,
-    HandJointIndex,
 )
 
 logger = logging.getLogger(__name__)
-
-# OpenXR (26 joints) -> MANO (21 joints) index mapping.
-# Skips OpenXR palm(0) and metacarpal joints for non-thumb fingers.
-# Order matches MANO_JOINTS_ORDER in robotic_grounding.retarget.params.
-_OPENXR_TO_MANO_INDICES: list[int] = [
-    HandJointIndex.WRIST,  # wrist
-    HandJointIndex.THUMB_METACARPAL,  # thumb1
-    HandJointIndex.THUMB_PROXIMAL,  # thumb2
-    HandJointIndex.THUMB_DISTAL,  # thumb3
-    HandJointIndex.THUMB_TIP,  # thumb4
-    HandJointIndex.INDEX_PROXIMAL,  # index1
-    HandJointIndex.INDEX_INTERMEDIATE,  # index2
-    HandJointIndex.INDEX_DISTAL,  # index3
-    HandJointIndex.INDEX_TIP,  # index4
-    HandJointIndex.MIDDLE_PROXIMAL,  # middle1
-    HandJointIndex.MIDDLE_INTERMEDIATE,  # middle2
-    HandJointIndex.MIDDLE_DISTAL,  # middle3
-    HandJointIndex.MIDDLE_TIP,  # middle4
-    HandJointIndex.RING_PROXIMAL,  # ring1
-    HandJointIndex.RING_INTERMEDIATE,  # ring2
-    HandJointIndex.RING_DISTAL,  # ring3
-    HandJointIndex.RING_TIP,  # ring4
-    HandJointIndex.LITTLE_PROXIMAL,  # pinky1
-    HandJointIndex.LITTLE_INTERMEDIATE,  # pinky2
-    HandJointIndex.LITTLE_DISTAL,  # pinky3
-    HandJointIndex.LITTLE_TIP,  # pinky4
-]
 
 # Number of FreeFlyer DOFs Pinocchio prepends to qpos when SharpaHandKinematics
 # loads the MJCF with a JointModelFreeFlyer root joint.
@@ -252,15 +225,15 @@ class SharpaHandRetargeter(BaseRetargeter):
         # SharpaHandKinematics has no per-task validity gate; if any joint
         # we depend on is invalid, fall back to zeros + reset warm-start
         # rather than feed the IK bogus targets.
-        if not all(joint_valid[xr_idx] for xr_idx in _OPENXR_TO_MANO_INDICES):
+        if not all(joint_valid[xr_idx] for xr_idx in OPENXR_LANDMARK_INDICES):
             self._emit_zeros(output_group)
             return
 
         # Repack OpenXR (26 joints, xyzw quats) -> MANO (21 joints, wxyz quats).
-        mano_positions = joint_positions[_OPENXR_TO_MANO_INDICES].astype(
+        mano_positions = joint_positions[OPENXR_LANDMARK_INDICES, :].astype(
             np.float64, copy=False
         )
-        xyzw = joint_orientations[_OPENXR_TO_MANO_INDICES]
+        xyzw = joint_orientations[OPENXR_LANDMARK_INDICES, :]
         mano_quats_wxyz = np.empty((21, 4), dtype=np.float64)
         mano_quats_wxyz[:, 0] = xyzw[:, 3]
         mano_quats_wxyz[:, 1:4] = xyzw[:, 0:3]

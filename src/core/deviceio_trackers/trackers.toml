@@ -120,3 +120,11 @@ table = "TactileDataArray"
 schema = "tactile_array"
 metadata = "TactileMetadata"
 max_flatbuffer_size = 16384
+
+[[tracker]]
+name = "tactile_layout"
+table = "TactileDataArray"
+schema = "tactile_array"
+tensor_identifier = "tactile"
+metadata = "TactileLayoutMetadata"
+max_flatbuffer_size = 16384

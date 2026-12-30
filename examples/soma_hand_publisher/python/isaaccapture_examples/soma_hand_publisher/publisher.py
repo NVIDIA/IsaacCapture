@@ -27,6 +27,8 @@ from isaaccapture.schema import (
     SomaHandJointRotation,
     SomaHandJointRotations,
 )
+from isaaccapture.soma import create_hand_layer
+from isaaccapture.soma.contract import pose_hand, resolve_soma_hand_contract
 
 logger = logging.getLogger("isaaccapture.examples.soma_hand_publisher")
 
@@ -60,23 +62,11 @@ def create_layers(data_root: Path | None = None):
         correctives_model_path=None,
     )
     hands = {
-        side: soma.SOMAHandLayer(
-            data_root=str(data_root),
-            hand_type=side,
-            device="cpu",
-            identity_model_type="soma",
-            lod="low",
-            output_unit=soma.Unit.METERS,
-            correctives_model_path=None,
-        )
+        side: create_hand_layer(side, asset_root=data_root, lod="low")
         for side in ("left", "right")
     }
     with torch.no_grad():
         body.prepare_identity(torch.zeros((1, body.identity_model.num_identity_coeffs)))
-        for hand in hands.values():
-            hand.prepare_identity(
-                torch.zeros((1, hand.identity_model.num_identity_coeffs))
-            )
     return body, hands
 
 
@@ -124,20 +114,21 @@ def demo_hand_frames(path: Path, body, hands):
         absolute_local = joint_world_to_local(
             target[..., :3, :3], hand.joint_parent_ids
         )
+        reference = resolve_soma_hand_contract(hand, side)
         hand_orient, hand_parent_orient_t = precompute_joint_orient(
-            hand.t_pose_world, hand.joint_parent_ids
+            reference, hand.joint_parent_ids
         )
         controls = remove_joint_orient_local(
             absolute_local, hand_orient, hand_parent_orient_t
         )
         translation = target[:, 0, :3, 3]
         with torch.no_grad():
-            evaluated = hand.pose(
+            evaluated = pose_hand(
+                hand,
                 controls,
-                global_translation=translation,
-                pose2rot=False,
+                translation,
+                reference,
                 fk_only=True,
-                apply_correctives=False,
             )
         frames[side] = {
             "rotations": matrix_to_quaternion_xyzw(controls).numpy(),

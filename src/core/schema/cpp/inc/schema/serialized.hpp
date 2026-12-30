@@ -204,6 +204,8 @@ private:
     std::span<const uint8_t> buffer_;
 };
 
+struct TactileLayoutMetadata;
+
 /*!
  * @brief Encodes a native (`-T`) value into a standalone `Serialized<T>`.
  *
@@ -215,7 +217,16 @@ template <typename T>
 Serialized<T> pack(const typename T::NativeTableType& native)
 {
     flatbuffers::FlatBufferBuilder fbb;
-    fbb.Finish(T::Pack(fbb, &native));
+    const auto root = T::Pack(fbb, &native);
+    if constexpr (std::is_same_v<T, TactileLayoutMetadata>)
+    {
+        // Use flatc's root helper so live and replay readers see the required file identifier.
+        FinishTactileLayoutMetadataBuffer(fbb, root);
+    }
+    else
+    {
+        fbb.Finish(root);
+    }
     return Serialized<T>::adopt(fbb);
 }
 

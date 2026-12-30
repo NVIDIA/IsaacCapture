@@ -69,6 +69,7 @@ class EditorTests(unittest.TestCase):
 
     def make_procedure_editor(self):
         editor = self.make_editor()
+        editor.model = Mock()
         editor.mode_edit = SimpleNamespace(value=True)
         editor.selected_kind, editor.selected_rows = "taxels", [0]
         editor.binding_info = SimpleNamespace(content="")
@@ -80,6 +81,7 @@ class EditorTests(unittest.TestCase):
         editor._button(editor.binding_complete, editor._complete_binding)
         for mode, name in (
             ("segment", "segment_click_button"),
+            ("urdf_add", "add_taxel_button"),
             ("taxel_pose", "taxel_capture_button"),
             ("segment_pose", "segment_capture_button"),
         ):
@@ -107,7 +109,9 @@ class EditorTests(unittest.TestCase):
 
     def make_live_editor(self, frame):
         editor = self.make_editor()
-        editor.receiver = SimpleNamespace(status="Live", active=True, latest=frame)
+        editor.receiver = SimpleNamespace(
+            status="Live", active=True, latest=frame, is_alive=lambda: True
+        )
         editor.live_status = SimpleNamespace(content="")
         editor.live_document, editor.live_metadata_key = None, ""
         editor.binding_source_live.disabled = True
@@ -121,6 +125,26 @@ class EditorTests(unittest.TestCase):
         editor.selected_kind, editor.selected_rows = None, []
         editor._sync_selection = Mock()
         return editor
+
+    def test_receiver_failure_redraws_once_to_clear_force_colors(self):
+        editor = self.make_live_editor({"forces": [[0, 0, 30]], "force_time": 1.0})
+        editor.model = None
+        editor.show_binding = editor.show_saved = SimpleNamespace(value=False)
+        editor._rendered_preview_taxels = Mock(return_value=([(0, Taxel())], [], 1))
+        editor._draw_dataset = Mock()
+        editor._hide_prefix = editor._draw_selection_gizmo = Mock()
+        with patch("tactile_metadata_editor.ui.time.monotonic", return_value=1.0):
+            editor._update_live()
+            editor._draw()
+            self.assertEqual(editor._draw_dataset.call_args.args[-1], [[0, 0, 30]])
+            editor.redraw = editor.receiver.active = False
+            editor._update_live()
+            self.assertTrue(editor.redraw)
+            editor._draw()
+            self.assertIsNone(editor._draw_dataset.call_args.args[-1])
+            editor.redraw = False
+            editor._update_live()
+            self.assertFalse(editor.redraw)
 
     def test_malformed_live_input_reports_an_error_without_raising(self):
         for frame, mapping, message in (
@@ -422,6 +446,7 @@ class EditorTests(unittest.TestCase):
             "selection_names",
             "selection_segment_editor",
             "selection_taxel_editor",
+            "selection_mesh_editor",
             "selection_segment_joint",
             "selection_scale_widget",
             "selection_delete",
@@ -619,8 +644,42 @@ class EditorTests(unittest.TestCase):
                 self.assertEqual(editor.binding_next.disabled, not expected)
                 self.assertTrue(editor.binding_complete.disabled)
 
+    def test_add_one_taxel_from_urdf_hit_leaves_the_grid_unchanged(self):
+        editor = self.make_procedure_editor()
+        editor.urdf_alignment, editor.urdf_scale = np.eye(4), 1.0
+        editor.new_taxel_binding = editor.document.taxels[0]
+        event = SimpleNamespace(ray_origin=(0, 0, 0), ray_direction=(0, -1, 0))
+        point, normal = np.array([0.0, -0.01, 0.0]), np.array([0.0, 1.0, 0.0])
+        editor.model.hit.side_effect = [None, (0.01, point, normal)]
+        for count in (1, 2):
+            self.dispatch(editor.add_taxel_button, client=object())
+            self.drain_events(editor)
+            editor._handle_scene_event(event, False)
+            self.assertIsNone(editor.pick_mode)
+            self.assertEqual(len(editor.document.taxels), count)
+        self.assertEqual(editor.selected_rows, [1])
+        added = editor.document.taxels[1]
+        pose = geo.matrix(added.pose)
+        np.testing.assert_allclose(pose[:3, 3], point, atol=1e-8)
+        np.testing.assert_allclose(pose[:3, 2], normal, atol=1e-8)
+        self.assertEqual(added.segments, editor.new_taxel_binding.segments)
+        self.assertEqual(added.weights, editor.new_taxel_binding.weights)
+
+    def test_taxel_row_selection_never_inherits_segment_indices(self):
+        editor = self.make_procedure_editor()
+        editor.document.taxels.extend(Taxel() for _ in range(25))
+        editor.selected_kind, editor.selected_rows = "segments", [1]
+        editor.taxel_page = 0
+        editor._select_taxel_row(0, "Add to Selection")
+        self.assertEqual((editor.selected_kind, editor.selected_rows), ("taxels", [0]))
+        editor.taxel_page = 1
+        editor._select_taxel_row(0, "Add to Selection")
+        self.assertEqual(editor.selected_rows, [0, 25])
+        editor._select_taxel_row(0, "Select")
+        self.assertEqual(editor.selected_rows, [25])
+
     def test_procedures_listen_to_passive_inputs_and_remove_the_listener(self):
-        for mode in ("binding", "segment", "taxel_pose", "segment_pose"):
+        for mode in ("binding", "segment", "urdf_add", "taxel_pose", "segment_pose"):
             with self.subTest(mode=mode):
                 editor = self.make_procedure_editor()
                 widget = self.make_input(editor)
@@ -706,7 +765,7 @@ class EditorTests(unittest.TestCase):
             self.assertNotIn(editor._procedure_interaction, widget._impl.update_cb)
 
     def test_capture_rectangles_do_not_select_objects_or_enable_the_gizmo(self):
-        for mode in ("segment", "taxel_pose", "segment_pose"):
+        for mode in ("segment", "urdf_add", "taxel_pose", "segment_pose"):
             with self.subTest(mode=mode):
                 editor = self.make_procedure_editor()
                 editor.selection_gizmo = SimpleNamespace(visible=True)
@@ -860,6 +919,16 @@ class EditorTests(unittest.TestCase):
         self.assertTrue(editor.binding_source_editor.value)
         self.assertFalse(editor.binding_source_live.value)
         self.assertTrue(editor.binding_source_live.disabled)
+
+    def test_failed_connection_keeps_the_error_and_enables_retry(self):
+        editor = self.make_live_editor({})
+        editor.connect_button = SimpleNamespace(label="Disconnect Live")
+        editor.receiver = Mock(status="No CloudXR service")
+        editor.receiver.is_alive.return_value = False
+        editor._update_live()
+        self.assertIsNone(editor.receiver)
+        self.assertEqual(editor.connect_button.label, "Connect Live")
+        self.assertIn("No CloudXR service", editor.live_status.content)
 
     def test_connect_discards_metadata_from_the_previous_stream(self):
         editor = self.make_live_editor({})

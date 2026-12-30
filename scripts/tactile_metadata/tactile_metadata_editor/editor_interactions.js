@@ -8,7 +8,10 @@
 
   let observer = null;
   let infoInput = null;
+  let warningInput = null;
   let infoElement = null;
+  const warning = document.createElement("div");
+  const message = document.createElement("div");
   let selectedNamesTextarea = null;
   let raf = 0;
   const numberDrafts = new Map();
@@ -52,6 +55,10 @@
     if (!parent) return;
     if (!infoElement) {
       infoElement = document.createElement("div");
+      infoElement.innerHTML = "<strong>Info</strong>";
+      warning.setAttribute("role", "status");
+      Object.assign(warning.style, { color: "#934800", fontWeight: "600", overflowWrap: "anywhere" });
+      infoElement.append(warning, message);
       Object.assign(infoElement.style, {
         position: "absolute",
         left: "12px",
@@ -73,10 +80,27 @@
     if (!infoInput?.isConnected) {
       infoInput = findBridge("__Tactile Info");
     }
-    infoElement.innerHTML = `<strong>Info</strong><div>${infoInput?.value || "&nbsp;"}</div>`;
+    if (!warningInput?.isConnected) {
+      warningInput = findBridge("__Tactile Warning");
+    }
+    // A validation message can contain arbitrary strings from the producer.
+    const text = warningInput?.value ? `Warning: ${warningInput.value}` : "";
+    if (warning.textContent !== text) warning.textContent = text;
+    const html = infoInput?.value || "";
+    if (message.innerHTML !== html) message.innerHTML = html;
+  };
+
+  // Viser writes depth even for translucent surfaces. Draw the SOMA joint
+  // markers last so all 26 remain visible through the skin from either side.
+  const showJointOverlay = (node) => {
+    if (!node.isMesh || !node.material.depthTest) return;
+    node.renderOrder = 1;
+    node.material.depthTest = false;
+    node.material.depthWrite = false;
   };
 
   const frame = () => {
+    globalThis.__viserMutable?.nodeRefFromName?.["/openxr_joints"]?.traverse(showJointOverlay);
     for (const [input, draft] of numberDrafts) {
       if (!input.isConnected || document.activeElement !== input) {
         numberDrafts.delete(input);
@@ -311,9 +335,18 @@
         continue;
       }
       input.dataset.tactileNumberDraft = "true";
-      input.addEventListener("input", () => {
+      // Keep the leading zero of a fractional size local until the first
+      // nonzero digit. A zero-sized footprint cannot be committed.
+      const pendingZero = () => {
+        if (!/^0\.?0*$/.test(input.value)) return false;
+        let row = input.parentElement;
+        while (row && !row.querySelector("label")) row = row.parentElement;
+        return row?.querySelector("label")?.textContent === "Width, height (mm)";
+      };
+      input.addEventListener("input", (event) => {
         const value = input.value;
         const parsed = Number(value);
+        if (pendingZero()) event.stopPropagation();
         if (
           value === "" ||
           !Number.isFinite(parsed) ||
@@ -324,12 +357,16 @@
           numberDrafts.delete(input);
         }
       });
+      input.addEventListener("change", () => {
+        if (pendingZero()) input.value = input.defaultValue;
+      });
       input.addEventListener("blur", () => numberDrafts.delete(input));
     }
   };
 
   const bind = () => {
     findBridge("__Tactile Info");
+    findBridge("__Tactile Warning");
     positionViserLogo();
     boldChoiceLabels();
     layoutSelectedNames();
@@ -358,6 +395,7 @@
       infoElement?.remove();
       infoElement = null;
       infoInput = null;
+      warningInput = null;
       selectedNamesTextarea = null;
       numberDrafts.clear();
     },

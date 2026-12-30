@@ -8,20 +8,10 @@ from typing import Any
 
 import numpy as np
 
-from .soma_contract import resolve_soma_body_contract
+from isaaccapture.soma.contract import resolve_soma_body_contract, to_numpy
 
 
 _QUATERNION_EPS = 1e-12
-
-
-def _numpy(value: Any) -> np.ndarray:
-    if hasattr(value, "detach"):
-        value = value.detach()
-    if hasattr(value, "cpu"):
-        value = value.cpu()
-    if hasattr(value, "numpy"):
-        value = value.numpy()
-    return np.asarray(value)
 
 
 def _normalize_quaternion(value: Any) -> tuple[np.ndarray, bool]:
@@ -109,7 +99,7 @@ class _SomaBodyEvaluator:
     def __init__(self, layer: Any) -> None:
         reference_pose = resolve_soma_body_contract(layer)
         joint_names = tuple(str(name) for name in layer.public_joint_names)
-        parent_ids = _numpy(layer.output_joint_parent_ids).astype(np.int64)
+        parent_ids = to_numpy(layer.output_joint_parent_ids).astype(np.int64)
 
         self.layer = layer
         self.reference_pose = reference_pose
@@ -162,7 +152,7 @@ class _SomaBodyEvaluator:
                 output["transforms"][0, 1:, :3, :3]
             )
         return (
-            _numpy(output["joints"][0]).astype(np.float32, copy=False),
-            _numpy(orientations).astype(np.float32, copy=False),
+            to_numpy(output["joints"][0]).astype(np.float32, copy=False),
+            to_numpy(orientations).astype(np.float32, copy=False),
             self._joint_validity(control_valid, translation_valid),
         )

@@ -11,6 +11,8 @@ from isaaccapture.retargeting_engine.deviceio_source_nodes import (
 )
 from isaaccapture.retargeting_engine.tensor_types import SomaHandInputIndex
 from isaaccapture.schema import SomaHandSide, SomaHandJoint
+from isaaccapture.soma import create_hand_layer
+from isaaccapture.soma.contract import resolve_soma_hand_contract
 
 from .hand_pipeline import HandViewLayout, HandViewPipeline
 
@@ -57,33 +59,8 @@ SOMA_HAND_LAYOUT = HandViewLayout(
 
 
 def create_layer(hand_type: str, data_root: Path | None = None):
-    import soma
-    import torch
-
-    if data_root is None:
-        data_root = soma.get_assets_dir()
-    layer = soma.SOMAHandLayer(
-        data_root=str(data_root),
-        hand_type=hand_type,
-        device="cpu",
-        identity_model_type="soma",
-        lod="low",
-        output_unit=soma.Unit.METERS,
-        correctives_model_path=None,
-    )
-    expected = [name.replace("_", "") for name in SOMA_HAND_LAYOUT.joint_names]
-    upstream_prefix = f"{hand_type.capitalize()}Hand"
-    actual = [
-        name.removeprefix(upstream_prefix).upper()
-        for name in layer.rig_data["joint_names"]
-    ]
-    actual[0] = "WRIST"
-    if actual != [name.upper() for name in expected]:
-        raise ValueError("SOMA hand layer joint order differs from the FBS")
-    with torch.no_grad():
-        layer.prepare_identity(
-            torch.zeros((1, layer.identity_model.num_identity_coeffs))
-        )
+    layer = create_hand_layer(hand_type, asset_root=data_root, lod="low")
+    resolve_soma_hand_contract(layer, hand_type)
     return layer
 
 
