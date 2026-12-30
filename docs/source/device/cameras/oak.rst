@@ -280,6 +280,12 @@ to an MCAP file. No host-side tracker or TeleopSession is required.
      --add-stream=camera=MonoLeft,output=./left.h264 \
      --mcap-filename=./metadata.mcap
 
+The file has one topic per stream, ``oak_metadata/<Stream>/oak_tracked``. To replay
+it, pass each stream's ``FrameMetadataTrackerOak`` to ``McapReplayConfig`` with the
+name ``oak_metadata/<Stream>``. Files written by Isaac Capture 1.6 or earlier use
+the topic ``oak_metadata/<Stream>`` instead. Replay finds no samples in those, so
+read them by topic.
+
 **TeleopSession** (multi-device recording). Record camera metadata in the same MCAP file as
 other teleop data (hands, head, controllers, etc.):
 
