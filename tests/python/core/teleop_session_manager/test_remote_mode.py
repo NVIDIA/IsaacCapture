@@ -574,6 +574,20 @@ class TestRemoteSessionEnter:
             in caplog.text.lower()
         )
 
+    @pytest.mark.parametrize("explicit", [False, True])
+    def test_hello_includes_sink_tracker_only_when_requested(self, explicit):
+        controller = ControllerTracker()
+        config = remote_config(
+            sinks=[_Sink("rumble", controller)],
+            trackers=[controller] if explicit else [],
+        )
+        with mock_remote_dependencies() as mocks, TeleopSession(config):
+            pass
+        assert mocks.session.trackers == ([(controller, "0")] if explicit else [])
+        assert [t["type"] for t in mocks.session.hello["trackers"]] == (
+            ["ControllerTracker"] if explicit else []
+        )
+
     def test_hello_requests_no_plugins(self):
         """Plugins are started on the Teleop Session Server machine, not by the robot app."""
         with mock_remote_dependencies() as mocks, TeleopSession(remote_config()):

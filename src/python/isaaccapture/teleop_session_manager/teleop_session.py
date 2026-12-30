@@ -1372,11 +1372,7 @@ class TeleopSession:
                 "supported; %d sink(s) will not reach their devices",
                 len(self._sinks),
             )
-        entries = _remote.collect_trackers(
-            self._sources,
-            (sink_node.get_tracker() for _executable, sink_node in self._sinks),
-            config.trackers,
-        )
+        entries = _remote.collect_trackers(self._sources, config.trackers)
         # Descriptors first: an unsupported tracker fails before any native object exists.
         descriptors = [
             _remote.describe_tracker(tracker, str(index), vendor, owner)
