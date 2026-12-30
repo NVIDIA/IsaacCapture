@@ -53,5 +53,7 @@ a record without data for each affected output that previously had a reading.
 
 Before the first tick or once the tick exceeds `max_tick_age_ns`,
 `is_fresh()` is false and the trackers report no data. On link loss, check
-the client error and close the session. A new connection must negotiate
-its own stream.
+the client error and close the session. If you reuse a sample stream
+reader for a new client, the reader keeps its subscriptions. The next
+snapshot uses only the new connection's channel declarations and samples.
+The new host can start at tick 1.

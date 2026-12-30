@@ -166,6 +166,44 @@ TEST_CASE("TrackerSampleStreamReader: a topic keeps its newest record across tic
     CHECK(reader.latest("1/head").sequence == b_sequence);
 }
 
+TEST_CASE("TrackerSampleStreamReader: a new connection ignores the previous source", "[mcap][sample_stream]")
+{
+    StreamRecorder rec;
+    HeadChannels head(rec.writer, "0", { "head" });
+    head.write(0, head_record(1.0f));
+    const auto setup = rec.out.take_setup();
+    const auto samples = rec.out.take_samples();
+
+    core::TrackerSampleStreamReader reader;
+    const auto old = reader.begin_connection();
+    reader.add_setup(setup, old);
+    REQUIRE(reader.add_samples(samples, 100, 10, old));
+    REQUIRE(reader.snapshot(10, kMaxAge));
+    const auto first = reader.latest("0/head");
+    REQUIRE(first.bytes);
+
+    const auto current = reader.begin_connection();
+    reader.add_setup(setup, old);
+    CHECK_FALSE(reader.add_samples(samples, 101, 20, old));
+    CHECK(reader.latest("0/head").bytes == first.bytes);
+    CHECK_FALSE(reader.snapshot(20, kMaxAge));
+    CHECK_FALSE(reader.published_tick_time_ns());
+    CHECK_FALSE(reader.latest("0/head").bytes);
+    CHECK(reader.channel("0/head") == nullptr);
+
+    // A Message with the previous connection's channel ID still needs a new declaration.
+    REQUIRE(reader.add_samples(samples, 1, 30, current));
+    REQUIRE(reader.snapshot(30, kMaxAge));
+    CHECK(reader.dropped_messages() == 1);
+    CHECK_FALSE(reader.latest("0/head").bytes);
+    reader.add_setup(setup, current);
+    REQUIRE(reader.add_samples(samples, 2, 40, current));
+    CHECK_FALSE(reader.add_samples(samples, 1, 50, current));
+    REQUIRE(reader.snapshot(50, kMaxAge));
+    REQUIRE(reader.latest("0/head").bytes);
+    CHECK(reader.latest("0/head").sequence > first.sequence);
+}
+
 TEST_CASE("TrackerSampleStreamReader: a stale stream publishes no records", "[mcap][sample_stream]")
 {
     StreamRecorder rec;
