@@ -14,7 +14,7 @@ import render
 from session import STEPS
 from steps import KEYBOARD, Phase, Press, Sound, Take
 
-TICK_S = 0.01
+TICK_NS = 10_000_000
 TONES = {Sound.START: cues.START_TONE, Sound.END: cues.END_TONE}
 
 
@@ -64,13 +64,13 @@ def test_a_take_paced_by_the_wavs_runs_to_the_end_without_aplay(no_aplay, spawne
         cue_seconds={label: cues.duration_of(path) for label, path in spoken.items()},
         end_tone_s=cues.duration_of(cues.END_TONE),
     )
-    now, frame = 0.0, 0
+    now = 0
     heard = [(take.label, take.start(now))]
     while take.phase is not Phase.DONE:
-        now, frame = now + TICK_S, frame + 1
-        heard.append((take.label, take.advance(now, frame)))
+        now += TICK_NS
+        heard.append((take.label, take.advance(now)))
         if take.phase is Phase.WAITING:
-            assert take.press(now, frame, KEYBOARD) is Press.ACCEPTED
+            assert take.press(now, KEYBOARD) is Press.ACCEPTED
             heard.append((take.label, Sound.START))
     for label, sound in heard:
         if sound is not None:

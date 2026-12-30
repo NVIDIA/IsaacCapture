@@ -86,7 +86,7 @@ def recording(name: str, elapsed_s: float) -> str:
     )
 
 
-def step_block(take: Take, now_s: float) -> str:
+def step_block(take: Take, now_ns: int) -> str:
     """The block whose wording follows the phase.
 
     ``HOLDING`` and ``CLOSING`` render the same; a swallowed press must change nothing here.
@@ -99,7 +99,7 @@ def step_block(take: Take, now_s: float) -> str:
         return _listen(take)
     if take.phase is Phase.WAITING:
         return _ready(take)
-    return _holding(take, now_s)
+    return _holding(take, now_ns)
 
 
 def _heading(take: Take, tail: str) -> str:
@@ -136,10 +136,10 @@ def _ready(take: Take) -> str:
     )
 
 
-def _holding(take: Take, now_s: float) -> str:
+def _holding(take: Take, now_ns: int) -> str:
     """Seconds left in this pose."""
-    remaining = take.remaining_s(now_s) or 0.0
-    filled = 100.0 * take.elapsed_fraction(now_s)
+    remaining = take.remaining_s(now_ns) or 0.0
+    filled = 100.0 * take.elapsed_fraction(now_ns)
     return (
         f'<div style="{_BLOCK};background:#e6f1fb;border-radius:5px;padding:9px 11px">'
         f'<div style="font-size:11px;color:#185fa5;letter-spacing:.04em">'
