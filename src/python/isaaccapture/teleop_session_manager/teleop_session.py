@@ -720,9 +720,7 @@ class TeleopSession:
         except BaseException as error:
             self._status_monitor.mark_runtime_failed(error)
             raise
-        if self._awaiting_ready and _remote.ready_reported(
-            self._remote_status.latest()
-        ):
+        if self._awaiting_ready and self._remote_status.reports_ready():
             self._awaiting_ready = False
             logger.info(
                 "Teleop Session Server at %s is ready", self.config.remote_endpoint
@@ -1604,7 +1602,10 @@ class TeleopSession:
         while True:
             if session.wait_ready(deadline.remaining_ms(cap_s=0.1)):
                 break
-            stage = _remote.describe_stage(status.latest())
+            try:
+                stage = _remote.describe_stage(status.latest())
+            except ValueError as error:
+                stage = str(error)
             if stage != last_stage:
                 logger.info("Teleop Session Server at %s: %s", endpoint, stage)
                 last_stage = stage

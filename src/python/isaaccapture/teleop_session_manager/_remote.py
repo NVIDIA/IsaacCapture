@@ -238,9 +238,21 @@ class RemoteStatus:
         text = self._session.latest_status()
         with self._lock:
             if text is not None and text != self._text:
+                status = _parse_object(text)
+                if status is None:
+                    raise ValueError(
+                        "STATUS from the Teleop Session Server must be a JSON object"
+                    )
                 self._text = text
-                self._status = _parse_object(text)
+                self._status = status
             return self._status
+
+    def reports_ready(self) -> bool:
+        """Leave malformed STATUS reporting to the provider poll during a step."""
+        try:
+            return ready_reported(self.latest())
+        except ValueError:
+            return False
 
 
 class RemoteOpenXRSession:
