@@ -24,4 +24,6 @@ if (_tests_python / "repo_paths.py").is_file():
     # python/, not python/isaaccapture_examples/: that is a PEP 420 namespace. Do
     # not add an __init__.py to make an import work -- it breaks the installed
     # wheel's ability to share the namespace.
-    sys.path.insert(0, str(repo_root() / "examples" / "teleop_ros2" / "python"))
+    sys.path.insert(
+        0, str(repo_root() / "examples" / "integrations" / "teleop_ros2" / "python")
+    )

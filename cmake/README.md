@@ -37,7 +37,7 @@ define the CMake options.
 | --- | --- | --- |
 | **Plugins master switch** | `BUILD_PLUGINS` | `ON` |
 | **OAK camera plugin** | `BUILD_PLUGIN_OAK_CAMERA` | `OFF`. When `ON`, builds DepthAI v3.x and pulls its dependencies through vcpkg, so it also needs `CMAKE_TOOLCHAIN_FILE` on a fresh build directory. See [OAK camera](https://nvidia.github.io/IsaacCapture/main/device/cameras/oak.html). |
-| **Teleop ROS2 example only** | `BUILD_EXAMPLE_TELEOP_ROS2` | `OFF`. When `ON`, only `examples/teleop_ros2` (e.g. Docker) |
+| **Teleop ROS2 example only** | `BUILD_EXAMPLE_TELEOP_ROS2` | `OFF`. When `ON`, only `examples/integrations/teleop_ros2` (e.g. Docker) |
 
 ## Project structure
 
@@ -84,7 +84,8 @@ IsaacCapture/
     ├── oxr/                    # OpenXR examples (C++ and Python)
     ├── retargeting/
     ├── teleop_session_manager/
-    ├── teleop_ros2/
+    ├── integrations/
+    │   └── teleop_ros2/
     ├── schemaio/
     └── native_openxr/
 ```

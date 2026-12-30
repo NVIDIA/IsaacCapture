@@ -61,7 +61,7 @@ Use the fresh-install recipe linked below, this branch's built WebXR client
 and the example's optional Franka dependencies. A headset and ADB are not needed;
 CloudXR's GPU, network and certificate requirements still apply.
 
-Follow the :download:`Franka setup and run commands <../../../examples/synthetic_xr/README.md>`:
+Follow the :download:`Franka setup and run commands <../../../examples/integrations/synthetic_xr/README.md>`:
 
 #. Start the CloudXR service and Lab recording task with the read-only observer.
 #. Connect the desktop WebXR client with ``syntheticXR=1`` enabled.
@@ -78,7 +78,7 @@ and a trusted localhost certificate. A separate customer-application acceptance 
 success callback and native dataset export. The earlier preview recording above
 shows three randomized stacking episodes; it is not a reliability measurement
 of the new interface. See the
-:download:`validation scope <../../../examples/synthetic_xr/VALIDATION.txt>` for
+:download:`validation scope <../../../examples/integrations/synthetic_xr/VALIDATION.txt>` for
 component identities and evidence limits.
 
 Bring your own task logic
@@ -90,7 +90,7 @@ region instead of another cube as the placement target.
 
 **Reuse task logic across input sources.** Keep approach, grasp, transfer and
 release decisions separate from input generation. The example's
-:download:`shared task logic <../../../examples/synthetic_xr/python/isaaccapture_examples/synthetic_xr/franka/task_plan.py>`
+:download:`shared task logic <../../../examples/integrations/synthetic_xr/python/isaaccapture_examples/synthetic_xr/franka/task_plan.py>`
 uses input-specific adapters for XR controller poses, keyboard events or gamepad
 values. XR uses the WebXR/CloudXR path; the keyboard/gamepad adapters target
 Lab's native input path. See the example README for integration contracts.
@@ -108,7 +108,7 @@ Lab's native input path. See the example README for integration contracts.
          v
    Shared WebXR -> CloudXR -> retargeting -> IK -> robot simulation
 
-Start with the shipped :download:`stacking implementation <../../../examples/synthetic_xr/python/isaaccapture_examples/synthetic_xr/franka/stack_logic.py>`.
+Start with the shipped :download:`stacking implementation <../../../examples/integrations/synthetic_xr/python/isaaccapture_examples/synthetic_xr/franka/stack_logic.py>`.
 It uses ``FrankaTaskSession`` to observe the scene, move the tool and operate the
 gripper. Replace its task decisions while keeping the session interface:
 
@@ -141,7 +141,7 @@ consecutive-success requirement and performs the native episode export.
 forces a successful result. Without a callback, the original stacking success
 criterion remains in effect.
 
-The :download:`setup and interface contract <../../../examples/synthetic_xr/README.md>`
+The :download:`setup and interface contract <../../../examples/integrations/synthetic_xr/README.md>`
 contains the exact launch sequence, observation fields, callback contract and
 shutdown instructions. The session retains command receipts, native-action
 acknowledgements and named observations so you can inspect an unexpected result.

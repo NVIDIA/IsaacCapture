@@ -399,7 +399,7 @@ bridge's guide states what a stream takes in all, and it was not measured.
 
 ## Sender profile keys
 
-These keys are read by the sender, `examples/camera_streamer/argus_sender` in this repository; its parser is
+These keys are read by the sender, `examples/integrations/camera_streamer/argus_sender` in this repository; its parser is
 `src/Config.cpp` there. A release that was deployed from another checkout may have another parser, which rejects
 some of these keys, so check the parser of the release in use before using a key. Defaults are the parser's own and
 can differ from the shipped profile.

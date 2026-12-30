@@ -151,8 +151,8 @@ LIVEKIT_DEV_KEY = "devkey"
 LIVEKIT_DEV_SECRET = "secret"
 CONTROL_TOKEN_MARKER = "Recording control token for this run:"
 TIMESYNC_TOOL = REPO_ROOT / "src/core/timesync/tools/timesync_tool.py"
-DEPLOY_SCRIPT = REPO_ROOT / "examples/camera_streamer/argus_sender/deploy/deploy_sender.py"
-MOCK_SENDER = REPO_ROOT / "examples/camera_streamer/mock_sender/mock_sender.py"
+DEPLOY_SCRIPT = REPO_ROOT / "examples/integrations/camera_streamer/argus_sender/deploy/deploy_sender.py"
+MOCK_SENDER = REPO_ROOT / "examples/integrations/camera_streamer/mock_sender/mock_sender.py"
 DEFAULT_SENDER_CONFIG = EGOCAP_ROOT / "configs/default-camera-settings.yaml"
 DEFAULT_STATION_CONFIG = EGOCAP_ROOT / "recording/egocap/stations/ego_stations.example.yaml"
 # The page reads latency from the sensor's capture time; see CAMERA_SETTINGS.md.
@@ -2065,7 +2065,7 @@ def ensure_receiver_environment(output: Mapping[str, int] | None = None) -> None
     """Run the receiver's own ``setup.sh`` when its venv or its native decoder is missing; it is idempotent.
     ``output`` are the launcher's output arguments for a helper (``RunLog.for_helper``), so that what the setup
     prints is in the launcher's log like every other helper's; without them it goes to the terminal."""
-    receiver_dir = REPO_ROOT / "examples/camera_streamer/camera_receiver"
+    receiver_dir = REPO_ROOT / "examples/integrations/camera_streamer/camera_receiver"
     has_venv = receiver_venv_python(receiver_dir).is_file()
     has_codec = any((receiver_dir / "codec").glob("_camera_receiver_codec*.so"))
     if has_venv and has_codec:
@@ -2088,7 +2088,7 @@ def receiver_venv_python(receiver_dir: Path) -> Path:
 
 def default_receiver_command() -> str:
     """Run the receiver with the Python from its own ``setup.sh`` environment, which has CuPy, when it exists."""
-    receiver_dir = REPO_ROOT / "examples/camera_streamer/camera_receiver"
+    receiver_dir = REPO_ROOT / "examples/integrations/camera_streamer/camera_receiver"
     venv_python = receiver_venv_python(receiver_dir)
     python = str(venv_python) if venv_python.is_file() else "python3"
     return shlex.join([python, str(receiver_dir / "camera_receiver.py")])

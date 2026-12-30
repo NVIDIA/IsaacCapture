@@ -31,7 +31,7 @@ SPDX-FileCopyrightText = "Copyright (c) NVIDIA CORPORATION & AFFILIATES. All rig
 SPDX-License-Identifier = "Apache-2.0"
 
 [[annotations]]
-path = "examples/cloudxr_mujoco_teleop/**"
+path = "examples/integrations/cloudxr_mujoco_teleop/**"
 precedence = "override"
 SPDX-FileCopyrightText = "Copyright (c) 2026 HTC Corporation"
 SPDX-License-Identifier = "Apache-2.0"

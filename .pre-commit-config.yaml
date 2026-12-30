@@ -28,7 +28,7 @@ repos:
       - id: end-of-file-fixer
         # These LFS SVGs are assets; rewriting their final byte creates new LFS objects. The Unitree URDF and
         # license are vendored byte for byte.
-        exclude: ^(docs/source/_static/camera-viz-controls|examples/vehicle_teleop/assets/vehicle_teleop_flow)\.svg$|^deps/third_party/unitree_h2_plus/(H2_Plus\.urdf|LICENSE)$
+        exclude: ^(docs/source/_static/camera-viz-controls|examples/integrations/vehicle_teleop/assets/vehicle_teleop_flow)\.svg$|^deps/third_party/unitree_h2_plus/(H2_Plus\.urdf|LICENSE)$
       - id: check-shebang-scripts-are-executable
       - id: detect-private-key
       - id: debug-statements
