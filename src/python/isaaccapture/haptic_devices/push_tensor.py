@@ -99,6 +99,9 @@ class PushTensorHapticDevice(IHapticDevice):
     def apply(self, endpoint: Endpoint, values: np.ndarray) -> None:
         self._pending[endpoint] = np.asarray(values, dtype=np.float32).ravel().tolist()
 
+    def discard_pending(self) -> None:
+        self._pending.clear()
+
     def flush(self, deviceio_session: Any) -> None:
         pending, self._pending = self._pending, {}
         for endpoint, values in pending.items():

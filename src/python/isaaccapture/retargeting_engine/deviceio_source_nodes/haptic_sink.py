@@ -36,9 +36,8 @@ class HapticSink(IDeviceIOSink):
     :meth:`IHapticDevice.endpoints` (``"left"`` / ``"right"`` for hand-mounted
     devices, ``"device"`` for a single grounded device, ...). Each frame,
     :meth:`_compute_fn` hands every *present* endpoint's values to
-    :meth:`IHapticDevice.apply`, which stores them; ``TeleopSession`` then calls
-    :meth:`flush_to_device` once the graph has run, driving the hardware through
-    :meth:`IHapticDevice.flush` with the active session.
+    :meth:`IHapticDevice.apply`, which stores them. After the graph runs,
+    ``TeleopSession`` flushes the values or discards them in REMOTE mode.
 
     Inputs:
         - one optional ``device.accepted_type()`` payload per endpoint.
@@ -72,6 +71,12 @@ class HapticSink(IDeviceIOSink):
 
     def flush_to_device(self, deviceio_session: Any) -> None:
         self._device.flush(deviceio_session)
+
+    def discard_pending(self) -> None:
+        # Older third-party adapters can implement the interface without inheriting it.
+        discard = getattr(self._device, "discard_pending", None)
+        if discard is not None:
+            discard()
 
     def _compute_fn(
         self,

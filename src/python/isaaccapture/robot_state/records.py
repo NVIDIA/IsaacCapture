@@ -13,7 +13,10 @@ import json
 import math
 from collections.abc import Iterable, Mapping, Set
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any, NamedTuple
+
+import numpy as np
 
 from isaaccapture import schema
 
@@ -561,6 +564,24 @@ def _encode_fault(series: str, fault: Any):
     )
 
 
+def _custom_json_default(value: Any) -> Any:
+    """Convert numeric values in `any` fields only when JSON cannot encode them directly."""
+    if isinstance(value, np.generic) or type(value) is np.ndarray:
+        # Wider floats can stay NumPy scalars after tolist(), re-entering this callback.
+        if value.dtype.kind in "biuf" and value.dtype.itemsize <= 8:
+            return value.tolist()
+    if isinstance(value, Decimal):
+        if not value.is_finite():
+            raise ValueError("Decimal must be finite")
+        number = float(value)
+        if Decimal.from_float(number) == value:
+            return number
+        raise ValueError(
+            "convert the Decimal to a string or float to choose its precision"
+        )
+    raise TypeError(f"{type(value).__name__} is not JSON serializable")
+
+
 def _encode_custom(entry: SeriesDescription, values) -> bytes:
     series = entry.name
     record = {}
@@ -568,7 +589,7 @@ def _encode_custom(entry: SeriesDescription, values) -> bytes:
         entry.values, _ordered_values(series, entry.value_names, values)
     ):
         name = declared.name
-        if declared.kind not in ("any", _kind_of(value)):
+        if declared.kind != "any" and declared.kind != _kind_of(value):
             raise ValueError(
                 f"series '{series}': field '{name}' is declared {declared.kind}, "
                 f"got {type(value).__name__}"
@@ -586,7 +607,9 @@ def _encode_custom(entry: SeriesDescription, values) -> bytes:
             value = [float(item) for item in value]
         record[name] = value
     try:
-        text = json.dumps(record, separators=(",", ":"), allow_nan=False)
+        text = json.dumps(
+            record, separators=(",", ":"), allow_nan=False, default=_custom_json_default
+        )
     except (TypeError, ValueError) as error:
         raise ValueError(f"series '{series}': record is not JSON: {error}") from None
     return text.encode("utf-8")

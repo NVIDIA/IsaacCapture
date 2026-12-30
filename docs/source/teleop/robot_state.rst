@@ -210,6 +210,13 @@ fields, and grippers start with an ASCII letter and contain up to 64 ASCII
 letters, digits, or underscores. The series name ``robot_description``
 and the shape names ``joints`` and ``status`` are reserved.
 
+In a custom shape, an ``any`` field accepts JSON values, including objects
+and mixed arrays. NumPy Boolean, integer and floating-point scalars and
+arrays up to 64 bits per element become JSON values. Numbers must be
+finite. If a ``Decimal`` cannot be represented exactly as a Python
+``float``, pass a string to preserve all digits or convert it to a
+``float`` to accept rounding.
+
 Joints and Grippers
 ^^^^^^^^^^^^^^^^^^^
 
