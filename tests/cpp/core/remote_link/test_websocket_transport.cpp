@@ -287,6 +287,20 @@ TEST_CASE("RemoteLink: WebSocket control frames", "[remote_link][unit]")
         REQUIRE(server->receive(message, std::chrono::milliseconds{ 100 }) == ReceiveResult::Timeout);
         REQUIRE(raw_recv(raw, 4) == std::vector<uint8_t>{ 0x8A, 0x02, 'h', 'i' });
     }
+    SECTION("after shutdown_write a PING does not interrupt draining through the peer's CLOSE")
+    {
+        const std::vector<uint8_t> sent = message_of_size(kHeaderSize + 1);
+        server->shutdown_write();
+        uint8_t byte = 0;
+        REQUIRE(raw.recv_all(&byte, 1, kWait) == RecvResult::Closed);
+        raw_send(raw, raw_frame(0x9, true, { 1 }));
+        raw_send(raw, raw_frame(0x2, true, sent));
+        REQUIRE(server->receive(message, kWait) == ReceiveResult::Ok);
+        REQUIRE(message == sent);
+        REQUIRE_FALSE(server->send(sent.data(), sent.size()));
+        raw_send(raw, raw_frame(0x8, true, { 0x03, 0xE8 }));
+        REQUIRE(server->receive(message, kWait) == ReceiveResult::Closed);
+    }
     SECTION("a failed PONG stops reception before the next data frame")
     {
         const bool fragmented = GENERATE(false, true);
