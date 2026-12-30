@@ -668,7 +668,7 @@ def test_an_openxr_failure_keeps_the_server_the_session_and_robot_state(
             assert session.robot_state_active
             assert robot.newest_shows()
             assert robot.longest_wait_s < MAX_WAIT_S
-        assert _wait_for(lambda: not reader.connected)
+        assert _wait_for(lambda: reader.refresh() and not reader.connected)
         # The server and its reader socket are still there.
         assert server.running
         assert reader.server_reachable
@@ -795,7 +795,7 @@ def test_a_robot_app_that_waits_for_the_headset_times_out_with_the_reason_while_
             f"Teleop Session Server at {server.endpoint} was not ready after 1 s: "
             f"connecting_openxr ({CLOUDXR_STOPPED})"
         )
-        assert _wait_for(lambda: not reader.connected)
+        assert _wait_for(lambda: reader.refresh() and not reader.connected)
 
         # The same server serves a robot app that does not wait.
         with _early(server) as session:
@@ -805,7 +805,7 @@ def test_a_robot_app_that_waits_for_the_headset_times_out_with_the_reason_while_
                 lambda: _headset(session).error == _before_openxr(CLOUDXR_STOPPED)
             )
             assert robot.newest_shows()
-        assert _wait_for(lambda: not reader.connected)
+        assert _wait_for(lambda: reader.refresh() and not reader.connected)
         assert len(openxr.attempts) == attempts
 
         # CloudXR is started and a headset connects: a robot app that waits enters.

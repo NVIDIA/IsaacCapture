@@ -110,11 +110,10 @@ def watch(
 ) -> bool:
     """Print snapshots and report whether the last one contained fresh measurements."""
     end = None if duration_s is None else time.monotonic() + duration_s
-    with RobotState.connect(socket_path, auto_refresh=False) as robot:
+    with RobotState.connect(socket_path) as robot:
         while True:
             if check_running is not None:
                 check_running()
-            robot.refresh()
             print("\n".join(describe(robot)), end="\n\n", flush=True)
             now = time.monotonic()
             if end is not None and now >= end:
@@ -129,6 +128,7 @@ def watch(
                 else:
                     check_running()
                     time.sleep(min(remaining, 0.2))
+            robot.refresh()
 
 
 def main(argv: list[str] | None = None) -> int:

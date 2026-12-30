@@ -734,12 +734,13 @@ def test_the_reader_socket_is_retried_without_a_headset(socket_path, starts, war
             # The file is gone: the server opens its socket within a period.
             Path(socket_path).unlink()
             with RobotState.connect(socket_path, robot="test_arm") as reader:
-                assert _wait_for(lambda: reader.connected)
+                assert _wait_for(lambda: reader.refresh() and reader.connected)
                 assert reader.description() == DESCRIPTION
                 _publish_arm(session, 0.25)
                 assert _wait_for(
                     lambda: (
-                        (arm := reader.joints("arm")) is not None
+                        reader.refresh()
+                        and (arm := reader.joints("arm")) is not None
                         and arm["joint1"].position == 0.25
                     )
                 )

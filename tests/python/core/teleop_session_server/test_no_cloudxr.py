@@ -829,7 +829,8 @@ def _publish_arm(session, joint1):
 def _reads(reader, joint1):
     return _wait_for(
         lambda: (
-            (arm := reader.joints("arm")) is not None
+            reader.refresh()
+            and (arm := reader.joints("arm")) is not None
             and arm["joint1"].position == joint1
         )
     )
@@ -855,10 +856,10 @@ def _serves_robot_state(server, names_reason):
         )
         _publish_arm(session, 0.5)
         with RobotState.connect(server.socket_path, robot="test_arm") as reader:
-            assert _wait_for(lambda: reader.connected), server.log()
-            assert reader.server_reachable
-            assert reader.description() == DESCRIPTION
             assert _reads(reader, 0.5), server.log()
+            assert reader.server_reachable
+            assert reader.connected
+            assert reader.description() == DESCRIPTION
 
             assert _wait_for(session.latest_status), server.log()
             assert _wait_for(

@@ -201,6 +201,10 @@ def _marked(marker):
 # ============================================================================
 
 
+def _wait_for_reading(robot, read):
+    return _wait_for(lambda: read() if robot.refresh() else None)
+
+
 def _described(robot, name):
     what = robot.description()
     return what if what is not None and what.robot == name else None
@@ -214,7 +218,7 @@ def _aged(reading):
 
 
 def _check_joints(robot, name, series):
-    arm = _wait_for(lambda: _aged(robot.joints(name)))
+    arm = _wait_for_reading(robot, lambda: _aged(robot.joints(name)))
     assert arm is not None, repr(robot.joints(name, allow_stale=True))
     assert arm.series == name
     assert arm.fresh
@@ -257,13 +261,13 @@ def _with_fault(status):
 
 
 def _check_status(robot, description, name, series):
-    status = _wait_for(lambda: _aged(robot.status(name)))
+    status = _wait_for_reading(robot, lambda: _aged(robot.status(name)))
     assert status is not None, repr(robot.status(name, allow_stale=True))
     assert list(status) == series.value_names
     assert status["motors_on"] is True
     if "battery" in status:
         assert status["battery"] == pytest.approx(24.0, abs=0.5)
-    faulty = _wait_for(lambda: _with_fault(robot.status(name)))
+    faulty = _wait_for_reading(robot, lambda: _with_fault(robot.status(name)))
     assert faulty is not None, "the stand-in robot's fault did not arrive"
     assert list(faulty.faults) == stand_in_robot.status_faults(
         description, stand_in_robot.FAULT_RECORDS
@@ -274,7 +278,7 @@ def _check_status(robot, description, name, series):
 
 
 def _check_custom(robot, name, series):
-    reading = _wait_for(lambda: _aged(robot.record(name)))
+    reading = _wait_for_reading(robot, lambda: _aged(robot.record(name)))
     assert reading is not None, repr(robot.record(name, allow_stale=True))
     assert reading.message_encoding == "json"
     assert sorted(reading.values) == sorted(series.value_names)
@@ -285,7 +289,7 @@ def _check_custom(robot, name, series):
 
 
 def _check_gripper(robot, description, name, gripper):
-    reading = _wait_for(lambda: robot.gripper(name))
+    reading = _wait_for_reading(robot, lambda: robot.gripper(name))
     assert reading is not None
     assert reading.name == name
     assert reading.valid
@@ -307,7 +311,7 @@ def _check_gripper(robot, description, name, gripper):
 def _check_robot(robot, name):
     """The reader shows the robot of the bundled description `name`; returns that description."""
     expected = _description(name)
-    what = _wait_for(lambda: _described(robot, expected.robot))
+    what = _wait_for_reading(robot, lambda: _described(robot, expected.robot))
     assert what is not None, f"read {robot.description()!r}"
     assert robot.server_reachable
     assert robot.connected
@@ -335,7 +339,7 @@ def _check_robot(robot, name):
 
 def _check_robot_left(robot, description):
     """The robot app left: nothing reads as current; its description and last records stay."""
-    assert _wait_for(lambda: not robot.connected, 5.0), "connected stayed True"
+    assert _wait_for(lambda: robot.refresh() and not robot.connected, 5.0)
     assert robot.server_reachable
     for name in description.series:
         assert robot.record(name) is None
@@ -449,7 +453,8 @@ def test_a_reader_follows_a_server_that_stops_and_runs_again(tmp_path_factory, s
                 else:
                     server.close()
                 # While no server answers nothing of the robot is readable, its last records included.
-                assert _wait_for(lambda: not robot.server_reachable, 5.0)
+                assert _wait_for(lambda: not robot.refresh(), 5.0)
+                assert not robot.server_reachable
                 assert not robot.connected
                 assert robot.description() is None
                 assert robot.series() == {}
@@ -459,6 +464,7 @@ def test_a_reader_follows_a_server_that_stops_and_runs_again(tmp_path_factory, s
             # Same reader socket path; a killed server left its socket file behind.
             server = _Server(folder)
             # The server opens its reader socket when a robot app agreed robot state.
+            assert not robot.refresh()
             assert not robot.server_reachable
             with _stand_in_robot(server, "two_arm_robot"):
                 description = _check_robot(robot, "two_arm_robot")

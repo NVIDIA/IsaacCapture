@@ -56,7 +56,8 @@ loads a description, sets `wait_for_headset=False` and publishes each series
 20 times per second by default. It generates all values locally. It sends no
 commands to a robot. The server keeps the latest reading of each series.
 The [reader](python/isaaccapture_examples/robot_state/stand_in_harness.py)
-uses `RobotState.connect()` to read them by name.
+uses `RobotState.connect()` to get the first snapshot. It calls `refresh()`
+before each subsequent display and reads all series from the same snapshot.
 
 ## Run on two machines
 
