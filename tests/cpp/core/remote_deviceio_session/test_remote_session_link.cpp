@@ -200,11 +200,10 @@ class Server
 public:
     using Script = std::function<void(core::RemoteSessionHost& host, const std::atomic<bool>& stop)>;
 
-    //! `accept_delay` leaves the connection in the listen backlog for that long, as a server busy handing over
-    //! from its previous session does.
-    Server(bool websocket, Script script, std::chrono::milliseconds accept_delay = 0ms) : m_websocket(websocket)
+    //! `adopt_delay` simulates a server still handing over from its previous session.
+    Server(bool websocket, Script script, std::chrono::milliseconds adopt_delay = 0ms) : m_websocket(websocket)
     {
-        m_thread = std::jthread([this, script = std::move(script), accept_delay] { run(script, accept_delay); });
+        m_thread = std::jthread([this, script = std::move(script), adopt_delay] { run(script, adopt_delay); });
     }
 
     ~Server()
@@ -235,16 +234,17 @@ public:
     }
 
 private:
-    void run(const Script& script, std::chrono::milliseconds accept_delay)
+    void run(const Script& script, std::chrono::milliseconds adopt_delay)
     {
         try
         {
-            std::this_thread::sleep_for(accept_delay);
             const std::optional<test_support::Accepted> accepted = m_listener.accept(kWait);
             if (!accepted)
             {
                 throw std::runtime_error("no connection");
             }
+            // A delay started at thread launch can elapse before the client starts timing connect().
+            std::this_thread::sleep_for(adopt_delay);
             const auto host = core::RemoteSessionHost::adopt(std::move(accepted->socket), m_websocket);
             script(*host, m_stop);
             host->close();
