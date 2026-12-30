@@ -36,6 +36,7 @@ printf '%s\n' "$CHECKER/src" "$REPO/src/python/isaaccapture/cts/common/src" \
 # Import check: one interpreter must serve both the recorder and the checker's decoder.
 .venv/bin/python - <<'PY'
 import isaaccapture
+import viser  # noqa: F401
 import full_body_cts.panel.track  # noqa: F401
 from full_body_cts.mcap_source import McapFrameSource  # noqa: F401
 

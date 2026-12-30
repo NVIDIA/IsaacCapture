@@ -34,6 +34,7 @@ printf '%s\n' "$CHECKER/src" "$REPO/src/python/isaaccapture/cts/common/src" \
 
 .venv/bin/python - <<'PY'
 import isaaccapture
+import viser  # noqa: F401
 from isaaccapture.retargeting_engine.deviceio_source_nodes import HandsSource  # noqa: F401
 from hand_cts.mcap_source import McapFrameSource  # noqa: F401
 
