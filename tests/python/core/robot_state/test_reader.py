@@ -975,6 +975,42 @@ def test_gripper_skips_a_read_across_new_limits_in_the_same_session(store):
     assert robot.gripper("jaw").opening == pytest.approx(1.0)
 
 
+@pytest.mark.parametrize("during_read", [False, True])
+def test_a_snapshot_can_replace_gripper_limits_without_changing_counters(
+    store, during_read
+):
+    first = rover()
+    second = parse_robot_description(
+        ROVER.replace("open = -0.5\nclosed = 0.5", "open = 0.5\nclosed = -0.5")
+    )
+    other = RobotStateStore()
+    for target, description in ((store, first), (other, second)):
+        start_robot(target, description)
+        put(target, description, "arm", [0.25, 0.02, -0.5], velocities=[0.0, 0.0, 0.0])
+    assert store.session_count == other.session_count
+    assert store.setup_generation == other.setup_generation
+    assert (
+        store.latest(DESCRIPTION_TOPIC).sequence
+        == other.latest(DESCRIPTION_TOPIC).sequence
+    )
+
+    def import_snapshot():
+        store.import_snapshot(other.export_snapshot())
+
+    if during_read:
+        robot = RobotState.from_store(
+            StoreFilledMeanwhile(store, DESCRIPTION_TOPIC, import_snapshot)
+        )
+        assert robot.gripper("pinch") is None
+    else:
+        robot = RobotState.from_store(store)
+        assert robot.gripper("pinch").opening == 1.0
+        import_snapshot()
+
+    assert robot.gripper("pinch").opening == 0.0
+    assert robot.description() == second
+
+
 def test_the_description_is_decoded_once_per_record(store, robot, monkeypatch):
     decoded = []
     decode = records.decode_description
