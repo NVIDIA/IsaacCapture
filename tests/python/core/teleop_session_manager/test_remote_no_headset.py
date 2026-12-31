@@ -27,9 +27,12 @@ from test_remote_mode import (
     HELLO_ACK,
     NO_HEADSET,
     PLACEHOLDER_HANDLES,
+    RUN,
     TAKEN_OFF,
     WAITING_FOR_HEADSET,
     FakeRemoteSession,
+    _Buttons,
+    _execution,
     _headset,
     _messages,
     _MiniServer,
@@ -53,7 +56,6 @@ from isaaccapture.retargeting_engine.deviceio_source_nodes import (
 )
 from isaaccapture.retargeting_engine.interface import (
     ExecutionState,
-    OptionalType,
     OutputCombiner,
 )
 from isaaccapture.retargeting_engine.tensor_types import ControllerInputIndex
@@ -75,7 +77,6 @@ from isaaccapture.teleop_session_manager import (
     create_bool_selector,
     teleop_session,
 )
-from isaaccapture.teleop_session_manager.teleop_state_manager_types import bool_signal
 from isaaccapture.teleop_session_server import _session as server_session
 
 pytestmark = pytest.mark.skipif(
@@ -677,36 +678,6 @@ class TestReadyLine:
 # ============================================================================
 
 STOPPED = (ExecutionState.STOPPED, False)
-BUTTONS = (
-    DefaultTeleopStateManager.INPUT_KILL,
-    DefaultTeleopStateManager.INPUT_RUN_TOGGLE,
-    DefaultTeleopStateManager.INPUT_RESET,
-)
-RUN = DefaultTeleopStateManager.INPUT_RUN_TOGGLE
-
-
-def _execution(session):
-    """The execution state and the reset pulse the last step gave the pipeline."""
-    events = session.last_context.execution_events
-    return events.execution_state, events.reset
-
-
-class _Buttons(_Source):
-    """The operator's buttons as the test holds them; None is a step without tracker data."""
-
-    def __init__(self):
-        self.held = None
-        super().__init__("buttons", HeadTracker())
-
-    def output_spec(self):
-        return {name: OptionalType(bool_signal(name)) for name in BUTTONS}
-
-    def _compute_fn(self, inputs, outputs, context):
-        for name in BUTTONS:
-            if self.held is None:
-                outputs[name].set_none()
-            else:
-                outputs[name][0] = name in self.held
 
 
 class TestStartWithoutOperator:
@@ -721,29 +692,21 @@ class TestStartWithoutOperator:
 
     def test_a_state_manager_stays_stopped_until_the_operator_starts_it(self):
         buttons = _Buttons()
-        manager = DefaultTeleopStateManager(name="teleop_manager")
-        control = manager.connect({name: buttons.output(name) for name in BUTTONS})
         fake = _no_headset()
-        config = _early(teleop_control_pipeline=control)
+        config = _early(teleop_control_pipeline=buttons.control_pipeline())
         with mock_remote_dependencies(fake), TeleopSession(config) as session:
-
-            def step(held):
-                buttons.held = held
-                session.step()
-                return _execution(session)
-
             # Neither the server's answer, nor READY, nor a tracked headset starts it.
             for status in (None, CONNECTING, _status("ready"), _status("running")):
                 fake.status = status
-                assert step(None) == STOPPED
+                assert buttons.step(session, None) == STOPPED
             # Nor does tracker data with no button held.
-            assert step(()) == STOPPED
-            assert step((RUN,)) == (ExecutionState.PAUSED, False)
-            assert step(()) == (ExecutionState.PAUSED, False)
-            assert step((RUN,)) == (ExecutionState.RUNNING, False)
+            assert buttons.step(session, ()) == STOPPED
+            assert buttons.step(session, (RUN,)) == (ExecutionState.PAUSED, False)
+            assert buttons.step(session, ()) == (ExecutionState.PAUSED, False)
+            assert buttons.step(session, (RUN,)) == (ExecutionState.RUNNING, False)
             # Tracker data that goes away stops it in that step.
-            assert step(None) == (ExecutionState.STOPPED, True)
-            assert step(None) == STOPPED
+            assert buttons.step(session, None) == (ExecutionState.STOPPED, True)
+            assert buttons.step(session, None) == STOPPED
 
 
 # ============================================================================
