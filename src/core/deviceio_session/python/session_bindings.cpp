@@ -263,7 +263,8 @@ PYBIND11_MODULE(_deviceio_session, m)
         .def_static("create", &core::PyRemoteSession::create, py::arg("trackers"),
                     py::arg("max_tick_age_ns") = int64_t{ 250'000'000 },
                     "Create a session for (tracker, name) pairs; the server must record each tracker under the "
-                    "same name. update() publishes no data once the newest tick age exceeds max_tick_age_ns.")
+                    "same name. update() publishes no data if the estimated age of the newest tick or the time "
+                    "since its receipt exceeds max_tick_age_ns.")
         .def("subscribed_topics", &core::PyRemoteSession::subscribed_topics,
              "The record topics the trackers read, sorted; the server records only these.")
         .def("connect", &core::PyRemoteSession::connect, py::arg("endpoint"), py::arg("hello"), py::arg("timeout_ms"),
@@ -322,7 +323,8 @@ PYBIND11_MODULE(_deviceio_session, m)
         .def_property_readonly(
             "is_fresh", &core::PyRemoteSession::is_fresh, "Whether the last update() published fresh samples.")
         .def_property_readonly("tick_age_ns", &core::PyRemoteSession::tick_age_ns,
-                               "Tick age of the samples the last update() published, or None when it published none.")
+                               "Estimated tick age at the last update(), or None if it published no samples. "
+                               "Clock estimation error can make this value negative.")
         .def("close", &core::PyRemoteSession::close,
              "Disconnect and release the native session (usually automatic via context manager). Releases the GIL.")
         .def("__enter__", &core::PyRemoteSession::enter)

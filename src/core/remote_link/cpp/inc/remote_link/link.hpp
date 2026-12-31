@@ -87,11 +87,13 @@ public:
     //! Starts the threads. The sender waits for transport->wait_ready(), which the receiver runs first.
     void start();
 
-    //! Queued before start() is allowed. Throws std::invalid_argument above kMaxPayloadSize; ignored once dead.
-    void send_reliable(LinkMessageType type, std::vector<uint8_t> payload);
+    //! True if queued locally, even before start(). False if closing, dead or over the reliable queue limit.
+    //! Throws std::invalid_argument above kMaxPayloadSize.
+    bool send_reliable(LinkMessageType type, std::vector<uint8_t> payload);
     //! Replaces the unsent payload of this type, or merges with it when `merge` is set. If merging fails or
     //! exceeds kMaxPayloadSize, the previous payload stays queued and the exception propagates.
-    void send_latest(LinkMessageType type, std::vector<uint8_t> payload, MergeFn merge = {});
+    //! True if queued locally. False if the link closes or dies before the payload is queued.
+    bool send_latest(LinkMessageType type, std::vector<uint8_t> payload, MergeFn merge = {});
 
     //! False once the link died or close() ran.
     bool alive() const;
@@ -137,7 +139,7 @@ private:
         PeerTimeout,
     };
     void fail(const std::string& reason, Failure failure = Failure::Other);
-    void enqueue_reliable(std::vector<uint8_t> message);
+    bool enqueue_reliable(std::vector<uint8_t> message);
     void close_impl(std::optional<std::chrono::milliseconds> linger);
 
     std::unique_ptr<ITransport> m_transport;

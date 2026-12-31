@@ -247,7 +247,7 @@ void RemoteSessionClient::handle(ReceivedLinkMessage&& message)
             throw std::overflow_error("remote session: tick time out of range");
         }
         state_->stream->add_samples(std::span<const uint8_t>(message.payload).subspan(kSamplesPrefixSize),
-                                    prefix.tick_seq, tick_time_ns, state_->connection);
+                                    prefix.tick_seq, tick_time_ns, state_->connection, message.local_receive_ns);
         return;
     }
     case LinkMessageType::HelloAck:
