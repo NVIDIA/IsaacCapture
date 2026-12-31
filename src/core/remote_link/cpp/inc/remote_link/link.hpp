@@ -97,9 +97,9 @@ public:
     bool alive() const;
     //! Empty while alive.
     std::string close_reason() const;
-    //! True once the link died because the connection broke (the peer closed or reset it, or a send failed) before
-    //! any byte of a message arrived. False while alive, after close(), and for any other cause, a message cut off
-    //! included.
+    //! True if the connection broke before the first byte of a message arrived (peer close, reset or failed send).
+    //! A timeout or a truncated message leaves the flag false. Closing the link locally neither sets the flag
+    //! nor clears a previously recorded failure.
     bool peer_closed_before_any_message() const;
     ClockEstimate clock() const;
     LinkStats stats() const;
