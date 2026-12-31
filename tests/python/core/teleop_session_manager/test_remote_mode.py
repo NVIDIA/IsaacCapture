@@ -924,15 +924,15 @@ class TestRemoteStep:
                 retargeting_execution=RetargetingExecutionConfig(mode="pipelined"),
             )
             with TeleopSession(config) as session:
-                worker_frames = 0
-                for _ in range(20):
+
+                def got_worker_frame():
                     result = session.step()
                     info = session.last_step_info
                     assert info.remote_tick_age_s == pytest.approx(result["age"][0])
-                    worker_frames += not info.ran_synchronously
-                    time.sleep(0.002)
-                assert worker_frames > 0
-                assert info.remote_tick_age_s > 0.001
+                    return not info.ran_synchronously
+
+                assert _wait_for(got_worker_frame), "no worker frame was published"
+                assert session.last_step_info.remote_tick_age_s > 0.001
 
     def test_update_failure_marks_the_session_failed(self):
         with mock_remote_dependencies() as mocks:
@@ -1684,14 +1684,28 @@ class TestLoopbackServer:
 
     @pytest.mark.parametrize("scheme", ["tcp", "ws"])
     def test_ctrl_c_while_waiting_for_the_server_to_answer(self, scheme):
+        remote = isaaccapture.deviceio.RemoteSession
+        wait = remote.wait_hello_ack
+        sent = []
+
+        def interrupt_wait(client, timeout_ms):
+            # start() has connected. Interrupt the actual wait for the server's reply.
+            nonlocal sent
+            with _sigint_after(0.5) as sent:
+                return wait(client, timeout_ms)
+
         with socket.socket() as silent:
             silent.bind(("127.0.0.1", 0))
             silent.listen(1)
+            silent.settimeout(WAIT_MS / 1000)
             port = silent.getsockname()[1]
             session = TeleopSession(
                 _endpoint_config(f"{scheme}://127.0.0.1:{port}", 30.0)
             )
-            with _sigint_after(0.5) as sent, pytest.raises(KeyboardInterrupt):
+            with (
+                patch.object(remote, "wait_hello_ack", interrupt_wait),
+                pytest.raises(KeyboardInterrupt),
+            ):
                 session.__enter__()
             assert time.monotonic() - sent[0] < 1.0
             assert not session._in_context

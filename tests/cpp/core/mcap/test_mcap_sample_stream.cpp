@@ -454,14 +454,22 @@ TEST_CASE("McapTrackerViewers: a stream viewer rechecks a changed declaration", 
         rec.writer.addChannel(changed);
         mcap::Message message{};
         message.channelId = changed.id;
-        message.data = reinterpret_cast<const std::byte*>(first.buffer().data());
-        message.dataSize = first.buffer().size();
+        const std::string json = "{}";
+        message.data = reinterpret_cast<const std::byte*>(json.data());
+        message.dataSize = json.size();
         REQUIRE(rec.writer.write(message).ok());
         reader.add_setup(rec.out.take_setup());
         REQUIRE(reader.snapshot(100, kMaxAge));
         CHECK_FALSE(reader.latest("0/head").bytes);
         CHECK(reader.latest("1/head").bytes == unaffected);
         CHECK_THROWS_WITH(viewer.read(0), Catch::Matchers::ContainsSubstring("channel message encoding is 'json'"));
+
+        head.write(0, head_record(2.0f));
+        REQUIRE(reader.add_samples(rec.out.take_samples(), 2, 200));
+        REQUIRE(reader.snapshot(200, kMaxAge));
+        CHECK(reader.dropped_messages() == 1);
+        REQUIRE(reader.latest("0/head").bytes);
+        CHECK(*reader.latest("0/head").bytes == std::vector<uint8_t>{ '{', '}' });
     }
 
     SECTION("an identical declaration followed by a different schema")
@@ -495,6 +503,37 @@ TEST_CASE("McapTrackerViewers: a stream viewer rechecks a changed declaration", 
         REQUIRE(viewer.read(0));
         CHECK(viewer.read(0)->data()->pose()->position().x() == 2.0f);
     }
+}
+
+TEST_CASE("TrackerSampleStreamReader: a schema change retires all previous channels of a topic", "[mcap][sample_stream]")
+{
+    StreamRecorder rec;
+    HeadChannels head(rec.writer, "0", { "head" });
+    HeadChannels alias(rec.writer, "0", { "head" });
+    head.write(0, head_record(1.0f));
+    alias.write(0, head_record(2.0f));
+    head.write(0, head_record(3.0f));
+
+    core::TrackerSampleStreamReader reader;
+    reader.add_setup(rec.out.take_setup());
+    REQUIRE(reader.add_samples(rec.out.take_samples(), 1, 100));
+    REQUIRE(reader.snapshot(100, kMaxAge));
+    REQUIRE(reader.latest("0/head").bytes);
+    CHECK(head_x(*reader.latest("0/head").bytes) == 3.0f);
+    CHECK(reader.dropped_messages() == 0);
+
+    core::McapTrackerChannels<core::HandPoseRecord> hand(rec.writer, "0", { "head" });
+    hand.write(0, core::pack_record<core::HandPoseRecord>(nullptr, core::DeviceDataTimestamp(2, 2, 2)));
+    head.write(0, head_record(4.0f));
+    alias.write(0, head_record(5.0f));
+    reader.add_setup(rec.out.take_setup());
+    REQUIRE(reader.add_samples(rec.out.take_samples(), 2, 200));
+    REQUIRE(reader.snapshot(200, kMaxAge));
+    CHECK(reader.dropped_messages() == 2);
+    core::McapTrackerViewers<core::HandPoseRecord> viewer(core::TrackerSampleSource(reader), "0", { "head" });
+    const auto latest = viewer.read(0);
+    REQUIRE(latest);
+    CHECK(latest->data() == nullptr);
 }
 
 TEST_CASE("merge_samples_records: keeps the last record per channel", "[mcap][sample_stream]")

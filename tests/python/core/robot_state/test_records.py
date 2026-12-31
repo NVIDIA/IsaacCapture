@@ -793,6 +793,11 @@ class TestCustom:
             if "type" in rule:
                 assert type(record[name]) is python_types[rule["type"]]
 
+    @pytest.mark.parametrize("constant", [b"NaN", b"Infinity", b"-Infinity"])
+    def test_nonstandard_numbers_are_refused_even_in_nested_arrays(self, constant):
+        with pytest.raises(ValueError, match="not a JSON record"):
+            records.decode_custom(b'{"trace": [0, ' + constant + b"]}")
+
     @pytest.mark.parametrize(
         "data", [b"", b"{", b"[1, 2]", b'"text"', b"\xff\xfe", b"3"]
     )

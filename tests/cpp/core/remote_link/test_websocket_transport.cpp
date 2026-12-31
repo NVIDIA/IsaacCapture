@@ -333,11 +333,15 @@ TEST_CASE("RemoteLink: WebSocket control frames", "[remote_link][unit]")
         REQUIRE(message == sent);
         REQUIRE(raw_recv(raw, 2) == std::vector<uint8_t>{ 0x8A, 0x00 });
     }
-    SECTION("CLOSE is echoed and reported as Closed")
+    SECTION("the CLOSE reply is the last frame even while the peer keeps reading")
     {
         raw_send(raw, raw_frame(0x8, true, { 0x03, 0xE8, 'b', 'y', 'e' }));
         REQUIRE(server->receive(message, kWait) == ReceiveResult::Closed);
         REQUIRE(raw_recv(raw, 4) == std::vector<uint8_t>{ 0x88, 0x02, 0x03, 0xE8 });
+        const auto sent = message_of_size(kHeaderSize);
+        CHECK_FALSE(server->send(sent.data(), sent.size()));
+        uint8_t byte = 0;
+        CHECK(raw.recv_all(&byte, 1, kWait) == RecvResult::Closed);
     }
     SECTION("TCP EOF is reported as Closed")
     {

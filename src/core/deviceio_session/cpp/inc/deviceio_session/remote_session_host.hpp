@@ -58,7 +58,7 @@ public:
     void send_hello_ack(std::string json);
     void send_status(std::string json);
     void send_ready(std::string json);
-    //! Queued like the other messages; close() delivers it before ending the connection.
+    //! Queues the session error as a reliable message.
     void send_error(std::string text);
 
     /*!
@@ -99,8 +99,8 @@ public:
     bool alive() const;
     //! Empty while alive.
     std::string close_reason() const;
-    //! Idempotent: detaches the robot-state store, ends the DeviceIOSession, then closes the link so that the
-    //! robot reads every queued message.
+    //! Detaches the robot-state store, ends the DeviceIOSession and closes the link. Idempotent.
+    //! The link waits up to the drain deadline to send queued reliable messages. Unsent tracker samples may be dropped.
     void close();
 
 private:

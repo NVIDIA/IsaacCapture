@@ -370,6 +370,19 @@ def test_the_store_is_filled_before_the_socket_opens(socket_path, hosts, monkeyp
     assert os.path.exists(socket_path)
 
 
+def test_a_pause_during_local_publication_counts_towards_sample_age(clock):
+    store = RobotStateStore()
+    start_robot(store, rover())
+    # The publisher read the clock a second before the store received the record.
+    sample_ns = time.monotonic_ns() - SECOND
+    clock.monotonic_ns = lambda: sample_ns
+    _host._put(store, "quick", b"sample", sample_ns)
+
+    held = store.latest("quick")
+    assert held.age_ns >= SECOND
+    assert not held.fresh
+
+
 def test_a_reading_reads_back_with_its_time_and_its_age(socket_path, hosts, connect):
     description = rover()
     host = hosts(socket_path)

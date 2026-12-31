@@ -91,7 +91,7 @@ std::vector<uint8_t> merge_samples_records(std::span<const uint8_t> older, std::
  * thread. snapshot() publishes what has arrived to the session thread, which reads it through
  * latest() and channel(), so every tracker read during one session update sees the same state.
  * A topic keeps its newest record across ticks. A change to its schema or message encoding
- * clears that record on the next snapshot.
+ * clears that record on the next snapshot. Messages on superseded channels are dropped.
  */
 class TrackerSampleStreamReader
 {
@@ -155,7 +155,7 @@ public:
     //! Tick time of the newest tick taken, by tick_seq, if any.
     std::optional<int64_t> newest_tick_time_ns() const;
 
-    //! Messages dropped because their channel was never declared.
+    //! Messages dropped because their channel was undeclared or superseded.
     uint64_t dropped_messages() const;
 
 private:

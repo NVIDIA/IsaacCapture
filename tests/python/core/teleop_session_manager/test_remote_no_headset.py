@@ -433,6 +433,8 @@ class TestStatusSnapshot:
             (None, False),
             ({}, False),
             ({"message": "ready"}, False),
+            (_status([]), False),
+            (_status({}), False),
             (CONNECTING, False),
             (_status("waiting_for_headset", "headset connected"), False),
             (_status("ready"), True),
@@ -446,6 +448,18 @@ class TestStatusSnapshot:
 
 
 class TestStatus:
+    @pytest.mark.parametrize("stage", [[], {}, 1, None])
+    def test_invalid_stage_before_ready_reports_a_poll_error(self, stage):
+        fake = _no_headset()
+        with mock_remote_dependencies(fake), TeleopSession(_early()) as session:
+            fake.status = _status(stage)
+            session.step()
+            provider = session.get_provider_status("openxr/runtime")
+            assert provider.status == ProviderState.FAILED
+            assert provider.reason == StatusReason.OPENXR_POLL_ERROR
+            assert "stage" in provider.error
+            assert _headset(session).status == DeviceState.UNAVAILABLE
+
     @pytest.mark.parametrize("text", ["{", "[]"])
     def test_malformed_status_before_ready_is_a_provider_error(self, text):
         fake = _no_headset()
