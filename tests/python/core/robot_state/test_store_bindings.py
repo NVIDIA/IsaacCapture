@@ -559,6 +559,26 @@ def test_snapshot_round_trip(store):
     assert reader.latest("status", 20).data is None
 
 
+@pytest.mark.parametrize(
+    "field, invalid",
+    [
+        (_text("arm"), _text("")),
+        (struct.pack("<q", 100 * MS), struct.pack("<q", -1)),
+        (struct.pack("<d", 20.0), struct.pack("<d", -1.0)),
+        (struct.pack("<d", 20.0), struct.pack("<d", float("inf"))),
+        (struct.pack("<d", 20.0), struct.pack("<d", float("nan"))),
+    ],
+    ids=["empty-name", "negative-expiry", "negative-rate", "infinite-rate", "nan-rate"],
+)
+def test_invalid_snapshot_declarations_leave_the_store_unchanged(store, field, invalid):
+    store.put_record("arm", b"angles", 5)
+    snapshot = store.export_snapshot()
+    assert snapshot.count(field) == 1
+    with pytest.raises(RuntimeError):
+        store.import_snapshot(snapshot.replace(field, invalid))
+    assert store.export_snapshot() == snapshot
+
+
 def test_snapshot_without_declarations(store):
     store.add_samples(samples_payload(message_record(ARM, 5, b"angles")), 5)
     full = store.export_snapshot()
