@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 # Data Quality Toolkit: benchmark proposal
 
 **Status: proposal for public review.** This document proposes a catalog of data-quality criteria grouped into seven
-gates, and a small public reference dataset for reproducing their results. Three of the criteria and two gates are
+gates, and a small public reference dataset for reproducing their results. Seven of the criteria and three gates are
 implemented in the revision under review. Everything else is proposed. No reference dataset has been released, and no
 claim here should be read as a published benchmark.
 
@@ -20,6 +20,7 @@ claim here should be read as a published benchmark.
 | `timing` gate (version 5.0, gate rule `timing_gate_rule` 5.0) | Implemented, with exactly those two members; `Incomplete` when `minimum_camera_rate` is unavailable |
 | `no_mock_data` | Implemented; judges the shard's own `recorded_with_mock_data` entry and reads no timestamps |
 | `real_data` gate | Implemented, with that one member; `Incomplete` when the member is unavailable or errors |
+| `wrist_pose_fidelity`, `hand_articulation_fidelity`, `command_smoothness`, `joint_feasibility` (version 2.0) and the `joint_quality` gate (version 2.0) | Implemented as one gate of four required members; retargets the Human-1M hands onto a configured robot and reports the robot's fit to that motion, not tracking accuracy (see the README) |
 | The other criteria and five gates | Proposed; descriptors, formulas and rubrics may change in review |
 | Reference dataset, manifest, expected results and comparison command | Proposed; nothing is published |
 | Human-1M reader adapter, batch command line, profile format, result schema | Implemented |

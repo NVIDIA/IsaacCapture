@@ -155,6 +155,39 @@ The two criteria judge different evidence and are never substituted for each oth
 A gate scores only the pinned members' valid results for one episode, revision, reader and profile (its id and the digest of its settings), and
 raises `ValidationError` otherwise.
 
+## The `joint_quality` gate
+
+It asks whether a configured robot can follow the hands recorded in a Human-1M episode. The episode is the only
+input: the `retarget` preprocessing reads the camera pose and the 21 hand joints per side, builds wrist targets in
+the robot base and palm-local finger targets, solves arm joints (damped least squares) and finger joints (the public
+Sharpa hand kinematics), and four members score the result per side, taking the weaker side:
+
+- `wrist_pose_fidelity`: commanded forward kinematics against the wrist target (position and rotation limits).
+- `hand_articulation_fidelity`: finger forward kinematics of the emitted angles against the scaled palm-local targets.
+- `command_smoothness`: joint velocity and acceleration over the delivered intervals.
+- `joint_feasibility`: emitted joint positions against the model's bounds.
+
+The gate describes the robot's fit to the supplied motion, not the accuracy of the human tracking. Targets are
+`base_from_camera0 @ inverse(world_from_camera(0)) @ world_from_camera(t) @ camera_from_joint0(t) @ wrist_from_tool`:
+the first camera pose is the reference, so an operator who walks away from it asks for wrist positions the fixed
+base cannot reach. `base_from_camera0` and `wrist_from_tool` are benchmark settings stated in the gate file; no
+convention is inferred. Rows without a usable observation are not eligible, rows with a target the solver cannot
+reach fail, and intervals that do not advance or exceed `maximum_gap_s` carry no weight. A finger backend that is
+not installed makes the finger members, smoothness and feasibility `unavailable`, and wrist fidelity is still
+measured.
+
+`benchmarks/joint_quality/` is a reproducible example. Stage the robot model beside it before use, because assets
+must stay inside the benchmark directory:
+
+```bash
+cp -r data_quality_toolkit/benchmarks/joint_quality /path/to/bench && mkdir /path/to/bench/robot
+cp deps/third_party/unitree_h2_plus/H2_Plus.urdf deps/third_party/unitree_h2_plus/LICENSE /path/to/bench/robot/
+```
+
+Finger solving needs the optional `grounding` dependencies and the `robotic_grounding` package; the limits in the
+example (20 mm and 10 degrees, 15 mm, 0.85 and 0.95 fractions, 6 rad/s and 60 rad/s^2) are explicit example
+evaluation settings, not certified hardware limits.
+
 ## Adding a criterion and pinning it in a gate
 
 A criterion is a descriptor plus a pure function from the episode's timestamps and the profile to the outcome fields.
@@ -218,7 +251,7 @@ members must be registered at the pinned versions, and a changed behaviour needs
 
 ## Layout
 
-`sdk/` holds the public API, readers, criteria and gates; [`batch_processing`](batch_processing/README.md) runs the
+`sdk/` holds the public API, readers, criteria and gates (`sdk/retarget/` is the `joint_quality` preparation); [`batch_processing`](batch_processing/README.md) runs the
 same criteria over a tree with caching and resume. One adapter, `sdk/readers/human1m.py`, maps the reader to the SDK's evidence, and `sdk/discovery.py` discovers
 deliveries for both the SDK and the batch application. Each shard directory is a shard id, and several episodes may
 share a shard; selecting a shard id runs its episodes in stored order. The timing gate is `Incomplete` for a delivery

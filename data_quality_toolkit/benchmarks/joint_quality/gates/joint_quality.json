@@ -1,0 +1,191 @@
+{
+  "schema_version": 1,
+  "preprocessing": {
+    "processor": "retarget",
+    "robot_urdf": "../robot/H2_Plus.urdf",
+    "robot": {
+      "base_link": "torso_link",
+      "tool_frames": {
+        "left": "left_hand_C_MC",
+        "right": "right_hand_C_MC"
+      },
+      "arm_joints": {
+        "left": [
+          "left_shoulder_pitch_joint",
+          "left_shoulder_roll_joint",
+          "left_shoulder_yaw_joint",
+          "left_elbow_joint",
+          "left_wrist_roll_joint",
+          "left_wrist_pitch_joint",
+          "left_wrist_yaw_joint"
+        ],
+        "right": [
+          "right_shoulder_pitch_joint",
+          "right_shoulder_roll_joint",
+          "right_shoulder_yaw_joint",
+          "right_elbow_joint",
+          "right_wrist_roll_joint",
+          "right_wrist_pitch_joint",
+          "right_wrist_yaw_joint"
+        ]
+      },
+      "hand_joints": {
+        "left": [
+          "left_thumb_CMC_FE",
+          "left_thumb_CMC_AA",
+          "left_thumb_MCP_FE",
+          "left_thumb_MCP_AA",
+          "left_thumb_IP",
+          "left_index_MCP_FE",
+          "left_index_MCP_AA",
+          "left_index_PIP",
+          "left_index_DIP",
+          "left_middle_MCP_FE",
+          "left_middle_MCP_AA",
+          "left_middle_PIP",
+          "left_middle_DIP",
+          "left_ring_MCP_FE",
+          "left_ring_MCP_AA",
+          "left_ring_PIP",
+          "left_ring_DIP",
+          "left_pinky_CMC",
+          "left_pinky_MCP_FE",
+          "left_pinky_MCP_AA",
+          "left_pinky_PIP",
+          "left_pinky_DIP"
+        ],
+        "right": [
+          "right_thumb_CMC_FE",
+          "right_thumb_CMC_AA",
+          "right_thumb_MCP_FE",
+          "right_thumb_MCP_AA",
+          "right_thumb_IP",
+          "right_index_MCP_FE",
+          "right_index_MCP_AA",
+          "right_index_PIP",
+          "right_index_DIP",
+          "right_middle_MCP_FE",
+          "right_middle_MCP_AA",
+          "right_middle_PIP",
+          "right_middle_DIP",
+          "right_ring_MCP_FE",
+          "right_ring_MCP_AA",
+          "right_ring_PIP",
+          "right_ring_DIP",
+          "right_pinky_CMC",
+          "right_pinky_MCP_FE",
+          "right_pinky_MCP_AA",
+          "right_pinky_PIP",
+          "right_pinky_DIP"
+        ]
+      }
+    },
+    "placement": {
+      "base_from_camera0": [
+        [
+          0,
+          0,
+          1,
+          0
+        ],
+        [
+          -1,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          -1,
+          0,
+          0.555
+        ],
+        [
+          0,
+          0,
+          0,
+          1
+        ]
+      ]
+    },
+    "wrist_convention": {
+      "wrist_from_tool": {
+        "left": [
+          [
+            1,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            1,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            1,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            1
+          ]
+        ],
+        "right": [
+          [
+            1,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            1,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            1,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            1
+          ]
+        ]
+      }
+    },
+    "solver": {
+      "damping": 0.05,
+      "iterations": 60,
+      "tolerance_m": 0.0001,
+      "tolerance_rad": 0.001
+    },
+    "finger_scales": {
+      "thumb": 1.0,
+      "index": 1.0,
+      "middle": 1.0,
+      "ring": 1.0,
+      "pinky": 1.0
+    }
+  },
+  "wrist_position_mm": 20.0,
+  "wrist_rotation_deg": 10.0,
+  "landmark_mm": 15.0,
+  "minimum_fraction": 0.85,
+  "full_fraction": 0.95,
+  "velocity_limit_rad_s": 6.0,
+  "acceleration_limit_rad_s2": 60.0,
+  "maximum_gap_s": 0.1,
+  "minimum_coverage": 0.5,
+  "minimum_levels": {}
+}
