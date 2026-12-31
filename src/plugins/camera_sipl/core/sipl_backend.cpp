@@ -1114,12 +1114,21 @@ private:
         {
             switch (data.eNotifType)
             {
+            // A failure of the cameras' link, and the kinds for which SIPL's documentation
+            // has the pipeline stopped (Jetson Linux Developer Guide, "Camera SIPL
+            // Notifications").
             case Notifier::NOTIF_ERROR_DESERIALIZER_FAILURE:
             case Notifier::NOTIF_ERROR_SERIALIZER_FAILURE:
             case Notifier::NOTIF_ERROR_SENSOR_FAILURE:
             case Notifier::NOTIF_ERROR_INTERNAL_FAILURE:
+            case Notifier::NOTIF_ERROR_ICP_BAD_INPUT_STREAM:
             case Notifier::NOTIF_ERROR_ICP_CAPTURE_FAILURE:
+            case Notifier::NOTIF_ERROR_ICP_EMB_DATA_PARSE_FAILURE:
             case Notifier::NOTIF_ERROR_ISP_PROCESSING_FAILURE:
+            case Notifier::NOTIF_ERROR_ACP_PROCESSING_FAILURE:
+            case Notifier::NOTIF_ERROR_CDI_SET_SENSOR_CTRL_FAILURE:
+            case Notifier::NOTIF_ERROR_ICP_AUTH_OUT_OF_ORDER:
+            case Notifier::NOTIF_ERROR_POWER_LOAD_SWITCH_FAILURE:
                 throw std::runtime_error("SIPL reports a failure (notification " +
                                          std::to_string(static_cast<int>(data.eNotifType)) + ")");
             case Notifier::NOTIF_WARN_ICP_FRAME_DROP:
