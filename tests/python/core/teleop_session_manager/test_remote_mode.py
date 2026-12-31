@@ -58,6 +58,8 @@ from isaaccapture.retargeting_engine.deviceio_source_nodes import (
 )
 from isaaccapture.retargeting_engine.interface import (
     ComputeContext,
+    ExecutionState,
+    OptionalType,
     OutputCombiner,
     TensorGroup,
     TensorGroupType,
@@ -65,6 +67,7 @@ from isaaccapture.retargeting_engine.interface import (
 )
 from isaaccapture.retargeting_engine.tensor_types import FloatType
 from isaaccapture.teleop_session_manager import (
+    DefaultTeleopStateManager,
     DeviceState,
     PluginConfig,
     ProviderState,
@@ -78,6 +81,7 @@ from isaaccapture.teleop_session_manager.async_retarget_runner import (
     AsyncRetargetRunner,
     StepRequest,
 )
+from isaaccapture.teleop_session_manager.teleop_state_manager_types import bool_signal
 
 pytestmark = pytest.mark.skipif(
     sys.platform != "linux", reason="remote sessions are built on Linux only"
@@ -122,6 +126,47 @@ class _Source(IDeviceIOSource):
 
     def _compute_fn(self, inputs, outputs, context):
         outputs["value"][0] = inputs["value"][0]
+
+
+BUTTONS = (
+    DefaultTeleopStateManager.INPUT_KILL,
+    DefaultTeleopStateManager.INPUT_RUN_TOGGLE,
+    DefaultTeleopStateManager.INPUT_RESET,
+)
+RUN = DefaultTeleopStateManager.INPUT_RUN_TOGGLE
+
+
+def _execution(session):
+    """The execution state and the reset pulse the last step gave the pipeline."""
+    events = session.last_context.execution_events
+    return events.execution_state, events.reset
+
+
+class _Buttons(_Source):
+    """The operator's buttons as the test holds them; None is a step without tracker data."""
+
+    def __init__(self):
+        self.held = None
+        super().__init__("buttons", HeadTracker())
+
+    def control_pipeline(self):
+        manager = DefaultTeleopStateManager(name="teleop_manager")
+        return manager.connect({name: self.output(name) for name in BUTTONS})
+
+    def step(self, session, held):
+        self.held = held
+        session.step()
+        return _execution(session)
+
+    def output_spec(self):
+        return {name: OptionalType(bool_signal(name)) for name in BUTTONS}
+
+    def _compute_fn(self, inputs, outputs, context):
+        for name in BUTTONS:
+            if self.held is None:
+                outputs[name].set_none()
+            else:
+                outputs[name][0] = name in self.held
 
 
 class _Sink(IDeviceIOSink):
@@ -949,6 +994,31 @@ class TestRemoteStep:
                 assert provider.status == ProviderState.FAILED
                 assert provider.reason == StatusReason.RUNTIME_UPDATE_FAILED
                 assert _headset(s).reason == StatusReason.RUNTIME_UPDATE_FAILED
+
+    def test_rebuilding_control_pipeline_after_link_failure_requires_a_new_start(self):
+        def start(session, buttons):
+            # The very first frame has valid controls. A missing frame would
+            # stop even a reused manager and hide a retained RUNNING state.
+            assert buttons.step(session, ()) == (ExecutionState.STOPPED, False)
+            assert buttons.step(session, (RUN,)) == (ExecutionState.PAUSED, False)
+            assert buttons.step(session, ()) == (ExecutionState.PAUSED, False)
+            assert buttons.step(session, (RUN,)) == (ExecutionState.RUNNING, False)
+            assert buttons.step(session, ()) == (ExecutionState.RUNNING, False)
+
+        buttons = _Buttons()
+        config = remote_config(teleop_control_pipeline=buttons.control_pipeline())
+        with mock_remote_dependencies() as mocks, TeleopSession(config) as session:
+            start(session, buttons)
+            mocks.session.update_error = RuntimeError(
+                "Remote session lost: no messages"
+            )
+            with pytest.raises(RuntimeError, match="Remote session lost"):
+                session.step()
+
+        buttons = _Buttons()
+        config = remote_config(teleop_control_pipeline=buttons.control_pipeline())
+        with mock_remote_dependencies(), TeleopSession(config) as session:
+            start(session, buttons)
 
 
 class TestAsyncRunnerTickAge:
