@@ -10,6 +10,10 @@ import { join } from 'node:path';
 
 import { CloudXR2DUI } from './CloudXR2DUI';
 
+const spaceProUserAgent =
+  'Mozilla/5.0 (X11; Linux x86_64; swan OS6.2.0 like Quest) AppleWebKit/537.36 ' +
+  '(KHTML, like Gecko) PicoBrowser/5.0.0 Chrome/138.0.7204.55 VR Safari/537.36 OculusBrowser/7.0';
+
 describe('device profile refresh settings', () => {
   let ui: CloudXR2DUI;
   function loadUI() {
@@ -45,6 +49,49 @@ describe('device profile refresh settings', () => {
       expect(ui.getConfiguration().autoRefreshMode).toBe(mode);
     }
   );
+
+  test.each([
+    ['Space Pro', spaceProUserAgent, 'picospacepro', 90, 'never'],
+    [
+      'Space Pro with an updated OS and browser',
+      spaceProUserAgent
+        .replace('OS6.2.0', 'OS6.3.1')
+        .replace('PicoBrowser/5.0.0', 'PicoBrowser/5.1.0'),
+      'picospacepro',
+      90,
+      'never',
+    ],
+    [
+      'generic PICO Browser',
+      spaceProUserAgent.replace('swan OS6.2.0 like Quest', 'PICO'),
+      'pico4ultra',
+      72,
+      'any',
+    ],
+  ])('selects the default profile and stream settings for %s', (_, ua, profile, fps, refresh) => {
+    jest.spyOn(navigator, 'userAgent', 'get').mockReturnValue(ua);
+    ui.cleanup();
+    loadUI();
+
+    expect(ui.getConfiguration()).toMatchObject({
+      deviceProfileId: profile,
+      deviceFrameRate: fps,
+      autoRefreshMode: refresh,
+    });
+  });
+
+  it('keeps the saved profile when the browser identifies itself as Space Pro', () => {
+    change('deviceProfile', 'pico4ultra');
+    jest.spyOn(navigator, 'userAgent', 'get').mockReturnValue(spaceProUserAgent);
+    ui.cleanup();
+    loadUI();
+
+    expect(ui.getConfiguration()).toMatchObject({
+      deviceProfileId: 'pico4ultra',
+      deviceFrameRate: 72,
+      autoRefreshMode: 'any',
+    });
+  });
 
   test.each([
     ['quest2', 'never'],

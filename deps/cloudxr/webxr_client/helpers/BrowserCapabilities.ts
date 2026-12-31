@@ -28,7 +28,7 @@ export type HeadsetFamily = 'quest' | 'pico' | 'other';
 /**
  * Classify the headset from the user-agent. Pico is checked first because Pico UAs
  * also include an "OculusBrowser/7.0" compat token that would otherwise match Quest.
- * The UA does not expose the specific Quest/Pico model, so this returns the family only.
+ * This check returns the family only. DeviceProfiles handles model-specific defaults.
  * `ua` is injectable for testing; defaults to the live navigator user-agent.
  */
 export function detectHeadset(ua: string = navigator.userAgent): HeadsetFamily {
