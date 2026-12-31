@@ -1,9 +1,12 @@
-// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES.
-// All rights reserved. SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
 
 #include "inc/media_transport/transport.hpp"
 #ifdef BUILD_MEDIA_TRANSPORT_TCP
 #    include "backends/tcp/backend.hpp"
+#endif
+#ifdef BUILD_MEDIA_TRANSPORT_LIVEKIT
+#    include "backends/livekit/backend.hpp"
 #endif
 #include <stdexcept>
 
@@ -25,6 +28,12 @@ std::unique_ptr<Transport> make_transport(const std::string& backend)
     if (backend == "tcp")
     {
         return make_tcp_transport();
+    }
+#endif
+#ifdef BUILD_MEDIA_TRANSPORT_LIVEKIT
+    if (backend == "livekit")
+    {
+        return make_livekit_transport();
     }
 #endif
     throw std::invalid_argument("Transport backend not built: " + backend);

@@ -96,3 +96,7 @@ Receiver `publisher` is required and must match the sender participant identity.
 `camera` names the source camera; `streams` lists its unqualified stream names.
 The local camera id may differ. Explicit streams are required because the transport
 contract does not provide stream discovery.
+## LiveKit backend
+
+See the [LiveKit backend instructions](../../core/media_transport/cpp/backends/livekit/README.md)
+for SDK requirements, the optional Go RTP helper and connection configuration.
