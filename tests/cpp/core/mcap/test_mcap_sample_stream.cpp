@@ -263,6 +263,38 @@ TEST_CASE("TrackerSampleStreamReader: orders ticks by tick_seq, not by tick time
     CHECK_FALSE(reader.snapshot(150 + kMaxAge + 1, kMaxAge));
 }
 
+TEST_CASE("TrackerSampleStreamReader: the earlier of tick time and receipt limits freshness", "[mcap][sample_stream]")
+{
+    StreamRecorder rec;
+    HeadChannels head(rec.writer, "0", { "head" });
+    head.write(0, head_record(1.0f));
+    core::TrackerSampleStreamReader reader;
+    const auto connection = reader.begin_connection();
+    reader.add_setup(rec.out.take_setup(), connection);
+
+    constexpr int64_t received = 2'000'000'000;
+    constexpr int64_t future = received + 1'000'000'000;
+    REQUIRE(reader.add_samples(rec.out.take_samples(), 1, future, connection, received));
+    CHECK_FALSE(reader.add_samples({}, 1, future, connection, received + kMaxAge));
+    REQUIRE(reader.snapshot(received + kMaxAge, kMaxAge));
+    CHECK(reader.published_tick_time_ns() == future);
+    CHECK(reader.latest("0/head").bytes);
+    CHECK_FALSE(reader.snapshot(received + kMaxAge + 1, kMaxAge));
+    CHECK_FALSE(reader.published_tick_time_ns());
+    CHECK_FALSE(reader.latest("0/head").bytes);
+
+    // The next sequence wins even though its timestamp went backwards. Transit time counts toward the limit.
+    constexpr int64_t delayed = received + 300'000'000;
+    head.write(0, head_record(2.0f));
+    REQUIRE(reader.add_samples(rec.out.take_samples(), 2, delayed, connection, delayed + 100'000'000));
+    REQUIRE(reader.snapshot(delayed + kMaxAge, kMaxAge));
+    CHECK(reader.published_tick_time_ns() == delayed);
+    const auto latest = reader.latest("0/head");
+    REQUIRE(latest.bytes);
+    CHECK(head_x(*latest.bytes) == 2.0f);
+    CHECK_FALSE(reader.snapshot(delayed + kMaxAge + 1, kMaxAge));
+}
+
 TEST_CASE("TrackerSampleStreamReader: the first tick is taken whatever its tick_seq", "[mcap][sample_stream]")
 {
     StreamRecorder rec;
