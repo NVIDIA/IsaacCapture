@@ -1027,6 +1027,34 @@ TEST_CASE("RobotStateStore: a snapshot leaves the declarations out for a reader 
     }
 }
 
+TEST_CASE("RobotStateStore: a local write can share the incoming sequence without sharing its bytes",
+          "[robot_state_store][unit]")
+{
+    core::RobotStateStore server;
+    server.begin_session();
+    server.declare_series(core::RobotSeriesInfo{ .name = "arm" });
+    core::RobotStateStore reader;
+    reader.import_snapshot(server.export_snapshot());
+
+    const Bytes local{ 1, 2 };
+    for (const Bytes& incoming : { Bytes{ 1, 3 }, Bytes{ 1, 2, 3 }, Bytes{ 1 }, Bytes{}, local })
+    {
+        CAPTURE(incoming);
+        reader.put_record("arm", local, 150, 150, 150, {});
+        server.put_record("arm", incoming, 200, 200, 200, {});
+        const auto before = reader.latest("arm", 150);
+        REQUIRE(before.sequence == server.latest("arm", 200).sequence);
+
+        reader.import_snapshot(server.export_snapshot(reader.setup_generation()));
+        const auto after = reader.latest("arm", 200);
+        REQUIRE(after.data);
+        CHECK(*after.data == incoming);
+        CHECK(after.sample_time_ns == 200);
+        CHECK(after.sequence == before.sequence);
+        CHECK((after.data == before.data) == (incoming == local));
+    }
+}
+
 TEST_CASE("RobotStateStore: bytes that are no snapshot of this build are refused and change nothing",
           "[robot_state_store][unit]")
 {

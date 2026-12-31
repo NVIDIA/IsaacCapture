@@ -906,10 +906,12 @@ void RobotStateStore::import_snapshot(std::span<const uint8_t> snapshot)
         }
         if (entry.has_record)
         {
-            // An unchanged record keeps its bytes instead of a new copy.
+            // A local write can have the same sequence as a different record in the snapshot.
             const Impl::Series* held = same_session ? &impl.series[position] : nullptr;
-            entry.series.data =
-                held && held->data && held->sequence == entry.series.sequence ? held->data : copy_bytes(entry.data);
+            const bool unchanged = held && held->data && held->sequence == entry.series.sequence &&
+                                   held->data->size() == entry.data.size() &&
+                                   std::equal(held->data->begin(), held->data->end(), entry.data.begin());
+            entry.series.data = unchanged ? held->data : copy_bytes(entry.data);
         }
         series.push_back(std::move(entry.series));
     }
