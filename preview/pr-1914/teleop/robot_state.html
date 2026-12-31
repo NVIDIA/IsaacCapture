@@ -791,12 +791,13 @@ accepted the reading. It does not confirm that a reader received it.</p></li>
 <li><p>In a local session, <code class="docutils literal notranslate"><span class="pre">session.</span><wbr><span class="pre">robot_</span><wbr><span class="pre">state_</span><wbr><span class="pre">active</span></code> is <code class="docutils literal notranslate"><span class="pre">True</span></code> while
 the robot application serves the socket. Keep publishing if it becomes
 <code class="docutils literal notranslate"><span class="pre">False</span></code> to trigger a retry. See <a class="reference internal" href="#robot-state-socket"><span class="std std-ref">Reader Socket</span></a>.</p></li>
-<li><p>In a remote session, <code class="docutils literal notranslate"><span class="pre">robot_state_active</span></code> indicates that the server
-agreed to receive robot state. It can stay <code class="docutils literal notranslate"><span class="pre">True</span></code> after the link
-fails. Publish calls then return <code class="docutils literal notranslate"><span class="pre">False</span></code> and <code class="docutils literal notranslate"><span class="pre">step()</span></code> raises
-<code class="docutils literal notranslate"><span class="pre">RuntimeError</span></code>. If the server does not support robot state, the
-application logs a warning, publish calls return <code class="docutils literal notranslate"><span class="pre">False</span></code>, and tracker
-data remains available.</p></li>
+<li><p>In a remote session, <code class="docutils literal notranslate"><span class="pre">robot_state_active</span></code> becomes <code class="docutils literal notranslate"><span class="pre">True</span></code> when the
+server agrees to receive robot state and the local link queues the
+series declarations. It can stay <code class="docutils literal notranslate"><span class="pre">True</span></code> after the link fails. A publish
+call returns <code class="docutils literal notranslate"><span class="pre">False</span></code> if the link refuses the reading. On link failure,
+<code class="docutils literal notranslate"><span class="pre">step()</span></code> raises <code class="docutils literal notranslate"><span class="pre">RuntimeError</span></code>. If the server does not support robot
+state, the application logs a warning, publish calls return <code class="docutils literal notranslate"><span class="pre">False</span></code>,
+and tracker data remains available.</p></li>
 <li><p>Publishing outside an active session or without <code class="docutils literal notranslate"><span class="pre">robot_description</span></code>
 raises <code class="docutils literal notranslate"><span class="pre">RuntimeError</span></code>. Invalid series names, missing or unexpected
 fields, and invalid values raise <code class="docutils literal notranslate"><span class="pre">ValueError</span></code>. Joint limits describe
