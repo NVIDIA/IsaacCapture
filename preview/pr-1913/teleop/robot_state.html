@@ -613,6 +613,12 @@ contain 1 to 256 entries. Names of series, shapes, joints, readings,
 fields, and grippers start with an ASCII letter and contain up to 64 ASCII
 letters, digits, or underscores. The series name <code class="docutils literal notranslate"><span class="pre">robot_description</span></code>
 and the shape names <code class="docutils literal notranslate"><span class="pre">joints</span></code> and <code class="docutils literal notranslate"><span class="pre">status</span></code> are reserved.</p>
+<p>In a custom shape, an <code class="docutils literal notranslate"><span class="pre">any</span></code> field accepts JSON values, including objects
+and mixed arrays. NumPy Boolean, integer and floating-point scalars and
+arrays up to 64 bits per element become JSON values. Numbers must be
+finite. If a <code class="docutils literal notranslate"><span class="pre">Decimal</span></code> cannot be represented exactly as a Python
+<code class="docutils literal notranslate"><span class="pre">float</span></code>, pass a string to preserve all digits or convert it to a
+<code class="docutils literal notranslate"><span class="pre">float</span></code> to accept rounding.</p>
 </section>
 <section id="joints-and-grippers">
 <h3>Joints and Grippers<a class="headerlink" href="#joints-and-grippers" title="Link to this heading">#</a></h3>
@@ -867,9 +873,21 @@ the user running the service and have no group or other permissions.
 Only one process can serve a given path. A lock file named
 <code class="docutils literal notranslate"><span class="pre">&lt;socket</span> <span class="pre">path&gt;.lock</span></code> can remain after the process exits. Leave it in
 place while the service runs.</p>
-<p>A service accepts up to 16 simultaneous reader connections and limits a
-snapshot to 32 MiB. Additional readers can retry after a connection closes.
-Use the same Isaac Capture version for all processes. The socket protocol
+<p>A service accepts up to 16 simultaneous reader connections. Additional
+readers can retry after a connection closes.</p>
+<p>Each snapshot sent over the socket must fit in 32 MiB. Count the latest
+record of every series, the snapshot headers and any declarations and
+schemas included in the reply. A new reader needs all declarations.
+Individual records can fit the 1 MiB record limit and still exceed the
+snapshot limit together.</p>
+<p>If the snapshot is too large, the service logs a warning and closes that
+reader’s connection. <code class="docutils literal notranslate"><span class="pre">refresh()</span></code> returns <code class="docutils literal notranslate"><span class="pre">False</span></code> and clears the reader’s
+snapshot. The store remains available to in-process readers. Call
+<code class="docutils literal notranslate"><span class="pre">refresh()</span></code> again after reducing the snapshot size.</p>
+<p>For large sensor data such as camera frames or point clouds, use a
+separate stream. Include a frame identifier or timestamp in robot state
+to match a reading to the corresponding frame.</p>
+<p>Use the same Isaac Capture version for all processes. The socket protocol
 is private and can change between versions.</p>
 <p>To use another path, pass <code class="docutils literal notranslate"><span class="pre">socket_path=path</span></code> to both
 <code class="docutils literal notranslate"><span class="pre">RobotStateLocalService</span></code> and <code class="docutils literal notranslate"><span class="pre">RobotState.connect()</span></code>.</p>
@@ -1033,7 +1051,7 @@ the robot application.</p>
 
   <p class="copyright">
     
-      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 30, 2026.
+      Copyright © 2025-2026, NVIDIA CORPORATION &amp; AFFILIATES, last updated on December 31, 2026.
       <br/>
     
   </p>
