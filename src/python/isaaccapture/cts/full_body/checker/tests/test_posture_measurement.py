@@ -271,6 +271,78 @@ class TestSignedAngles:
         )
         assert recovered == pytest.approx(-40.0, abs=1e-6)
 
+    def test_a_negated_quaternion_reads_the_same_angle(self):
+        """``q`` and ``-q`` are one orientation, and a tracker may write either."""
+        from cts_common.vectors import signed_angle_about
+        from tests import synth
+
+        for degrees in (-80.0, -12.5, 0.0, 7.0, 95.0):
+            q = synth.unit_quaternion(math.radians(degrees), (0.0, 0.0, 1.0))
+            negated = tuple(-component for component in q)
+            measured = math.degrees(signed_angle_about(negated, (0.0, 0.0, 1.0)))
+            assert measured == pytest.approx(degrees, abs=1e-6)
+
+    @pytest.mark.parametrize("negated", [False, True])
+    def test_a_squat_reads_the_same_whichever_sign_a_hip_is_written_with(
+        self, negated: bool
+    ):
+        """A hip written as ``-q`` used to read 360 degrees away and lose both reps."""
+        from full_body_cts.labels import Step
+        from full_body_cts.profile import FULL_BODY
+        from tests import synth
+
+        sagittal = (1.0, 0.0, 0.0)
+        left_hip = FULL_BODY.index("LEFT_HIP")
+        frames = []
+        for i in range(240):
+            # Two reps to 60 degrees of hip flexion, standing between them.
+            depth = math.radians(60.0) * math.sin(2.0 * math.pi * i / 240.0) ** 2
+            hip = synth.unit_quaternion(depth, sagittal)
+            knee = synth.unit_quaternion(-1.5 * depth, sagittal)
+            item = synth.frame(
+                i,
+                joints=synth.posed_skeleton(
+                    {
+                        "LEFT_HIP": hip,
+                        "RIGHT_HIP": hip,
+                        "LEFT_KNEE": knee,
+                        "RIGHT_KNEE": knee,
+                    }
+                ),
+            )
+            if negated:
+                written = item.joints[left_hip]
+                item = synth.with_joint(
+                    item,
+                    left_hip,
+                    synth.joint(
+                        written.position,
+                        tuple(-component for component in written.orientation),
+                    ),
+                )
+            frames.append(item)
+        window = Step(
+            index=0,
+            label="squat_x2",
+            start_ns=frames[0].sample_time_ns,
+            end_ns=frames[-1].sample_time_ns + 1,
+            is_still_window=False,
+        )
+        depth_check, repeatability = build(
+            ["performance.squat_depth_sufficient", "posture.squat_rep_repeatability"],
+            StepTimeline(steps=(window,)),
+        )
+        for item in frames:
+            depth_check.update(item)
+            repeatability.update(item)
+
+        measured = depth_check.result()
+        assert measured.status is Status.PASS, measured.detail
+        assert measured.measurements["depth_deg"] == pytest.approx(60.0, abs=1e-6)
+        compared = repeatability.result()
+        assert compared.status is Status.PASS, compared.detail
+        assert compared.measurements["rep_peaks_deg"] == pytest.approx([60.0, 60.0])
+
 
 class TestLabelAlignmentAgainstRealCaptures:
     """A real capture is longer than the script; a generated one is exactly the script."""

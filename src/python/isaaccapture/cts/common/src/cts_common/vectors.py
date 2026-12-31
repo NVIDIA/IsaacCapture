@@ -92,9 +92,14 @@ def relative(parent: Quaternion, child: Quaternion) -> Quaternion:
 
 
 def signed_angle_about(q: Quaternion, axis: Vector) -> float:
-    """Radians of ``q`` about ``axis``, signed by the right-hand rule."""
+    """Radians of ``q`` about ``axis``, signed by the right-hand rule, within a half turn."""
     unit = normalised(axis)
     if unit is None:
         return 0.0
     along = dot((q[0], q[1], q[2]), unit)
-    return 2.0 * math.atan2(along, q[3])
+    scalar = q[3]
+    # q and -q are the same rotation: take the one with w >= 0, or -q reads a full
+    # turn away from q.
+    if scalar < 0.0:
+        along, scalar = -along, -scalar
+    return 2.0 * math.atan2(along, scalar)
