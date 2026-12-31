@@ -386,9 +386,16 @@ struct RobotStateStore::Impl
         held.info = std::move(info);
         held.data.reset();
         held.payload_seq.reset();
-        ++setup_generation;
-        ++generation;
+        setup_changed();
         return position;
+    }
+
+    void setup_changed()
+    {
+        ++setup_generation;
+        ++export_setup_generation;
+        ++read_revision;
+        ++generation;
     }
 
     void put(Series& held,
@@ -412,6 +419,8 @@ struct RobotStateStore::Impl
     uint64_t session_count = 0;
     uint64_t generation = 0;
     uint64_t setup_generation = 1;
+    uint64_t export_setup_generation = 1;
+    uint64_t read_revision = 0;
     uint64_t dropped = 0;
     bool drop_logged = false; //!< one warning per robot session
     std::vector<Series> series; //!< declaration order
@@ -442,8 +451,7 @@ void RobotStateStore::begin_session()
         m_impl->drop_logged = false;
         m_impl->connected = true;
         session = ++m_impl->session_count;
-        ++m_impl->setup_generation;
-        ++m_impl->generation;
+        m_impl->setup_changed();
     }
     logger()->debug("robot state session {} began", session);
 }
@@ -678,6 +686,12 @@ uint64_t RobotStateStore::setup_generation() const
     return m_impl->setup_generation;
 }
 
+uint64_t RobotStateStore::read_revision() const
+{
+    std::lock_guard<std::mutex> lock(m_impl->mutex);
+    return m_impl->read_revision;
+}
+
 uint64_t RobotStateStore::dropped_records() const
 {
     std::lock_guard<std::mutex> lock(m_impl->mutex);
@@ -748,7 +762,7 @@ std::vector<uint8_t> RobotStateStore::export_snapshot(uint64_t known_setup_gener
 {
     std::lock_guard<std::mutex> lock(m_impl->mutex);
     const Impl& impl = *m_impl;
-    const bool declarations = known_setup_generation != impl.setup_generation;
+    const bool declarations = known_setup_generation == 0 || known_setup_generation != impl.export_setup_generation;
 
     std::vector<uint8_t> out;
     out.insert(out.end(), std::begin(kSnapshotMagic), std::end(kSnapshotMagic));
@@ -757,7 +771,7 @@ std::vector<uint8_t> RobotStateStore::export_snapshot(uint64_t known_setup_gener
                                                     (impl.connected ? kSnapshotConnected : 0)));
     put_number<uint64_t>(out, impl.session_count);
     put_number<uint64_t>(out, impl.generation);
-    put_number<uint64_t>(out, impl.setup_generation);
+    put_number<uint64_t>(out, impl.export_setup_generation);
     put_number<uint64_t>(out, impl.dropped);
     put_number<uint32_t>(out, static_cast<uint32_t>(impl.series.size()));
     for (const Impl::Series& held : impl.series)
@@ -916,11 +930,23 @@ void RobotStateStore::import_snapshot(std::span<const uint8_t> snapshot)
         series.push_back(std::move(entry.series));
     }
 
-    impl.series = std::move(series);
     if (declarations)
     {
+        // Keep the source generation for upstream requests. Readers of this store must see a new
+        // generation if a replacement source reuses an earlier number with different declarations.
+        if (setup_generation > impl.export_setup_generation)
+        {
+            impl.export_setup_generation = setup_generation;
+        }
+        else if (!std::equal(series.begin(), series.end(), impl.series.begin(), impl.series.end(),
+                             [](const auto& a, const auto& b) { return same_declaration(a.info, b.info, nullptr); }))
+        {
+            ++impl.export_setup_generation;
+        }
         impl.index = std::move(index);
     }
+    impl.series = std::move(series);
+    ++impl.read_revision;
     impl.schemas.clear();
     impl.channel_series.clear();
     impl.connected = connected;

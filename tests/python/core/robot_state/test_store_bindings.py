@@ -602,6 +602,33 @@ def test_snapshot_without_declarations(store):
     assert reader.generation == store.generation
 
 
+def test_relay_keeps_compact_updates_in_both_directions():
+    relay = RobotStateStore()
+    reader = RobotStateStore()
+    for expiry in (0, 100 * MS, 0):
+        source = RobotStateStore()
+        source.begin_session()
+        source.declare_series("arm", "custom", "", "", b"", "json", expiry)
+        source.put_record("arm", b"1", 1)
+        relay.import_snapshot(source.export_snapshot())
+        assert relay.setup_generation == source.setup_generation
+
+        # The reader may still have an earlier source's declarations.
+        reader.import_snapshot(relay.export_snapshot(reader.setup_generation))
+        assert reader.series_info("arm").stale_after_ns == expiry
+        known = reader.setup_generation
+
+        source.put_record("arm", b"2", 2)
+        update = source.export_snapshot(relay.setup_generation)
+        assert len(update) < len(source.export_snapshot())
+        relay.import_snapshot(update)
+        update = relay.export_snapshot(known)
+        assert len(update) < len(relay.export_snapshot())
+        reader.import_snapshot(update)
+        assert reader.latest("arm").data == b"2"
+        assert reader.setup_generation == known
+
+
 def test_many_threads_read_while_one_writes(store):
     """Every arm record holds its own number as text and as its sample time, so a torn read shows."""
     records = 2_000

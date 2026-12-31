@@ -159,7 +159,8 @@ PYBIND11_MODULE(_robot_state, m)
         .def_property_readonly("session_count", &core::RobotStateStore::session_count, "begin_session() calls.")
         .def_property_readonly("generation", &core::RobotStateStore::generation, "Rises with every change.")
         .def_property_readonly("setup_generation", &core::RobotStateStore::setup_generation,
-                               "Rises with begin_session() and with each change of a series' declaration.")
+                               "Rises on session start and declaration changes. An import takes the source generation.")
+        .def_property_readonly("_read_revision", &core::RobotStateStore::read_revision)
         .def_property_readonly("dropped_records", &core::RobotStateStore::dropped_records,
                                "Records not taken: undeclared channel, or from an older payload.")
         .def("series", &core::RobotStateStore::series, "The declared series, in declaration order.")
@@ -179,8 +180,8 @@ PYBIND11_MODULE(_robot_state, m)
             [](const core::RobotStateStore& self, uint64_t known_setup_generation)
             { return to_bytes(self.export_snapshot(known_setup_generation)); },
             py::arg("known_setup_generation") = 0,
-            "The store's content in a private format. The declarations are left out when known_setup_generation "
-            "equals setup_generation.")
+            "Pass the setup generation from the last snapshot received from this store to omit unchanged "
+            "declarations. A relay can assign a new generation when the source reuses a number.")
         .def(
             "import_snapshot",
             [](core::RobotStateStore& self, const py::bytes& snapshot) { self.import_snapshot(as_span(snapshot)); },
