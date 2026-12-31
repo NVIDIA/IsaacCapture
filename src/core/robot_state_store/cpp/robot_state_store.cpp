@@ -296,6 +296,24 @@ std::vector<SetupItem> parse_setup(std::span<const uint8_t> payload)
     return items;
 }
 
+template <typename Error>
+void validate_declaration(const RobotSeriesInfo& info, size_t schema_size)
+{
+    if (info.name.empty())
+    {
+        throw Error("RobotStateStore: a series needs a name");
+    }
+    if (schema_size > kMaxRobotSchemaBytes)
+    {
+        throw Error("RobotStateStore: series '" + info.name + "': schema data of " + std::to_string(schema_size) +
+                    " bytes is above the limit of " + std::to_string(kMaxRobotSchemaBytes));
+    }
+    if (info.stale_after_ns < 0 || !std::isfinite(info.rate_hz) || info.rate_hz < 0.0)
+    {
+        throw Error("RobotStateStore: series '" + info.name + "': stale_after_ns and rate_hz must be zero or above");
+    }
+}
+
 bool same_declaration(const RobotSeriesInfo& held, const RobotSeriesInfo& info, const SchemaDeclaration* schema)
 {
     return held.name == info.name && held.shape == info.shape && held.message_encoding == info.message_encoding &&
@@ -621,21 +639,7 @@ void RobotStateStore::add_samples(std::span<const uint8_t> payload, int64_t rece
 
 void RobotStateStore::declare_series(const RobotSeriesInfo& info)
 {
-    if (info.name.empty())
-    {
-        throw std::invalid_argument("RobotStateStore: a series needs a name");
-    }
-    if (info.schema_data.size() > kMaxRobotSchemaBytes)
-    {
-        throw std::invalid_argument("RobotStateStore: series '" + info.name + "': schema data of " +
-                                    std::to_string(info.schema_data.size()) + " bytes is above the limit of " +
-                                    std::to_string(kMaxRobotSchemaBytes));
-    }
-    if (info.stale_after_ns < 0 || !std::isfinite(info.rate_hz) || info.rate_hz < 0.0)
-    {
-        throw std::invalid_argument("RobotStateStore: series '" + info.name +
-                                    "': stale_after_ns and rate_hz must be zero or above");
-    }
+    validate_declaration<std::invalid_argument>(info, info.schema_data.size());
 
     std::lock_guard<std::mutex> lock(m_impl->mutex);
     if (!m_impl->index.contains(info.name) && m_impl->series.size() >= kMaxSeries)
@@ -855,15 +859,12 @@ void RobotStateStore::import_snapshot(std::span<const uint8_t> snapshot)
             info.schema_name = reader.text();
             info.schema_encoding = reader.text();
             const auto schema_data = reader.blob();
-            if (schema_data.size() > kMaxRobotSchemaBytes)
-            {
-                throw std::runtime_error(kNotOurs);
-            }
-            info.schema_data.assign(schema_data.begin(), schema_data.end());
             info.message_encoding = reader.text();
             info.stale_after_ns = reader.number<int64_t>();
             info.in_order = reader.number<uint8_t>() != 0;
             info.rate_hz = std::bit_cast<double>(reader.number<uint64_t>());
+            validate_declaration<std::runtime_error>(info, schema_data.size());
+            info.schema_data.assign(schema_data.begin(), schema_data.end());
         }
         entry.series.sequence = reader.number<uint64_t>();
         const uint8_t record_flags = reader.number<uint8_t>();

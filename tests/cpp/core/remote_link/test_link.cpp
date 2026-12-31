@@ -1115,12 +1115,16 @@ TEST_CASE("RemoteLink: Link close_gracefully half-closes, then discards input un
 
 TEST_CASE("RemoteLink: Link close_gracefully gives up after the linger", "[remote_link][unit]")
 {
-    Fixture f;
+    LinkOptions options = Fixture::quiet_options();
+    // Once half-closed, only the linger deadline limits how long a quiet peer can take.
+    options.peer_timeout = std::chrono::milliseconds{ 150 };
+    const auto linger = std::chrono::milliseconds{ GENERATE(100, 400) };
+    Fixture f(options);
     f.link->start();
     const auto start = std::chrono::steady_clock::now();
-    f.link->close_gracefully(std::chrono::milliseconds{ 100 });
+    f.link->close_gracefully(linger);
     const auto elapsed = std::chrono::steady_clock::now() - start;
-    REQUIRE(elapsed >= std::chrono::milliseconds{ 100 });
+    REQUIRE(elapsed >= linger);
     REQUIRE(elapsed < std::chrono::milliseconds{ 5'000 });
     REQUIRE(f.link->close_reason() == "closed");
     std::vector<uint8_t> raw;

@@ -260,18 +260,19 @@ LinkStats Link::stats() const
     return m_stats;
 }
 
-void Link::fail(const std::string& reason, bool connection_broke)
+void Link::fail(const std::string& reason, Failure failure)
 {
+    const bool connection_broke = failure == Failure::ConnectionBroke;
     bool closing = false;
     bool unanswered = false;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        if (!m_alive)
+        // Check under the same lock that starts linger: a quiet peer may still be reading our last message.
+        if (!m_alive || (m_lingering && failure == Failure::PeerTimeout))
         {
             return;
         }
         m_alive = false;
-        // While lingering, the peer closing (or going quiet) is the expected end.
         m_close_reason = m_lingering ? "closed" : reason;
         closing = m_closing;
         unanswered = connection_broke && !closing && m_stats.messages_received == 0;
@@ -315,7 +316,7 @@ bool Link::send_now(std::vector<uint8_t>& message)
             std::unique_lock<std::mutex> lock(m_mutex);
             m_cv.wait_for(lock, kSendFailureVerdict, [this] { return !m_alive || m_closing; });
         }
-        fail("send failed", true);
+        fail("send failed", Failure::ConnectionBroke);
         return false;
     }
     m_last_send_ns = now;
@@ -490,7 +491,8 @@ void Link::receiver_loop()
     const ReceiveResult ready = wait_transport_ready();
     if (ready != ReceiveResult::Ok)
     {
-        fail(std::string("transport handshake failed: ") + to_text(ready), ready == ReceiveResult::Closed);
+        fail(std::string("transport handshake failed: ") + to_text(ready),
+             ready == ReceiveResult::Closed ? Failure::ConnectionBroke : Failure::Other);
         return;
     }
     {
@@ -518,14 +520,15 @@ void Link::receiver_loop()
         {
             if (received && now - m_last_receive_ns > to_ns(m_options.peer_timeout))
             {
-                fail("no messages for " + std::to_string((now - m_last_receive_ns) / 1'000'000) + " ms");
-                return;
+                fail("no messages for " + std::to_string((now - m_last_receive_ns) / 1'000'000) + " ms",
+                     Failure::PeerTimeout);
             }
             continue;
         }
         if (result != ReceiveResult::Ok)
         {
-            fail(std::string("receive failed: ") + to_text(result), result == ReceiveResult::Closed);
+            fail(std::string("receive failed: ") + to_text(result),
+                 result == ReceiveResult::Closed ? Failure::ConnectionBroke : Failure::Other);
             return;
         }
         if (!received)
