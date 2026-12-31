@@ -53,6 +53,9 @@ public:
     /**
      * @brief Publishes the stream's newest samples to every tracker. Never waits for data.
      *
+     * A repeated keyboard sample keeps its held keys. Only the first update that reads the
+     * sample reports its press and release events.
+     *
      * When the newest tick age exceeds max_tick_age_ns (stale), every tracker reports no data
      * until fresh samples arrive.
      */
