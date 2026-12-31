@@ -15,9 +15,11 @@ from enum import Enum
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 import numpy as np
+
+# Load the bundle before glfw so both use the same GLFW library.
+from imgui_bundle import imgui
+from imgui_bundle.python_backends.glfw_backend import GlfwRenderer
 import glfw  # type: ignore[import-not-found]
-import imgui  # type: ignore[import-not-found]
-from imgui.integrations.glfw import GlfwRenderer  # type: ignore[import-not-found]
 
 from isaaccapture.retargeting_engine.interface import (
     BoolParameter,
@@ -62,7 +64,7 @@ def render_parameter_ui(
 
     elif isinstance(param_spec, FloatParameter):
         imgui.text(f"{param_name}:")
-        imgui.text_colored(param_spec.description, 0.6, 0.6, 0.6)
+        imgui.text_colored((0.6, 0.6, 0.6, 1.0), param_spec.description)
         imgui.push_item_width(-1)
         changed, new_value = imgui.slider_float(
             f"##{param_name}",
@@ -75,7 +77,7 @@ def render_parameter_ui(
 
     elif isinstance(param_spec, IntParameter):
         imgui.text(f"{param_name}:")
-        imgui.text_colored(param_spec.description, 0.6, 0.6, 0.6)
+        imgui.text_colored((0.6, 0.6, 0.6, 1.0), param_spec.description)
         imgui.push_item_width(-1)
         changed, new_value = imgui.slider_int(
             f"##{param_name}", current_value, param_spec.min_value, param_spec.max_value
@@ -84,7 +86,7 @@ def render_parameter_ui(
 
     elif isinstance(param_spec, VectorParameter):
         imgui.text(f"{param_name}:")
-        imgui.text_colored(param_spec.description, 0.6, 0.6, 0.6)
+        imgui.text_colored((0.6, 0.6, 0.6, 1.0), param_spec.description)
 
         assert param_spec.element_names is not None, (
             "VectorParameter must have element_names"
@@ -181,7 +183,7 @@ class MultiRetargeterTuningUIImGui:
             layout_mode: How to organize retargeters in the window
 
         Raises:
-            ImportError: If imgui/glfw is not installed
+            ImportError: If the UI extra is not installed
             ValueError: If no retargeters provided or none have parameters
 
         Example:
@@ -223,6 +225,7 @@ class MultiRetargeterTuningUIImGui:
         self._layout_mode = layout_mode
         self._window = None
         self._impl = None
+        self._context = None
         self._is_open = False
 
         # Thread management
@@ -274,7 +277,7 @@ class MultiRetargeterTuningUIImGui:
         # Individual action buttons
         imgui.spacing()
 
-        if imgui.button(f"Save##{name}", width=100):
+        if imgui.button(f"Save##{name}", size=(100, 0)):
             if param_state.save_to_file():
                 self._set_status(f"✓ {name}: Configuration saved!", success=True)
             else:
@@ -282,7 +285,7 @@ class MultiRetargeterTuningUIImGui:
 
         imgui.same_line()
 
-        if imgui.button(f"Reset to Saved##{name}", width=130):
+        if imgui.button(f"Reset to Saved##{name}", size=(130, 0)):
             if param_state.load_from_file():
                 self._set_status(f"✓ {name}: Reset to saved values", success=True)
             else:
@@ -290,7 +293,7 @@ class MultiRetargeterTuningUIImGui:
 
         imgui.same_line()
 
-        if imgui.button(f"Reset to Defaults##{name}", width=150):
+        if imgui.button(f"Reset to Defaults##{name}", size=(150, 0)):
             param_state.reset_to_defaults()
             self._set_status(f"✓ {name}: Reset to defaults", success=True)
 
@@ -299,7 +302,7 @@ class MultiRetargeterTuningUIImGui:
         if imgui.begin_tab_bar("RetargeterTabs"):
             for name, param_state in self._parameter_states.items():
                 if imgui.begin_tab_item(name)[0]:
-                    imgui.begin_child(f"tab_content_{name}", border=False)
+                    imgui.begin_child(f"tab_content_{name}")
                     self._render_retargeter_params(name, param_state)
                     imgui.end_child()
                     imgui.end_tab_item()
@@ -308,7 +311,7 @@ class MultiRetargeterTuningUIImGui:
     def _render_vertical_layout(self) -> None:
         """Render vertical stack layout."""
         for name, param_state in self._parameter_states.items():
-            if imgui.collapsing_header(name, flags=imgui.TREE_NODE_DEFAULT_OPEN)[0]:
+            if imgui.collapsing_header(name, flags=imgui.TreeNodeFlags_.default_open):
                 imgui.indent()
                 self._render_retargeter_params(name, param_state)
                 imgui.unindent()
@@ -326,7 +329,9 @@ class MultiRetargeterTuningUIImGui:
 
             imgui.text(name)
             imgui.separator()
-            imgui.begin_child(f"col_{name}", height=-1, border=True)
+            imgui.begin_child(
+                f"col_{name}", size=(0, -1), child_flags=imgui.ChildFlags_.borders
+            )
             self._render_retargeter_params(name, param_state)
             imgui.end_child()
 
@@ -361,17 +366,17 @@ class MultiRetargeterTuningUIImGui:
                 row = idx // cols
                 x = margin + col * (win_width + margin)
                 y = controls_height + margin + row * (win_height + margin)
-                imgui.set_next_window_position(x, y)
-                imgui.set_next_window_size(win_width, win_height)
+                imgui.set_next_window_pos((x, y))
+                imgui.set_next_window_size((win_width, win_height))
             elif not self._floating_windows_positioned:
                 # Cascade on first render
-                imgui.set_next_window_position(
-                    100 + idx * 30, 100 + idx * 30, imgui.FIRST_USE_EVER
+                imgui.set_next_window_pos(
+                    (100 + idx * 30, 100 + idx * 30), imgui.Cond_.first_use_ever
                 )
-                imgui.set_next_window_size(400, 500, imgui.FIRST_USE_EVER)
+                imgui.set_next_window_size((400, 500), imgui.Cond_.first_use_ever)
 
             # Create independent floating window
-            expanded, _opened = imgui.begin(f"{name}##floating", closable=False)
+            expanded, _opened = imgui.begin(f"{name}##floating")
             if expanded:
                 self._render_retargeter_params(name, param_state)
             imgui.end()
@@ -388,27 +393,27 @@ class MultiRetargeterTuningUIImGui:
             self._render_floating_layout()
 
             # Render global control bar as a separate floating window
-            imgui.set_next_window_position(10, 10, imgui.FIRST_USE_EVER)
-            imgui.set_next_window_size(650, 120, imgui.FIRST_USE_EVER)
-            imgui.begin("Global Controls##floating", closable=False)
+            imgui.set_next_window_pos((10, 10), imgui.Cond_.first_use_ever)
+            imgui.set_next_window_size((650, 120), imgui.Cond_.first_use_ever)
+            imgui.begin("Global Controls##floating")
 
             imgui.text(f"{self._title} - Global Controls")
             imgui.separator()
             imgui.spacing()
 
-            if imgui.button("Save All", width=100):
+            if imgui.button("Save All", size=(100, 0)):
                 self._save_all()
 
             imgui.same_line()
 
-            if imgui.button("Reset to Saved", width=120):
+            if imgui.button("Reset to Saved", size=(120, 0)):
                 for state in self._parameter_states.values():
                     state.load_from_file()
                 self._set_status("✓ All parameters reset to saved values", success=True)
 
             imgui.same_line()
 
-            if imgui.button("Reset to Defaults", width=140):
+            if imgui.button("Reset to Defaults", size=(140, 0)):
                 for state in self._parameter_states.values():
                     state.reset_to_defaults()
                 self._set_status(
@@ -417,7 +422,7 @@ class MultiRetargeterTuningUIImGui:
 
             imgui.same_line()
 
-            if imgui.button("Snap to Fit", width=100):
+            if imgui.button("Snap to Fit", size=(100, 0)):
                 self._floating_auto_arrange = True
                 self._set_status("✓ Windows arranged in grid", success=True)
 
@@ -426,22 +431,21 @@ class MultiRetargeterTuningUIImGui:
                 imgui.spacing()
                 imgui.separator()
                 color = (0.3, 0.8, 0.3) if self._status_success else (0.8, 0.3, 0.3)
-                imgui.text_colored(self._status_message, *color)
+                imgui.text_colored((*color, 1.0), self._status_message)
 
             imgui.end()
             return
 
         # For other modes, use a main container window
         # Main window
-        imgui.set_next_window_position(0, 0)
-        imgui.set_next_window_size(*glfw.get_window_size(self._window))
+        imgui.set_next_window_pos((0, 0))
+        imgui.set_next_window_size(glfw.get_window_size(self._window))
 
         imgui.begin(
             self._title,
-            closable=False,
-            flags=imgui.WINDOW_NO_MOVE
-            | imgui.WINDOW_NO_RESIZE
-            | imgui.WINDOW_NO_COLLAPSE,
+            flags=imgui.WindowFlags_.no_move
+            | imgui.WindowFlags_.no_resize
+            | imgui.WindowFlags_.no_collapse,
         )
 
         # Render layout based on mode
@@ -449,7 +453,7 @@ class MultiRetargeterTuningUIImGui:
             imgui.get_window_height() - 150
         )  # Reserve space for buttons and status
 
-        imgui.begin_child("parameters", height=content_height)
+        imgui.begin_child("parameters", size=(0, content_height))
 
         if self._layout_mode == LayoutModeImGui.TABS:
             self._render_tabbed_layout()
@@ -464,19 +468,19 @@ class MultiRetargeterTuningUIImGui:
         imgui.separator()
         imgui.spacing()
 
-        if imgui.button("Save All", width=120):
+        if imgui.button("Save All", size=(120, 0)):
             self._save_all()
 
         imgui.same_line()
 
-        if imgui.button("Reset All to Saved", width=150):
+        if imgui.button("Reset All to Saved", size=(150, 0)):
             for state in self._parameter_states.values():
                 state.load_from_file()
             self._set_status("✓ All parameters reset to saved values", success=True)
 
         imgui.same_line()
 
-        if imgui.button("Reset All to Defaults", width=170):
+        if imgui.button("Reset All to Defaults", size=(170, 0)):
             for state in self._parameter_states.values():
                 state.reset_to_defaults()
             self._set_status("✓ All parameters reset to default values", success=True)
@@ -486,7 +490,7 @@ class MultiRetargeterTuningUIImGui:
             imgui.spacing()
             imgui.separator()
             color = (0.3, 0.8, 0.3) if self._status_success else (0.8, 0.3, 0.3)
-            imgui.text_colored(self._status_message, *color)
+            imgui.text_colored((*color, 1.0), self._status_message)
 
         imgui.end()
 
@@ -523,7 +527,7 @@ class MultiRetargeterTuningUIImGui:
         glfw.swap_interval(1)  # Enable vsync
 
         # Initialize ImGui
-        imgui.create_context()
+        self._context = imgui.create_context()
         self._impl = GlfwRenderer(self._window)
 
         # Style
@@ -577,6 +581,10 @@ class MultiRetargeterTuningUIImGui:
         if self._impl is not None:
             self._impl.shutdown()
             self._impl = None
+
+        if self._context is not None:
+            imgui.destroy_context(self._context)
+            self._context = None
 
         if self._window is not None:
             glfw.destroy_window(self._window)

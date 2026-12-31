@@ -43,9 +43,7 @@ Every module runs the same way, as
 The bimanual examples default to the dex-retargeting YAML and URDF files in
 [`config/dex_retargeting/`](python/isaaccapture_examples/teleop/config/dex_retargeting/),
 which install with the package. Their `--enable-tuning` window needs ImGui from
-the `ui` extra. Of the supported Pythons, `imgui` 2.0.0 has wheels only for
-3.11: on 3.12 it builds from source and needs a C++ toolchain, and on 3.13 it
-does not build at all:
+the `ui` extra. Install it with the examples on Python 3.11–3.13.
 
 ```bash
 uv pip install -e './examples/teleop[ui]'

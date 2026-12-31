@@ -18,8 +18,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# The bimanual examples' --enable-tuning window. Optional because imgui does not
-# install on every supported Python; see README.md.
+# Only the bimanual examples' --enable-tuning window needs the UI extra.
 ui = ["isaaccapture[ui]"]
 
 # `only-include` + `sources`, not `packages`, and no __init__.py above

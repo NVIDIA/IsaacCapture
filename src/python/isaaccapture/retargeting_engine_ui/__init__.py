@@ -1,13 +1,13 @@
-# SPDX-FileCopyrightText: Copyright (c) 2025 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
 """ImGui-based UI for retargeting engine parameter tuning.
 
-This module requires imgui and glfw to be installed:
+Install the optional UI dependencies with
     pip install 'isaaccapture[ui]'
 
-Or manually:
-    pip install imgui[glfw]
+For just the tuning window, use
+    pip install 'imgui-bundle[glfw]>=1.93.101'
 """
 
 try:

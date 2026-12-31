@@ -10,6 +10,7 @@ requires-python = ">=3.11,<3.14"
 [project.optional-dependencies]
 dev = [
     "pytest",
+    "imgui-bundle[glfw]>=1.93.101",
     "mypy<2.5",
     "numpy",
     "scipy",
@@ -18,6 +19,7 @@ dev = [
 ]
 test = [
     "pytest",
+    "imgui-bundle[glfw]>=1.93.101",
     "numpy",
     "scipy",
 ]
