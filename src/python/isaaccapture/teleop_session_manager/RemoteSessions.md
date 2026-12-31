@@ -145,7 +145,20 @@ The server accepts the [CloudXR launcher options](https://nvidia.github.io/Isaac
 Use `--no-launch-cloudxr-runtime` to use an already configured OpenXR
 runtime. Use `--verbose` for debug logging.
 
-The server opens one OpenXR session when a headset connects and keeps it
+To serve robot state without a headset, run the following command on the
+workstation.
+
+```bash
+python -m isaaccapture.teleop_session_server --no-headset
+```
+
+Set `wait_for_headset=False` on the robot machine. With `--no-headset`,
+the server never opens an OpenXR session, sends tracker samples or
+reports `READY`. Restart it without the flag to enable tracking.
+On a normal server, `wait_for_headset=False` lets the robot application
+publish before the headset connects and receive tracker data later.
+
+By default, the server opens an OpenXR session when a headset connects and keeps it
 between robot applications. It serves one robot application at a time. A
 second connection waits up to 4 s for the first to close. If the first
 connection stays open, the server returns a `busy` error. While one
@@ -185,13 +198,18 @@ starting the CloudXR service to supply that default.
 
 ## Disconnection and shutdown
 
-- If the server receives an invalid tracker request or cannot start or
-  update a tracker, it reports the error to that robot application and
-  continues accepting connections.
+- The server refuses an invalid tracker request. If a valid tracker
+  cannot start, check the workstation log for the cause and retry status.
 - If the link closes or no messages arrive for 3 s, `step()` raises
   `RuntimeError`. The session does not reconnect automatically.
 - Ctrl-C or `SIGTERM` on the workstation stops the server. It sends
   `The Teleop Session Server is shutting down`, closes the trackers and
   OpenXR session, and exits with code 0. CloudXR continues running.
-- If the CloudXR service stops or the OpenXR session fails, the server
-  exits with code 1. Restart the server and enter a new session.
+- If CloudXR stops or OpenXR becomes unavailable, the server can keep
+  the robot connected and continue serving robot state. Tracker inputs
+  become unavailable. Check the workstation log, restore the runtime and
+  reconnect the headset. The restart command in the log uses the server's
+  install directory, environment file and web client setting. If you
+  started a separate service, restore its original settings. The server
+  retries tracker startup. If tracker shutdown fails, the connection can
+  close. See [Troubleshooting](../../../../docs/source/teleop/robot_state.rst#troubleshooting).

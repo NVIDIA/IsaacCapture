@@ -9,6 +9,7 @@
 #include <deviceio_trackers/full_body_tracker.hpp>
 #include <deviceio_trackers/hand_tracker.hpp>
 #include <deviceio_trackers/head_tracker.hpp>
+#include <deviceio_trackers/keyboard_tracker.hpp>
 #include <log_bridge/logger.hpp>
 #include <mcap/recording_traits.hpp>
 #include <mcap/sample_stream.hpp>
@@ -21,6 +22,7 @@
 #include <schema/full_body_generated.h>
 #include <schema/hand_generated.h>
 #include <schema/head_generated.h>
+#include <schema/keyboard_generated.h>
 #include <schema/timestamp_generated.h>
 
 #include <algorithm>
@@ -47,7 +49,7 @@ std::span<const uint8_t> samples_records(const std::vector<uint8_t>& payload)
 }
 
 /*!
- * @brief One output of a tracker type whose live output can go away without a record saying so.
+ * @brief A tracker output the host must clear when the session stops.
  *
  * Plugin-fed trackers record only new samples, and the trackers that read the headset record nothing while the
  * OpenXR session is stopped, as it is while the headset sleeps. When the plugin's collection goes away or the
@@ -61,10 +63,11 @@ struct OutputWatch
     //! The absent payload, as the channel replay reads records it.
     std::vector<uint8_t> (*no_data_record)(int64_t time_ns);
     const char* channel;
+    bool records_absence; //!< The live tracker already writes a record when its input goes away during a tick.
 };
 
 template <typename TrackerT, typename RecordT, auto Get>
-OutputWatch output_watch(const char* channel)
+OutputWatch output_watch(const char* channel, bool records_absence = false)
 {
     return OutputWatch{
         [](const ITracker& tracker) { return dynamic_cast<const TrackerT*>(&tracker) != nullptr; },
@@ -76,6 +79,7 @@ OutputWatch output_watch(const char* channel)
             return std::vector<uint8_t>(record.buffer().begin(), record.buffer().end());
         },
         channel,
+        records_absence,
     };
 }
 
@@ -91,6 +95,8 @@ const OutputWatch kOutputWatches[] = {
         ControllerRecordingTraits::replay_channels[1]),
     output_watch<FullBodyTracker, FullBodyPoseRecord, &FullBodyTracker::get_body_pose>(
         FullBodyRecordingTraits::replay_channels[0]),
+    output_watch<KeyboardTracker, KeyboardOutputRecord, &KeyboardTracker::get_data>(
+        KeyboardRecordingTraits::replay_channels[0], /*records_absence=*/true),
 #include "generated_output_watches.inc"
 };
 
@@ -102,6 +108,7 @@ struct RemoteSessionHost::WatchedOutput
     const OutputWatch* watch;
     std::string topic;
     bool had_output = false;
+    bool next_output = false;
 };
 
 std::vector<uint8_t> merge_samples_payloads(const std::vector<uint8_t>& older, std::vector<uint8_t> newer)
@@ -340,12 +347,12 @@ void RemoteSessionHost::tick()
     for (WatchedOutput& watched : watched_)
     {
         const bool has_output = watched.watch->has_output(*watched.tracker, *session_);
-        if (watched.had_output && !has_output)
+        if (watched.had_output && !has_output && !watched.watch->records_absence)
         {
             writer_->add_record(
                 watched.topic, watched.watch->no_data_record(tick_time_ns), static_cast<uint64_t>(tick_time_ns));
         }
-        watched.had_output = has_output;
+        watched.next_output = has_output;
     }
     // Reliable SETUP is queued first; the link never sends a SAMPLES link message ahead of it.
     std::vector<uint8_t> setup = writer_->take_setup();
@@ -357,6 +364,65 @@ void RemoteSessionHost::tick()
     link_->send_latest(LinkMessageType::Samples,
                        encode_samples_payload(SamplesPrefix{ next_tick_seq_++, tick_time_ns }, records),
                        merge_samples_payloads);
+    // If queuing fails, stop_session() must still clear the last output the peer could have seen.
+    for (WatchedOutput& watched : watched_)
+    {
+        watched.had_output = watched.next_output;
+    }
+}
+
+void RemoteSessionHost::stop_session()
+{
+    if (!session_)
+    {
+        // A start_session() that threw leaves its writer.
+        writer_.reset();
+        return;
+    }
+    const auto logger = isaaccapture::Logger::get("isaaccapture.core.RemoteSessionHost");
+    try
+    {
+        // Records of a tick that threw belong to no tick.
+        writer_->take_samples();
+        const int64_t tick_time_ns = os_monotonic_now_ns();
+        bool reported = false;
+        // The robot keeps a topic's last record, which would read as fresh again once a later session ticks.
+        for (const WatchedOutput& watched : watched_)
+        {
+            if (watched.had_output)
+            {
+                reported |= writer_->add_record(
+                    watched.topic, watched.watch->no_data_record(tick_time_ns), static_cast<uint64_t>(tick_time_ns));
+            }
+        }
+        if (reported)
+        {
+            std::vector<uint8_t> setup = writer_->take_setup();
+            if (!setup.empty())
+            {
+                link_->send_reliable(LinkMessageType::Setup, std::move(setup));
+            }
+            const std::vector<uint8_t> records = writer_->take_samples();
+            link_->send_latest(LinkMessageType::Samples,
+                               encode_samples_payload(SamplesPrefix{ next_tick_seq_++, tick_time_ns }, records),
+                               merge_samples_payloads);
+        }
+        // A previous tick may already have queued the last no-data record. Order it before the next SETUP
+        // even when this stop added nothing, since a new writer can reuse the same channel IDs.
+        link_->flush_latest(LinkMessageType::Samples);
+    }
+    catch (const std::exception& error)
+    {
+        logger->error("RemoteSessionHost: stop_session() could not report a tracker without data: {}", error.what());
+        // A later tick must never make a stale value from this session fresh again.
+        close();
+        return;
+    }
+    watched_.clear();
+    session_.reset();
+    trackers_.clear();
+    writer_.reset();
+    logger->info("RemoteSessionHost: stopped streaming");
 }
 
 bool RemoteSessionHost::alive() const

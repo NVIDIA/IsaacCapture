@@ -35,8 +35,8 @@ std::vector<uint8_t> merge_samples_payloads(const std::vector<uint8_t>& older, s
  *
  * tick() records one DeviceIOSession update and sends it as one SAMPLES link message; one the link could not send
  * yet is merged into the next one. Robot-state link messages from the robot go into an attached RobotStateStore and
- * are dropped without one. Call start_session(), tick() and close() from one thread; the other methods are
- * thread-safe.
+ * are dropped without one. Call start_session(), tick(), stop_session() and close() from one thread; the other
+ * methods are thread-safe.
  */
 class RemoteSessionHost
 {
@@ -77,6 +77,16 @@ public:
     //! does when the headset sleeps or a plugin's data goes away, also gets a record without data, which the
     //! session does not write. Sends nothing once the link is down. Throws what update() throws.
     void tick();
+
+    /*!
+     * @brief Ends the DeviceIOSession and its stream. The link, the robot-state store and the tick numbering stay,
+     *        and start_session() may be called again.
+     *
+     * A head, hand, controller, full-body, keyboard or plugin-fed tracker that had data gets a record without
+     * data. The last SAMPLES precedes the next session's SETUP. If queuing it fails, the link closes.
+     * Does nothing without a session.
+     */
+    void stop_session();
 
     /*!
      * @brief Robot-state link messages go into `store` from now on, after store->begin_session(); nullptr detaches.

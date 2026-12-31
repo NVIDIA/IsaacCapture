@@ -40,6 +40,9 @@ Delivery to the peer is asynchronous. A closing or dead link returns
   same type. A caller can supply a merge function to retain parts of both.
   A pending update waits for earlier reliable messages and a writable
   transport. An update already being sent cannot be replaced.
+- Use `flush_latest()` to move a pending update of one type into the
+  reliable queue before sending a new setup. The call returns without
+  waiting for delivery. Other types remain replaceable.
 
 [The transport](cpp/inc/remote_link/transport.hpp) handles framing. A receive
 timeout before a message starts lets the receiver check the link again. A

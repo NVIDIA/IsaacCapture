@@ -49,7 +49,7 @@ struct ReceivedLinkMessage
 //! Runs on the receive thread; must not block or call into Python. An exception kills the link.
 using LinkMessageHandler = std::function<void(ReceivedLinkMessage&&)>;
 //! Combines unsent and incoming payloads on the caller's thread, outside the link mutex.
-//! Other writers of this type wait. A nested send_latest() that would wait throws std::logic_error.
+//! Other writers of this type wait. Nested send_latest() or flush_latest() throws std::logic_error if it would wait.
 using MergeFn = std::function<std::vector<uint8_t>(const std::vector<uint8_t>& queued, std::vector<uint8_t> incoming)>;
 
 struct ClockEstimate
@@ -95,6 +95,10 @@ public:
     //! True if queued locally. False if the link closes or dies before the payload is queued.
     bool send_latest(LinkMessageType type, std::vector<uint8_t> payload, MergeFn merge = {});
 
+    //! Moves this type's pending payload into the reliable FIFO, waiting only for a merge of this type.
+    //! A send already in progress precedes later reliable messages on the single sender thread.
+    void flush_latest(LinkMessageType type);
+
     //! False once the link died or close() ran.
     bool alive() const;
     //! Empty while alive.
@@ -139,7 +143,8 @@ private:
         PeerTimeout,
     };
     void fail(const std::string& reason, Failure failure = Failure::Other);
-    bool enqueue_reliable(std::vector<uint8_t> message);
+    bool enqueue_reliable(std::vector<uint8_t> message, std::unique_lock<std::mutex> lock);
+    LatestSlot* find_latest(uint8_t type, std::unique_lock<std::mutex>& lock);
     void close_impl(std::optional<std::chrono::milliseconds> linger);
 
     std::unique_ptr<ITransport> m_transport;

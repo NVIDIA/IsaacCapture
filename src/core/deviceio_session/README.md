@@ -51,6 +51,12 @@ updates. Its last sample remains available until the collection disappears.
 If the headset goes to sleep or a plugin stops providing data, the host sends
 a record without data for each affected output that previously had a reading.
 
+Calling `stop_session()` ends tracker updates but keeps the connection,
+tick numbering and robot state. The last samples precede the next session's
+channel declarations, even if the link was busy when the trackers stopped.
+For a keyboard, a reading with no held keys means the keyboard is present.
+A stopped keyboard reports no data.
+
 At each update the robot checks both the mapped tick age and the time
 since it received the tick. Before the first tick or when either exceeds
 `max_tick_age_ns`, `is_fresh()` is false and the trackers report no data.

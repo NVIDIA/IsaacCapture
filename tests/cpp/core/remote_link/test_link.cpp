@@ -390,6 +390,49 @@ TEST_CASE("RemoteLink: Link latest-wins keeps only the newest unsent payload per
     REQUIRE(text(next->payload) == "samples 4");
 }
 
+TEST_CASE("RemoteLink: flushing one latest payload orders it before the next setup", "[remote_link][unit]")
+{
+    Fixture f;
+    f.link->send_latest(LinkMessageType::Samples, bytes("last"));
+    f.link->send_latest(LinkMessageType::Status, bytes("old"));
+    f.link->flush_latest(LinkMessageType::Samples);
+    f.link->flush_latest(LinkMessageType::Samples);
+    f.link->send_reliable(LinkMessageType::Setup, bytes("setup"));
+    f.link->send_latest(LinkMessageType::Samples, bytes("first"));
+    f.link->send_latest(LinkMessageType::Status, bytes("new"));
+    CHECK(f.link->stats().latest_replaced == 1);
+    f.link->start();
+
+    const auto last = f.peer.next(std::nullopt);
+    REQUIRE(last);
+    CHECK(last->header.type == static_cast<uint8_t>(LinkMessageType::Samples));
+    CHECK(text(last->payload) == "last");
+    const auto setup = f.peer.next(std::nullopt);
+    REQUIRE(setup);
+    CHECK(setup->header.type == static_cast<uint8_t>(LinkMessageType::Setup));
+    const auto first = f.peer.next(LinkMessageType::Samples);
+    REQUIRE(first);
+    CHECK(text(first->payload) == "first");
+    const auto status = f.peer.next(LinkMessageType::Status);
+    REQUIRE(status);
+    CHECK(text(status->payload) == "new");
+}
+
+TEST_CASE("RemoteLink: flushing a latest payload respects the reliable queue limit", "[remote_link][unit]")
+{
+    auto options = Fixture::quiet_options();
+    options.max_queued_reliable_bytes = 2 * kHeaderSize + 1;
+    Fixture f(options);
+    f.link->send_reliable(LinkMessageType::Setup, {});
+    f.link->send_latest(LinkMessageType::Samples, bytes("x"));
+    f.link->flush_latest(LinkMessageType::Samples);
+    REQUIRE(f.link->alive());
+    f.link->send_latest(LinkMessageType::Samples, {});
+    f.link->flush_latest(LinkMessageType::Samples);
+    CHECK_FALSE(f.link->alive());
+    CHECK(f.link->close_reason().find("the peer is not reading") != std::string::npos);
+}
+
 TEST_CASE("RemoteLink: pending samples can be replaced while a status send stalls", "[remote_link][unit]")
 {
     Fixture f;
@@ -443,6 +486,7 @@ TEST_CASE("RemoteLink: a merge can inspect the link but cannot wait on its own s
     const MergeFn recursive = [&](const auto&, auto incoming)
     {
         CHECK(f.link->stats().messages_sent == 0);
+        CHECK_THROWS_AS(f.link->flush_latest(LinkMessageType::Samples), std::logic_error);
         f.link->send_latest(LinkMessageType::Samples, bytes("nested"));
         return incoming;
     };
@@ -496,11 +540,17 @@ TEST_CASE("RemoteLink: a merge reserves only its own latest-wins slot", "[remote
 
     SECTION("a later writer of the same type waits for the merge or close")
     {
+        const bool flush = GENERATE(true, false);
         std::promise<void> writing;
         auto writer = std::async(std::launch::async,
                                  [&]
                                  {
                                      writing.set_value();
+                                     if (flush)
+                                     {
+                                         f.link->flush_latest(LinkMessageType::Samples);
+                                         return;
+                                     }
                                      f.link->send_latest(LinkMessageType::Samples, bytes("c"),
                                                          [](const auto& queued, const auto& incoming)
                                                          { return bytes(text(queued) + text(incoming)); });
@@ -508,7 +558,7 @@ TEST_CASE("RemoteLink: a merge reserves only its own latest-wins slot", "[remote
         REQUIRE(writing.get_future().wait_for(kWait) == std::future_status::ready);
         CHECK(writer.wait_for(std::chrono::milliseconds{ 50 }) == std::future_status::timeout);
 
-        SECTION("the later writer merges with the completed result")
+        SECTION("the later writer sees the completed result")
         {
             resume.set_value();
             CHECK(merging.get());
@@ -518,10 +568,14 @@ TEST_CASE("RemoteLink: a merge reserves only its own latest-wins slot", "[remote
                 FAIL("merge did not wake the next writer");
             }
             writer.get();
+            if (flush)
+            {
+                f.link->send_reliable(LinkMessageType::Setup, bytes("setup"));
+            }
             f.link->start();
-            const auto samples = f.peer.next(LinkMessageType::Samples);
+            const auto samples = f.peer.next(std::nullopt);
             REQUIRE(samples);
-            CHECK(text(samples->payload) == "abc");
+            CHECK(text(samples->payload) == (flush ? "ab" : "abc"));
         }
 
         SECTION("close releases the writer before the merge finishes")
