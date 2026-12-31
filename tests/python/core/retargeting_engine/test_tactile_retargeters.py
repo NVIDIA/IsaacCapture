@@ -212,6 +212,15 @@ class TestTactileVectorToControllerPulse:
             == 0.0
         )
 
+    def test_nan_taxel_gives_zero_amplitude(self) -> None:
+        """A NaN taxel is no reading: the pulse stops rather than carrying NaN."""
+        node = TactileVectorToControllerPulse("vec_to_pulse", num_taxels=3)
+        outputs = _run(node, {"tactile": [0.2, np.nan, 0.1]})
+        assert (
+            float(np.asarray(outputs["pulse"][0])[ControllerHapticPulseField.AMPLITUDE])
+            == 0.0
+        )
+
 
 class TestHeatmapMappers:
     def test_heatmap_to_controller_pulse(self) -> None:
@@ -274,6 +283,21 @@ class TestTactileVectorToFingerPower:
         assert float(np.asarray(first["powers"][0])[0]) == pytest.approx(1.0)
         second = _run(node, {"tactile": [0.0]})
         assert float(np.asarray(second["powers"][0])[0]) == pytest.approx(0.5)
+
+    def test_nan_sample_does_not_stick_in_the_smoothing(self) -> None:
+        """One NaN taxel reads as zero for its frame; the EMA must not hold NaN after it."""
+        node = TactileVectorToFingerPower(
+            "vec_to_fp", num_taxels=5, num_fingers=5, smoothing=0.5
+        )
+        _run(node, {"tactile": [0.4] * 5})
+        dropped = _run(node, {"tactile": [0.4, np.nan, 0.4, 0.4, 0.4]})
+        npt.assert_allclose(
+            np.asarray(dropped["powers"][0]), [0.4, 0.2, 0.4, 0.4, 0.4], atol=1e-6
+        )
+        recovered = _run(node, {"tactile": [0.4] * 5})
+        npt.assert_allclose(
+            np.asarray(recovered["powers"][0]), [0.4, 0.3, 0.4, 0.4, 0.4], atol=1e-6
+        )
 
 
 class TestTactileHeatmapToFingerPower:

@@ -213,13 +213,17 @@ def _apply_gain_curve(
     1. Below ``deadband`` -> zero (suppresses noise).
     2. Above ``deadband`` -> ``gain * (raw - deadband)``.
     3. Clipped to ``[0, saturation]``.
+    4. NaN -> zero: a NaN sample is no reading.
 
     Always returns a non-negative float32 array of the input shape.
     """
     raw = np.asarray(raw, dtype=np.float32)
     deadbanded = np.maximum(0.0, raw - deadband)
     scaled = gain * deadbanded
-    return np.clip(scaled, 0.0, saturation).astype(np.float32)
+    # The clip bounds +/-inf but passes NaN through, and a NaN that reaches the EMA
+    # stays in it until the next reset.
+    shaped = np.nan_to_num(np.clip(scaled, 0.0, saturation), nan=0.0)
+    return shaped.astype(np.float32)
 
 
 def _smooth_ema(prev: np.ndarray | None, new: np.ndarray, alpha: float) -> np.ndarray:
