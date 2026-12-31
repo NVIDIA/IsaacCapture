@@ -356,11 +356,11 @@ class TeleopSession:
 
     @property
     def robot_state_active(self) -> bool:
-        """Whether readers can get this session's robot state.
+        """Whether the session has started publishing robot state.
 
-        True while the session is entered and the Teleop Session Server took it (REMOTE)
-        or this program serves it to reader programs (LIVE, REPLAY); False without
-        ``config.robot_description`` and outside the session.
+        In REMOTE mode, true after the server agrees and the link queues the series
+        declarations. It can stay true after link loss. In LIVE and REPLAY modes,
+        true while the session serves the robot state socket.
         """
         sender = self._robot_state_sender
         if sender is None or self._robot_description is None:
@@ -391,7 +391,7 @@ class TeleopSession:
 
         Returns:
             True if the local store or remote link accepted the reading. False if
-            publication is unavailable in the active session or the link is down.
+            publication is unavailable in the active session or the link refuses the reading.
 
         Raises:
             RuntimeError: Without ``config.robot_description``, or outside the session.

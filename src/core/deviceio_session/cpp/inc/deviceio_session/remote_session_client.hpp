@@ -115,22 +115,23 @@ public:
     bool alive() const;
     ClockEstimate clock() const;
 
-    //! The data series this client may send as robot state, replacing any given before. Call before
-    //! start_robot_state(); std::logic_error after it. Throws as RobotStatePublisher::declare_series, keeping the
-    //! series it had.
+    //! Replaces the declared robot state series. Throws std::logic_error while robot state is active.
+    //! Throws as RobotStatePublisher::declare_series, keeping the series it had.
     void set_robot_state(std::vector<RobotSeriesDeclaration> series);
     //! Sends ROBOT_STATE_SETUP for the declared series. Call once HELLO_ACK agreed robot state: a server that did
     //! not agree is sent no robot-state link message. Idempotent. Throws std::invalid_argument if the setup
-    //! exceeds the link's payload limit. The series stay declared and can be replaced before retrying.
+    //! exceeds the link's payload limit. If the link refuses the setup, robot state stays inactive and
+    //! the series stay declared.
     void start_robot_state();
-    //! True from start_robot_state() until close().
+    //! True from a successful start_robot_state() until close(), even if the link fails in between.
     bool robot_state_active() const;
     /*!
      * @brief Sends one record of `series` at once: in ROBOT_STATE_RECORDS for an in-order series, else in
      *        ROBOT_STATE_SAMPLES, where an unsent record of the series is replaced. The link's clock estimate
      *        travels with it.
      * @param sample_time_ns Time of the reading, this machine's CLOCK_MONOTONIC.
-     * @return False, sending nothing, before start_robot_state() or once the link is down.
+     * @return True if the local link accepted the record for sending. False if robot state is inactive
+     *         or the link refused the record.
      * @throws std::invalid_argument as RobotStatePublisher::publish, and as Link::send_latest for a merged payload
      *         above the link's limit.
      */

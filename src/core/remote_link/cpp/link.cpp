@@ -125,29 +125,30 @@ void Link::start()
     m_sender = std::thread(&Link::sender_loop, this);
 }
 
-void Link::send_reliable(LinkMessageType type, std::vector<uint8_t> payload)
+bool Link::send_reliable(LinkMessageType type, std::vector<uint8_t> payload)
 {
     auto message = encode_link_message(static_cast<uint8_t>(type), payload);
-    enqueue_reliable(std::move(message), std::unique_lock(m_mutex));
+    return enqueue_reliable(std::move(message), std::unique_lock(m_mutex));
 }
 
-void Link::enqueue_reliable(std::vector<uint8_t> message, std::unique_lock<std::mutex> lock)
+bool Link::enqueue_reliable(std::vector<uint8_t> message, std::unique_lock<std::mutex> lock)
 {
     if (!m_alive || m_closing)
     {
-        return;
+        return false;
     }
     if (message.size() > m_options.max_queued_reliable_bytes - m_reliable_bytes)
     {
         lock.unlock();
         fail("more than " + std::to_string(m_options.max_queued_reliable_bytes) +
              " bytes of reliable messages unsent: the peer is not reading");
-        return;
+        return false;
     }
     m_reliable.push_back(std::move(message));
     m_reliable_bytes += m_reliable.back().size();
     lock.unlock();
     m_cv.notify_all();
+    return true;
 }
 
 Link::LatestSlot* Link::find_latest(uint8_t type, std::unique_lock<std::mutex>& lock)
@@ -180,7 +181,7 @@ void Link::flush_latest(LinkMessageType type)
     enqueue_reliable(std::move(message), std::move(lock));
 }
 
-void Link::send_latest(LinkMessageType type, std::vector<uint8_t> payload, MergeFn merge)
+bool Link::send_latest(LinkMessageType type, std::vector<uint8_t> payload, MergeFn merge)
 {
     if (payload.size() > kMaxPayloadSize)
     {
@@ -192,7 +193,7 @@ void Link::send_latest(LinkMessageType type, std::vector<uint8_t> payload, Merge
     LatestSlot* existing = find_latest(raw_type, lock);
     if (!m_alive || m_closing)
     {
-        return;
+        return false;
     }
     LatestSlot& slot = existing ? *existing : m_latest.emplace_back(LatestSlot{ raw_type, std::nullopt });
     if (slot.payload)
@@ -230,7 +231,7 @@ void Link::send_latest(LinkMessageType type, std::vector<uint8_t> payload, Merge
             slot.merging = false;
             if (!m_alive || m_closing)
             {
-                return;
+                return false;
             }
         }
         ++m_stats.latest_replaced;
@@ -238,6 +239,7 @@ void Link::send_latest(LinkMessageType type, std::vector<uint8_t> payload, Merge
     slot.payload = std::move(payload);
     lock.unlock();
     m_cv.notify_all();
+    return true;
 }
 
 bool Link::alive() const

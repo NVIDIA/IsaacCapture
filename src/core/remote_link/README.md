@@ -29,9 +29,13 @@ contain up to 16 MiB. The link handles heartbeats, pings and pongs
 internally. For other messages it calls the handler on the receive thread
 with one complete message. The handler must return promptly.
 
+Both send methods return `true` when the local link queues the message.
+Delivery to the peer is asynchronous. A closing or dead link returns
+`false` for a new message.
+
 - Use `send_reliable()` for messages that must arrive in order. The link
-  closes if the pending reliable queue would exceed its byte limit. The
-  default is 64 MiB.
+  closes and the call returns `false` if the pending reliable queue would
+  exceed its byte limit. The default is 64 MiB.
 - Use `send_latest()` for updates that can replace a pending update of the
   same type. A caller can supply a merge function to retain parts of both.
   A pending update waits for earlier reliable messages and a writable
