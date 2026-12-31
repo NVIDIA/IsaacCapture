@@ -259,7 +259,9 @@ class _Server:
             raise _ServerFailure(str(error), SHUTDOWN_MESSAGE) from error
         if self._openxr is not None:
             # Also takes in the runtime's events while no robot app ticks.
-            self._headset()
+            _, connected = self._headset()
+            if not connected and self._robot is not None:
+                self._robot.headset_disconnected()
 
     def _open_openxr(self) -> None:
         """Open the OpenXR session, retried every OPENXR_RETRY_S while no headset is connected."""
