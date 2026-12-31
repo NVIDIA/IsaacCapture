@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pytest
 import repo_paths
-from test_reader import put, rover, six_joint_arm, start_robot
+from test_reader import ROVER, put, rover, six_joint_arm, start_robot
 
 from isaaccapture.robot_state import (
     RobotState,
@@ -29,6 +29,7 @@ from isaaccapture.robot_state import (
     RobotStateStore,
     _local,
     default_socket_path,
+    parse_robot_description,
     records,
 )
 from isaaccapture.robot_state._local import ANSWER, MAGIC, REQUEST
@@ -586,6 +587,34 @@ def test_a_kept_reader_fetches_the_declarations_once(
     assert reader.refresh() is True
     assert reader.description() == second
     assert asked == [known, store.setup_generation]
+
+
+def test_each_connected_reader_gets_new_declarations_after_a_full_import(
+    socket_path, store, serve, connect
+):
+    first = rover()
+    second = parse_robot_description(
+        ROVER.replace("stale_after_s = 0\n", "stale_after_s = 0.1\n")
+    )
+    start_robot(store, first)
+    put(store, first, "mast", [0.1], age_s=30)
+    serve(store, socket_path)
+    readers = [connect(socket_path) for _ in range(2)]
+    for reader in readers:
+        assert reader.joints("mast").fresh
+
+    other = RobotStateStore()
+    start_robot(other, second)
+    put(other, second, "mast", [0.2], age_s=30)
+    assert store.setup_generation == other.setup_generation
+    store.import_snapshot(other.export_snapshot())
+    assert not store.latest("mast").fresh
+    for reader in readers:
+        assert reader.refresh()
+        assert reader.joints("mast") is None
+        reading = reader.joints("mast", allow_stale=True)
+        assert not reading.fresh
+        assert reading["turn"].position == pytest.approx(0.2)
 
 
 def test_one_thread_serves_every_reader(socket_path, store, serve, connect):

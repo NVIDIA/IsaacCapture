@@ -472,7 +472,7 @@ class RobotState:
         self._undecodable.clear()
 
     def _store_setup(self) -> tuple[int, int]:
-        return self._store.session_count, self._store.setup_generation
+        return self._store.session_count, self._store._read_revision
 
     def _describe(self) -> RobotDescription | None:
         """The served description; None without one, and while it names another robot than
@@ -570,8 +570,8 @@ class RobotState:
         info = store.series_info(series)
         if info is None:
             return None
-        # Even within one session a new declaration can replace the encoding after
-        # latest() returned the previous record. Skip a read spanning either change.
+        # An import can replace the record and its encoding between latest() and series_info()
+        # while preserving both of the publisher's counters. The local revision still changes.
         if self._store_setup() != setup:
             return None
         sessions, _ = setup

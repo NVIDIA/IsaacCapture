@@ -112,7 +112,8 @@ public:
     bool connected() const;
     uint64_t session_count() const; //!< begin_session() calls
     uint64_t generation() const; //!< rises with every change
-    uint64_t setup_generation() const; //!< from 1, never falls; rises with begin_session() and each series change
+    uint64_t setup_generation() const; //!< rises on session start or redeclaration, copied from the source on import
+    uint64_t read_revision() const; //!< local to this store, advances on session start, declaration change or import
     uint64_t dropped_records() const; //!< Messages not taken: undeclared channel, or from an older payload
 
     //! Declaration order, the description's series included.
@@ -123,8 +124,8 @@ public:
     //! not declared reads as one without a record.
     RobotRecord latest(std::string_view name, int64_t now_ns) const;
 
-    //! Everything a reader in another program needs, in a private versioned format. The series declarations are
-    //! left out exactly when `known_setup_generation` equals setup_generation().
+    //! Give the setup generation from the last snapshot received from this store to omit unchanged declarations.
+    //! A store relaying snapshots can assign a new generation when its source reuses a number.
     std::vector<uint8_t> export_snapshot(uint64_t known_setup_generation = 0) const;
 
     /*!
