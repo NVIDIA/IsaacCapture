@@ -59,8 +59,8 @@ and warns if the versions differ.
 .. warning::
 
    The connection has no authentication or encryption. Anyone who can reach
-   the server can request tracker data. Use a trusted network or VPN and
-   allow connections to the server ports only from the robot machine.
+   the server can request tracker data or publish robot state. Use a trusted network
+   or VPN and allow connections only from the robot machine.
 
 **On the workstation**, start the Teleop Session Server.
 
@@ -81,6 +81,23 @@ The :code-file:`remote session guide <src/python/isaaccapture/teleop_session_man
 shows how to check the right trigger, use WebSocket and troubleshoot a
 connection. A fresh server tick can contain a missing controller reading.
 Check the inputs you need before commanding a robot.
+
+Robot State
+-----------
+
+Set ``robot_description`` to a :doc:`robot description <robot_state>` to
+publish measurements with the session. In ``LIVE`` and ``REPLAY`` modes, a
+robot state reader runs on the same machine as the robot application. In
+``REMOTE`` mode, measurements travel back to the workstation over the
+same connection as the tracker samples. The reader runs on the workstation.
+Leave ``robot_description`` unset to run without publishing robot state.
+
+Set ``wait_for_headset=False`` to enter a remote session as soon as the
+server acknowledges the request. The robot application can then publish
+measurements while it waits for the headset. Check for missing tracker
+input before using pipeline output. See :ref:`robot-state-startup` for
+the behavior in each mode and :ref:`robot-state-no-tracker-data` for
+examples of retargeter output.
 
 Configuration Classes
 ---------------------

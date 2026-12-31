@@ -768,6 +768,28 @@ TEST_CASE("RobotStateStore: repeated channels use the schema in effect at each d
     CHECK(text(store.series_info("arm")->schema_data) == "second");
 }
 
+TEST_CASE("RobotStateStore: a shared schema counts toward each remote declaration before copying",
+          "[robot_state_store][unit]")
+{
+    core::RobotStateStore store;
+    store.begin_session();
+    store.add_setup(schema_record(1, std::string(1u << 20, 's'), "text", "schema"));
+    store.add_setup(channel_record(1, 1, "arm", "text", {}));
+    const auto generation = store.setup_generation();
+    Bytes setup;
+    for (uint16_t i = 2; i <= 33; ++i)
+    {
+        const Bytes channel = channel_record(i, 1, "sensor" + std::to_string(i), "text", {});
+        setup.insert(setup.end(), channel.begin(), channel.end());
+    }
+    CHECK_THROWS_AS(store.add_setup(setup), std::runtime_error);
+    CHECK(store.setup_generation() == generation);
+    CHECK(names(store) == std::vector<std::string>{ "arm" });
+    store.add_setup(schema_record(1, "small", "text", "schema"));
+    CHECK_NOTHROW(store.add_setup(setup));
+    CHECK(names(store).size() == 33);
+}
+
 TEST_CASE("RobotStateStore: a schema and an encoding this build does not know are carried untouched",
           "[robot_state_store][unit]")
 {

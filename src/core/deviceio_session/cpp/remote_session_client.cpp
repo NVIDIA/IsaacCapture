@@ -5,6 +5,7 @@
 
 #include <log_bridge/logger.hpp>
 #include <mcap/sample_stream.hpp>
+#include <oxr_utils/os_time.hpp>
 #include <remote_link/messages.hpp>
 #include <remote_link/tcp_transport.hpp>
 #include <remote_link/websocket_transport.hpp>
@@ -59,6 +60,15 @@ struct RemoteSessionClient::State
     std::optional<std::string> error;
     bool ready = false;
     bool closed = false; //!< close() ran
+
+    //! Guards the members below and is held across publish, take and send, so the records of one series leave in
+    //! publish order. Never taken on the link's threads.
+    mutable std::mutex robot_mutex;
+    RobotStatePublisher robot_publisher;
+    std::vector<uint8_t> robot_setup;
+    bool robot_active = false; //!< start_robot_state() succeeded, close() did not
+    uint64_t robot_samples_seq = 0; //!< ROBOT_STATE_SAMPLES payloads made
+    uint64_t robot_records_seq = 0; //!< ROBOT_STATE_RECORDS payloads made
 };
 
 RemoteSessionClient::RemoteSessionClient(std::unique_ptr<ITransport> transport,
@@ -367,6 +377,85 @@ ClockEstimate RemoteSessionClient::clock() const
     return link_->clock();
 }
 
+void RemoteSessionClient::set_robot_state(std::vector<RobotSeriesDeclaration> series)
+{
+    // Declared into a publisher of its own first, so a refused series leaves the declared ones as they are.
+    RobotStatePublisher publisher;
+    for (RobotSeriesDeclaration& declaration : series)
+    {
+        publisher.declare_series(std::move(declaration));
+    }
+    std::lock_guard<std::mutex> lock(state_->robot_mutex);
+    if (state_->robot_active)
+    {
+        throw std::logic_error("RemoteSessionClient: set_robot_state() after start_robot_state()");
+    }
+    state_->robot_setup = publisher.take_setup();
+    state_->robot_publisher = std::move(publisher);
+}
+
+void RemoteSessionClient::start_robot_state()
+{
+    std::lock_guard<std::mutex> lock(state_->robot_mutex);
+    if (state_->robot_active || !link_->alive())
+    {
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> state_lock(state_->mutex);
+        if (state_->closed)
+        {
+            return;
+        }
+    }
+    if (!state_->robot_setup.empty())
+    {
+        // Keep the declarations for a retry if the link refuses the setup.
+        if (!link_->send_reliable(LinkMessageType::RobotStateSetup, state_->robot_setup))
+        {
+            return;
+        }
+        state_->robot_setup = std::vector<uint8_t>{};
+    }
+    state_->robot_active = true;
+}
+
+bool RemoteSessionClient::robot_state_active() const
+{
+    std::lock_guard<std::mutex> lock(state_->robot_mutex);
+    return state_->robot_active;
+}
+
+bool RemoteSessionClient::publish_robot_record(std::string_view series,
+                                               std::span<const uint8_t> data,
+                                               int64_t sample_time_ns)
+{
+    std::lock_guard<std::mutex> lock(state_->robot_mutex);
+    if (!state_->robot_active || !link_->alive())
+    {
+        return false;
+    }
+    const int64_t now_ns = os_monotonic_now_ns();
+    state_->robot_publisher.publish(series, data, sample_time_ns, now_ns);
+    const ClockEstimate clock = link_->clock();
+    RobotSamplesPrefix prefix;
+    prefix.robot_send_time_ns = now_ns;
+    prefix.robot_minus_server_ns = clock.offset_ns;
+    prefix.clock_valid = clock.valid;
+    prefix.clock_two_way = clock.two_way;
+    if (state_->robot_publisher.in_order(series))
+    {
+        prefix.publish_seq = ++state_->robot_records_seq;
+        return link_->send_reliable(
+            LinkMessageType::RobotStateRecords,
+            encode_robot_samples_payload(prefix, state_->robot_publisher.take_in_order_records()));
+    }
+    prefix.publish_seq = ++state_->robot_samples_seq;
+    return link_->send_latest(LinkMessageType::RobotStateSamples,
+                              encode_robot_samples_payload(prefix, state_->robot_publisher.take_latest_records()),
+                              merge_robot_samples_payloads);
+}
+
 void RemoteSessionClient::close()
 {
     {
@@ -374,6 +463,11 @@ void RemoteSessionClient::close()
         state_->closed = true;
     }
     state_->cv.notify_all();
+    {
+        // After `closed`, which keeps a start_robot_state() from turning it on again.
+        std::lock_guard<std::mutex> lock(state_->robot_mutex);
+        state_->robot_active = false;
+    }
     link_->close();
 }
 

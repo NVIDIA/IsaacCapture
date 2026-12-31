@@ -664,6 +664,7 @@ class TestRemoteSessionEnter:
         ("status", "stage"),
         [
             (None, "no status from the server yet"),
+            ([], "STATUS from the Teleop Session Server must be a JSON object"),
             (_status("connecting_openxr"), "connecting_openxr"),
             (
                 _status("connecting_openxr", WAITING_FOR_HEADSET, headset=NO_HEADSET),

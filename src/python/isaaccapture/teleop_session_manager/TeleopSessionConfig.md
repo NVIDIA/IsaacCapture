@@ -29,7 +29,9 @@ class TeleopSessionConfig:
     remote_endpoint: Optional[str] = None    # Teleop Session Server (REMOTE only)
     remote_tick_rate_hz: float = 90.0        # Server ticks (tracker reads) per second
     remote_max_tick_age_s: float = 0.25      # Older ticks count as missing
-    remote_connect_timeout_s: Optional[float] = 60.0  # None waits indefinitely for READY
+    remote_connect_timeout_s: Optional[float] = 60.0  # None waits indefinitely
+    robot_description: Optional[...] = None  # Description object or path to a TOML file
+    wait_for_headset: bool = True            # Wait for headset input on session entry
 ```
 
 When `mode` is `SessionMode.REPLAY`, `TeleopSession` skips OpenXR
@@ -43,6 +45,11 @@ details.
 When `mode` is `SessionMode.REMOTE`, set `remote_endpoint` to the workstation
 address. See [Remote sessions](RemoteSessions.md) for the server options
 and the behavior when tracker input is missing.
+
+Set `robot_description` to publish measurements. In a remote session,
+use `wait_for_headset=False` to publish before a headset connects.
+See [Robot State](../../../../docs/source/teleop/robot_state.rst) for
+startup behavior in each session mode.
 
 When `oxr_handles` is provided (live mode), `TeleopSession` uses the
 supplied handles instead of creating its own OpenXR session. The caller is

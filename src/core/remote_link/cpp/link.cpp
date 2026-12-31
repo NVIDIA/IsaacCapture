@@ -69,6 +69,9 @@ bool is_known(uint8_t type)
     case LinkMessageType::Setup:
     case LinkMessageType::Samples:
     case LinkMessageType::Ready:
+    case LinkMessageType::RobotStateSetup:
+    case LinkMessageType::RobotStateSamples:
+    case LinkMessageType::RobotStateRecords:
         return true;
     }
     return false;
@@ -185,7 +188,7 @@ bool Link::send_latest(LinkMessageType type, std::vector<uint8_t> payload, Merge
             const bool nested = std::exchange(in_merge, true);
             try
             {
-                payload = merge(std::move(queued), std::move(payload));
+                payload = merge(queued, std::move(payload));
                 if (payload.size() > kMaxPayloadSize)
                 {
                     throw std::invalid_argument("remote link: merged payload exceeds the limit");
@@ -196,6 +199,10 @@ bool Link::send_latest(LinkMessageType type, std::vector<uint8_t> payload, Merge
                 in_merge = nested;
                 lock.lock();
                 slot.merging = false;
+                if (m_alive && !m_closing)
+                {
+                    slot.payload = std::move(queued);
+                }
                 m_cv.notify_all();
                 throw;
             }

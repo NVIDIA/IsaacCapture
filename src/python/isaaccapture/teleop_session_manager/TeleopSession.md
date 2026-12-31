@@ -34,6 +34,14 @@ SPDX-License-Identifier: Apache-2.0
 - `get_device_status(device_id) -> DeviceStatus | None` — Return one cached
   device record.
 - `get_elapsed_time() -> float` — Get elapsed time since session started.
+- `publish_robot_state(series, values, *, velocities=None, efforts=None, valid=None, faults=None, time_ns=None) -> bool`
+  — Publish a reading of a declared series. Call this inside a session configured
+  with `robot_description`. Otherwise the call raises `RuntimeError`. Invalid
+  readings raise `ValueError`. The call returns `False` if the session cannot
+  publish the reading, for example when the link is down.
+  See [Publish Robot State](../../../../docs/source/teleop/robot_state.rst#publish-robot-state).
+- `publish_robot_record(series, record, *, time_ns=None) -> bool` — Publish
+  a reading of a custom series. Pass a mapping of field names to values.
 
 #### Example (explicit GraphTime + ExecutionEvents override)
 
@@ -65,6 +73,10 @@ result = session.step(
   `None` when using external handles or outside `LIVE` mode (read-only)
 - `last_context: Optional[ComputeContext]` — Context corresponding to the
   most recent returned output
+- `robot_state_active: bool` — Indicates that a local session serves robot
+  state or a remote session has queued its series declarations after the
+  server agreed to receive them. It can stay true after link loss.
+  Check the result of each publish call.
 - `last_step_info: RetargetingStepInfo` — Age and timing metadata for
   the most recent returned output
 

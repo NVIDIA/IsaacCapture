@@ -49,8 +49,8 @@ with TeleopSession(config) as session:
         time.sleep(0.1)
 ```
 
-Entering the session waits for the server to report `READY`. The headset
-must stay tracked for about a second. Squeeze and release the right trigger
+By default, entering the session waits for the server to report `READY`.
+The headset must stay tracked for about a second. Squeeze and release the right trigger
 and check that the value changes. `None` in the trigger column means the
 controller input is missing, even if the server is still sending updates.
 
@@ -150,6 +150,13 @@ between robot applications. It serves one robot application at a time. A
 second connection waits up to 4 s for the first to close. If the first
 connection stays open, the server returns a `busy` error. While one
 connection waits, the server refuses additional connections.
+
+Use `--robot-state-socket PATH` to change the local socket that robot
+state readers use on the workstation. The server opens the socket for
+the first robot application that publishes state and keeps it between
+connections. If another process owns that path, the server refuses
+sessions that request robot state. Other sessions can still connect.
+See [Reader Socket](../../../../docs/source/teleop/robot_state.rst#reader-socket) for the default path and retry behavior.
 
 ## Troubleshooting
 

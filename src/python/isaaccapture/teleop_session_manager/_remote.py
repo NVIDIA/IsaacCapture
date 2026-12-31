@@ -16,6 +16,8 @@ from types import SimpleNamespace
 from typing import Any
 
 PROTOCOL_VERSION = 1
+# Version of the robot-state link messages, offered in HELLO and answered in HELLO_ACK.
+ROBOT_STATE_VERSION = 1
 
 # Stage named when the server never answered HELLO.
 SERVER_DID_NOT_ANSWER = "server did not answer"
@@ -39,6 +41,12 @@ _PARAMETERLESS_TRACKERS = frozenset(
 )
 # Its payload times are on the server's clock, so the robot side cannot judge their age.
 _PLUGIN_STATUS_TRACKER = "PluginDeviceStatusTracker"
+
+# The STATUS headset entry before the server's OpenXR session exists (teleop_session_server/_session.py).
+NO_HEADSET_ENTRY = {"state": "", "headset_state": "", "reason": ""}
+CONNECTING_OPENXR = "connecting_openxr"
+# The stages of READY and of every STATUS after it.
+_READY_STAGES = ("ready", "running")
 
 
 def has_metadata(tracker: Any) -> bool:
@@ -144,20 +152,22 @@ def build_hello(
     tick_rate_hz: float,
     trackers: list[dict],
     topics: list[str],
+    robot_state: bool = False,
 ) -> str:
-    """The HELLO JSON."""
+    """The HELLO JSON; with ``robot_state`` it offers to send robot state."""
     import isaaccapture
 
-    return json.dumps(
-        {
-            "protocol": PROTOCOL_VERSION,
-            "isaaccapture_version": isaaccapture.__version__,
-            "app_name": app_name,
-            "tick_rate_hz": float(tick_rate_hz),
-            "trackers": trackers,
-            "topics": list(topics),
-        }
-    )
+    hello: dict[str, Any] = {
+        "protocol": PROTOCOL_VERSION,
+        "isaaccapture_version": isaaccapture.__version__,
+        "app_name": app_name,
+        "tick_rate_hz": float(tick_rate_hz),
+        "trackers": trackers,
+        "topics": list(topics),
+    }
+    if robot_state:
+        hello["robot_state"] = {"version": ROBOT_STATE_VERSION}
+    return json.dumps(hello)
 
 
 def describe_stage(status: dict | None) -> str:
@@ -169,6 +179,11 @@ def describe_stage(status: dict | None) -> str:
     return f"{stage} ({message})" if message else stage
 
 
+def ready_reported(status: dict | None) -> bool:
+    """Whether the server has sent READY: READY carries stage "ready", every later STATUS "running"."""
+    return bool(status) and status.get("stage") in _READY_STAGES
+
+
 def not_ready_message(endpoint: str, stage: str, timeout_s: float | None) -> str:
     after = "" if timeout_s is None else f" after {timeout_s:g} s"
     return f"Teleop Session Server at {endpoint} was not ready{after}: {stage}"
@@ -178,6 +193,15 @@ def server_version(hello_ack: str) -> str:
     """The ``server_version`` of a HELLO_ACK, or ``"unknown"``."""
     version = (_parse_object(hello_ack) or {}).get("server_version")
     return version if isinstance(version, str) and version else "unknown"
+
+
+def robot_state_agreed(hello_ack: str) -> bool:
+    """Whether a HELLO_ACK takes robot state in the version this robot app sends."""
+    entry = (_parse_object(hello_ack) or {}).get("robot_state")
+    if not isinstance(entry, dict):
+        return False
+    version = entry.get("version")
+    return type(version) is int and version == ROBOT_STATE_VERSION
 
 
 class Deadline:
@@ -214,16 +238,39 @@ class RemoteStatus:
         text = self._session.latest_status()
         with self._lock:
             if text is not None and text != self._text:
+                status = _parse_object(text)
+                if status is None:
+                    raise ValueError(
+                        "STATUS from the Teleop Session Server must be a JSON object"
+                    )
+                if "stage" in status and not isinstance(status["stage"], str):
+                    raise ValueError(
+                        "STATUS from the Teleop Session Server must have a string stage"
+                    )
                 self._text = text
-                self._status = _parse_object(text)
+                self._status = status
             return self._status
+
+    def reports_ready(self) -> bool:
+        """Leave malformed STATUS reporting to the provider poll during a step."""
+        try:
+            return ready_reported(self.latest())
+        except ValueError:
+            return False
 
 
 class RemoteOpenXRSession:
-    """Stands in for the server's OpenXR session; its provider snapshot comes from STATUS."""
+    """Stands in for the server's OpenXR session; its provider snapshot comes from STATUS.
 
-    def __init__(self, status: RemoteStatus) -> None:
+    With ``no_headset_before_openxr`` the time before the server's OpenXR session exists
+    reads as a headset that is not connected, not as a malformed STATUS.
+    """
+
+    def __init__(
+        self, status: RemoteStatus, *, no_headset_before_openxr: bool = False
+    ) -> None:
         self._status = status
+        self._no_headset_before_openxr = no_headset_before_openxr
 
     def get_provider_snapshot(self) -> SimpleNamespace:
         """The newest STATUS headset entry as ``oxr.OpenXRSession.get_provider_snapshot()`` returns it.
@@ -232,7 +279,16 @@ class RemoteOpenXRSession:
         """
         from isaaccapture import oxr
 
-        entry = (self._status.latest() or {}).get("headset")
+        status = self._status.latest()
+        if self._no_headset_before_openxr and _before_openxr(status):
+            return SimpleNamespace(
+                state=oxr.OpenXRProviderState.AVAILABLE,
+                headset_state=oxr.OpenXRHeadsetState.DISCONNECTED,
+                reason=oxr.OpenXRProviderReason.TRACKING_UNAVAILABLE,
+                result_code=None,
+                error=f"Teleop Session Server: {describe_stage(status)}",
+            )
+        entry = (status or {}).get("headset")
         try:
             state = oxr.OpenXRProviderState.__members__[entry["state"]]
             headset_state = oxr.OpenXRHeadsetState.__members__[entry["headset_state"]]
@@ -257,6 +313,16 @@ class RemoteOpenXRSession:
                 f"{headset_state.name} ({reason.name})"
             ),
         )
+
+
+def _before_openxr(status: dict | None) -> bool:
+    """Whether no STATUS came yet, or the newest one is of a server without an OpenXR session."""
+    if status is None:
+        return True
+    return (
+        status.get("stage") == CONNECTING_OPENXR
+        and status.get("headset") == NO_HEADSET_ENTRY
+    )
 
 
 def _tracker_type(tracker: Any, owner: str) -> str:

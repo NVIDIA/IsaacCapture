@@ -10,6 +10,7 @@ These classes provide a clean, declarative way to configure teleop sessions.
 from __future__ import annotations
 
 import math
+import os
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
@@ -34,6 +35,7 @@ if TYPE_CHECKING:
         McapReplayConfig,
     )
     from isaaccapture.oxr import OpenXRSessionHandles
+    from isaaccapture.robot_state.description import RobotDescription
 
     # Under TYPE_CHECKING only: isaaccapture.viz is not shipped by a BUILD_VIZ=OFF
     # build, and importing it here would make this module unimportable there.
@@ -444,8 +446,20 @@ class TeleopSessionConfig:
             Trackers report no data for older ticks. Pipelined execution can reuse
             a completed frame with its recorded tick age.
         remote_connect_timeout_s: How long entering the session waits for the server to
-            answer and report READY, retrying while it is not up yet; ``None`` waits
-            without limit.
+            answer and, with ``wait_for_headset``, to report READY, retrying while it is
+            not up yet; ``None`` waits without limit.
+        robot_description: Path to a robot description file or a loaded
+            ``isaaccapture.robot_state.RobotDescription``. Set this to publish robot state.
+            In REMOTE mode, readers connect to the Teleop Session Server on the workstation.
+            In LIVE and REPLAY modes, readers connect to the robot application.
+            Only one process can serve a given reader socket.
+        wait_for_headset: In REMOTE mode, wait for READY by default. Set to False
+            to enter when the server accepts the connection. Tracker updates can
+            start before READY. Check each input and operator action before using
+            pipeline output. In LIVE mode, False stops the wait for an OpenXR
+            system and raises ``RuntimeError`` if none is available. This setting
+            has no effect in REPLAY or with ``oxr_handles``, ``oxr_session_factory``
+            or ``joint_publisher``.
 
     Example (auto-discovery):
         # Source creates its own tracker automatically!
@@ -518,6 +532,8 @@ class TeleopSessionConfig:
     remote_tick_rate_hz: float = 90.0
     remote_max_tick_age_s: float = 0.25
     remote_connect_timeout_s: Optional[float] = 60.0
+    robot_description: Optional[Union[str, os.PathLike, RobotDescription]] = None
+    wait_for_headset: bool = True
 
     def __post_init__(self) -> None:
         """Validate configuration consistency."""
@@ -636,6 +652,10 @@ class TeleopSessionConfig:
             _require_positive(name, getattr(self, name))
         if self.remote_connect_timeout_s is not None:
             _require_positive("remote_connect_timeout_s", self.remote_connect_timeout_s)
+        if not isinstance(self.wait_for_headset, bool):
+            raise ValueError(
+                f"wait_for_headset must be True or False, got {self.wait_for_headset!r}"
+            )
 
     def _validate_sinks(self) -> None:
         """Ensure every ``sinks`` entry resolves to an ``IDeviceIOSink``.

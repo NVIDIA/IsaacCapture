@@ -50,7 +50,7 @@ struct ReceivedLinkMessage
 using LinkMessageHandler = std::function<void(ReceivedLinkMessage&&)>;
 //! Combines unsent and incoming payloads on the caller's thread, outside the link mutex.
 //! Other writers of this type wait. A nested send_latest() that would wait throws std::logic_error.
-using MergeFn = std::function<std::vector<uint8_t>(std::vector<uint8_t> queued, std::vector<uint8_t> incoming)>;
+using MergeFn = std::function<std::vector<uint8_t>(const std::vector<uint8_t>& queued, std::vector<uint8_t> incoming)>;
 
 struct ClockEstimate
 {
@@ -90,8 +90,8 @@ public:
     //! True if queued locally, even before start(). False if closing, dead or over the reliable queue limit.
     //! Throws std::invalid_argument above kMaxPayloadSize.
     bool send_reliable(LinkMessageType type, std::vector<uint8_t> payload);
-    //! Replaces the unsent payload of this type, or merges with it when `merge` is set. If `merge` throws, both
-    //! payloads are dropped and the exception propagates.
+    //! Replaces the unsent payload of this type, or merges with it when `merge` is set. If merging fails or
+    //! exceeds kMaxPayloadSize, the previous payload stays queued and the exception propagates.
     //! True if queued locally. False if the link closes or dies before the payload is queued.
     bool send_latest(LinkMessageType type, std::vector<uint8_t> payload, MergeFn merge = {});
 
