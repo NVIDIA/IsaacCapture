@@ -440,8 +440,9 @@ class TeleopSessionConfig:
             ports 47600 and 47601). Set only in REMOTE mode.
         remote_tick_rate_hz: How often the server ticks, reading every tracker once
             and sending the samples (it clamps to [1, 240]).
-        remote_max_tick_age_s: Samples whose tick age (time since the server read
-            them) exceeds this count as missing: trackers report no data.
+        remote_max_tick_age_s: Maximum tick age when the session reads the inputs.
+            Trackers report no data for older ticks. Pipelined execution can reuse
+            a completed frame with its recorded tick age.
         remote_connect_timeout_s: How long entering the session waits for the server to
             answer and report READY, retrying while it is not up yet; ``None`` waits
             without limit.
