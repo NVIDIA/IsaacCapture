@@ -695,27 +695,34 @@ def test_closing_while_another_thread_publishes(socket_path, connect):
     description = rover()
     host = RobotStateHost(socket_path)
     host.start(description)
-    results = []
+    stop = threading.Event()
+    published = 0
     failures = []
 
     def run():
+        nonlocal published
         try:
-            while True:
-                results.append(publish(host, description, "mast", [0.5]))
-                if not results[-1]:
+            while not stop.is_set():
+                result = publish(host, description, "mast", [0.5])
+                if result is False:
                     return
+                assert result
+                published += 1
         except Exception as error:
             failures.append(error)
 
     thread = threading.Thread(target=run)
     thread.start()
-    wait_for(lambda: len(results) > 100)
-    host.close()
-    thread.join(60.0)
-    assert not thread.is_alive()
-    assert failures == []
-    assert results[-1] is False
-    assert all(results[:-1])
+    try:
+        wait_for(lambda: published > 100)
+        host.close()
+        thread.join(60.0)
+        assert not thread.is_alive()
+        assert failures == []
+    finally:
+        stop.set()
+        host.close()
+        thread.join(60.0)
     assert not os.path.exists(socket_path)
     assert serving_threads() == []
     assert connect(socket_path).server_reachable is False

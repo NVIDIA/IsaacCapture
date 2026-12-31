@@ -634,6 +634,19 @@ def test_ready_needs_the_headset_connected_without_a_break(world):
     assert connected_for < _session.READY_AFTER_CONNECTED_S + 2 * TICK_S
 
 
+def test_a_disconnect_between_ticks_restarts_the_wait_for_ready(world):
+    # Only the health check at 2 s sees this disconnect.
+    world.openxr.headset = lambda now: DISCONNECTED if 1.6 <= now < 2.4 else CONNECTED
+    robot = world.connect(0.5, hello=_hello(tick_rate_hz=1.0))
+    world.stop_at = 5.0
+
+    assert world.run() == 0
+
+    assert robot.tick_times == pytest.approx([0.5, 1.5, 2.5, 3.5, 4.5], abs=1e-3)
+    # The wait starts again at 2.5 s. The tick at 3.5 s is still too early.
+    assert robot.sent_at("ready") == pytest.approx([4.5], abs=1e-3)
+
+
 def test_a_robot_app_leaving_while_no_headset_leaves_the_server_waiting(world):
     world.openxr.failures = [NO_HEADSET_ERROR] * 100
     robot = world.connect(0.5)

@@ -462,6 +462,10 @@ class RobotConnection:
         logger.error("Serving the robot app at %s failed", self.peer, exc_info=error)
         self._send_error(_failure_text(error))
 
+    def headset_disconnected(self) -> None:
+        """Restart the wait for a steady headset connection if READY is still pending."""
+        self._connected_since = None
+
     def close(self, error: str | None = None) -> None:
         """Send ``error`` if given, then drop the trackers and close the connection."""
         if error is not None:
@@ -578,7 +582,7 @@ class RobotConnection:
             raise TrackerUpdateError(text) from error
         now = time.monotonic()
         if not connected:
-            self._connected_since = None
+            self.headset_disconnected()
         elif self._connected_since is None:
             self._connected_since = now
 

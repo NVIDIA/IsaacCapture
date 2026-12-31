@@ -26,7 +26,7 @@ namespace core
 struct LinkOptions
 {
     std::chrono::milliseconds heartbeat_period{ 500 }; //!< HEARTBEAT after this long without any send
-    std::chrono::milliseconds peer_timeout{ 3000 }; //!< dead after this long without any receive
+    std::chrono::milliseconds peer_timeout{ 3000 }; //!< dead after this long without any receive, except during linger
     std::chrono::milliseconds receive_poll{ 100 };
     std::chrono::milliseconds close_drain{ 500 }; //!< how long close() lets queued reliable messages go out
     //! The link dies when unsent reliable messages, PONGs included, would exceed this: the peer stopped reading.
@@ -134,9 +134,13 @@ private:
     ReceiveResult wait_transport_ready();
     void start_pings(int64_t now_ns);
     bool send_now(std::vector<uint8_t>& message);
-    //! `connection_broke`: end of stream or a reset between messages, or a failed send, as opposed to a message cut
-    //! off, malformed data, silence or a send that ran out of time.
-    void fail(const std::string& reason, bool connection_broke = false);
+    enum class Failure
+    {
+        Other,
+        ConnectionBroke, //!< EOF or reset between messages, or a failed send before its deadline
+        PeerTimeout,
+    };
+    void fail(const std::string& reason, Failure failure = Failure::Other);
     void enqueue_reliable(std::vector<uint8_t> message, std::unique_lock<std::mutex> lock);
     LatestSlot* find_latest(uint8_t type, std::unique_lock<std::mutex>& lock);
     void close_impl(std::optional<std::chrono::milliseconds> linger);

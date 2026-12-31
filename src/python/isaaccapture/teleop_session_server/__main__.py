@@ -313,7 +313,9 @@ class _Server:
             self._check_cloudxr()
             if self._openxr is not None:
                 # Also takes in the runtime's events while no robot app ticks.
-                self._headset()
+                _, connected = self._headset()
+                if not connected and self._robot is not None:
+                    self._robot.headset_disconnected()
         if self._robot_state_wanted:
             self._serve_robot_state(retry=True)
 

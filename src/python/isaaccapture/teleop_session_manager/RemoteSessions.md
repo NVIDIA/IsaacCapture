@@ -61,18 +61,25 @@ plugins separately on the workstation and leave `plugins` empty.
 ## Tracker data and status
 
 The server reads the trackers once per tick at `remote_tick_rate_hz`
-(90 Hz by default, limited to 1–240 Hz). `step()` uses the most recent
-samples available without waiting for the network.
+(90 Hz by default, limited to 1–240 Hz). The robot application reads the
+most recent samples available without waiting for the network.
 
-- `session.last_step_info.remote_tick_age_s` measures the age of the
-  server tick used for the returned output. A tick can arrive without new
-  samples. A plugin tracker can keep its last sample until the plugin
-  publishes a new one or its collection disappears.
-- If the latest tick is older than `remote_max_tick_age_s` (0.25 s by
-  default), all trackers report no data and the tick age is `None`.
+- `session.last_step_info.remote_tick_age_s` reports the age of the latest
+  server tick when the session read the inputs for the returned frame.
+  A tick can arrive without new samples. A plugin tracker can keep its
+  last sample until the plugin publishes a new one or its collection
+  disappears.
+- The session checks `remote_max_tick_age_s` (0.25 s by default) when it
+  reads the inputs. If the latest tick is older than this limit, all
+  trackers report no data and the tick age is `None`.
   Individual inputs can disappear sooner. For example, when the headset
   sleeps and the OpenXR session stops, the controller input becomes
   unavailable even while ticks continue.
+- In [pipelined mode](RetargetingExecutionConfig.md), `step()` can reuse a
+  completed frame and its recorded tick age. To estimate the tick age at
+  return, add `session.last_step_info.returned_age_s` to `remote_tick_age_s`
+  when both are available. This estimate is conservative because it can
+  count time in the queue twice. Individual samples can be older.
 - `session.get_status()` reports `openxr/runtime` and `openxr/headset`
   from the workstation. After about a second without a tracked head pose,
   the headset changes to `DISCONNECTED`. With a controller source,
