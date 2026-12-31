@@ -432,13 +432,14 @@ bool WebSocketTransport::send_frame(uint8_t opcode, const uint8_t* data, size_t 
             out[payload_at + i] ^= mask[i % 4];
         }
     }
-    if (!m_socket->send_all(out.data(), out.size()))
+    const bool sent = m_socket->send_all(out.data(), out.size());
+    if (!sent || opcode == kClose)
     {
-        // A partial frame must not be followed by a write from another thread.
+        // No sender may follow the CLOSE reply or a partially written frame.
+        m_write_closed = true;
         m_socket->shutdown();
-        return false;
     }
-    return true;
+    return sent;
 }
 
 ReceiveResult WebSocketTransport::receive(std::vector<uint8_t>& message, std::chrono::milliseconds first_byte_timeout)
