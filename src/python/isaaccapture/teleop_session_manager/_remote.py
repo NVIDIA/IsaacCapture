@@ -46,7 +46,7 @@ _PLUGIN_STATUS_TRACKER = "PluginDeviceStatusTracker"
 NO_HEADSET_ENTRY = {"state": "", "headset_state": "", "reason": ""}
 CONNECTING_OPENXR = "connecting_openxr"
 # The stages of READY and of every STATUS after it.
-_READY_STAGES = frozenset({"ready", "running"})
+_READY_STAGES = ("ready", "running")
 
 
 def has_metadata(tracker: Any) -> bool:
@@ -242,6 +242,10 @@ class RemoteStatus:
                 if status is None:
                     raise ValueError(
                         "STATUS from the Teleop Session Server must be a JSON object"
+                    )
+                if "stage" in status and not isinstance(status["stage"], str):
+                    raise ValueError(
+                        "STATUS from the Teleop Session Server must have a string stage"
                     )
                 self._text = text
                 self._status = status
