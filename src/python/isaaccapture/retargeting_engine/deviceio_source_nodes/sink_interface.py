@@ -25,17 +25,13 @@ class IDeviceIOSink(BaseRetargeter):
     """Interface for DeviceIO sink nodes (graph output -> device).
 
     Output-side mirror of :class:`IDeviceIOSource`. A sink is a normal
-    :class:`BaseRetargeter` that consumes upstream retargeter outputs, but adds
-    two pieces that let :class:`~isaaccapture.teleop_session_manager.TeleopSession`
-    drive a device:
+    :class:`BaseRetargeter` that consumes upstream retargeter outputs.
 
     - :meth:`get_tracker` exposes the DeviceIO tracker the sink writes through,
       so the session can aggregate OpenXR extensions and deduplicate trackers
       shared with input sources (by object identity).
-    - :meth:`flush_to_device` performs the session-bound write. The session calls
-      it once per frame *after* the retargeting graph has executed (and after
-      this node's :meth:`_compute_fn` has stored the frame's values), so the
-      device write happens in the same frame with no extra latency.
+    - :meth:`flush_to_device` writes the frame's values to the device.
+    - :meth:`discard_pending` clears buffered values in REMOTE mode.
 
     A sink is terminal: it produces no graph outputs (:meth:`output_spec` returns
     an empty dict by default). The session executes registered sinks explicitly,
@@ -47,7 +43,7 @@ class IDeviceIOSink(BaseRetargeter):
     1. ``update()`` the DeviceIO session.
     2. Poll every :class:`IDeviceIOSource` for inputs.
     3. Execute the retargeting graph (running each sink's ``_compute_fn``).
-    4. Call :meth:`flush_to_device` on every sink with the active session.
+    4. Flush each sink to the device or discard its output in REMOTE mode.
     """
 
     def output_spec(self) -> RetargeterIOType:
@@ -72,6 +68,10 @@ class IDeviceIOSink(BaseRetargeter):
             The :class:`ITracker` instance, or ``None`` for a sink that needs no
             tracker (the session skips ``None``).
         """
+
+    def discard_pending(self) -> None:
+        """Drop buffered output without device I/O. Override if the sink stores commands."""
+        return None
 
     @abstractmethod
     def flush_to_device(self, deviceio_session: Any) -> None:

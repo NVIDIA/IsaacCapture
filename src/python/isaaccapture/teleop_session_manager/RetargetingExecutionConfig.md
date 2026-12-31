@@ -52,6 +52,10 @@ application frame. Consumers that want totals should accumulate it.
   Accumulate this field for a run-wide total.
 - `frame_deadline_miss` — returned output is more than one submitted frame old.
 - `worker_exception` — worker failure surfaced on this step, when present.
+- `remote_tick_age_s` — Age in seconds of the latest server tick when the
+  session read the inputs for this frame. It is `None` outside remote mode
+  or when no fresh tick was available. Reusing a completed frame also
+  reuses its recorded tick age.
 
 ## Input and output snapshots
 

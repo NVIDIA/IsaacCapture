@@ -19,13 +19,17 @@ SPDX-License-Identifier: Apache-2.0
 class TeleopSessionConfig:
     app_name: str                            # OpenXR application name
     pipeline: Any                            # Connected retargeting pipeline
-    mode: SessionMode = SessionMode.LIVE     # LIVE or REPLAY
+    mode: SessionMode = SessionMode.LIVE     # LIVE, REPLAY or REMOTE
     trackers: List[Any] = []                 # Tracker instances (optional)
     plugins: List[PluginConfig] = []         # Plugin configurations (optional)
     verbose: bool = True                     # Print progress info
     oxr_handles: Optional[...] = None        # External OpenXR handles (optional)
     mcap_config: Optional[...] = None        # Required for REPLAY, optional for LIVE
     retargeting_execution: RetargetingExecutionConfig = ...
+    remote_endpoint: Optional[str] = None    # Teleop Session Server (REMOTE only)
+    remote_tick_rate_hz: float = 90.0        # Server ticks (tracker reads) per second
+    remote_max_tick_age_s: float = 0.25      # Older ticks count as missing
+    remote_connect_timeout_s: Optional[float] = 60.0  # None waits indefinitely for READY
 ```
 
 When `mode` is `SessionMode.REPLAY`, `TeleopSession` skips OpenXR
@@ -35,6 +39,10 @@ replay mode — omitting it raises `ValueError`.  In the default `LIVE`
 mode, `mcap_config` is optional. Passing an `McapRecordingConfig` enables
 recording to disk.  See [MCAP Recording & Replay](https://nvidia.github.io/IsaacCapture/main/references/mcap_record_replay.html) for full
 details.
+
+When `mode` is `SessionMode.REMOTE`, set `remote_endpoint` to the workstation
+address. See [Remote sessions](RemoteSessions.md) for the server options
+and the behavior when tracker input is missing.
 
 When `oxr_handles` is provided (live mode), `TeleopSession` uses the
 supplied handles instead of creating its own OpenXR session. The caller is

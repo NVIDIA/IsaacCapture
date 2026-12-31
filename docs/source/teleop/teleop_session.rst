@@ -1,4 +1,4 @@
-.. SPDX-FileCopyrightText: Copyright (c) 2025 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+.. SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 .. SPDX-License-Identifier: Apache-2.0
 
 Teleop Session
@@ -34,6 +34,53 @@ The **Quick Start** in the
 shows how to connect controller inputs to two grippers and configure the
 session with that pipeline. Call ``session.step()`` from one application loop
 thread to update the trackers and return the gripper commands.
+
+.. _remote-sessions:
+
+Remote Sessions
+---------------
+
+Use ``SessionMode.REMOTE`` for Isaac Teleop when the headset connects to a
+workstation and the robot application runs on a separate machine.
+
+- The **workstation** runs CloudXR and the Teleop Session Server. The server
+  reads the trackers requested by the robot application and streams their
+  samples to the robot machine.
+- The **robot machine** runs the robot application, including ``TeleopSession``,
+  the retargeting pipeline and the code that commands the robot. It needs
+  neither CloudXR nor a local OpenXR runtime.
+
+Remote sessions are available on Linux. :ref:`Install Isaac Capture
+<install-isaaccapture-pip-package>` on both machines using the same
+version. Include the ``cloudxr`` extra on the workstation to launch
+CloudXR. The robot application logs the server version when it connects
+and warns if the versions differ.
+
+.. warning::
+
+   The connection has no authentication or encryption. Anyone who can reach
+   the server can request tracker data. Use a trusted network or VPN and
+   allow connections to the server ports only from the robot machine.
+
+**On the workstation**, start the Teleop Session Server.
+
+.. code-block:: bash
+
+   python -m isaaccapture.teleop_session_server
+
+The server attaches to CloudXR or starts it if necessary. Look for
+``Teleop Session Server listening on tcp://0.0.0.0:47600``. Follow the
+:ref:`headset connection instructions <connect-xr-headset>`. In the web
+client, select **Headless** before connecting. The server reads tracking
+data without sending video to the headset.
+
+**On the robot machine**, set ``mode=SessionMode.REMOTE`` and
+``remote_endpoint="workstation:47600"`` in ``TeleopSessionConfig``.
+Replace ``workstation`` with the workstation's host name or IP address.
+The :code-file:`remote session guide <src/python/isaaccapture/teleop_session_manager/RemoteSessions.md>`
+shows how to check the right trigger, use WebSocket and troubleshoot a
+connection. A fresh server tick can contain a missing controller reading.
+Check the inputs you need before commanding a robot.
 
 Configuration Classes
 ---------------------

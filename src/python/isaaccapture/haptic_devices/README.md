@@ -22,9 +22,9 @@ graph outputs and writes them *out* to a device after the graph runs.
   sim-side tactile data (a `TactileVector` / `TactileHeatmap`) to a
   device-side schema — e.g. `TactileVectorToControllerPulse`.
 - **HapticSink** (`IDeviceIOSink`) is the vendor-neutral output node. It stores
-  each frame's values per endpoint, and `TeleopSession` flushes it to the
-  device after the graph, with the active session in scope. Register it with
-  `TeleopSessionConfig(sinks=[...])`.
+  each frame's values per endpoint. After the graph runs, `TeleopSession`
+  flushes them to the device or discards them in REMOTE mode. Register the
+  sink with `TeleopSessionConfig(sinks=[...])`.
 - **IHapticDevice** is the vendor adapter. `ControllerHapticDevice` is the
   in-process reference. It drives the controller's vibration actuator through the
   same `ControllerTracker` that `ControllersSource` reads on the input side
@@ -62,7 +62,14 @@ A new haptic device implements `IHapticDevice` (`accepted_type`,
 `HapticSink`. Endpoints are named — `"left"` / `"right"` by convention, or
 `"device"` for a single grounded device — so single-actuator and
 multi-actuator rigs share the same contract without a hardcoded handedness
-assumption. Devices that run their vendor SDK in a separate process (haptic
+assumption.
+
+If your adapter buffers commands in `apply`, override `discard_pending()`
+to clear all endpoints without writing to the device. This prevents a
+pulse from a REMOTE session from playing when a LIVE session reuses the
+same adapter.
+
+Devices that run their vendor SDK in a separate process (haptic
 gloves, exoskeletons) implement the same interface but exchange data with their
 plugin over a tensor collection. Those integrations land on top of this
 foundation.

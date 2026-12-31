@@ -62,7 +62,7 @@ result = session.step(
 - `start_time: float` — Session start time
 - `config: TeleopSessionConfig` — The configuration object
 - `oxr_session: Optional[OpenXRSession]` — The internal OpenXR session, or
-  `None` when using external handles (read-only)
+  `None` when using external handles or outside `LIVE` mode (read-only)
 - `last_context: Optional[ComputeContext]` — Context corresponding to the
   most recent returned output
 - `last_step_info: RetargetingStepInfo` — Age and timing metadata for
