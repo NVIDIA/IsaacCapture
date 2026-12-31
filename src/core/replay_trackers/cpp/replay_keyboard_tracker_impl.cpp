@@ -4,6 +4,7 @@
 #include "replay_keyboard_tracker_impl.hpp"
 
 #include <deviceio_trackers/keyboard_tracker.hpp>
+#include <flatbuffers/flatbuffers.h>
 #include <mcap/recording_traits.hpp>
 #include <schema/keyboard_bfbs_generated.h>
 #include <schema/serialized.hpp>
@@ -47,8 +48,29 @@ void ReplayKeyboardTrackerImpl::update(int64_t /*monotonic_time_ns*/)
     auto record = mcap_viewers_->read(0);
     if (record)
     {
-        tracked_ = record.narrow(record->data());
         warned_no_data_ = false;
+        const auto* data = record->data();
+        const uint64_t sequence = mcap_viewers_->stream_sequence(0);
+        // A fresh tick after a stale gap can still carry the same keyboard record.
+        if (sequence != 0 && sequence == last_sequence_ && data && flatbuffers::VectorLength(data->events()) != 0)
+        {
+            if (!held_only_)
+            {
+                KeyboardOutputT held;
+                if (const auto* keys = data->held_keys())
+                {
+                    held.held_keys.assign(keys->begin(), keys->end());
+                }
+                held_only_ = pack<KeyboardOutput>(held);
+            }
+            tracked_ = held_only_;
+        }
+        else
+        {
+            tracked_ = record.narrow(data);
+            last_sequence_ = sequence;
+            held_only_.reset();
+        }
     }
     else
     {
