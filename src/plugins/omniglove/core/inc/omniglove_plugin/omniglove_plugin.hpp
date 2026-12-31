@@ -4,6 +4,7 @@
 #pragma once
 
 #include "omniglove_hand_conversion.hpp"
+#include "omniglove_tactile.hpp"
 
 #include <deviceio_session/deviceio_session.hpp>
 #include <log_bridge/logger.hpp>
@@ -22,6 +23,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
 
 struct omniglove_session;
 struct omniglove_stream_sample;
@@ -40,7 +42,9 @@ class OmniglovePlugin
 public:
     static constexpr auto kSourceInterval = std::chrono::milliseconds(8);
 
-    explicit OmniglovePlugin(const std::string& plugin_root_id);
+    OmniglovePlugin(const std::string& plugin_root_id,
+                    const std::string& left_tactile_config,
+                    const std::string& right_tactile_config);
     ~OmniglovePlugin();
 
     void update();
@@ -69,6 +73,9 @@ private:
     struct HandState
     {
         std::optional<StreamContext> stream;
+        omniglove_device_t* device = nullptr;
+        std::unique_ptr<TactileSource> tactile;
+        bool tactile_requested = false;
         std::unique_ptr<plugin_utils::HandInjector> injector;
         int64_t last_pushed_ns = 0;
         core::PluginDeviceState state = core::PluginDeviceState_DISCONNECTED;
@@ -97,11 +104,14 @@ private:
     std::optional<plugin_utils::PluginDeviceStatusPublisher> m_status_publisher;
 
     std::mutex m_frame_mutex;
+    std::mutex m_collection_creation_mutex;
     std::array<HandState, 2> m_hands;
     std::array<CallbackState, 2> m_inputs;
     std::exception_ptr m_callback_error;
     // Destroy the SDK first: its callbacks borrow the contexts, frames and mutex above.
     SdkSession m_sdk_session;
+    // Join both tactile workers before destroying the SDK and its borrowed devices.
+    std::array<std::jthread, 2> m_tactile_workers;
 };
 
 } // namespace plugins::omniglove

@@ -40,3 +40,13 @@ install(PROGRAMS install_udev_rules.sh
     DESTINATION plugins/omniglove
     COMPONENT omniglove
 )
+
+install(FILES tools/prepare_tactile.py
+    DESTINATION plugins/omniglove/tools
+    COMPONENT omniglove
+)
+
+install(FILES layouts/left-layout.json layouts/right-layout.json
+    DESTINATION plugins/omniglove/layouts
+    COMPONENT omniglove
+)

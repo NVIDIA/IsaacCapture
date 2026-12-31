@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 name: omniglove_plugin
-description: "AgiLink OmniGlove hand tracking"
+description: "AgiLink OmniGlove hand tracking and optional tactile input"
 command: "./omniglove_plugin"
 version: "1.0.0"
 devices:
@@ -12,3 +12,9 @@ devices:
   - path: "/hand/right"
     type: "hand_tracker"
     description: "Right OmniGlove"
+  - path: "/glove/omniglove_left"
+    type: "tactile"
+    description: "Left OmniGlove tactile array (requires configuration)"
+  - path: "/glove/omniglove_right"
+    type: "tactile"
+    description: "Right OmniGlove tactile array (requires configuration)"
