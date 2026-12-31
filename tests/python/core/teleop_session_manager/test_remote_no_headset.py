@@ -1027,10 +1027,11 @@ class TestLoopback:
                     _step_until(session, lambda: False, timeout_s=10.0)
                 assert type(raised.value) is RuntimeError
                 assert str(raised.value) == START_FAILURE
+                # Until the server detaches the store, the probe can replace reading 4.
+                assert _wait_for(lambda: not store.connected)
                 assert _wait_for(
                     lambda: not session.publish_robot_state("arm", _reading(9))
                 )
-                assert _wait_for(lambda: not store.connected)
                 provider = session.get_provider_status("openxr/runtime")
                 assert provider.status == ProviderState.FAILED
                 # What was read before the failure stays readable.
