@@ -72,7 +72,7 @@ public:
     //! refusal, malformed response or stall after the first byte.
     bool wait_upgraded(std::chrono::milliseconds timeout);
 
-    //! False before the upgrade completes or after shutdown_write().
+    //! False before the upgrade completes, after a CLOSE reply or after shutdown_write().
     bool send(const uint8_t* message, size_t size) override;
     ReceiveResult receive(std::vector<uint8_t>& message, std::chrono::milliseconds first_byte_timeout) override;
     void shutdown() override;
