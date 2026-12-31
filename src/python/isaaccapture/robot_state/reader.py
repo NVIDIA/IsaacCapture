@@ -220,7 +220,7 @@ class RobotState:
         self._reachable: bool | None = None if client is not None else True
         self._known_setup_generation = 0
         self._other_version_reported = False
-        self._description_key: tuple[int, int] | None = None
+        self._description_key: tuple[int, int, bytes] | None = None
         self._description: RobotDescription | None = None
         self._undecodable: set[tuple[int, str]] = set()
 
@@ -330,10 +330,11 @@ class RobotState:
             if joints is None or not gripper.joints:
                 return None
             # An in-process publisher can change the gripper limits without redeclaring a series.
-            if self._client is None:
-                sequence = self._store.latest(DESCRIPTION_TOPIC).sequence
-                if (self._store.session_count, sequence) != self._description_key:
-                    return None
+            if (
+                self._client is None
+                and self._description_record() != self._description_key
+            ):
+                return None
             joint = joints.get(gripper.joints[0])
             if joint is None:
                 return None
@@ -481,18 +482,25 @@ class RobotState:
             return description
         return None
 
-    def _decode_description(self) -> RobotDescription | None:
+    def _description_record(self) -> tuple[int, int, bytes] | None:
         store = self._store
         # The session number is read first: a description that belongs to a newer session is
         # then decoded again at the next call instead of being kept under the newer number.
         sessions = store.session_count
         record = store.latest(DESCRIPTION_TOPIC)
-        if record.data is None:
+        data = record.data
+        if data is None:
             return None
-        key = (sessions, record.sequence)
+        # A snapshot from another store can reuse both counters with different gripper limits.
+        return sessions, record.sequence, data
+
+    def _decode_description(self) -> RobotDescription | None:
+        key = self._description_record()
+        if key is None:
+            return None
         if key != self._description_key:
             try:
-                description = records.decode_description(record.data)
+                description = records.decode_description(key[2])
             except ValueError as error:
                 description = None
                 logger.warning("The robot's description cannot be read: %s", error)
