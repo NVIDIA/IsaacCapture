@@ -332,12 +332,13 @@ and detect session errors.
 - In a local session, ``session.robot_state_active`` is ``True`` while
   the robot application serves the socket. Keep publishing if it becomes
   ``False`` to trigger a retry. See :ref:`robot-state-socket`.
-- In a remote session, ``robot_state_active`` indicates that the server
-  agreed to receive robot state. It can stay ``True`` after the link
-  fails. Publish calls then return ``False`` and ``step()`` raises
-  ``RuntimeError``. If the server does not support robot state, the
-  application logs a warning, publish calls return ``False``, and tracker
-  data remains available.
+- In a remote session, ``robot_state_active`` becomes ``True`` when the
+  server agrees to receive robot state and the local link queues the
+  series declarations. It can stay ``True`` after the link fails. A publish
+  call returns ``False`` if the link refuses the reading. On link failure,
+  ``step()`` raises ``RuntimeError``. If the server does not support robot
+  state, the application logs a warning, publish calls return ``False``,
+  and tracker data remains available.
 - Publishing outside an active session or without ``robot_description``
   raises ``RuntimeError``. Invalid series names, missing or unexpected
   fields, and invalid values raise ``ValueError``. Joint limits describe

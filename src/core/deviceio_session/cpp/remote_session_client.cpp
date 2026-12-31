@@ -66,7 +66,7 @@ struct RemoteSessionClient::State
     mutable std::mutex robot_mutex;
     RobotStatePublisher robot_publisher;
     std::vector<uint8_t> robot_setup;
-    bool robot_active = false; //!< start_robot_state() ran, close() did not
+    bool robot_active = false; //!< start_robot_state() succeeded, close() did not
     uint64_t robot_samples_seq = 0; //!< ROBOT_STATE_SAMPLES payloads made
     uint64_t robot_records_seq = 0; //!< ROBOT_STATE_RECORDS payloads made
 };
@@ -397,7 +397,7 @@ void RemoteSessionClient::set_robot_state(std::vector<RobotSeriesDeclaration> se
 void RemoteSessionClient::start_robot_state()
 {
     std::lock_guard<std::mutex> lock(state_->robot_mutex);
-    if (state_->robot_active)
+    if (state_->robot_active || !link_->alive())
     {
         return;
     }
@@ -411,7 +411,10 @@ void RemoteSessionClient::start_robot_state()
     if (!state_->robot_setup.empty())
     {
         // Keep the declarations for a retry if the link refuses the setup.
-        link_->send_reliable(LinkMessageType::RobotStateSetup, state_->robot_setup);
+        if (!link_->send_reliable(LinkMessageType::RobotStateSetup, state_->robot_setup))
+        {
+            return;
+        }
         state_->robot_setup = std::vector<uint8_t>{};
     }
     state_->robot_active = true;
@@ -443,17 +446,14 @@ bool RemoteSessionClient::publish_robot_record(std::string_view series,
     if (state_->robot_publisher.in_order(series))
     {
         prefix.publish_seq = ++state_->robot_records_seq;
-        link_->send_reliable(LinkMessageType::RobotStateRecords,
-                             encode_robot_samples_payload(prefix, state_->robot_publisher.take_in_order_records()));
+        return link_->send_reliable(
+            LinkMessageType::RobotStateRecords,
+            encode_robot_samples_payload(prefix, state_->robot_publisher.take_in_order_records()));
     }
-    else
-    {
-        prefix.publish_seq = ++state_->robot_samples_seq;
-        link_->send_latest(LinkMessageType::RobotStateSamples,
-                           encode_robot_samples_payload(prefix, state_->robot_publisher.take_latest_records()),
-                           merge_robot_samples_payloads);
-    }
-    return true;
+    prefix.publish_seq = ++state_->robot_samples_seq;
+    return link_->send_latest(LinkMessageType::RobotStateSamples,
+                              encode_robot_samples_payload(prefix, state_->robot_publisher.take_latest_records()),
+                              merge_robot_samples_payloads);
 }
 
 void RemoteSessionClient::close()

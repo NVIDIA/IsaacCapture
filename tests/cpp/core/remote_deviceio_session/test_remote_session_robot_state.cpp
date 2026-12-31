@@ -9,6 +9,7 @@
 #include <deviceio_session/remote_session_host.hpp>
 #include <mcap/sample_stream.hpp>
 #include <oxr_utils/os_time.hpp>
+#include <remote_link/link.hpp>
 #include <remote_link/message_header.hpp>
 #include <remote_link/messages.hpp>
 #include <remote_link/tcp_transport.hpp>
@@ -184,7 +185,7 @@ private:
 //! as the Teleop Session Server does for a robot app that offers robot state.
 struct Session
 {
-    explicit Session(std::shared_ptr<core::RobotStateStore> store = nullptr)
+    explicit Session(std::shared_ptr<core::RobotStateStore> store = nullptr, core::LinkOptions options = {})
     {
         int fds[2];
         REQUIRE(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, fds) == 0);
@@ -210,7 +211,7 @@ struct Session
                 {
                 }
             });
-        client = core::RemoteSessionClient::connect(std::move(recording), kHello, stream, kWait);
+        client = core::RemoteSessionClient::connect(std::move(recording), kHello, stream, kWait, std::move(options));
     }
 
     //! True once a STATUS the host sends reached the client: the session is still up.
@@ -364,6 +365,38 @@ TEST_CASE("RemoteSessionClient: a refused robot state setup stays pending on ret
     REQUIRE(session.client->publish_robot_record("arm", bytes("joints"), core::os_monotonic_now_ns()));
     REQUIRE(wait_until([&] { return latest_text(*store, "arm") == "joints"; }));
     CHECK(store->dropped_records() == 0);
+}
+
+TEST_CASE("RemoteSessionClient: robot state reports rejection by the reliable queue", "[remote][session][robot_state]")
+{
+    // A single message exceeds the queue limit regardless of how fast the sender drains it.
+    const auto store = std::make_shared<core::RobotStateStore>();
+    Session session(store, { .max_queued_reliable_bytes = 4096 });
+    auto description = series("robot_description", true);
+
+    SECTION("the setup does not activate robot state")
+    {
+        description.schema_data.resize(8192);
+        session.client->set_robot_state({ description });
+        REQUIRE(session.client->alive());
+        session.client->start_robot_state();
+        CHECK_FALSE(session.client->robot_state_active());
+        CHECK(session.link->robot_state_sent().empty());
+    }
+
+    SECTION("the rejected record itself returns false")
+    {
+        session.client->set_robot_state({ description });
+        session.client->start_robot_state();
+        REQUIRE(wait_until([&] { return store->series().size() == 1; }));
+        REQUIRE(session.client->alive());
+        const std::vector<uint8_t> record(8192);
+        CHECK_FALSE(session.client->publish_robot_record("robot_description", record, core::os_monotonic_now_ns()));
+        CHECK(session.link->robot_state_sent() == std::vector<uint8_t>{ kSetup });
+    }
+
+    CHECK_FALSE(session.client->alive());
+    CHECK_THROWS_AS(session.client->throw_if_failed(), std::runtime_error);
 }
 
 TEST_CASE("RemoteSessionClient: robot state without declared series starts and sends nothing",

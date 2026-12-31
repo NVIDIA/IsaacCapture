@@ -74,8 +74,9 @@ result = session.step(
 - `last_context: Optional[ComputeContext]` — Context corresponding to the
   most recent returned output
 - `robot_state_active: bool` — Indicates that a local session serves robot
-  state or a remote server agreed to receive it. It can stay true after
-  link loss. Check the result of each publish call.
+  state or a remote session has queued its series declarations after the
+  server agreed to receive them. It can stay true after link loss.
+  Check the result of each publish call.
 - `last_step_info: RetargetingStepInfo` — Age and timing metadata for
   the most recent returned output
 

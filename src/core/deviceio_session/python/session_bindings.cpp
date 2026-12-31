@@ -301,20 +301,21 @@ PYBIND11_MODULE(_deviceio_session, m)
             py::arg("series"),
             "The data series this session may send as robot state: objects with the attributes of "
             "isaaccapture.robot_state.records.SeriesDeclaration. Kept for every connection start() makes. Raises "
-            "ValueError for a series that cannot be declared, RuntimeError on a closed session or once "
-            "start_robot_state() ran on the current connection.")
+            "ValueError for a series that cannot be declared, RuntimeError on a closed session or while "
+            "robot state is active.")
         .def("start_robot_state", &core::PyRemoteSession::start_robot_state,
              "Send ROBOT_STATE_SETUP for the declared series. Call it once the HELLO_ACK agreed robot state; a "
              "server that did not agree is sent no robot-state link message. Idempotent. Raises RuntimeError when "
-             "not connected or ValueError if the setup exceeds the link's payload limit. The series stay "
-             "declared and can be replaced before retrying.")
+             "not connected or ValueError if the setup exceeds the link's payload limit. If the link refuses "
+             "the setup, robot state stays inactive and the series stay declared.")
         .def_property_readonly("robot_state_active", &core::PyRemoteSession::robot_state_active,
-                               "True from start_robot_state() until the connection is closed.")
+                               "True from a successful start_robot_state() until close(), even after link failure.")
         .def("publish_robot_record", &core::PyRemoteSession::publish_robot_record, py::arg("series"), py::arg("data"),
              py::arg("sample_time_ns"),
              "Send one record (bytes) of a declared series at once; sample_time_ns is the time of the reading on "
-             "this machine's monotonic clock. False, sending nothing, before start_robot_state() or once the link "
-             "is down. Raises ValueError for an undeclared series or a record above 1 MiB.")
+             "this machine's monotonic clock. True if the local link accepted the record for sending. False if "
+             "robot state is inactive or the link refused the record. Raises ValueError for an undeclared series "
+             "or a record above 1 MiB.")
         .def("update", &core::PyRemoteSession::update,
              "Publish the newest received samples to every tracker. Never waits for data. Raises RuntimeError "
              "with the server's ERROR text, once the link is lost, or while a ws:// connection waits for "
