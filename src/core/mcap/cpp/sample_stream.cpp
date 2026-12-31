@@ -280,8 +280,7 @@ uint64_t TrackerSampleStreamReader::begin_connection()
     schemas_.clear();
     channel_topics_.clear();
     pending_ = {};
-    newest_tick_seq_.reset();
-    newest_tick_time_ns_.reset();
+    newest_tick_.reset();
     // Viewers cache records by next_sequence_ across snapshots, even when the peer starts at tick 1 again.
     return ++connection_;
 }
@@ -338,7 +337,8 @@ void TrackerSampleStreamReader::add_setup(std::span<const uint8_t> records, uint
 bool TrackerSampleStreamReader::add_samples(std::span<const uint8_t> records,
                                             uint64_t tick_seq,
                                             int64_t tick_time_ns,
-                                            uint64_t connection)
+                                            uint64_t connection,
+                                            std::optional<int64_t> local_receive_ns)
 {
     // Check every Message before changing pending records. Only a newer tick needs to report a parse error.
     mcap::Status message_status;
@@ -353,7 +353,7 @@ bool TrackerSampleStreamReader::add_samples(std::span<const uint8_t> records,
     const bool complete = for_each_record(records, validate) == records.size();
 
     std::lock_guard<std::mutex> lock(mutex_);
-    if (connection != connection_ || (newest_tick_seq_ && tick_seq <= *newest_tick_seq_))
+    if (connection != connection_ || (newest_tick_ && tick_seq <= newest_tick_->sequence))
     {
         return false;
     }
@@ -385,8 +385,8 @@ bool TrackerSampleStreamReader::add_samples(std::span<const uint8_t> records,
             pending_.records[topic->second] =
                 Record{ std::make_shared<const std::vector<uint8_t>>(data, data + message.dataSize), next_sequence_++ };
         });
-    newest_tick_seq_ = tick_seq;
-    newest_tick_time_ns_ = tick_time_ns;
+    // Keep the mapped time for diagnostics. Clock error must never extend freshness past the receipt limit.
+    newest_tick_ = Tick{ tick_seq, tick_time_ns, std::min(tick_time_ns, local_receive_ns.value_or(tick_time_ns)) };
     return true;
 }
 
@@ -407,14 +407,14 @@ bool TrackerSampleStreamReader::snapshot(int64_t now_ns, int64_t max_age_ns)
     std::lock_guard<std::mutex> lock(mutex_);
     published_.channels = pending_.channels;
     // A peer tick mapped far into the past can overflow a signed age. Compare it with the oldest allowed time.
-    if (!newest_tick_time_ns_ || now_ns < 0 || max_age_ns < 0 || *newest_tick_time_ns_ < now_ns - max_age_ns)
+    if (!newest_tick_ || now_ns < 0 || max_age_ns < 0 || newest_tick_->freshness_time_ns < now_ns - max_age_ns)
     {
         published_.records.clear();
         published_tick_time_ns_.reset();
         return false;
     }
     published_.records = pending_.records;
-    published_tick_time_ns_ = newest_tick_time_ns_;
+    published_tick_time_ns_ = newest_tick_->time_ns;
     return true;
 }
 
@@ -438,7 +438,7 @@ const RecordedSchemas::Channel* TrackerSampleStreamReader::channel(std::string_v
 std::optional<int64_t> TrackerSampleStreamReader::newest_tick_time_ns() const
 {
     std::lock_guard<std::mutex> lock(mutex_);
-    return newest_tick_time_ns_;
+    return newest_tick_ ? std::optional{ newest_tick_->time_ns } : std::nullopt;
 }
 
 uint64_t TrackerSampleStreamReader::dropped_messages() const

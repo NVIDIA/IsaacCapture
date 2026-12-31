@@ -30,7 +30,7 @@ struct RemoteSessionConfig
 {
     std::shared_ptr<TrackerSampleStreamReader> stream;
     std::vector<std::pair<const ITracker*, std::string>> tracker_names;
-    //! update() publishes the newest tick's samples only while their tick age is at most this.
+    //! Maximum time since the newest tick and since its receipt, measured on the local monotonic clock.
     int64_t max_tick_age_ns = 250'000'000;
 };
 
@@ -56,8 +56,8 @@ public:
      * A repeated keyboard sample keeps its held keys. Only the first update that reads the
      * sample reports its press and release events.
      *
-     * When the newest tick age exceeds max_tick_age_ns (stale), every tracker reports no data
-     * until fresh samples arrive.
+     * If either the mapped tick age or the time since receipt exceeds max_tick_age_ns, every
+     * tracker reports no data until fresh samples arrive.
      */
     void update();
 
@@ -67,8 +67,8 @@ public:
         return fresh_;
     }
 
-    //! Tick age of the samples the last update() published, or nullopt when it published none. Slightly
-    //! negative when the clock offset estimate is off by more than the transit time.
+    //! Mapped tick age at the last update(), or nullopt if it published no samples. Clock estimation
+    //! error can make this value negative. The independent receipt time limit still applies.
     std::optional<int64_t> tick_age_ns() const
     {
         return tick_age_ns_;

@@ -563,6 +563,33 @@ TEST_CASE("RemoteSessionClient: the session is lost when the server closes", "[r
     CHECK(server.error().empty());
 }
 
+TEST_CASE("RemoteSessionClient: a future tick expires from local receipt", "[remote][session][network]")
+{
+    test_support::Listener listener(core::Endpoint{ "127.0.0.1", 0 });
+    Robot robot;
+    const auto client = core::RemoteSessionClient::start(tcp_endpoint(listener), kHello, robot.stream, kWait);
+    auto accepted = listener.accept(kWait);
+    REQUIRE(accepted);
+    auto transport = core::adopt_transport(std::move(accepted->socket), false);
+    send_raw(*transport, core::LinkMessageType::HelloAck, kHelloAck);
+    REQUIRE(client->wait_hello_ack(kWait));
+
+    // Advance only the payload timestamp. The header still supplies a normal clock sample.
+    const int64_t sent = core::os_monotonic_now_ns();
+    const auto payload = core::encode_samples_payload({ 1, sent + 10'000'000'000 }, {});
+    auto frame = core::encode_link_message(static_cast<uint8_t>(core::LinkMessageType::Samples), payload);
+    core::stamp_header(frame.data(), 1, sent);
+    REQUIRE(transport->send(frame.data(), frame.size()));
+    REQUIRE(wait_until([&] { return robot.stream->newest_tick_time_ns().has_value(); }));
+
+    const int64_t now = core::os_monotonic_now_ns();
+    constexpr int64_t limit = 250'000'000;
+    REQUIRE(*robot.stream->newest_tick_time_ns() > now);
+    CHECK_FALSE(robot.stream->snapshot(now + limit + 1, limit));
+    CHECK_FALSE(robot.stream->published_tick_time_ns());
+    CHECK(client->alive());
+}
+
 TEST_CASE("RemoteSessionClient: a sample tick outside the local clock range ends the link", "[remote][session][network]")
 {
     test_support::Listener listener(core::Endpoint{ "127.0.0.1", 0 });

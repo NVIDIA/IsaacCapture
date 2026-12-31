@@ -120,14 +120,18 @@ public:
     /*!
      * @brief Takes the Message records of one tick.
      * @param tick_seq The sender's tick counter. Ticks are ordered by it alone.
-     * @param tick_time_ns The tick time, mapped onto this machine's monotonic clock. Used only
-     *                     for the tick age.
+     * @param tick_time_ns The tick time mapped onto this machine's monotonic clock.
      * @param connection ID from begin_connection(), or zero for a standalone stream.
+     * @param local_receive_ns Receipt time on the same clock. Omit for a standalone stream without a transport.
      * @return False for an earlier connection or a tick no newer than the last one taken.
      * @throws std::runtime_error for incomplete records or a malformed MCAP Message in a new tick.
      *         In either case the reader keeps its previous state.
      */
-    bool add_samples(std::span<const uint8_t> records, uint64_t tick_seq, int64_t tick_time_ns, uint64_t connection = 0);
+    bool add_samples(std::span<const uint8_t> records,
+                     uint64_t tick_seq,
+                     int64_t tick_time_ns,
+                     uint64_t connection = 0,
+                     std::optional<int64_t> local_receive_ns = std::nullopt);
 
     //! Adds `topic` to subscribed_topics(). Thread-safe.
     void subscribe(std::string topic);
@@ -137,8 +141,9 @@ public:
 
     /*!
      * @brief Publishes everything received so far to latest() and channel().
-     * @return False, publishing no records, when the newest tick taken is stale: its tick time is
-     *         more than max_age_ns before now_ns. A negative now_ns or max_age_ns also rejects the tick.
+     * @return False, publishing no records, if there is no tick or the earlier of its mapped time and
+     *         local receipt time is more than max_age_ns before now_ns. A negative now_ns or max_age_ns
+     *         also rejects the tick.
      */
     bool snapshot(int64_t now_ns, int64_t max_age_ns);
 
@@ -165,13 +170,19 @@ private:
         std::map<std::string, Record, std::less<>> records;
     };
 
+    struct Tick
+    {
+        uint64_t sequence;
+        int64_t time_ns;
+        int64_t freshness_time_ns;
+    };
+
     mutable std::mutex mutex_;
     std::unordered_map<uint16_t, mcap::SchemaPtr> schemas_;
     std::unordered_map<uint16_t, std::string> channel_topics_;
     uint64_t connection_ = 0;
     State pending_;
-    std::optional<uint64_t> newest_tick_seq_;
-    std::optional<int64_t> newest_tick_time_ns_;
+    std::optional<Tick> newest_tick_;
     uint64_t next_sequence_ = 1;
     uint64_t dropped_ = 0;
     std::set<std::string, std::less<>> subscriptions_;
