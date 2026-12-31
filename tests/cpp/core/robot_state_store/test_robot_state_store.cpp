@@ -12,11 +12,15 @@
 #include <robot_state_store/robot_state_store.hpp>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
+#include <future>
 #include <initializer_list>
 #include <span>
 #include <stdexcept>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -1153,22 +1157,26 @@ TEST_CASE("RobotStateStore: many threads read while one writes", "[robot_state_s
     store.add_setup(robot_setup());
     store.add_samples(samples_payload({ .publish_seq = 1 }, message_record(kDescription, 1, "what")), 1);
 
-    std::atomic<bool> done{ false };
     std::atomic<int> failures{ 0 };
-    std::atomic<uint64_t> reads{ 0 };
+    std::atomic<bool> halfway{ false };
+    std::array<std::promise<void>, kReaders> checked_halfway;
 
     // Every arm record holds its own number as text and as its sample time, so a torn read shows.
-    std::vector<std::thread> readers;
+    std::vector<std::jthread> readers;
     for (int reader = 0; reader < kReaders; ++reader)
     {
         readers.emplace_back(
-            [&store, &done, &failures, &reads, reader]
+            [&store, &halfway, &checked_halfway, &failures, reader](std::stop_token stop)
             {
                 core::RobotStateStore copy;
                 uint64_t last_sequence = 0;
                 uint64_t last_generation = 0;
-                while (!done.load())
+                bool acknowledged = false;
+                for (;;)
                 {
+                    // Sample the flags before reading so each checkpoint covers a complete pass.
+                    const bool final_pass = stop.stop_requested();
+                    const bool at_halfway = !acknowledged && halfway.load();
                     const core::RobotRecord arm = store.latest("arm", 0);
                     if (arm.data && (text(arm) != std::to_string(arm.sample_time_ns) || arm.sequence < last_sequence))
                     {
@@ -1198,7 +1206,23 @@ TEST_CASE("RobotStateStore: many threads read while one writes", "[robot_state_s
                     {
                         ++failures;
                     }
-                    ++reads;
+                    if (at_halfway)
+                    {
+                        if (arm.sequence != kRecords / 2 || copied.sequence != kRecords / 2)
+                        {
+                            ++failures;
+                        }
+                        checked_halfway[reader].set_value();
+                        acknowledged = true;
+                    }
+                    if (final_pass)
+                    {
+                        if (arm.sequence != kRecords || copied.sequence != kRecords)
+                        {
+                            ++failures;
+                        }
+                        return;
+                    }
                 }
             });
     }
@@ -1213,21 +1237,20 @@ TEST_CASE("RobotStateStore: many threads read while one writes", "[robot_state_s
             store.add_setup(channel_record(
                 static_cast<uint16_t>(100 + i / 500), kArm, "late_" + std::to_string(i / 500), "flatbuffer", {}));
         }
+        if (i == kRecords / 2)
+        {
+            halfway = true;
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            for (int reader = 0; reader < kReaders; ++reader)
+            {
+                CAPTURE(reader);
+                REQUIRE(checked_halfway[reader].get_future().wait_until(deadline) == std::future_status::ready);
+            }
+        }
     }
-    // Let every reader see the end state at least once.
-    const uint64_t reads_at_end = reads.load();
-    while (reads.load() < reads_at_end + kReaders * 2)
-    {
-        std::this_thread::yield();
-    }
-    done = true;
-    for (std::thread& reader : readers)
-    {
-        reader.join();
-    }
+    readers.clear(); // Each jthread runs its final pass and joins.
 
     CHECK(failures.load() == 0);
-    CHECK(reads.load() > 0);
     const core::RobotRecord arm = store.latest("arm", 0);
     CHECK(text(arm) == std::to_string(kRecords));
     CHECK(arm.sequence == static_cast<uint64_t>(kRecords));

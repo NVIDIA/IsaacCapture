@@ -921,6 +921,52 @@ def test_a_record_is_skipped_if_the_series_is_redeclared_during_the_read(
     assert sonar.data == b"\x08\x96\x01"
 
 
+@pytest.mark.parametrize("during", [DESCRIPTION_TOPIC, "sonar"])
+@pytest.mark.parametrize("allow_stale", [False, True])
+def test_full_import_with_matching_counters_skips_an_interrupted_read(
+    store, during, allow_stale
+):
+    other = RobotStateStore()
+    for target, encoding, data in (
+        (store, "json", b'{"near":0.75}'),
+        (other, "protobuf", b"\x08\x96\x01"),
+    ):
+        start_robot(target, rover())
+        target.declare_series("sonar", "range", "vendor.Range", "", b"", encoding)
+        target.put_record("sonar", data, monotonic_now_ns())
+    assert store.session_count == other.session_count
+    assert store.setup_generation == other.setup_generation
+    assert store.generation == other.generation
+
+    def replace_store():
+        store.import_snapshot(other.export_snapshot())
+
+    robot = RobotState.from_store(StoreFilledMeanwhile(store, during, replace_store))
+    assert robot.record("sonar", allow_stale=allow_stale) is None
+    reading = robot.record("sonar")
+    assert reading.message_encoding == "protobuf"
+    assert reading.data == b"\x08\x96\x01"
+
+
+@pytest.mark.parametrize("compact", [False, True])
+def test_import_cannot_revive_a_record_from_a_disconnected_publisher(store, compact):
+    other = RobotStateStore()
+    for target in (store, other):
+        start_robot(target, rover())
+    put(store, rover(), "mast", [0.1])
+    store.end_session()
+    assert RobotState.from_store(store).joints("mast") is None
+
+    def replace_store():
+        known = store.setup_generation if compact else 0
+        store.import_snapshot(other.export_snapshot(known))
+
+    robot = RobotState.from_store(StoreFilledMeanwhile(store, "mast", replace_store))
+    assert robot.joints("mast") is None
+    assert robot.connected
+    assert robot.joints("mast") is None
+
+
 def test_a_record_is_not_read_by_the_description_of_the_robot_app_before(store):
     first = rover()
     start_robot(store, first)
