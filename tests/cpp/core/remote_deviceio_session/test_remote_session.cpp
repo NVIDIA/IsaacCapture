@@ -15,8 +15,10 @@
 #include <deviceio_trackers/hand_tracker.hpp>
 #include <deviceio_trackers/head_tracker.hpp>
 #include <deviceio_trackers/joint_se3_pose_tracker.hpp>
+#include <deviceio_trackers/keyboard_tracker.hpp>
 #include <deviceio_trackers/message_channel_tracker.hpp>
 #include <deviceio_trackers/tactile_tracker.hpp>
+#include <flatbuffers/flatbuffers.h>
 #include <mcap/recording_traits.hpp>
 #include <mcap/sample_stream.hpp>
 #include <mcap/tracker_channels.hpp>
@@ -29,6 +31,7 @@
 #include <schema/hand_generated.h>
 #include <schema/head_generated.h>
 #include <schema/joint_se3_pose_generated.h>
+#include <schema/keyboard_generated.h>
 
 #include <array>
 #include <cstdint>
@@ -251,6 +254,79 @@ TEST_CASE("RemoteSession: every update sees the newest samples", "[remote][sessi
     // No new samples: the newest are published again while they are fresh.
     session->update();
     CHECK(head.get_head(*session)->pose()->position().x() == 2.0f);
+}
+
+TEST_CASE("RemoteSession: a repeated keyboard sample keeps held keys and reports events once",
+          "[remote][session][keyboard]")
+{
+    constexpr uint16_t KEY_W = 17;
+    Server server;
+    core::McapTrackerChannels<core::KeyboardOutputRecord> keys(
+        server.writer, "0", to_string_vec(core::KeyboardRecordingTraits::recording_channels));
+    core::KeyboardTracker keyboard;
+    auto stream = std::make_shared<core::TrackerSampleStreamReader>();
+    auto session = core::RemoteSession::run({ stream, { { &keyboard, "0" } } });
+    auto update = [&]
+    {
+        session->update();
+        return keyboard.get_data(*session);
+    };
+
+    core::KeyboardOutputT frame;
+    frame.held_keys = { KEY_W };
+    frame.events.emplace_back(10, KEY_W, core::KeyAction_Press);
+    keys.write(0, core::pack_record<core::KeyboardOutputRecord>(&frame, stamp()));
+    const auto setup = server.out.take_setup();
+    const auto press = server.out.take_samples();
+    stream->add_setup(setup);
+    REQUIRE(stream->add_samples(press, server.next_tick_seq++, core::os_monotonic_now_ns()));
+    const auto first = update();
+    REQUIRE(first);
+    REQUIRE(flatbuffers::VectorLength(first->events()) == 1);
+    CHECK(first->events()->Get(0)->action() == core::KeyAction_Press);
+    CHECK(keyboard.get_data(*session).get() == first.get());
+
+    auto check_held = [&]
+    {
+        const auto held = update();
+        REQUIRE(held);
+        REQUIRE(flatbuffers::VectorLength(held->held_keys()) == 1);
+        CHECK(held->held_keys()->Get(0) == KEY_W);
+        CHECK(flatbuffers::VectorLength(held->events()) == 0);
+    };
+    check_held();
+    CHECK(flatbuffers::VectorLength(first->events()) == 1);
+
+    server.send(*stream, 1'000'000'000);
+    CHECK_FALSE(update());
+    server.send(*stream);
+    check_held();
+
+    frame.held_keys.clear();
+    frame.events = { core::KeyEvent(20, KEY_W, core::KeyAction_Release) };
+    keys.write(0, core::pack_record<core::KeyboardOutputRecord>(&frame, stamp()));
+    server.send(*stream);
+    const auto released = update();
+    REQUIRE(released);
+    REQUIRE(flatbuffers::VectorLength(released->events()) == 1);
+    CHECK(released->events()->Get(0)->action() == core::KeyAction_Release);
+    const auto idle = update();
+    REQUIRE(idle);
+    CHECK(flatbuffers::VectorLength(idle->held_keys()) == 0);
+    CHECK(flatbuffers::VectorLength(idle->events()) == 0);
+
+    keys.write(0, core::pack_record<core::KeyboardOutputRecord>(nullptr, stamp()));
+    server.send(*stream);
+    CHECK_FALSE(update());
+    CHECK_FALSE(update());
+
+    // A new record can have the same bytes and tick number as the first one.
+    const auto connection = stream->begin_connection();
+    stream->add_setup(setup, connection);
+    REQUIRE(stream->add_samples(press, 1, core::os_monotonic_now_ns(), connection));
+    const auto again = update();
+    REQUIRE(again);
+    CHECK(flatbuffers::VectorLength(again->events()) == 1);
 }
 
 TEST_CASE("RemoteSession: a pusher-fed tracker keeps its last sample until a new one arrives", "[remote][session]")

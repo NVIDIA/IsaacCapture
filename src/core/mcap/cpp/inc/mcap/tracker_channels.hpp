@@ -324,6 +324,12 @@ public:
         return stream_ != nullptr ? read_stream(channels_[channel_index]) : read_file(channel_index);
     }
 
+    //! Sequence of the last read() on this channel, or zero for a file or a missing record.
+    uint64_t stream_sequence(size_t channel_index) const
+    {
+        return channels_.at(channel_index).stream_sequence;
+    }
+
 private:
     struct ChannelBuffer
     {

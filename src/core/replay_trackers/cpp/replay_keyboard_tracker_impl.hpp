@@ -39,6 +39,8 @@ public:
 
 private:
     Serialized<KeyboardOutput> tracked_;
+    Serialized<KeyboardOutput> held_only_;
+    uint64_t last_sequence_ = 0;
     std::unique_ptr<KeyboardMcapViewers> mcap_viewers_;
     std::shared_ptr<KeyboardInputState> state_;
     std::string base_name_;
