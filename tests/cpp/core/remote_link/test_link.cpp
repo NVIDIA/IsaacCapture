@@ -332,7 +332,7 @@ std::string text(const std::vector<uint8_t>& data)
 TEST_CASE("RemoteLink: Link sends reliable messages in FIFO order and never drops them", "[remote_link][unit]")
 {
     Fixture f;
-    f.link->send_reliable(LinkMessageType::Hello, bytes("queued before start"));
+    REQUIRE(f.link->send_reliable(LinkMessageType::Hello, bytes("queued before start")));
     f.link->start();
     f.peer.hold_link(true);
     constexpr int kCount = 500;
@@ -365,8 +365,8 @@ TEST_CASE("RemoteLink: Link latest-wins keeps only the newest unsent payload per
     Fixture f;
     f.link->start();
     f.peer.hold_link(true);
-    f.link->send_latest(LinkMessageType::Samples, bytes("samples 1"));
-    f.link->send_latest(LinkMessageType::Samples, bytes("samples 2"));
+    REQUIRE(f.link->send_latest(LinkMessageType::Samples, bytes("samples 1")));
+    REQUIRE(f.link->send_latest(LinkMessageType::Samples, bytes("samples 2")));
     f.link->send_latest(LinkMessageType::Status, bytes("status"));
     f.link->send_latest(LinkMessageType::Samples, bytes("samples 3"));
     REQUIRE(f.link->stats().latest_replaced == 2);
@@ -471,7 +471,7 @@ TEST_CASE("RemoteLink: a merge reserves only its own latest-wins slot", "[remote
         return bytes(text(queued) + text(incoming));
     };
     auto merging =
-        std::async(std::launch::async, [&] { f.link->send_latest(LinkMessageType::Samples, bytes("b"), merge); });
+        std::async(std::launch::async, [&] { return f.link->send_latest(LinkMessageType::Samples, bytes("b"), merge); });
     REQUIRE(entered.get_future().wait_for(kWait) == std::future_status::ready);
 
     SECTION("the sender skips the reserved slot while other messages pass")
@@ -488,7 +488,7 @@ TEST_CASE("RemoteLink: a merge reserves only its own latest-wins slot", "[remote
         CHECK(text(status->payload) == "status");
 
         resume.set_value();
-        merging.get();
+        CHECK(merging.get());
         const auto samples = f.peer.next(std::nullopt);
         REQUIRE(samples);
         CHECK(text(samples->payload) == "ab");
@@ -511,7 +511,7 @@ TEST_CASE("RemoteLink: a merge reserves only its own latest-wins slot", "[remote
         SECTION("the later writer merges with the completed result")
         {
             resume.set_value();
-            merging.get();
+            CHECK(merging.get());
             if (writer.wait_for(kWait) != std::future_status::ready)
             {
                 f.link->close();
@@ -529,7 +529,7 @@ TEST_CASE("RemoteLink: a merge reserves only its own latest-wins slot", "[remote
             f.link->close();
             CHECK(writer.wait_for(kWait) == std::future_status::ready);
             resume.set_value();
-            merging.get();
+            CHECK_FALSE(merging.get());
             writer.get();
             CHECK_FALSE(f.link->alive());
         }
@@ -585,9 +585,8 @@ TEST_CASE("RemoteLink: Link dies after the peer timeout", "[remote_link][unit]")
     REQUIRE(f.link->close_reason().rfind("no messages for ", 0) == 0);
     REQUIRE(f.link->close_reason().find(" ms") != std::string::npos);
 
-    // Dead links drop new messages instead of throwing.
-    f.link->send_reliable(LinkMessageType::Status, bytes("late"));
-    f.link->send_latest(LinkMessageType::Samples, bytes("late"));
+    CHECK_FALSE(f.link->send_reliable(LinkMessageType::Status, bytes("late")));
+    CHECK_FALSE(f.link->send_latest(LinkMessageType::Samples, bytes("late")));
     f.link->close();
     REQUIRE(f.link->close_reason().rfind("no messages for ", 0) == 0);
 }
@@ -872,19 +871,13 @@ TEST_CASE("RemoteLink: Link close drains queued reliable messages", "[remote_lin
     f.link->send_latest(LinkMessageType::Samples, bytes("dropped on close"));
     f.link->send_reliable(LinkMessageType::Error, bytes("bye"));
     REQUIRE(wait_until([&] { return f.peer.link_send_blocked(); }));
-    // Releases the transport only once close() has started: from then on send_latest() is ignored, so re-queueing
-    // the held SAMPLES stops counting as a replacement.
+    // Release the transport when close() starts refusing new messages.
     std::atomic<bool> close_started{ false };
     std::thread release(
         [&]
         {
-            close_started = wait_until(
-                [&]
-                {
-                    const uint64_t replaced = f.link->stats().latest_replaced;
-                    f.link->send_latest(LinkMessageType::Samples, bytes("dropped on close"));
-                    return f.link->stats().latest_replaced == replaced;
-                });
+            close_started =
+                wait_until([&] { return !f.link->send_latest(LinkMessageType::Samples, bytes("dropped on close")); });
             f.peer.hold_link(false);
         });
     f.link->close();
@@ -944,15 +937,14 @@ TEST_CASE("RemoteLink: Link dies once unsent reliable messages exceed max_queued
     REQUIRE(wait_until([&] { return f.peer.link_send_blocked(); }));
 
     const std::string payload(100, 'x');
-    int queued = 0;
-    while (f.link->alive() && queued < 100)
+    const size_t capacity = options.max_queued_reliable_bytes / (kHeaderSize + payload.size());
+    for (size_t i = 0; i < capacity; ++i)
     {
-        f.link->send_reliable(LinkMessageType::Status, bytes(payload));
-        ++queued;
+        REQUIRE(f.link->send_reliable(LinkMessageType::Status, bytes(payload)));
     }
+    REQUIRE(f.link->alive());
+    CHECK_FALSE(f.link->send_reliable(LinkMessageType::Status, bytes(payload)));
     REQUIRE_FALSE(f.link->alive());
-    // A message with its header is 124 bytes, so the ninth would pass 1024.
-    REQUIRE(queued == 9);
     REQUIRE(f.link->close_reason().find("the peer is not reading") != std::string::npos);
 }
 

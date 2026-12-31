@@ -51,9 +51,13 @@ updates. Its last sample remains available until the collection disappears.
 If the headset goes to sleep or a plugin stops providing data, the host sends
 a record without data for each affected output that previously had a reading.
 
-Before the first tick or once the tick exceeds `max_tick_age_ns`,
-`is_fresh()` is false and the trackers report no data. On link loss, check
-the client error and close the session. If you reuse a sample stream
-reader for a new client, the reader keeps its subscriptions. The next
-snapshot uses only the new connection's channel declarations and samples.
-The new host can start at tick 1.
+At each update the robot checks both the mapped tick age and the time
+since it received the tick. Before the first tick or when either exceeds
+`max_tick_age_ns`, `is_fresh()` is false and the trackers report no data.
+A clock offset error can make `tick_age_ns()` negative, but it cannot
+extend the time allowed since receipt.
+
+On link loss, check the client error and close the session. If you reuse
+a sample stream reader for a new client, the reader keeps its subscriptions.
+The next snapshot uses only the new connection's channel declarations and
+samples. The new host can start at tick 1.
