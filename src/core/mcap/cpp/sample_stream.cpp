@@ -293,39 +293,42 @@ void TrackerSampleStreamReader::add_setup(std::span<const uint8_t> records, uint
     {
         return;
     }
-    const size_t consumed =
-        for_each_record(records,
-                        [this](mcap::OpCode opcode, std::span<const uint8_t> record)
-                        {
-                            if (opcode == mcap::OpCode::Schema)
-                            {
-                                auto schema = std::make_shared<mcap::Schema>();
-                                require_ok(mcap::McapReader::ParseSchema(as_mcap_record(record), schema.get()),
-                                           "TrackerSampleStreamReader: bad Schema record");
-                                schemas_[schema->id] = std::move(schema);
-                            }
-                            else if (opcode == mcap::OpCode::Channel)
-                            {
-                                mcap::Channel channel;
-                                require_ok(mcap::McapReader::ParseChannel(as_mcap_record(record), &channel),
-                                           "TrackerSampleStreamReader: bad Channel record");
-                                channel_topics_[channel.id] = channel.topic;
+    const size_t consumed = for_each_record(
+        records,
+        [this](mcap::OpCode opcode, std::span<const uint8_t> record)
+        {
+            if (opcode == mcap::OpCode::Schema)
+            {
+                auto schema = std::make_shared<mcap::Schema>();
+                require_ok(mcap::McapReader::ParseSchema(as_mcap_record(record), schema.get()),
+                           "TrackerSampleStreamReader: bad Schema record");
+                schemas_[schema->id] = std::move(schema);
+            }
+            else if (opcode == mcap::OpCode::Channel)
+            {
+                mcap::Channel channel;
+                require_ok(mcap::McapReader::ParseChannel(as_mcap_record(record), &channel),
+                           "TrackerSampleStreamReader: bad Channel record");
+                channel_topics_[channel.id] = channel.topic;
 
-                                const auto schema = schemas_.find(channel.schemaId);
-                                const auto next = schema != schemas_.end() ? schema->second : nullptr;
-                                auto& held = pending_.channels[channel.topic];
-                                if (held.message_encoding != channel.messageEncoding || !same_schema(held.schema, next))
-                                {
-                                    // A new declaration can arrive before its first sample.
-                                    pending_.records.erase(channel.topic);
-                                }
-                                else if (next && held.schema->id == next->id)
-                                {
-                                    return;
-                                }
-                                held = { channel.topic, channel.messageEncoding, next };
-                            }
-                        });
+                const auto schema = schemas_.find(channel.schemaId);
+                const auto next = schema != schemas_.end() ? schema->second : nullptr;
+                auto [it, inserted] = pending_.channels.try_emplace(channel.topic);
+                auto& held = it->second;
+                if (!inserted && (held.message_encoding != channel.messageEncoding || !same_schema(held.schema, next)))
+                {
+                    // A queued tick can still contain records from the previous declaration.
+                    pending_.records.erase(channel.topic);
+                    std::erase_if(channel_topics_, [&channel](const auto& entry)
+                                  { return entry.first != channel.id && entry.second == channel.topic; });
+                }
+                else if (next && held.schema && held.schema->id == next->id)
+                {
+                    return;
+                }
+                held = { channel.topic, channel.messageEncoding, next };
+            }
+        });
     if (consumed != records.size())
     {
         throw std::runtime_error("TrackerSampleStreamReader: setup ends inside a record");
