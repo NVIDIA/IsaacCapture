@@ -25,9 +25,8 @@ using KeyboardMcapViewers = McapTrackerViewers<KeyboardOutputRecord>;
 class ReplayKeyboardTrackerImpl : public IKeyboardTrackerImpl
 {
 public:
-    ReplayKeyboardTrackerImpl(std::unique_ptr<mcap::McapReader> reader,
+    ReplayKeyboardTrackerImpl(TrackerSampleSource source,
                               std::string_view base_name,
-                              const RecordedSchemas& recorded,
                               std::shared_ptr<KeyboardInputState> state);
 
     ReplayKeyboardTrackerImpl(const ReplayKeyboardTrackerImpl&) = delete;
@@ -40,6 +39,8 @@ public:
 
 private:
     Serialized<KeyboardOutput> tracked_;
+    Serialized<KeyboardOutput> held_only_;
+    uint64_t last_sequence_ = 0;
     std::unique_ptr<KeyboardMcapViewers> mcap_viewers_;
     std::shared_ptr<KeyboardInputState> state_;
     std::string base_name_;
