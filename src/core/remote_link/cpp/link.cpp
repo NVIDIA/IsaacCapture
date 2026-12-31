@@ -327,7 +327,7 @@ bool Link::send_now(std::vector<uint8_t>& message)
 void Link::sender_loop()
 {
     std::unique_lock<std::mutex> lock(m_mutex);
-    // Also when closing: what is queued goes out once the handshake is done; close() bounds the wait by close_drain.
+    // During close, the handshake and queued reliable messages share the close_drain deadline.
     m_cv.wait(lock, [this] { return !m_alive || m_ready; });
     // Set when the transport was not writable: latest-wins items then wait kWritablePoll before the next try.
     bool latest_blocked = false;

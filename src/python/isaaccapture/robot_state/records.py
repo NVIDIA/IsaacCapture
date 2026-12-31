@@ -664,10 +664,14 @@ def decode_status(
     return readings, faults
 
 
+def _reject_json_constant(token: str) -> None:
+    raise ValueError(f"not a JSON record: invalid numeric constant {token}")
+
+
 def decode_custom(data: bytes) -> dict:
     """The JSON object of a record in a shape the robot defines; ValueError when it is not one."""
     try:
-        record = json.loads(data)
+        record = json.loads(data, parse_constant=_reject_json_constant)
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise ValueError(f"not a JSON record: {error}") from None
     if not isinstance(record, dict):

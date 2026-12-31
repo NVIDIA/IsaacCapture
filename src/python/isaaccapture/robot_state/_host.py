@@ -18,7 +18,7 @@ from ._local import (
     RobotStateLocalService,
     default_socket_path,
 )
-from ._robot_state import RobotStateStore, monotonic_now_ns
+from ._robot_state import RobotStateStore
 
 if TYPE_CHECKING:
     from .description import RobotDescription
@@ -256,13 +256,12 @@ class RobotStateHost:
 
 def _put(store: RobotStateStore, series: str, data: bytes, sample_time_ns: int) -> None:
     """Put a record whose times are on Python's monotonic clock."""
-    now_ns = time.monotonic_ns()
     store.put_record(
         series,
         data,
         sample_time_ns,
-        publish_time_ns=now_ns,
-        # The store ages records on its own clock; the offset between the two is measured.
-        robot_minus_server_ns=now_ns - monotonic_now_ns(),
+        publish_time_ns=time.monotonic_ns(),
+        # Both use the system monotonic clock. A pause between reads is not clock skew.
+        robot_minus_server_ns=0,
         clock_two_way=True,
     )

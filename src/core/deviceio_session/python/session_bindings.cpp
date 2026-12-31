@@ -351,7 +351,7 @@ PYBIND11_MODULE(_deviceio_session, m)
         .def("send_status", &core::PyRemoteSessionHost::send_status, py::arg("json"))
         .def("send_ready", &core::PyRemoteSessionHost::send_ready, py::arg("json"))
         .def("send_error", &core::PyRemoteSessionHost::send_error, py::arg("text"),
-             "Send the error that ends the session; close() delivers it before closing the connection.")
+             "Queue the session error as a reliable message.")
         .def("attach_robot_state", &core::PyRemoteSessionHost::attach_robot_state, py::arg("store").none(true),
              "Robot-state link messages from the robot app go into `store` (an "
              "isaaccapture.robot_state.RobotStateStore) from now on, after its begin_session(); None detaches. "
@@ -381,8 +381,8 @@ PYBIND11_MODULE(_deviceio_session, m)
         .def_property_readonly(
             "close_reason", &core::PyRemoteSessionHost::close_reason, "Why the link went down ('' while alive).")
         .def("close", &core::PyRemoteSessionHost::close,
-             "End the DeviceIOSession, deliver queued messages and close the connection. Idempotent. "
-             "Releases the GIL.")
+             "End the DeviceIOSession and close the connection. The link waits up to the drain deadline to send "
+             "queued reliable messages. Unsent tracker samples may be dropped. Idempotent. Releases the GIL.")
         .def("__enter__", &core::PyRemoteSessionHost::enter)
         .def("__exit__", &core::PyRemoteSessionHost::exit);
 

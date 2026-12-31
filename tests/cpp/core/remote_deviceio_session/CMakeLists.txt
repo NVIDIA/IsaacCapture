@@ -29,6 +29,13 @@ target_link_libraries(remote_deviceio_session_tests PRIVATE
     Catch2::Catch2WithMain
 )
 
+# Observe the upgrade read and the HELLO_ACK condition wait in the test executable only.
+target_link_options(remote_deviceio_session_tests PRIVATE
+    "LINKER:--wrap=poll"
+    "LINKER:--wrap=pthread_cond_clockwait"
+    "LINKER:--wrap=pthread_cond_timedwait"
+)
+
 message(STATUS "remote_deviceio_session_tests target enabled with Catch2")
 # The link logs through its own sinks: keep their file in the build tree, and off a forwarding socket an interactive
 # shell may be exporting. One value per property: catch_discover_tests re-splits a ';' list into further
