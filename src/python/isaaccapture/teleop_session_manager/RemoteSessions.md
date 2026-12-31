@@ -98,9 +98,15 @@ most recent samples available without waiting for the network.
 > Without a `teleop_control_pipeline` or explicit `execution_events`,
 > the execution state defaults to `RUNNING`. A `DefaultTeleopStateManager`
 > in the control pipeline switches to `STOPPED` when its kill or run-toggle
-> input disappears. A link failure can raise an exception before the
-> pipeline runs. Handle the exception in the robot application. See
-> [Teleop control state machine](DefaultTeleopStateManager.md).
+> input disappears. See [Teleop control state machine](DefaultTeleopStateManager.md).
+>
+> A link failure can cause `step()` to raise before the control pipeline
+> sees the missing inputs. Handle the exception in the robot application.
+> If you reuse the pipeline in a new session, the state manager can still
+> be in `RUNNING`. Rebuild the control pipeline with a new state manager
+> or require the operator to re-enable control in the application. Wait
+> for the operator to release the controls and deliberately start again
+> before sending commands to the robot.
 
 ## Supported inputs and outputs
 
