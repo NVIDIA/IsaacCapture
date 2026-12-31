@@ -54,6 +54,8 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <poll.h>
+#include <pthread.h>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -882,6 +884,72 @@ TEST_CASE("RemoteSessionClient: start reports a connection nothing accepts; wait
     }
 }
 
+namespace
+{
+
+// Only the wait_hello_ack worker arms a signal. The upgrade holds upgrade_mutex_ at poll(), and the TCP
+// path holds the state mutex until the condition wait releases it.
+enum class ClientWait
+{
+    Upgrade,
+    HelloAck,
+};
+thread_local std::optional<std::promise<ClientWait>> g_wait_started;
+
+void signal_wait(ClientWait wait)
+{
+    if (g_wait_started)
+    {
+        g_wait_started->set_value(wait);
+        g_wait_started.reset();
+    }
+}
+
+std::future<bool> start_ack_wait(core::RemoteSessionClient& client, std::chrono::milliseconds timeout, ClientWait expected)
+{
+    std::promise<ClientWait> signal;
+    auto started = signal.get_future();
+    auto ack = std::async(std::launch::async,
+                          [&client, timeout, signal = std::move(signal)]() mutable
+                          {
+                              g_wait_started.emplace(std::move(signal));
+                              return client.wait_hello_ack(timeout);
+                          });
+    if (started.wait_for(kWait) != std::future_status::ready || started.get() != expected)
+    {
+        client.close();
+        FAIL("wait_hello_ack did not reach the expected wait");
+    }
+    REQUIRE(ack.wait_for(0ms) == std::future_status::timeout);
+    return ack;
+}
+
+} // namespace
+
+extern "C" int __real_poll(pollfd*, nfds_t, int);
+extern "C" int __wrap_poll(pollfd* fds, nfds_t count, int timeout)
+{
+    if (count == 1 && (fds[0].events & POLLIN))
+    {
+        signal_wait(ClientWait::Upgrade);
+    }
+    return __real_poll(fds, count, timeout);
+}
+
+extern "C" int __real_pthread_cond_clockwait(pthread_cond_t*, pthread_mutex_t*, clockid_t, const timespec*);
+extern "C" int __wrap_pthread_cond_clockwait(pthread_cond_t* cv, pthread_mutex_t* mutex, clockid_t clock, const timespec* end)
+{
+    signal_wait(ClientWait::HelloAck);
+    return __real_pthread_cond_clockwait(cv, mutex, clock, end);
+}
+
+extern "C" int __real_pthread_cond_timedwait(pthread_cond_t*, pthread_mutex_t*, const timespec*);
+extern "C" int __wrap_pthread_cond_timedwait(pthread_cond_t* cv, pthread_mutex_t* mutex, const timespec* end)
+{
+    signal_wait(ClientWait::HelloAck);
+    return __real_pthread_cond_timedwait(cv, mutex, end);
+}
+
 TEST_CASE("RemoteSessionClient: concurrent waits keep their own WebSocket upgrade deadlines", "[remote][session][network]")
 {
     // Leave the upgrade unanswered. The last case acquires the lock partway through its own wait.
@@ -889,8 +957,7 @@ TEST_CASE("RemoteSessionClient: concurrent waits keep their own WebSocket upgrad
     test_support::Listener listener(core::Endpoint{ "127.0.0.1", 0 });
     Robot robot;
     const auto client = core::RemoteSessionClient::start(tcp_endpoint(listener, true), kHello, robot.stream, kWait);
-    auto ack = std::async(std::launch::async, [&] { return client->wait_hello_ack(500ms); });
-    REQUIRE(ack.wait_for(50ms) == std::future_status::timeout);
+    auto ack = start_ack_wait(*client, 500ms, ClientWait::Upgrade);
 
     const auto start = std::chrono::steady_clock::now();
     CHECK(client->wait_ready(timeout) == core::RemoteReadyState::Pending);
@@ -906,8 +973,7 @@ TEST_CASE("RemoteSessionClient: a readiness poll leaves another thread's WebSock
     test_support::Listener listener(core::Endpoint{ "127.0.0.1", 0 });
     Robot robot;
     const auto client = core::RemoteSessionClient::start(tcp_endpoint(listener, true), kHello, robot.stream, kWait);
-    auto ack = std::async(std::launch::async, [&] { return client->wait_hello_ack(kWait); });
-    REQUIRE(ack.wait_for(50ms) == std::future_status::timeout);
+    auto ack = start_ack_wait(*client, kWait, ClientWait::Upgrade);
     CHECK(client->wait_ready(0ms) == core::RemoteReadyState::Pending);
     REQUIRE(ack.wait_for(0ms) == std::future_status::timeout);
 
@@ -929,25 +995,11 @@ TEST_CASE("RemoteSessionClient: close ends a wait for HELLO_ACK on another threa
     test_support::Listener listener(core::Endpoint{ "127.0.0.1", 0 });
     Robot robot;
     const auto client = core::RemoteSessionClient::start(tcp_endpoint(listener, websocket), kHello, robot.stream, kWait);
-    std::string error;
-    std::jthread waiter(
-        [&]
-        {
-            try
-            {
-                client->wait_hello_ack(-1ms);
-            }
-            catch (const std::runtime_error& e)
-            {
-                error = e.what();
-            }
-        });
-    std::this_thread::sleep_for(100ms);
+    auto ack = start_ack_wait(*client, -1ms, websocket ? ClientWait::Upgrade : ClientWait::HelloAck);
     const auto start = std::chrono::steady_clock::now();
     client->close();
-    waiter.join();
+    CHECK_THROWS_WITH(ack.get(), "Remote session ended before HELLO_ACK: closed");
     CHECK(std::chrono::steady_clock::now() - start < 1s);
-    CHECK(error == "Remote session ended before HELLO_ACK: closed");
 }
 
 namespace
