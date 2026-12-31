@@ -11,10 +11,12 @@ that runs on this machine.
 import argparse
 import logging
 import re
+import signal
 import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Callable
 from contextlib import ExitStack
 from pathlib import Path
 
@@ -40,7 +42,7 @@ def _stop(process: subprocess.Popen) -> None:
 
 
 def _start_server(
-    stack: ExitStack, folder: Path, socket_path: Path
+    stack: ExitStack, folder: Path, socket_path: Path, check_stop: Callable[[], None]
 ) -> tuple[str, subprocess.Popen]:
     """Return the listening address and the server process."""
     command = [
@@ -60,10 +62,12 @@ def _start_server(
     stack.callback(_stop, server)
     deadline = time.monotonic() + SERVER_START_S
     while time.monotonic() < deadline and server.poll() is None:
+        check_stop()
         match = BANNER.search(output.read_text(errors="replace"))
         if match:
             return match.group(1), server
         time.sleep(0.05)
+    check_stop()
     raise RuntimeError("the Teleop Session Server did not start")
 
 
@@ -117,7 +121,21 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, ValueError) as error:
         parser.error(str(error))
 
+    stopping = False
+
+    def request_stop(*_):
+        # Unwind only at a checkpoint, never between Popen and its cleanup callback.
+        nonlocal stopping
+        stopping = True
+
+    def check_stop() -> None:
+        if stopping:
+            raise KeyboardInterrupt
+
     with ExitStack() as stack:
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            previous = signal.signal(sig, request_stop)
+            stack.callback(signal.signal, sig, previous)
         folder = Path(
             stack.enter_context(
                 tempfile.TemporaryDirectory(prefix="isaaccapture-robot-state-")
@@ -125,10 +143,13 @@ def main(argv: list[str] | None = None) -> int:
         )
         socket_path = folder / "rs.sock"
         try:
-            endpoint, server = _start_server(stack, folder, socket_path)
+            check_stop()
+            endpoint, server = _start_server(stack, folder, socket_path, check_stop)
+            check_stop()
             robot = _start_robot(stack, endpoint, description)
 
             def check_running() -> None:
+                check_stop()
                 for name, process in (
                     ("Teleop Session Server", server),
                     ("robot application", robot),

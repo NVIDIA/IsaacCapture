@@ -16,7 +16,7 @@ import sys
 import threading
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 import pytest
@@ -536,8 +536,24 @@ def test_a_description_does_not_hide_a_child_exit(monkeypatch, exited):
     assert launcher.main(["--duration-s", "1"]) == 1
 
 
+def _stop_example_group(process, marker):
+    # Even if the launcher exited, its server or robot may still be running.
+    def stopped():
+        return process.poll() is not None and not _marked(marker)
+
+    if not stopped():
+        with suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGTERM)
+        if not _wait_for(stopped, 5.0):
+            with suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
+    process.wait(timeout=5.0)
+    assert _wait_for(stopped, 5.0), "could not stop the example process group"
+
+
 @needs_server
-def test_the_example_runs_for_a_person(tmp_path):
+@pytest.mark.parametrize("terminate", [False, True], ids=["duration", "sigterm"])
+def test_the_example_runs_for_a_person(tmp_path, terminate):
     expected = _description("two_arm_robot")
     marker = uuid.uuid4().hex
     env = _child_environment(tmp_path)
@@ -551,29 +567,49 @@ def test_the_example_runs_for_a_person(tmp_path):
         "isaaccapture_examples.robot_state",
         "--description",
         "two_arm_robot",
-        "--duration-s",
-        "8",
         "--period-s",
         "0.5",
     ]
-    done = subprocess.run(
-        command,
-        check=False,
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        env=env,
-        timeout=180,
-    )
-    output = f"{done.stdout}\n{done.stderr}"
-    assert done.returncode == 0, output
-    assert f"robot {expected.robot}\n" in done.stdout, output
-    for name, series in expected.series.items():
-        assert re.search(rf"^  {name} \({series.shape_name}\), ", done.stdout, re.M), (
-            output
+    if not terminate:
+        command.extend(["--duration-s", "8"])
+    stdout = tmp_path / "launcher.out"
+    stderr = tmp_path / "launcher.err"
+    with stdout.open("wb") as out, stderr.open("wb") as err:
+        process = subprocess.Popen(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=out,
+            stderr=err,
+            env=env,
+            start_new_session=True,
         )
+    try:
+        if terminate:
+            # Only the launcher gets SIGTERM. Both children must stop through its cleanup.
+            assert _wait_for(
+                lambda: (
+                    process.poll() is not None
+                    or f"robot {expected.robot}\n" in stdout.read_text()
+                ),
+                120.0,
+            )
+            assert process.poll() is None, stderr.read_text()
+            process.terminate()
+        code = process.wait(timeout=45 if terminate else 180)
+        text = stdout.read_text()
+        output = f"{text}\n{stderr.read_text()}"
+        assert code == 0, output
+        assert _wait_for(lambda: not _marked(marker)), (
+            "the example left processes running"
+        )
+    finally:
+        _stop_example_group(process, marker)
+    assert f"robot {expected.robot}\n" in text, output
+    if terminate:
+        return
+    for name, series in expected.series.items():
+        assert re.search(rf"^  {name} \({series.shape_name}\), ", text, re.M), output
         for value in (*series.joint_names, *series.value_names):
-            assert re.search(rf"^    {value} ", done.stdout, re.M), output
+            assert re.search(rf"^    {value} ", text, re.M), output
     for name in expected.grippers:
-        assert re.search(rf"^  gripper {name}: \d+ % open$", done.stdout, re.M), output
-    assert _wait_for(lambda: not _marked(marker)), "the example left processes running"
+        assert re.search(rf"^  gripper {name}: \d+ % open$", text, re.M), output
