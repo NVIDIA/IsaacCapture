@@ -1,49 +1,63 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Save All reports real persistence outcomes without opening a GUI window."""
+"""Exercise the tuning controls and Save All without opening a GUI window."""
 
-import importlib.util
 import json
-from pathlib import Path
-import sys
-from types import ModuleType, SimpleNamespace
-from unittest.mock import MagicMock
+from types import SimpleNamespace
 
 import pytest
 
-from isaaccapture.retargeting_engine.interface import BoolParameter, ParameterState
+from isaaccapture.retargeting_engine.interface import (
+    BoolParameter,
+    FloatParameter,
+    IntParameter,
+    ParameterState,
+    VectorParameter,
+)
+from isaaccapture.retargeting_engine_ui import multi_retargeter_tuning_ui as ui_module
 
 
 @pytest.fixture
-def ui_module(monkeypatch):
-    imgui = MagicMock()
-    imgui.button.side_effect = lambda label, **_kwargs: label == "Save All"
-    glfw = MagicMock()
-    glfw.get_window_size.return_value = (800, 600)
-    integrations = ModuleType("imgui.integrations")
-    renderer = ModuleType("imgui.integrations.glfw")
-    renderer.GlfwRenderer = MagicMock()
-    for name, module in {
-        "imgui": imgui,
-        "glfw": glfw,
-        "imgui.integrations": integrations,
-        "imgui.integrations.glfw": renderer,
-    }.items():
-        monkeypatch.setitem(sys.modules, name, module)
-
-    # Load the actual UI without caching its mocked optional GUI dependencies.
-    package = importlib.util.find_spec("isaaccapture.retargeting_engine_ui")
-    source = Path(package.origin).with_name("multi_retargeter_tuning_ui.py")
-    spec = importlib.util.spec_from_file_location(
-        "isaaccapture.retargeting_engine_ui._save_all_test", source
-    )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+def imgui(monkeypatch):
     monkeypatch.setattr(
-        module.MultiRetargeterTuningUIImGui, "_start", lambda self: None
+        ui_module.MultiRetargeterTuningUIImGui, "_start", lambda self: None
     )
-    return module
+    monkeypatch.setattr(ui_module.glfw, "get_window_size", lambda window: (800, 600))
+    imgui = ui_module.imgui
+    context = imgui.create_context()
+    try:
+        io = imgui.get_io()
+        io.display_size = (800, 600)
+        io.set_ini_filename(None)
+        # Let ImGui queue font texture uploads without a GPU backend.
+        io.backend_flags |= imgui.BackendFlags_.renderer_has_textures
+        yield imgui
+    finally:
+        imgui.destroy_context(context)
+
+
+@pytest.mark.parametrize("layout", list(ui_module.LayoutModeImGui))
+def test_draw_tuning_controls(imgui, layout):
+    state = ParameterState(
+        "arm",
+        [
+            BoolParameter("enabled", "Enabled"),
+            FloatParameter("gain", "Gain", min_value=0, max_value=1),
+            IntParameter("count", "Count", min_value=0, max_value=5),
+            VectorParameter("offset", "Offset", element_names=["x", "y"]),
+        ],
+    )
+    ui = ui_module.MultiRetargeterTuningUIImGui(
+        [SimpleNamespace(_name="arm", get_parameter_state=lambda: state)],
+        layout_mode=layout,
+    )
+    # The first frame sizes new windows. The second produces draw commands.
+    for _ in range(2):
+        imgui.new_frame()
+        ui._render_ui()
+        imgui.render()
+    assert imgui.get_draw_data().total_vtx_count > 0
 
 
 @pytest.mark.parametrize("layout", ["TABS", "FLOATING"])
@@ -58,7 +72,7 @@ def ui_module(monkeypatch):
     ],
 )
 def test_save_all_reports_failures_and_still_saves_other_states(
-    ui_module, tmp_path, layout, scenario, failed
+    imgui, monkeypatch, tmp_path, layout, scenario, failed
 ):
     paths = {name: tmp_path / f"{name}.json" for name in ("left", "right")}
     if scenario == "left_write_failure":
@@ -80,10 +94,10 @@ def test_save_all_reports_failures_and_still_saves_other_states(
     ui = ui_module.MultiRetargeterTuningUIImGui(
         retargeters, layout_mode=getattr(ui_module.LayoutModeImGui, layout)
     )
-    ui._render_tabbed_layout = MagicMock()
-    ui._render_floating_layout = MagicMock()
-
+    monkeypatch.setattr(imgui, "button", lambda label, **kwargs: label == "Save All")
+    imgui.new_frame()
     ui._render_ui()
+    imgui.render()
 
     assert ui._status_success is (not failed)
     if failed:
