@@ -69,9 +69,10 @@ most recent samples available without waiting for the network.
   A tick can arrive without new samples. A plugin tracker can keep its
   last sample until the plugin publishes a new one or its collection
   disappears.
-- The session checks `remote_max_tick_age_s` (0.25 s by default) when it
-  reads the inputs. If the latest tick is older than this limit, all
-  trackers report no data and the tick age is `None`.
+- When reading inputs, the robot checks both the estimated age of the
+  latest server tick and the time since it received that tick. If either
+  exceeds `remote_max_tick_age_s` (0.25 s by default), all trackers report
+  no data and the tick age is `None`.
   Individual inputs can disappear sooner. For example, when the headset
   sleeps and the OpenXR session stops, the controller input becomes
   unavailable even while ticks continue.
